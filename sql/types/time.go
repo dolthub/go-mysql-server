@@ -544,6 +544,8 @@ func (t TimespanType_) parseTimeDatetime(str string) (any, error) {
 	if !isDt {
 		return nil, err
 	}
+	// TIME has no session to read an instant in, so a datetime that names its zone is read in UTC
+	dt = dt.UTC()
 	hours, mins, secs := dt.Clock()
 	nanos := int64(dt.Nanosecond())
 	return t.makeTime(false, int64(hours), int64(mins), int64(secs), nanos), err

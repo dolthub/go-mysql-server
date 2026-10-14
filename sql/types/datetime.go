@@ -248,6 +248,10 @@ func (t datetimeType) Convert(ctx context.Context, v any) (any, sql.ConvertInRan
 		return t.Convert(ctx, string(value))
 	case string:
 		res, err = t.parseDatetime(value)
+		// only a string that names its own offset parses outside UTC, so only those look up the session's zone
+		if tm, ok := res.(time.Time); ok && tm.Location() != time.UTC {
+			res = inSessionTimeZone(ctx, tm)
+		}
 	case sql.JSONWrapper:
 		decoded, decodeErr := value.ToInterface(ctx)
 		if decodeErr != nil {
@@ -762,7 +766,8 @@ func parseTimestampLiteralWithOffset(ctx *sql.Context, str string) (time.Time, i
 		return time.Time{}, 0, false
 	}
 	tm, ok := parsed.val.(time.Time)
-	if !ok || ZeroTime.Equal(tm) {
+	// |base| read outside UTC names an offset of its own, and a literal may carry only one
+	if !ok || ZeroTime.Equal(tm) || tm.Location() != time.UTC {
 		return time.Time{}, 0, false
 	}
 	converted, ok := sql.ConvertTimeZone(tm, tail, sessionTimeZoneLocation(ctx))
@@ -770,6 +775,48 @@ func parseTimestampLiteralWithOffset(ctx *sql.Context, str string) (time.Time, i
 		return time.Time{}, 0, false
 	}
 	return converted, parsed.precision, true
+}
+
+// inSessionTimeZone returns the wall clock the instant |t| reads in the session's time zone, which is how MySQL reads a
+// datetime string that names its own offset. Without a session, the wall clock is UTC's.
+func inSessionTimeZone(ctx context.Context, t time.Time) time.Time {
+	t = t.UTC()
+	sqlCtx, ok := ctx.(*sql.Context)
+	if !ok {
+		return t
+	}
+	if res, ok := sql.ConvertTimeZone(t, "+00:00", sessionTimeZoneLocation(sqlCtx)); ok {
+		return res
+	}
+	return t
+}
+
+// parseOffset reads |str| as a UTC offset written as MySQL accepts one: a sign, two digits of hours, a colon and two
+// digits of minutes, which only whitespace may follow. |isOffset| reports whether |str| has that form, and |ok| whether
+// MySQL accepts its value: minutes up to 59, at most fourteen hours either side of UTC, and never -00:00.
+// MySQL Reference: https://dev.mysql.com/doc/refman/8.4/en/date-and-time-literals.html
+func parseOffset(str string) (offset time.Duration, isOffset bool, ok bool) {
+	if len(str) < 6 || (str[0] != '+' && str[0] != '-') || !isASCIIDigit(str[1]) || !isASCIIDigit(str[2]) ||
+		str[3] != ':' || !isASCIIDigit(str[4]) || !isASCIIDigit(str[5]) {
+		return 0, false, false
+	}
+	if _, rest := readFuncN(str[6:], -1, isMySQLDatetimeWhitespace); len(rest) > 0 {
+		return 0, false, false
+	}
+	if _, ok = readJSONDatetimeOffset(str); !ok {
+		return 0, true, false
+	}
+	hours := int(str[1]-'0')*10 + int(str[2]-'0')
+	mins := int(str[4]-'0')*10 + int(str[5]-'0')
+	offset = time.Duration(hours)*time.Hour + time.Duration(mins)*time.Minute
+	if str[0] == '-' {
+		offset = -offset
+	}
+	return offset, true, true
+}
+
+func isASCIIDigit(b byte) bool {
+	return '0' <= b && b <= '9'
 }
 
 // parseDatetime parses a Datetime according to MySQL rules.
@@ -928,6 +975,19 @@ func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) pa
 	hasTime := len(hourStr) > 0 || len(minStr) > 0 || len(secStr) > 0 || len(microStr) > 0
 	hasSec := len(secStr) > 0
 	hasTrailingT := hadT && !hasTime
+
+	// A UTC offset straight after the seconds names an instant, as MySQL 8.0.19 and later read it. It is read before
+	// the trailing '-' rule below, since a negative offset starts with '-'. A JSON string's offset was read above, and
+	// the string keeps its wall time.
+	offset, hasOffset, ok := parseOffset(str)
+	hasOffset = hasOffset && hasSec && !jsonParseMode
+	if hasOffset {
+		if !ok {
+			return parsedDatetime{precision: MaxDatetimePrecision, hasTime: hasTime, hasSec: hasSec, hasDelim: hasDelim, hasTrailingJunk: true, err: sql.ErrIncorrectValue.New(t.String(), origStr)}
+		}
+		str = ""
+	}
+
 	var hasTrailingJunk bool
 	if len(str) > 0 {
 		// Trailing '-' after everything results in NULL
@@ -976,6 +1036,11 @@ func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) pa
 			}
 		}
 		return parsedDatetime{precision: MaxDatetimePrecision, hasTime: hasTime, hasSec: hasSec, hasDelim: hasDelim, hasTrailingT: hasTrailingT, hasTrailingJunk: hasTrailingJunk, err: sql.ErrIncorrectValue.New(t.String(), origStr)}
+	}
+
+	// The time keeps the offset's zone, which tells Convert to read the instant in the session time zone.
+	if hasOffset {
+		res = res.Add(-offset).In(time.FixedZone("", int(offset/time.Second)))
 	}
 
 	return parsedDatetime{
