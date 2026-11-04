@@ -1125,6 +1125,9 @@ var (
 	// ErrTooBigDisplayWidth is returned when a CAST/CONVERT display width exceeds the maximum allowed value.
 	ErrTooBigDisplayWidth = newMySQLKind("Display width out of range for column '%s' (max = %d)", 1439, mysql.SSClientError)
 
+	// ErrLengthBeyondLimit is returned when a string exceeds its column length.
+	ErrLengthBeyondLimit = newMySQLKind("string '%v' is too large for column '%v'", mysql.ERDataTooLong, mysql.SSDataTooLong)
+
 	// ErrDeprecatedDelimiter is returned when a type receives a precision that is too large.
 	// TODO: this error should include position and row number
 	ErrDeprecatedDelimiter = newMySQLKind("Delimiter '%c' in %s value '%s' is superfluous and deprecated. Prefer the standard '-'.", 4095, mysql.SSClientError)
