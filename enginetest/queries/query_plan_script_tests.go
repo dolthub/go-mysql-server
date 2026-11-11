@@ -1512,4 +1512,52 @@ WHERE sub.region = 'West';`,
 			},
 		},
 	},
+	{
+		Name: "A lookup join keys on the join rather than on right-side constant filters alone",
+		SetUpScript: []string{
+			`create table m (a varchar(40), n varchar(40), o int, act int, s int, f varchar(40), primary key (a, n), key m_owner (o, a), key m_f (f, s));`,
+			`insert into m values ('acc1','n1',0,1,10,'f1'),('acc1','n2',1,1,20,'f1'),('acc2','n3',0,1,30,'f2'),('acc2','n4',0,0,40,'f1'),('acc1','n5',0,1,50,'f2');`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `select /*+ LOOKUP_JOIN(k, m) */ m.f, count(*) from json_table('[["f1",45],["f2",60]]', '$[*]' columns(v json path '$')) k join m on m.f = json_unquote(json_extract(k.v, '$[0]')) and m.s < json_unquote(json_extract(k.v, '$[1]')) where m.o = 0 and m.act = 1 group by m.f order by m.f;`,
+				Expected: []sql.Row{
+					sql.Row{"f1", 1},
+					sql.Row{"f2", 2},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [m.f:1, count(1):0!null->count(*):0]\n" +
+					" └─ Sort(m.f:1 ASC nullsFirst)\n" +
+					"     └─ GroupBy\n" +
+					"         ├─ select: COUNT(1 (bigint)), m.f:4\n" +
+					"         ├─ group: m.f:4\n" +
+					"         └─ LookupJoin\n" +
+					"             ├─ LessThan\n" +
+					"             │   ├─ m.s:3\n" +
+					"             │   └─ json_unquote(json_extract(k.v, '$[1]'))\n" +
+					"             ├─ json_table\n" +
+					"             │   ├─ name: k\n" +
+					"             │   ├─ root_path: $[*]\n" +
+					"             │   ├─ data_expr: [[\"f1\",45],[\"f2\",60]] (longtext)\n" +
+					"             │   └─ cols: $\n" +
+					"             └─ Filter\n" +
+					"                 ├─ AND\n" +
+					"                 │   ├─ Eq\n" +
+					"                 │   │   ├─ m.o:0\n" +
+					"                 │   │   └─ 0 (int)\n" +
+					"                 │   └─ Eq\n" +
+					"                 │       ├─ m.act:1\n" +
+					"                 │       └─ 1 (int)\n" +
+					"                 └─ IndexedTableAccess(m)\n" +
+					"                     ├─ index: [m.f,m.s]\n" +
+					"                     ├─ keys: [json_unquote(json_extract(k.v, '$[0]'))]\n" +
+					"                     ├─ colSet: (4-7)\n" +
+					"                     ├─ tableId: 2\n" +
+					"                     └─ Table\n" +
+					"                         ├─ name: m\n" +
+					"                         └─ columns: [o act s f]\n" +
+					"",
+			},
+		},
+	},
 }
