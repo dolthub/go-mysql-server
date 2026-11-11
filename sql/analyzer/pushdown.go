@@ -15,6 +15,8 @@
 package analyzer
 
 import (
+	"strings"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
@@ -178,6 +180,69 @@ func pushdownSubqueryAliasFilters(ctx *sql.Context, a *Analyzer, n sql.Node, sco
 	}
 
 	return transformPushdownSubqueryAliasFilters(ctx, a, n, scope)
+}
+
+// unionBranchesIndexed reports whether, in each branch of |u|, the filter placed under the branch's projections
+// equates a column with the outer key and that column's table has an index starting with it.
+func unionBranchesIndexed(ctx *sql.Context, u *plan.SetOp, filter sql.Expression) bool {
+	for _, branch := range []sql.Node{u.Left(), u.Right()} {
+		if s, ok := branch.(*plan.SetOp); ok {
+			if !unionBranchesIndexed(ctx, s, filter) {
+				return false
+			}
+			continue
+		}
+		p, ok := branch.(*plan.Project)
+		for ok {
+			var next *plan.Project
+			if next, ok = p.Child.(*plan.Project); ok {
+				p = next
+			}
+		}
+		if p == nil {
+			return false
+		}
+		f, ok := p.Child.(*plan.Filter)
+		if !ok {
+			return false
+		}
+		eq, ok := f.Expression.(*expression.Equals)
+		if !ok {
+			return false
+		}
+		col, ok := eq.Left().(*expression.GetField)
+		if !ok {
+			return false
+		}
+		below := f.Child
+		for {
+			next, ok := below.(*plan.Filter)
+			if !ok {
+				break
+			}
+			below = next.Child
+		}
+		table := getTable(ctx, below)
+		it, ok := table.(sql.IndexAddressableTable)
+		if !ok {
+			return false
+		}
+		indexes, err := it.GetIndexes(ctx)
+		if err != nil {
+			return false
+		}
+		found := false
+		for _, idx := range indexes {
+			if exprs := idx.Expressions(); len(exprs) > 0 && strings.EqualFold(exprs[0], table.Name()+"."+col.Name()) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 func hasSubqueryAlias(ctx *sql.Context, n sql.Node) bool {

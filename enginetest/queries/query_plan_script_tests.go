@@ -1756,4 +1756,91 @@ WHERE sub.region = 'West';`,
 			},
 		},
 	},
+	{
+		Name: "EXISTS on a view over a UNION stays correlated so each branch can use its index",
+		SetUpScript: []string{
+			`create table mm (mid varchar(20) primary key, conv varchar(20), sent int, key mm_conv (conv, sent));`,
+			`create table cm (id varchar(20) primary key, conv varchar(20), sent int, key cm_conv (conv));`,
+			`create view msgs as select mid as id, conv, sent from mm union all select id, conv, sent from cm;`,
+			`create view msgs3 as select mid as id, conv, sent, cast(0 as signed) r from mm where conv is not null union all select id, conv, sent, 1 from cm;`,
+			`create table c (id varchar(20) primary key, src varchar(10), acct varchar(10), nat varchar(10), key c_an (acct, nat));`,
+			`insert into mm values ('a','c1',1),('b',null,2),('c','c2',3);`,
+			`insert into cm values ('x','c1',4),('y','c3',5);`,
+			`insert into c values ('c1','mail','A','t1'),('c2','mail','A','t2'),('c3','chat','B','t3');`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `select c.id from c where not exists (select 1 from msgs m where m.conv = c.id and m.sent > 3) order by c.id;`,
+				Expected: []sql.Row{
+					sql.Row{"c2"},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [c.id:0!null]\n" +
+					" └─ Filter\n" +
+					"     ├─ NOT\n" +
+					"     │   └─ EXISTS Subquery\n" +
+					"     │       ├─ cacheable: false\n" +
+					"     │       ├─ alias-string: select 1 from msgs as m where m.conv = c.id and m.sent > 3\n" +
+					"     │       └─ Project\n" +
+					"     │           ├─ columns: [1 (tinyint)]\n" +
+					"     │           └─ SubqueryAlias\n" +
+					"     │               ├─ name: m\n" +
+					"     │               ├─ outerVisibility: true\n" +
+					"     │               ├─ isLateral: true\n" +
+					"     │               ├─ cacheable: false\n" +
+					"     │               ├─ colSet: (12-14)\n" +
+					"     │               ├─ tableId: 5\n" +
+					"     │               └─ Union all\n" +
+					"     │                   ├─ Project\n" +
+					"     │                   │   ├─ columns: [mm.mid:4!null->id:0, mm.conv:5, mm.sent:6]\n" +
+					"     │                   │   └─ Filter\n" +
+					"     │                   │       ├─ AND\n" +
+					"     │                   │       │   ├─ Eq\n" +
+					"     │                   │       │   │   ├─ mm.conv:5\n" +
+					"     │                   │       │   │   └─ c.id:0!null\n" +
+					"     │                   │       │   └─ GreaterThan\n" +
+					"     │                   │       │       ├─ mm.sent:6\n" +
+					"     │                   │       │       └─ 3 (int)\n" +
+					"     │                   │       └─ IndexedTableAccess(mm)\n" +
+					"     │                   │           ├─ index: [mm.conv,mm.sent]\n" +
+					"     │                   │           ├─ keys: [c.id:0!null]\n" +
+					"     │                   │           ├─ colSet: (5-7)\n" +
+					"     │                   │           ├─ tableId: 2\n" +
+					"     │                   │           └─ Table\n" +
+					"     │                   │               ├─ name: mm\n" +
+					"     │                   │               └─ columns: [mid conv sent]\n" +
+					"     │                   └─ Filter\n" +
+					"     │                       ├─ AND\n" +
+					"     │                       │   ├─ Eq\n" +
+					"     │                       │   │   ├─ cm.conv:5\n" +
+					"     │                       │   │   └─ c.id:0!null\n" +
+					"     │                       │   └─ GreaterThan\n" +
+					"     │                       │       ├─ cm.sent:6\n" +
+					"     │                       │       └─ 3 (int)\n" +
+					"     │                       └─ IndexedTableAccess(cm)\n" +
+					"     │                           ├─ index: [cm.conv]\n" +
+					"     │                           ├─ keys: [c.id:0!null]\n" +
+					"     │                           ├─ colSet: (9-11)\n" +
+					"     │                           ├─ tableId: 3\n" +
+					"     │                           └─ Table\n" +
+					"     │                               ├─ name: cm\n" +
+					"     │                               └─ columns: [id conv sent]\n" +
+					"     └─ IndexedTableAccess(c)\n" +
+					"         ├─ index: [c.id]\n" +
+					"         ├─ static: [{[NULL, ∞)}]\n" +
+					"         ├─ colSet: (1-4)\n" +
+					"         ├─ tableId: 1\n" +
+					"         └─ Table\n" +
+					"             ├─ name: c\n" +
+					"             └─ columns: [id src acct nat]\n" +
+					"",
+			},
+			{
+				Query: `select m.id, c.nat from json_table('[{"m":"a"},{"m":"c"},{"m":"x"}]', '$[*]' columns(v json path '$')) p join msgs3 m on m.id = json_unquote(json_extract(p.v, '$.m')) join c on c.id = m.conv where m.r = 0 and not exists (select 1 from msgs x where x.conv = c.id and x.sent > m.sent) order by 1;`,
+				Expected: []sql.Row{
+					sql.Row{"c", "t2"},
+				},
+			},
+		},
+	},
 }
