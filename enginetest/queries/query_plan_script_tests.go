@@ -1512,4 +1512,46 @@ WHERE sub.region = 'West';`,
 			},
 		},
 	},
+	{
+		Name: "A lookup join covering all columns of a unique index with expressions is injective",
+		SetUpScript: []string{
+			`create table m (a varchar(40), n varchar(40), o int, act int, s int, f varchar(40), primary key (a, n), key m_owner (o, a), key m_f (f, s));`,
+			`insert into m values ('acc1','n1',0,1,10,'f1'),('acc1','n2',1,1,20,'f1'),('acc2','n3',0,1,30,'f2'),('acc2','n4',0,0,40,'f1'),('acc1','n5',0,1,50,'f2');`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `select /*+ LOOKUP_JOIN(k, m) */ m.n from json_table('[["acc1","n1"],["acc2","n3"],["acc1","n2"]]', '$[*]' columns(v json path '$')) k join m on m.a = json_unquote(json_extract(k.v, '$[0]')) and m.n = json_unquote(json_extract(k.v, '$[1]')) where m.o = 0 and m.act = 1 order by m.n;`,
+				Expected: []sql.Row{
+					sql.Row{"n1"},
+					sql.Row{"n3"},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [m.n:2!null]\n" +
+					" └─ Sort(m.n:2!null ASC nullsFirst)\n" +
+					"     └─ LookupJoin\n" +
+					"         ├─ json_table\n" +
+					"         │   ├─ name: k\n" +
+					"         │   ├─ root_path: $[*]\n" +
+					"         │   ├─ data_expr: [[\"acc1\",\"n1\"],[\"acc2\",\"n3\"],[\"acc1\",\"n2\"]] (longtext)\n" +
+					"         │   └─ cols: $\n" +
+					"         └─ Filter\n" +
+					"             ├─ AND\n" +
+					"             │   ├─ Eq\n" +
+					"             │   │   ├─ m.o:2\n" +
+					"             │   │   └─ 0 (int)\n" +
+					"             │   └─ Eq\n" +
+					"             │       ├─ m.act:3\n" +
+					"             │       └─ 1 (int)\n" +
+					"             └─ IndexedTableAccess(m)\n" +
+					"                 ├─ index: [m.a,m.n]\n" +
+					"                 ├─ keys: [json_unquote(json_extract(k.v, '$[0]')) json_unquote(json_extract(k.v, '$[1]'))]\n" +
+					"                 ├─ colSet: (2-5)\n" +
+					"                 ├─ tableId: 2\n" +
+					"                 └─ Table\n" +
+					"                     ├─ name: m\n" +
+					"                     └─ columns: [a n o act]\n" +
+					"",
+			},
+		},
+	},
 }
