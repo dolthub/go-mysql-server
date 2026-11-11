@@ -1843,4 +1843,79 @@ WHERE sub.region = 'West';`,
 			},
 		},
 	},
+	{
+		Name: "Comparisons of expressions over the two sides of a cross join become its join condition",
+		SetUpScript: []string{
+			`create table docs (id int primary key, body json);`,
+			`create table items (acc varchar(20), th varchar(20), id int primary key, key items_thread (acc, th));`,
+			`insert into docs values (1,'{"a":"a","t":"t1"}'),(2,'{"a":"b","t":"t1"}'),(3,'{"a":"c","t":"t9"}');`,
+			`insert into items values ('a','t1',1),('a','t2',2),('b','t1',3),('b','t1',4),('c','t1',5);`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `select d.id, i.id from docs d cross join items i where i.acc = json_unquote(json_extract(d.body, '$.a')) and i.th = json_unquote(json_extract(d.body, '$.t')) order by d.id, i.id;`,
+				Expected: []sql.Row{
+					sql.Row{1, 1},
+					sql.Row{2, 3},
+					sql.Row{2, 4},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [d.id:3!null, i.id:2!null]\n" +
+					" └─ Sort(d.id:3!null ASC nullsFirst, i.id:2!null ASC nullsFirst)\n" +
+					"     └─ HashJoin\n" +
+					"         ├─ AND\n" +
+					"         │   ├─ Eq\n" +
+					"         │   │   ├─ i.acc:0\n" +
+					"         │   │   └─ json_unquote(json_extract(d.body, '$.a'))\n" +
+					"         │   └─ Eq\n" +
+					"         │       ├─ i.th:1\n" +
+					"         │       └─ json_unquote(json_extract(d.body, '$.t'))\n" +
+					"         ├─ TableAlias(i)\n" +
+					"         │   └─ ProcessTable\n" +
+					"         │       └─ Table\n" +
+					"         │           ├─ name: items\n" +
+					"         │           └─ columns: [acc th id]\n" +
+					"         └─ HashLookup\n" +
+					"             ├─ left-key: TUPLE(i.acc:0, i.th:1)\n" +
+					"             ├─ right-key: TUPLE(json_unquote(json_extract(d.body, '$.a')), json_unquote(json_extract(d.body, '$.t')))\n" +
+					"             └─ TableAlias(d)\n" +
+					"                 └─ ProcessTable\n" +
+					"                     └─ Table\n" +
+					"                         ├─ name: docs\n" +
+					"                         └─ columns: [id body]\n" +
+					"",
+			},
+			{
+				Query: `select d.id, i.id from docs d, items i where i.id = d.id + 1 and i.acc = 'a' order by d.id;`,
+				Expected: []sql.Row{
+					sql.Row{1, 2},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [d.id:0!null, i.id:2!null]\n" +
+					" └─ InnerJoin\n" +
+					"     ├─ Eq\n" +
+					"     │   ├─ i.id:2!null\n" +
+					"     │   └─ (d.id:0!null + 1 (tinyint))\n" +
+					"     ├─ TableAlias(d)\n" +
+					"     │   └─ IndexedTableAccess(docs)\n" +
+					"     │       ├─ index: [docs.id]\n" +
+					"     │       ├─ static: [{[NULL, ∞)}]\n" +
+					"     │       ├─ colSet: (1)\n" +
+					"     │       ├─ tableId: 1\n" +
+					"     │       └─ Table\n" +
+					"     │           ├─ name: docs\n" +
+					"     │           └─ columns: [id]\n" +
+					"     └─ TableAlias(i)\n" +
+					"         └─ IndexedTableAccess(items)\n" +
+					"             ├─ index: [items.acc,items.th]\n" +
+					"             ├─ static: [{[a, a], [NULL, ∞)}]\n" +
+					"             ├─ colSet: (3,5)\n" +
+					"             ├─ tableId: 2\n" +
+					"             └─ Table\n" +
+					"                 ├─ name: items\n" +
+					"                 └─ columns: [acc id]\n" +
+					"",
+			},
+		},
+	},
 }
