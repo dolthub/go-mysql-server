@@ -1757,18 +1757,237 @@ WHERE sub.region = 'West';`,
 		},
 	},
 	{
-		Name: "EXISTS on a view over a UNION stays correlated so each branch can use its index",
+		Name: "A join to a view over a UNION on an indexed column reads each branch by its index",
 		SetUpScript: []string{
 			`create table mm (mid varchar(20) primary key, conv varchar(20), sent int, key mm_conv (conv, sent));`,
 			`create table cm (id varchar(20) primary key, conv varchar(20), sent int, key cm_conv (conv));`,
+			`create table cx (id varchar(20) primary key, conv varchar(20), sent int);`,
 			`create view msgs as select mid as id, conv, sent from mm union all select id, conv, sent from cm;`,
-			`create view msgs3 as select mid as id, conv, sent, cast(0 as signed) r from mm where conv is not null union all select id, conv, sent, 1 from cm;`,
+			`create view msgs2 as select mid as id, conv, sent from mm union all select id, conv, sent from cx;`,
+			`create view msgs3 as select mid as id, conv, sent, cast(0 as signed) r from mm union all select id, conv, sent, 1 from cm;`,
 			`create table c (id varchar(20) primary key, src varchar(10), acct varchar(10), nat varchar(10), key c_an (acct, nat));`,
 			`insert into mm values ('a','c1',1),('b',null,2),('c','c2',3);`,
 			`insert into cm values ('x','c1',4),('y','c3',5);`,
+			`insert into cx values ('q','c1',9);`,
 			`insert into c values ('c1','mail','A','t1'),('c2','mail','A','t2'),('c3','chat','B','t3');`,
 		},
 		Assertions: []ScriptTestAssertion{
+			{
+				Query: `select m.id, c.nat from c join msgs m on m.conv = c.id where c.src = 'mail' order by m.id;`,
+				Expected: []sql.Row{
+					sql.Row{"a", "t1"},
+					sql.Row{"c", "t2"},
+					sql.Row{"x", "t1"},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [m.id:4!null, c.nat:3]\n" +
+					" └─ Sort(m.id:4!null ASC nullsFirst)\n" +
+					"     └─ LateralCrossJoin\n" +
+					"         ├─ Filter\n" +
+					"         │   ├─ Eq\n" +
+					"         │   │   ├─ c.src:1\n" +
+					"         │   │   └─ mail (longtext)\n" +
+					"         │   └─ ProcessTable\n" +
+					"         │       └─ Table\n" +
+					"         │           ├─ name: c\n" +
+					"         │           └─ columns: [id src acct nat]\n" +
+					"         └─ SubqueryAlias\n" +
+					"             ├─ name: m\n" +
+					"             ├─ outerVisibility: false\n" +
+					"             ├─ isLateral: true\n" +
+					"             ├─ cacheable: false\n" +
+					"             ├─ colSet: (12-14)\n" +
+					"             ├─ tableId: 5\n" +
+					"             └─ Union all\n" +
+					"                 ├─ Project\n" +
+					"                 │   ├─ columns: [mm.mid:4!null->id:0, mm.conv:5, mm.sent:6]\n" +
+					"                 │   └─ Filter\n" +
+					"                 │       ├─ Eq\n" +
+					"                 │       │   ├─ mm.conv:5\n" +
+					"                 │       │   └─ c.id:0!null\n" +
+					"                 │       └─ IndexedTableAccess(mm)\n" +
+					"                 │           ├─ index: [mm.conv,mm.sent]\n" +
+					"                 │           ├─ keys: [c.id:0!null]\n" +
+					"                 │           ├─ colSet: (5-7)\n" +
+					"                 │           ├─ tableId: 2\n" +
+					"                 │           └─ Table\n" +
+					"                 │               ├─ name: mm\n" +
+					"                 │               └─ columns: [mid conv sent]\n" +
+					"                 └─ Filter\n" +
+					"                     ├─ Eq\n" +
+					"                     │   ├─ cm.conv:5\n" +
+					"                     │   └─ c.id:0!null\n" +
+					"                     └─ IndexedTableAccess(cm)\n" +
+					"                         ├─ index: [cm.conv]\n" +
+					"                         ├─ keys: [c.id:0!null]\n" +
+					"                         ├─ colSet: (9-11)\n" +
+					"                         ├─ tableId: 3\n" +
+					"                         └─ Table\n" +
+					"                             ├─ name: cm\n" +
+					"                             └─ columns: [id conv sent]\n" +
+					"",
+			},
+			{
+				Query: `select m.id, c.nat from c join msgs m on m.conv = c.id and m.sent > 1 order by m.id;`,
+				Expected: []sql.Row{
+					sql.Row{"c", "t2"},
+					sql.Row{"x", "t1"},
+					sql.Row{"y", "t3"},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [m.id:4!null, c.nat:3]\n" +
+					" └─ Sort(m.id:4!null ASC nullsFirst)\n" +
+					"     └─ LateralInnerJoin\n" +
+					"         ├─ GreaterThan\n" +
+					"         │   ├─ m.sent:6\n" +
+					"         │   └─ 1 (int)\n" +
+					"         ├─ ProcessTable\n" +
+					"         │   └─ Table\n" +
+					"         │       ├─ name: c\n" +
+					"         │       └─ columns: [id src acct nat]\n" +
+					"         └─ SubqueryAlias\n" +
+					"             ├─ name: m\n" +
+					"             ├─ outerVisibility: false\n" +
+					"             ├─ isLateral: true\n" +
+					"             ├─ cacheable: false\n" +
+					"             ├─ colSet: (12-14)\n" +
+					"             ├─ tableId: 5\n" +
+					"             └─ Union all\n" +
+					"                 ├─ Project\n" +
+					"                 │   ├─ columns: [mm.mid:4!null->id:0, mm.conv:5, mm.sent:6]\n" +
+					"                 │   └─ Filter\n" +
+					"                 │       ├─ Eq\n" +
+					"                 │       │   ├─ mm.conv:5\n" +
+					"                 │       │   └─ c.id:0!null\n" +
+					"                 │       └─ IndexedTableAccess(mm)\n" +
+					"                 │           ├─ index: [mm.conv,mm.sent]\n" +
+					"                 │           ├─ keys: [c.id:0!null]\n" +
+					"                 │           ├─ colSet: (5-7)\n" +
+					"                 │           ├─ tableId: 2\n" +
+					"                 │           └─ Table\n" +
+					"                 │               ├─ name: mm\n" +
+					"                 │               └─ columns: [mid conv sent]\n" +
+					"                 └─ Filter\n" +
+					"                     ├─ Eq\n" +
+					"                     │   ├─ cm.conv:5\n" +
+					"                     │   └─ c.id:0!null\n" +
+					"                     └─ IndexedTableAccess(cm)\n" +
+					"                         ├─ index: [cm.conv]\n" +
+					"                         ├─ keys: [c.id:0!null]\n" +
+					"                         ├─ colSet: (9-11)\n" +
+					"                         ├─ tableId: 3\n" +
+					"                         └─ Table\n" +
+					"                             ├─ name: cm\n" +
+					"                             └─ columns: [id conv sent]\n" +
+					"",
+			},
+			{
+				Query: `select m.id, c.nat from c join msgs2 m on m.conv = c.id order by m.id;`,
+				Expected: []sql.Row{
+					sql.Row{"a", "t1"},
+					sql.Row{"c", "t2"},
+					sql.Row{"q", "t1"},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [m.id:0!null, c.nat:4]\n" +
+					" └─ Sort(m.id:0!null ASC nullsFirst)\n" +
+					"     └─ HashJoin\n" +
+					"         ├─ Eq\n" +
+					"         │   ├─ m.conv:1\n" +
+					"         │   └─ c.id:3!null\n" +
+					"         ├─ SubqueryAlias\n" +
+					"         │   ├─ name: m\n" +
+					"         │   ├─ outerVisibility: false\n" +
+					"         │   ├─ isLateral: false\n" +
+					"         │   ├─ cacheable: true\n" +
+					"         │   ├─ colSet: (12-14)\n" +
+					"         │   ├─ tableId: 5\n" +
+					"         │   └─ Union all\n" +
+					"         │       ├─ Project\n" +
+					"         │       │   ├─ columns: [mm.mid:0!null->id:0, mm.conv:1, mm.sent:2]\n" +
+					"         │       │   └─ Table\n" +
+					"         │       │       ├─ name: mm\n" +
+					"         │       │       ├─ columns: [mid conv sent]\n" +
+					"         │       │       ├─ colSet: (5-7)\n" +
+					"         │       │       └─ tableId: 2\n" +
+					"         │       └─ Table\n" +
+					"         │           ├─ name: cx\n" +
+					"         │           ├─ columns: [id conv sent]\n" +
+					"         │           ├─ colSet: (9-11)\n" +
+					"         │           └─ tableId: 3\n" +
+					"         └─ HashLookup\n" +
+					"             ├─ left-key: TUPLE(m.conv:1)\n" +
+					"             ├─ right-key: TUPLE(c.id:0!null)\n" +
+					"             └─ ProcessTable\n" +
+					"                 └─ Table\n" +
+					"                     ├─ name: c\n" +
+					"                     └─ columns: [id nat]\n" +
+					"",
+			},
+			{
+				Query: `select m.id, c.nat from c join msgs3 m on m.conv = c.id where m.r = 0 order by m.id;`,
+				Expected: []sql.Row{
+					sql.Row{"a", "t1"},
+					sql.Row{"c", "t2"},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [m.id:4!null, c.nat:3]\n" +
+					" └─ Sort(m.id:4!null ASC nullsFirst)\n" +
+					"     └─ LateralCrossJoin\n" +
+					"         ├─ ProcessTable\n" +
+					"         │   └─ Table\n" +
+					"         │       ├─ name: c\n" +
+					"         │       └─ columns: [id src acct nat]\n" +
+					"         └─ SubqueryAlias\n" +
+					"             ├─ name: m\n" +
+					"             ├─ outerVisibility: false\n" +
+					"             ├─ isLateral: true\n" +
+					"             ├─ cacheable: false\n" +
+					"             ├─ colSet: (14-17)\n" +
+					"             ├─ tableId: 5\n" +
+					"             └─ Filter\n" +
+					"                 ├─ Eq\n" +
+					"                 │   ├─ r:7!null\n" +
+					"                 │   └─ 0 (bigint)\n" +
+					"                 └─ Union all\n" +
+					"                     ├─ Project\n" +
+					"                     │   ├─ columns: [mm.mid:4!null->id:0, mm.conv:5, mm.sent:6, convert\n" +
+					"                     │   │   ├─ type: signed\n" +
+					"                     │   │   └─ 0 (tinyint)\n" +
+					"                     │   │  ->r:9]\n" +
+					"                     │   └─ Filter\n" +
+					"                     │       ├─ Eq\n" +
+					"                     │       │   ├─ mm.conv:5\n" +
+					"                     │       │   └─ c.id:0!null\n" +
+					"                     │       └─ IndexedTableAccess(mm)\n" +
+					"                     │           ├─ index: [mm.conv,mm.sent]\n" +
+					"                     │           ├─ keys: [c.id:0!null]\n" +
+					"                     │           ├─ colSet: (5-7)\n" +
+					"                     │           ├─ tableId: 2\n" +
+					"                     │           └─ Table\n" +
+					"                     │               ├─ name: mm\n" +
+					"                     │               └─ columns: [mid conv sent]\n" +
+					"                     └─ Project\n" +
+					"                         ├─ columns: [cm.id:4!null, cm.conv:5, cm.sent:6, convert\n" +
+					"                         │   ├─ type: signed\n" +
+					"                         │   └─ 1:7!null\n" +
+					"                         │  ->1:0]\n" +
+					"                         └─ Project\n" +
+					"                             ├─ columns: [cm.id:4!null, cm.conv:5, cm.sent:6, 1 (tinyint)]\n" +
+					"                             └─ Filter\n" +
+					"                                 ├─ Eq\n" +
+					"                                 │   ├─ cm.conv:5\n" +
+					"                                 │   └─ c.id:0!null\n" +
+					"                                 └─ IndexedTableAccess(cm)\n" +
+					"                                     ├─ index: [cm.conv]\n" +
+					"                                     ├─ keys: [c.id:0!null]\n" +
+					"                                     ├─ colSet: (10-12)\n" +
+					"                                     ├─ tableId: 3\n" +
+					"                                     └─ Table\n" +
+					"                                         ├─ name: cm\n" +
+					"                                         └─ columns: [id conv sent]\n" +
+					"",
+			},
 			{
 				Query: `select c.id from c where not exists (select 1 from msgs m where m.conv = c.id and m.sent > 3) order by c.id;`,
 				Expected: []sql.Row{
