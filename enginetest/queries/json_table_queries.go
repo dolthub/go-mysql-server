@@ -771,6 +771,16 @@ JSON_TABLE(
 		SetUpScript: []string{},
 		Assertions: []ScriptTestAssertion{
 			{
+				// A NESTED PATH that matches nothing leaves one row whose nested columns are all NULL, ordinality
+				// included.
+				Query: `SELECT k, v FROM JSON_TABLE('[[], [null], ["x"]]', '$[*]' COLUMNS (NESTED PATH '$[*]' COLUMNS (k FOR ORDINALITY, v LONGTEXT PATH '$'))) AS t;`,
+				Expected: []sql.Row{
+					{nil, nil},
+					{1, nil},
+					{1, "x"},
+				},
+			},
+			{
 				// From MySQL docs
 				Query: "SELECT * FROM JSON_TABLE('[{\"a\":\"3\"},{\"a\":2},{\"b\":1},{\"a\":0},{\"a\":[1,2]}]', \"$[*]\" COLUMNS (rowid FOR ORDINALITY, ac VARCHAR(100) PATH \"$.a\" DEFAULT '111' ON EMPTY DEFAULT '999' ON ERROR, aj JSON PATH \"$.a\" DEFAULT '{\"x\": 333}' ON EMPTY, bx INT EXISTS PATH \"$.b\")) AS tt;",
 				Expected: []sql.Row{
