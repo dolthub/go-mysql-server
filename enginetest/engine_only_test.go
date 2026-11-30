@@ -1342,21 +1342,7 @@ func TestInvalidGeneratedExpressions(t *testing.T) {
 
 func TestStatementMySQLErrorCodes(t *testing.T) {
 	// https://github.com/dolthub/dolt/issues/12665
-	db := memory.NewDatabase("mydb")
-	pro := memory.NewDBProvider(db)
-	e := sqle.NewDefault(pro)
-	ctx := e.NewContext(context.Background(), sql.WithSession(memory.NewSession(sql.NewBaseSessionWithVariables(e.Variables()), pro)))
-	ctx.SetCurrentDatabase("mydb")
-
-	for _, setup := range []string{
-		"SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'",
-		"CREATE TABLE t (id int PRIMARY KEY, req int NOT NULL, chk int NOT NULL, CONSTRAINT chk_pos CHECK (chk > 0))",
-	} {
-		_, iter, _, err := e.Query(ctx, setup)
-		require.NoError(t, err)
-		_, err = sql.RowIterToRows(ctx, iter)
-		require.NoError(t, err)
-	}
+	t.Parallel()
 
 	tests := []struct {
 		name     string
@@ -1371,8 +1357,20 @@ func TestStatementMySQLErrorCodes(t *testing.T) {
 			sqlState: "HY000",
 		},
 		{
-			name:     "check constraint violated",
+			name:     "insert check constraint violated",
 			query:    "INSERT INTO t (id, req, chk) VALUES (3, 1, -1)",
+			code:     3819,
+			sqlState: "HY000",
+		},
+		{
+			name:     "update check constraint violated",
+			query:    "UPDATE t SET chk = -1 WHERE id = 1",
+			code:     3819,
+			sqlState: "HY000",
+		},
+		{
+			name:     "alter table check constraint violated",
+			query:    "ALTER TABLE t ADD CONSTRAINT chk_req CHECK (req > 10)",
 			code:     3819,
 			sqlState: "HY000",
 		},
@@ -1383,8 +1381,8 @@ func TestStatementMySQLErrorCodes(t *testing.T) {
 			sqlState: "42000",
 		},
 		{
-			name:     "invalid enum default in CREATE TABLE",
-			query:    "CREATE TABLE e1 (e ENUM('a', 'b') DEFAULT 'c')",
+			name:     "invalid numeric enum default in CREATE TABLE",
+			query:    "CREATE TABLE e2 (e ENUM('a', 'b') DEFAULT 1)",
 			code:     1067,
 			sqlState: "42000",
 		},
@@ -1392,6 +1390,24 @@ func TestStatementMySQLErrorCodes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			db := memory.NewDatabase("mydb")
+			pro := memory.NewDBProvider(db)
+			e := sqle.NewDefault(pro)
+			ctx := e.NewContext(context.Background(), sql.WithSession(memory.NewSession(sql.NewBaseSessionWithVariables(e.Variables()), pro)))
+			ctx.SetCurrentDatabase("mydb")
+
+			for _, setup := range []string{
+				"SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'",
+				"CREATE TABLE t (id int PRIMARY KEY, req int NOT NULL, chk int NOT NULL, CONSTRAINT chk_pos CHECK (chk > 0))",
+				"INSERT INTO t VALUES (1, 1, 1)",
+			} {
+				_, iter, _, err := e.Query(ctx, setup)
+				require.NoError(t, err)
+				_, err = sql.RowIterToRows(ctx, iter)
+				require.NoError(t, err)
+			}
+
 			_, iter, _, err := e.Query(ctx, tt.query)
 			if err == nil {
 				_, err = sql.RowIterToRows(ctx, iter)
