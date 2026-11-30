@@ -18,11 +18,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dolthub/vitess/go/mysql"
+	"github.com/cockroachdb/apd/v3"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/vitess/go/mysql"
 )
 
 type UnaryFunc struct {
@@ -82,6 +83,33 @@ func evalInt64(ctx *sql.Context, expr sql.Expression, row sql.Row) (int64, bool,
 	}
 	n, ok := c.(int64)
 	return n, ok, nil
+}
+
+// evalDecimal evaluates |expr| against |row| and converts the result to a decimal, recording a warning on |ctx| for
+// values that are truncated during the conversion. It returns (nil, false, nil) if the evaluated value is SQL NULL.
+func evalDecimal(ctx *sql.Context, expr sql.Expression, row sql.Row) (*apd.Decimal, bool, error) {
+	v, err := expr.Eval(ctx, row)
+	if err != nil || v == nil {
+		return nil, false, err
+	}
+	var d any
+	// Blob type here is not interpreted as a hexadecimal
+	if typ := expr.Type(ctx); types.IsBlobType(typ) {
+		d, _, err = types.InternalDecimalType.Convert(ctx, v)
+	} else {
+		d, _, err = types.TypeAwareConversion(ctx, v, typ, types.InternalDecimalType)
+	}
+	if err != nil {
+		if !sql.ErrTruncatedIncorrect.Is(err) {
+			return nil, false, err
+		}
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+	}
+	dec, ok := d.(*apd.Decimal)
+	if !ok {
+		dec = new(apd.Decimal)
+	}
+	return dec, true, nil
 }
 
 // evalString evaluates |expr| against |row| and coerces the result

@@ -94,34 +94,6 @@ func secondsPrecision(ctx *sql.Context, arg sql.Expression) int {
 	}
 }
 
-// evalDecimal evaluates |expr| against |row| and converts the result to a decimal, recording a warning on |ctx| for
-// values that are truncated during the conversion. It returns (nil, false, nil) if the evaluated value is SQL NULL.
-func evalDecimal(ctx *sql.Context, expr sql.Expression, row sql.Row) (*apd.Decimal, bool, error) {
-	v, err := expr.Eval(ctx, row)
-	if err != nil || v == nil {
-		return nil, false, err
-	}
-	var d any
-	// Blob type here is not interpreted as a hexadecimal
-	if typ := expr.Type(ctx); types.IsBlobType(typ) {
-		d, _, err = types.InternalDecimalType.Convert(ctx, v)
-	} else {
-		d, _, err = types.TypeAwareConversion(ctx, v, typ, types.InternalDecimalType)
-	}
-	if err != nil {
-		if !sql.ErrTruncatedIncorrect.Is(err) {
-			return nil, false, err
-		}
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
-	}
-	dec, ok := d.(*apd.Decimal)
-	if !ok {
-		// A JSON null converts to nil, which MySQL reads as 0.
-		dec = new(apd.Decimal)
-	}
-	return dec, true, nil
-}
-
 // secondsToTimespan converts |secs| to a Timespan, rounded to microseconds. Values outside the TIME range are clipped
 // to the nearest bound, which is reported by the returned bool.
 func secondsToTimespan(secs *apd.Decimal) (types.Timespan, bool) {
