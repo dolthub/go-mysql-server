@@ -39,38 +39,34 @@ var _ fmt.Stringer = (*enabledEvent)(nil)
 // with ENABLE status might NOT be created if the event SCHEDULE is ended/expired. If the event is expired,
 // then this function either updates its status in the database or drops it from the database.
 func newEnabledEvent(ctx *sql.Context, edb sql.EventDatabase, event sql.EventDefinition, curTime time.Time) (*enabledEvent, bool, error) {
-	if event.Status == sql.EventStatus_Enable.String() {
-		nextExecution, eventEnded, overflowed, err := event.NextExecutionTime(curTime)
-		if err != nil {
-			return nil, false, err
-		}
-		if !eventEnded {
-			username, address, err := getUsernameAndAddressFromDefiner(event.Definer)
-			if err != nil {
-				return nil, false, err
-			}
-			return &enabledEvent{
-				edb:             edb,
-				event:           event,
-				nextExecutionAt: nextExecution,
-				username:        username,
-				address:         address,
-			}, true, nil
-		}
+	if event.Status != sql.EventStatus_Enable.String() {
+		return nil, false, nil
+	}
+	nextExecTime, eventEnded, overflowed, err := event.NextExecutionTime(curTime)
+	if err != nil {
+		return nil, false, err
+	}
+	if eventEnded {
 		if event.OnCompletionPreserve || overflowed {
 			event.Status = sql.EventStatus_Disable.String()
 			_, err = edb.UpdateEvent(ctx, event.Name, event)
-			if err != nil {
-				return nil, false, err
-			}
 		} else {
 			err = edb.DropEvent(ctx, event.Name)
-			if err != nil {
-				return nil, false, err
-			}
 		}
+		return nil, false, err
 	}
-	return nil, false, nil
+	username, address, err := getUsernameAndAddressFromDefiner(event.Definer)
+	if err != nil {
+		return nil, false, err
+	}
+	return &enabledEvent{
+		edb:             edb,
+		event:           event,
+		nextExecutionAt: nextExecTime,
+		username:        username,
+		address:         address,
+	}, true, nil
+
 }
 
 // getUsernameAndAddressFromDefiner returns username and address parsed from given definer value of an EventDefinition.
