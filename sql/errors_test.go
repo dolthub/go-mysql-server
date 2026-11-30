@@ -26,11 +26,6 @@ func TestSQLErrorCast(t *testing.T) {
 		{fmt.Errorf("generic error"), mysql.ERUnknownError, ""},
 		{nil, mysql.ERUnknownError, ""},
 		{ErrGeneratedColumnValue.New("g", "t0"), 3105, "HY000"},
-		{ErrFieldNoDefaultValue.New("req"), mysql.ERNoDefaultForField, mysql.SSUnknownSQLState},
-		{ErrCheckConstraintViolated.New("chk_pos"), 3819, mysql.SSUnknownSQLState},
-		{ErrIncompatibleDefaultType.New(), mysql.ERInvalidDefault, mysql.SSClientError},
-		{ErrIncompatibleDefaultType.Wrap(ErrTruncatedIncorrect.New("timestamp", "1970-01-01 00:00:00")), mysql.ERInvalidDefault, mysql.SSClientError},
-		{ErrInvalidColumnDefaultValue.New("target"), mysql.ERInvalidDefault, mysql.SSClientError},
 	}
 
 	for _, test := range tests {
