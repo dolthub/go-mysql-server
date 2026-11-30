@@ -138,16 +138,16 @@ func (j *JSONContains) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) 
 	if j.Path != nil {
 		// Evaluate the given path if there is one
 		path, err := j.Path.Eval(ctx, row)
+		if err != nil || path == nil {
+			return nil, err
+		}
+
+		pathStr, _, err := types.ConvertToString(ctx, path, types.LongText, nil)
 		if err != nil {
 			return nil, err
 		}
 
-		path, _, err = types.LongText.Convert(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-
-		extracted, err := types.LookupJSONValue(ctx, target, path.(string))
+		extracted, err := types.LookupJSONValue(ctx, target, pathStr)
 		if err != nil {
 			return nil, err
 		}

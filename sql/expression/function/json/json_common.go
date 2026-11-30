@@ -133,6 +133,10 @@ func buildPath(ctx *sql.Context, pathExp sql.Expression, row sql.Row) (*string, 
 	if path == nil {
 		return nil, nil
 	}
+	path, err = sql.UnwrapAny(ctx, path)
+	if err != nil {
+		return nil, err
+	}
 	if s, ok := path.(string); ok {
 		return &s, nil
 	} else {

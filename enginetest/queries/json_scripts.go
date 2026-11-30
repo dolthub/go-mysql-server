@@ -1509,4 +1509,39 @@ var JsonScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12626
+		Name: "json_value and json_contains with null or non-string path",
+		SetUpScript: []string{
+			"create table t (id int primary key, p json, jp varchar(10));",
+			"insert into t values (1, '{\"a\":1}', null), (2, '{\"a\":2}', '$.a');",
+			"set @u = null;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `select json_value('{"a":1}', null);`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `select json_value('{"a":1}', @u);`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `select id, json_value(p, jp) from t order by id;`,
+				Expected: []sql.Row{{1, nil}, {2, "2"}},
+			},
+			{
+				Query:          `select json_value('{"a":1}', 1);`,
+				ExpectedErrStr: "Invalid JSON path expression. Path must start with '$', but received: '1'",
+			},
+			{
+				Query:          `select json_value('{"a":1}', 1+1);`,
+				ExpectedErrStr: "Invalid JSON path expression. Path must start with '$', but received: '2'",
+			},
+			{
+				Query:    `select json_contains('{"a":1}', '1', null);`,
+				Expected: []sql.Row{{nil}},
+			},
+		},
+	},
 }
