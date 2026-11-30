@@ -114,6 +114,10 @@ func (e *EventDefinition) ConvertTimesFromUTCToTz(tz string) *EventDefinition {
 	return &ne
 }
 
+// TODO: this is in types package, but we get import cycle
+// maxDatetime is the maximum valid datetime
+var maxDatetime = time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
+
 // NextExecutionTime returns the next execution time for the event, which depends on AT
 // or EVERY field of EventDefinition. It also returns whether the event is expired.
 func (e *EventDefinition) NextExecutionTime(curTime time.Time) (time.Time, bool, bool, error) {
@@ -125,7 +129,7 @@ func (e *EventDefinition) NextExecutionTime(curTime time.Time) (time.Time, bool,
 	if err != nil {
 		return time.Time{}, true, false, err
 	}
-	if overflow {
+	if overflow || duration >= maxDatetime.Sub(curTime) {
 		return time.Time{}, false, true, nil
 	}
 
@@ -151,6 +155,7 @@ func (e *EventDefinition) NextExecutionTime(curTime time.Time) (time.Time, bool,
 	if e.HasEnds && e.Ends.Before(nextTime) {
 		return time.Time{}, true, false, nil
 	}
+
 	return nextTime, false, false, nil
 }
 

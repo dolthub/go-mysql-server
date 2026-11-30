@@ -304,8 +304,6 @@ func (c *CreateEvent) GetEventDefinition(ctx *sql.Context, eventCreationTime, la
 		}
 	}
 
-	// TODO: validate every doesn't overflow time
-
 	eventDefinition.CreatedAt = eventCreationTime
 	eventDefinition.LastAltered = lastAltered
 	eventDefinition.LastExecuted = lastExecuted
