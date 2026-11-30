@@ -75,7 +75,7 @@ func (j JSONArrayAppend) IsNullable(ctx *sql.Context) bool {
 func (j JSONArrayAppend) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	doc, err := getMutableJSONVal(ctx, row, j.doc)
 	if err != nil || doc == nil {
-		return nil, expression.GetJsonFunctionError("json_array_append", 1, err)
+		return nil, expression.JsonFunctionError("json_array_append", 1, err)
 
 	}
 

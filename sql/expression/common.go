@@ -187,7 +187,7 @@ func LiteralToInt(e sql.Expression) (int, error) {
 	return offset, nil
 }
 
-func GetJsonFunctionError(functionName string, argumentPosition int, err error) error {
+func JsonFunctionError(functionName string, argumentPosition int, err error) error {
 	if sql.ErrInvalidArgument.Is(err) {
 		return sql.ErrInvalidJSONArgument.New(argumentPosition, functionName)
 	}

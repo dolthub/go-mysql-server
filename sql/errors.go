@@ -25,7 +25,6 @@ import (
 // ErrInvalidJson is returned when a JSON string doesn't represent valid JSON.
 // We don't use errors.NewKind here because we may need to unwrap the underlying error to put it in an
 // ErrInvalidJSONText
-
 type ErrInvalidJson struct {
 	Message string
 }

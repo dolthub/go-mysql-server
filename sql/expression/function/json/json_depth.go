@@ -110,7 +110,7 @@ func (j *JSONDepth) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	doc, err := getJSONDocumentFromRow(ctx, row, j.JSON)
 	if err != nil {
-		return nil, expression.GetJsonFunctionError("json_depth", 1, err)
+		return nil, expression.JsonFunctionError("json_depth", 1, err)
 	}
 	if doc == nil {
 		return nil, nil
