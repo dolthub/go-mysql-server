@@ -243,12 +243,18 @@ func TestHandlerErrors(t *testing.T) {
 		lastRowsAffected uint64
 	}
 
-	setupCommands := []string{"CREATE TABLE `test_table` ( `id` INT NOT NULL PRIMARY KEY, `v` INT );"}
+	setupCommands := []string{
+		"CREATE TABLE `test_table` ( `id` INT NOT NULL PRIMARY KEY, `v` INT );",
+		"SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'",
+		"CREATE TABLE t (id int PRIMARY KEY, req int NOT NULL, chk int NOT NULL, CONSTRAINT chk_pos CHECK (chk > 0))",
+		"INSERT INTO t VALUES (1, 1, 1)",
+	}
 
 	tests := []struct {
 		name              string
 		query             string
 		expectedErrorCode int
+		expectedSQLState  string
 	}{
 		{
 			name:              "insert with nonexistent field name",
@@ -270,6 +276,43 @@ func TestHandlerErrors(t *testing.T) {
 			query:             "USE does_not_exist_db;",
 			expectedErrorCode: mysql.ERBadDb,
 		},
+		// https://github.com/dolthub/dolt/issues/12665
+		{
+			name:              "missing default on NOT NULL column",
+			query:             "INSERT INTO t (id, chk) VALUES (2, 1)",
+			expectedErrorCode: mysql.ERNoDefaultForField,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
+		{
+			name:              "insert check constraint violated",
+			query:             "INSERT INTO t (id, req, chk) VALUES (3, 1, -1)",
+			expectedErrorCode: 3819,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
+		{
+			name:              "update check constraint violated",
+			query:             "UPDATE t SET chk = -1 WHERE id = 1",
+			expectedErrorCode: 3819,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
+		{
+			name:              "alter table check constraint violated",
+			query:             "ALTER TABLE t ADD CONSTRAINT chk_req CHECK (req > 10)",
+			expectedErrorCode: 3819,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
+		{
+			name:              "invalid timestamp default in CREATE TABLE",
+			query:             "CREATE TABLE ts (target timestamp NOT NULL DEFAULT '1970-01-01 00:00:00')",
+			expectedErrorCode: mysql.ERInvalidDefault,
+			expectedSQLState:  mysql.SSClientError,
+		},
+		{
+			name:              "invalid numeric enum default in CREATE TABLE",
+			query:             "CREATE TABLE e2 (e ENUM('a', 'b') DEFAULT 1)",
+			expectedErrorCode: mysql.ERInvalidDefault,
+			expectedSQLState:  mysql.SSClientError,
+		},
 	}
 
 	handler.ComInitDB(dummyConn, "test")
@@ -289,6 +332,9 @@ func TestHandlerErrors(t *testing.T) {
 			sqlErr, isSqlError := err.(*mysql.SQLError)
 			require.True(t, isSqlError)
 			require.Equal(t, test.expectedErrorCode, sqlErr.Number())
+			if test.expectedSQLState != "" {
+				require.Equal(t, test.expectedSQLState, sqlErr.SQLState())
+			}
 		})
 	}
 }
