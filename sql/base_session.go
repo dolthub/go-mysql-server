@@ -25,6 +25,11 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+type preparedQuery struct {
+	stmt  sqlparser.Statement
+	query string
+}
+
 // BaseSession is the basic session implementation. Integrators should typically embed this type into their custom
 // session implementations to get base functionality.
 type BaseSession struct {
@@ -39,7 +44,7 @@ type BaseSession struct {
 	statusVars       map[string]StatusVarValue
 	engineVariables  *EngineVariables
 	localSysVars     map[string]SystemVarValue
-	preparedQueries  map[string]sqlparser.Statement
+	preparedQueries  map[string]preparedQuery
 	cachedQueries    map[string]sqlparser.Statement // TODO: limit size
 	lastQueryInfo    *LastQueryInfo
 	idxReg           *IndexRegistry
@@ -629,7 +634,11 @@ func (s *BaseSession) SetPrivilegeSet(newPs PrivilegeSet, counter uint64) {
 }
 
 func (s *BaseSession) PrepareQuery(query string, stmt sqlparser.Statement) {
-	s.preparedQueries[query] = stmt
+	s.preparedQueries[query] = preparedQuery{stmt: stmt, query: query}
+}
+
+func (s *BaseSession) PrepareQueryWithText(name, query string, stmt sqlparser.Statement) {
+	s.preparedQueries[name] = preparedQuery{stmt: stmt, query: query}
 }
 
 func (s *BaseSession) UnprepareQuery(query string) {
@@ -637,8 +646,13 @@ func (s *BaseSession) UnprepareQuery(query string) {
 }
 
 func (s *BaseSession) GetPreparedQuery(query string) (sqlparser.Statement, bool) {
-	stmt, ok := s.preparedQueries[query]
-	return stmt, ok
+	pq, ok := s.preparedQueries[query]
+	return pq.stmt, ok
+}
+
+func (s *BaseSession) GetPreparedQueryWithText(name string) (sqlparser.Statement, string, bool) {
+	pq, ok := s.preparedQueries[name]
+	return pq.stmt, pq.query, ok
 }
 
 func (s *BaseSession) CacheQuery(query string, stmt sqlparser.Statement) {
@@ -714,7 +728,7 @@ func newBaseSession(server string, client Client, id uint32, vars *EngineVariabl
 		userVars:         NewUserVars(),
 		inCall:           false,
 		storedProcParams: make(map[string]*StoredProcParam),
-		preparedQueries:  make(map[string]sqlparser.Statement),
+		preparedQueries:  make(map[string]preparedQuery),
 		cachedQueries:    make(map[string]sqlparser.Statement),
 		idxReg:           NewIndexRegistry(),
 		viewReg:          NewViewRegistry(),

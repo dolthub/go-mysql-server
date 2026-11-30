@@ -195,10 +195,14 @@ type Session interface {
 	ValidateSession(ctx *Context) error
 	// PrepareQuery saves a parsed query AST to the session map keyed by `query`.
 	PrepareQuery(query string, stmt sqlparser.Statement)
+	// PrepareQueryWithText saves a parsed query AST and its SQL text to the session map keyed by `name`.
+	PrepareQueryWithText(name, query string, stmt sqlparser.Statement)
 	// UnprepareQuery removes the saved query
 	UnprepareQuery(query string)
 	// GetPreparedQuery retrieves the saved query AST along with a bool indicating if it was found.
 	GetPreparedQuery(query string) (sqlparser.Statement, bool)
+	// GetPreparedQueryWithText retrieves the saved query AST and its SQL text along with a bool indicating if it was found.
+	GetPreparedQueryWithText(name string) (sqlparser.Statement, string, bool)
 	// CacheQuery saves a parsed query AST to the session.
 	CacheQuery(query string, stmt sqlparser.Statement)
 	// GetCachedQuery retrieves the saved query AST along with a bool indicating it was found.
