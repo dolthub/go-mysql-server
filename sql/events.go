@@ -152,6 +152,10 @@ func (e *EventDefinition) NextExecutionTime(curTime time.Time) (time.Time, bool,
 
 	// if the next execution time is past the endTime, then the event is expired.
 	nextTime := startTime.Add(duration)
+	if nextTime.Before(curTime) {
+		nextTime = curTime.Add(duration)
+	}
+
 	if e.HasEnds && e.Ends.Before(nextTime) {
 		return time.Time{}, true, false, nil
 	}
