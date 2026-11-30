@@ -118,9 +118,14 @@ func (e *EventDefinition) ConvertTimesFromUTCToTz(tz string) *EventDefinition {
 // maxDatetime is the maximum valid datetime
 var maxDatetime = time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
 
-// NextExecutionTime returns the next execution time for the event, which depends on AT
-// or EVERY field of EventDefinition. It also returns whether the event is expired.
-func (e *EventDefinition) NextExecutionTime(curTime time.Time) (time.Time, bool, bool, error) {
+// NextExecutionTime determines the next execution time for the event.
+// Additionally, determines if the event has ended or the next occurrence overflows (is after |maxDatetime|).
+func (e *EventDefinition) NextExecutionTime(curTime time.Time) (
+	nextExecTime time.Time,
+	eventEnded bool,
+	overflowed bool,
+	err error,
+) {
 	if e.HasExecuteAt {
 		return e.ExecuteAt, curTime.Before(e.ExecuteAt), false, nil
 	}
@@ -129,7 +134,7 @@ func (e *EventDefinition) NextExecutionTime(curTime time.Time) (time.Time, bool,
 	if err != nil {
 		return time.Time{}, true, false, err
 	}
-	if overflow || duration >= maxDatetime.Sub(curTime) {
+	if overflow || duration > maxDatetime.Sub(curTime) {
 		return time.Time{}, false, true, nil
 	}
 
@@ -150,12 +155,13 @@ func (e *EventDefinition) NextExecutionTime(curTime time.Time) (time.Time, bool,
 		return time.Time{}, true, false, nil
 	}
 
-	// if the next execution time is past the endTime, then the event is expired.
+	// if the event is overdue for a first execution, execute after duration
 	nextTime := startTime.Add(duration)
 	if nextTime.Before(curTime) {
 		nextTime = curTime.Add(duration)
 	}
 
+	// if the next execution time is past the endTime, then the event is expired.
 	if e.HasEnds && e.Ends.Before(nextTime) {
 		return time.Time{}, true, false, nil
 	}
