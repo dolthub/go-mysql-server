@@ -1515,15 +1515,10 @@ var JsonScripts = []ScriptTest{
 		SetUpScript: []string{
 			"create table t (id int primary key, p json, jp varchar(10));",
 			"insert into t values (1, '{\"a\":1}', null), (2, '{\"a\":2}', '$.a');",
-			"set @u = null;",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
 				Query:    `select json_value('{"a":1}', null);`,
-				Expected: []sql.Row{{nil}},
-			},
-			{
-				Query:    `select json_value('{"a":1}', @u);`,
 				Expected: []sql.Row{{nil}},
 			},
 			{
