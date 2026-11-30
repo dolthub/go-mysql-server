@@ -158,7 +158,7 @@ var (
 	ErrInvalidAsOfExpression = errors.NewKind("expression %s cannot be used in AS OF")
 
 	// ErrIncompatibleDefaultType is returned when a provided default cannot be coerced into the type of the column
-	ErrIncompatibleDefaultType = errors.NewKind("incompatible type for default value")
+	ErrIncompatibleDefaultType = newMySQLKind("incompatible type for default value", mysql.ERInvalidDefault, mysql.SSClientError)
 
 	// ErrColumnDefaultDatetimeOnlyFunc is returned when a non datetime/timestamp column attempts to declare now/current_timestamp as a default value literal.
 	ErrColumnDefaultDatetimeOnlyFunc = errors.NewKind("only datetime/timestamp may declare default values of now()/current_timestamp() without surrounding parentheses")
@@ -167,7 +167,7 @@ var (
 	ErrColumnDefaultSubquery = errors.NewKind("default value on column `%s` may not contain subqueries")
 
 	// ErrInvalidColumnDefaultValue is returned when column default function value is not wrapped in parentheses for column types excluding datetime and timestamp
-	ErrInvalidColumnDefaultValue = errors.NewKind("Invalid default value for '%s'")
+	ErrInvalidColumnDefaultValue = newMySQLKind("Invalid default value for '%s'", mysql.ERInvalidDefault, mysql.SSClientError)
 
 	// ErrColumnDefaultUserVariable is returned when a column default expression contains user or system variables
 	ErrColumnDefaultUserVariable = errors.NewKind("Default value expression of column '%s' cannot refer user or system variables.")
@@ -353,8 +353,9 @@ var (
 	// ErrInvalidConstraintSubqueryNotSupported is returned when a CONSTRAINT CHECK is called with a sub-query expression.
 	ErrInvalidConstraintSubqueryNotSupported = errors.NewKind("Invalid constraint expression, sub-queries not supported: %s")
 
-	// ErrCheckConstraintViolated is returned when a CONSTRAINT CHECK is called with a sub-query expression.
-	ErrCheckConstraintViolated = errors.NewKind("Check constraint %q violated")
+	// ErrCheckConstraintViolated is returned when a row fails an enforced CHECK
+	// constraint during insert, update, or table alteration.
+	ErrCheckConstraintViolated = newMySQLKind("Check constraint %q violated", 3819, mysql.SSUnknownSQLState)
 
 	// ErrCheckConstraintInvalidatedByColumnAlter is returned when an alter column statement would invalidate a check constraint.
 	ErrCheckConstraintInvalidatedByColumnAlter = errors.NewKind("can't alter column %q because it would invalidate check constraint %q")
@@ -437,7 +438,7 @@ var (
 	ErrUnknownConstraint = errors.NewKind("Constraint %q does not exist")
 
 	// ErrFieldNoDefaultValue is returned when an expression references a default value for a column that does not have one.
-	ErrFieldNoDefaultValue = errors.NewKind("Field '%s' doesn't have a default value")
+	ErrFieldNoDefaultValue = newMySQLKind("Field '%s' doesn't have a default value", mysql.ERNoDefaultForField, mysql.SSUnknownSQLState)
 
 	// ErrAlterTableNotSupported is thrown when the table doesn't support ALTER TABLE statements
 	ErrAlterTableNotSupported = errors.NewKind("table %s cannot be altered")
