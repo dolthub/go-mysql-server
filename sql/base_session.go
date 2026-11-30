@@ -633,24 +633,15 @@ func (s *BaseSession) SetPrivilegeSet(newPs PrivilegeSet, counter uint64) {
 	s.privilegeSet = newPs
 }
 
-func (s *BaseSession) PrepareQuery(query string, stmt sqlparser.Statement) {
-	s.preparedQueries[query] = preparedQuery{stmt: stmt, query: query}
-}
-
-func (s *BaseSession) PrepareQueryWithText(name, query string, stmt sqlparser.Statement) {
+func (s *BaseSession) PrepareQuery(name, query string, stmt sqlparser.Statement) {
 	s.preparedQueries[name] = preparedQuery{stmt: stmt, query: query}
 }
 
-func (s *BaseSession) UnprepareQuery(query string) {
-	delete(s.preparedQueries, query)
+func (s *BaseSession) UnprepareQuery(name string) {
+	delete(s.preparedQueries, name)
 }
 
-func (s *BaseSession) GetPreparedQuery(query string) (sqlparser.Statement, bool) {
-	pq, ok := s.preparedQueries[query]
-	return pq.stmt, ok
-}
-
-func (s *BaseSession) GetPreparedQueryWithText(name string) (sqlparser.Statement, string, bool) {
+func (s *BaseSession) GetPreparedQuery(name string) (sqlparser.Statement, string, bool) {
 	pq, ok := s.preparedQueries[name]
 	return pq.stmt, pq.query, ok
 }

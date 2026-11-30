@@ -332,7 +332,7 @@ func TestHandlerComResetConnection(t *testing.T) {
 	require.NoError(t, err)
 	sess, err := handler.sm.getOrCreateSession(ctx, dummyConn)
 	require.NoError(t, err)
-	_, cached := sess.GetPreparedQuery(prepareData.PrepareStmt)
+	_, _, cached := sess.GetPreparedQuery(prepareData.PrepareStmt)
 	require.True(t, cached)
 	err = handler.ComQuery(context.Background(), dummyConn, "SET @userVar = 42;", func(res *sqltypes.Result, more bool) error {
 		return nil
@@ -350,7 +350,7 @@ func TestHandlerComResetConnection(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	_, cached = ctx.Session.GetPreparedQuery(prepareData.PrepareStmt)
+	_, _, cached = ctx.Session.GetPreparedQuery(prepareData.PrepareStmt)
 	require.False(t, cached)
 	err = handler.ComQuery(context.Background(), dummyConn, "SELECT @userVar;", func(res *sqltypes.Result, more bool) error {
 		require.True(t, res.Rows[0][0].IsNull())
@@ -826,7 +826,9 @@ func TestServerEventListener(t *testing.T) {
 
 	sess, err := handler.sm.getOrCreateSession(context.Background(), conn3)
 	require.NoError(err)
-	require.NotNil(sess.GetPreparedQuery(query))
+	preparedStmt, _, ok := sess.GetPreparedQuery(query)
+	require.True(ok)
+	require.NotNil(preparedStmt)
 
 	handler.ConnectionClosed(conn3)
 }

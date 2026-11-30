@@ -193,16 +193,12 @@ type Session interface {
 	// ValidateSession provides integrators a chance to do any custom validation of this session before any query is
 	// executed in it. For example, Dolt uses this hook to validate that the session's working set is valid.
 	ValidateSession(ctx *Context) error
-	// PrepareQuery saves a parsed query AST to the session map keyed by `query`.
-	PrepareQuery(query string, stmt sqlparser.Statement)
-	// PrepareQueryWithText saves a parsed query AST and its SQL text to the session map keyed by `name`.
-	PrepareQueryWithText(name, query string, stmt sqlparser.Statement)
+	// PrepareQuery saves a parsed query AST and its SQL text to the session map keyed by `name`.
+	PrepareQuery(name, query string, stmt sqlparser.Statement)
 	// UnprepareQuery removes the saved query
-	UnprepareQuery(query string)
-	// GetPreparedQuery retrieves the saved query AST along with a bool indicating if it was found.
-	GetPreparedQuery(query string) (sqlparser.Statement, bool)
-	// GetPreparedQueryWithText retrieves the saved query AST and its SQL text along with a bool indicating if it was found.
-	GetPreparedQueryWithText(name string) (sqlparser.Statement, string, bool)
+	UnprepareQuery(name string)
+	// GetPreparedQuery retrieves the saved query AST and its SQL text along with a bool indicating if it was found.
+	GetPreparedQuery(name string) (sqlparser.Statement, string, bool)
 	// CacheQuery saves a parsed query AST to the session.
 	CacheQuery(query string, stmt sqlparser.Statement)
 	// GetCachedQuery retrieves the saved query AST along with a bool indicating it was found.

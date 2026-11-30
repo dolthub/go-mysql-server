@@ -229,7 +229,7 @@ func (e *Engine) PrepareParsedQuery(
 		return nil, err
 	}
 
-	ctx.Session.PrepareQueryWithText(statementKey, query, stmt)
+	ctx.Session.PrepareQuery(statementKey, query, stmt)
 
 	return node, nil
 }
@@ -532,7 +532,7 @@ func (e *Engine) BoundQueryPlan(ctx *sql.Context, query string, parsed sqlparser
 }
 
 func (e *Engine) preparedStatement(ctx *sql.Context, query string, parsed sqlparser.Statement, bindings map[string]sqlparser.Expr) (sqlparser.Statement, *planbuilder.Builder, error) {
-	preparedAst, preparedDataFound := ctx.Session.GetPreparedQuery(query)
+	preparedAst, _, preparedDataFound := ctx.Session.GetPreparedQuery(query)
 
 	// This means that we have bindings but no prepared statement cached, which occurs in tests and in the
 	// dolthub/driver package. We prepare the statement from the query string in this case
@@ -544,7 +544,7 @@ func (e *Engine) preparedStatement(ctx *sql.Context, query string, parsed sqlpar
 			return nil, nil, err
 		}
 
-		preparedAst, preparedDataFound = ctx.Session.GetPreparedQuery(query)
+		preparedAst, _, preparedDataFound = ctx.Session.GetPreparedQuery(query)
 	}
 
 	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
@@ -585,10 +585,10 @@ func (e *Engine) analyzeNode(ctx *sql.Context, query string, bound sql.Node, qFl
 			return nil, err
 		}
 
-		ctx.Session.PrepareQueryWithText(n.Name, parsedQuery, cacheStmt)
+		ctx.Session.PrepareQuery(n.Name, parsedQuery, cacheStmt)
 		return bound, nil
 	case *plan.DeallocateQuery:
-		if _, ok := ctx.Session.GetPreparedQuery(n.Name); !ok {
+		if _, _, ok := ctx.Session.GetPreparedQuery(n.Name); !ok {
 			return nil, sql.ErrUnknownPreparedStatement.New(n.Name)
 		}
 		ctx.Session.UnprepareQuery(n.Name)
@@ -628,7 +628,7 @@ func (e *Engine) bindQuery(ctx *sql.Context, query string, parsed sqlparser.Stat
 // bindExecuteQueryNode binds a prepared statement referenced by EXECUTE, preserving the original prepared SQL text
 // and query flags.
 func (e *Engine) bindExecuteQueryNode(ctx *sql.Context, query string, eq *plan.ExecuteQuery, bindings map[string]sqlparser.Expr, binder *planbuilder.Builder) (sql.Node, *sql.QueryFlags, error) {
-	prep, prepQuery, ok := ctx.Session.GetPreparedQueryWithText(eq.Name)
+	prep, prepQuery, ok := ctx.Session.GetPreparedQuery(eq.Name)
 	if !ok {
 		return nil, nil, sql.ErrUnknownPreparedStatement.New(eq.Name)
 	}
