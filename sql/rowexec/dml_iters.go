@@ -380,7 +380,7 @@ type updateIgnoreAccumulatorRowHandler interface {
 }
 
 type insertRowHandler struct {
-	lastInsertIdGetter        func(row sql.Row) int64
+	lastInsertIdGetter        func(row sql.Row) (int64, error)
 	rowsAffected              int
 	lastInsertId              uint64
 	updatedAutoIncrementValue bool
@@ -391,7 +391,11 @@ func (i *insertRowHandler) handleRowUpdate(ctx *sql.Context, row sql.Row) error 
 	if !i.updatedAutoIncrementValue {
 		i.updatedAutoIncrementValue = true
 		if i.lastInsertIdGetter != nil {
-			i.lastInsertId = uint64(i.lastInsertIdGetter(row))
+			val, err := i.lastInsertIdGetter(row)
+			if err != nil {
+				return err
+			}
+			i.lastInsertId = uint64(val)
 		}
 	}
 	return nil

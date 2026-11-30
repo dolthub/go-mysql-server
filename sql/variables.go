@@ -20,6 +20,39 @@ import (
 	"sync/atomic"
 )
 
+const MaxAllowedPacketSessionVar = "max_allowed_packet"
+
+// WarnIfMaxPacketSizeExceeded checks whether a string result of
+// |baseBytes| + |extraUnits|*|unitBytes| bytes exceeds |ctx|'s
+// @@max_allowed_packet limit. When exceeded, it records warning 1301 for
+// |funcName| on |ctx| and returns true.
+//
+// The size is split into |baseBytes|, |extraUnits|, and |unitBytes| because
+// computing |extraUnits|*|unitBytes| in callers can overflow int64.
+func WarnIfMaxPacketSizeExceeded(ctx *Context, funcName string, baseBytes, extraUnits, unitBytes int64) (bool, error) {
+	if unitBytes <= 0 {
+		return false, fmt.Errorf("unexpected unit size %d", unitBytes)
+	}
+	v, err := ctx.Session.GetSessionVariable(ctx, MaxAllowedPacketSessionVar)
+	if err != nil {
+		return false, err
+	}
+	maxPacket, err := Int64Value(v)
+	if err != nil {
+		return false, err
+	}
+
+	exceeded := baseBytes > maxPacket
+	if !exceeded && extraUnits > 0 {
+		exceeded = extraUnits > (maxPacket-baseBytes)/unitBytes
+	}
+	if !exceeded {
+		return false, nil
+	}
+	ctx.Warn(1301, "Result of %s() was larger than max_allowed_packet (%d) - truncated", funcName, maxPacket)
+	return true, nil
+}
+
 // EngineVariables groups the variable registries owned by one engine. Callers
 // creating independent engines must give each engine a distinct bundle.
 type EngineVariables struct {

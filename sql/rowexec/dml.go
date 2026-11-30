@@ -27,6 +27,8 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
+// buildInsertInto constructs the row iterator for |ii|, opening the
+// destination editors.
 func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row sql.Row) (_ sql.RowIter, err error) {
 	insertable, err := plan.GetInsertable(ii.Destination)
 	if err != nil {
@@ -60,8 +62,12 @@ func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row
 		}
 	}
 
+	prevWarningCount := ctx.Session.WarningCount()
 	rowIter, err = b.buildNodeExec(ctx, ii.Source, row)
 	if err != nil {
+		return nil, err
+	}
+	if err = packetOverflowError(ctx, prevWarningCount, ii.Ignore); err != nil {
 		return nil, err
 	}
 
@@ -533,4 +539,31 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 
 func (b *BaseBuilder) buildOnDupUpdateSource(ctx *sql.Context, n *plan.OnDuplicateKeyUpdateSource, row sql.Row) (sql.RowIter, error) {
 	return &duplicateKeyUpdateIter{schema: n.Child.Schema(ctx), updateExprs: n.UpdateExprs, ignore: n.Ignore, row: row}, nil
+}
+
+// packetOverflowError promotes any warning 1301 recorded on |ctx| since
+// |prevWarningCount| to [sql.ErrAllowedPacketOverflowed] when |ignore| is
+// false and strict SQL mode is active.
+//
+// [sql.Expression.Eval] has no DML or IGNORE context and must return NULL with
+// warning 1301 so SELECT and outer expressions continue evaluating, leaving
+// DML iterators to promote the warning under strict mode.
+func packetOverflowError(ctx *sql.Context, prevWarningCount uint16, ignore bool) error {
+	if ignore || ctx.Session.WarningCount() <= prevWarningCount {
+		return nil
+	}
+	if !sql.LoadSqlMode(ctx).Strict() {
+		return nil
+	}
+	warns := ctx.Session.Warnings()
+	newCount := int(ctx.Session.WarningCount() - prevWarningCount)
+	if newCount > len(warns) {
+		newCount = len(warns)
+	}
+	for i := newCount - 1; i >= 0; i-- {
+		if warns[i].Code == 1301 {
+			return sql.ErrAllowedPacketOverflowed.New(warns[i].Message)
+		}
+	}
+	return nil
 }
