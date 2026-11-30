@@ -114,14 +114,14 @@ func (e *EventDefinition) ConvertTimesFromUTCToTz(tz string) *EventDefinition {
 	return &ne
 }
 
-// GetNextExecutionTime returns the next execution time for the event, which depends on AT
+// NextExecutionTime returns the next execution time for the event, which depends on AT
 // or EVERY field of EventDefinition. It also returns whether the event is expired.
-func (e *EventDefinition) GetNextExecutionTime(curTime time.Time) (time.Time, bool, bool, error) {
+func (e *EventDefinition) NextExecutionTime(curTime time.Time) (time.Time, bool, bool, error) {
 	if e.HasExecuteAt {
 		return e.ExecuteAt, curTime.Before(e.ExecuteAt), false, nil
 	}
 
-	duration, overflow, err := calcDurationFromInterval(e.ExecuteEvery)
+	duration, overflow, err := convIntervalToDuration(e.ExecuteEvery)
 	if err != nil {
 		return time.Time{}, true, false, err
 	}
@@ -187,8 +187,8 @@ func (e *EventDefinition) CreateEventStatement() string {
 	return fmt.Sprintf("%s DO %s", stmt, e.EventBody)
 }
 
-// calcDurationFromInterval returns time.Duration converting the given EVERY interval.
-func calcDurationFromInterval(every string) (resDuration time.Duration, overflow bool, err error) {
+// convIntervalToDuration converts the given |every| interval to a time.Duration
+func convIntervalToDuration(every string) (resDuration time.Duration, overflow bool, err error) {
 	everyInterval, err := EventOnScheduleEveryIntervalFromString(every)
 	if err != nil {
 		return 0, false, err

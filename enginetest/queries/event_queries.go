@@ -450,7 +450,7 @@ var EventTests = []ScriptTest{
 }
 
 var EventCreateInSubroutineTests = []ScriptTest{
-	//TODO: Match MySQL behavior (https://github.com/dolthub/dolt/issues/8053)
+	// TODO: Match MySQL behavior (https://github.com/dolthub/dolt/issues/8053)
 	{
 		Name: "procedure must not contain CREATE EVENT",
 		Assertions: []ScriptTestAssertion{

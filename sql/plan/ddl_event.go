@@ -230,8 +230,8 @@ func (c *CreateEvent) WithExpressions(ctx *sql.Context, exprs ...sql.Expression)
 
 // RowIter implements the sql.Node interface.
 func (c *CreateEvent) RowIter(ctx *sql.Context, _ sql.Row) (sql.RowIter, error) {
-	eventCreationTime := ctx.QueryTime()
 	// TODO: event time values are evaluated in 'SYSTEM' TZ for now (should be session TZ)
+	eventCreationTime := ctx.QueryTime().Truncate(time.Second)
 	eventDefinition, err := c.GetEventDefinition(ctx, eventCreationTime, eventCreationTime, time.Time{}, sql.SystemTimezoneOffset())
 	if err != nil {
 		return nil, err
@@ -389,7 +389,7 @@ func (c *createEventIter) Next(ctx *sql.Context) (sql.Row, error) {
 	}
 
 	// Silently disable events that would overflow the duration or datetime
-	_, _, overflows, err := c.event.GetNextExecutionTime(c.event.Starts)
+	_, _, overflows, err := c.event.NextExecutionTime(c.event.Starts)
 	if err != nil {
 		return nil, err
 	}

@@ -40,7 +40,7 @@ var _ fmt.Stringer = (*enabledEvent)(nil)
 // then this function either updates its status in the database or drops it from the database.
 func newEnabledEvent(ctx *sql.Context, edb sql.EventDatabase, event sql.EventDefinition, curTime time.Time) (*enabledEvent, bool, error) {
 	if event.Status == sql.EventStatus_Enable.String() {
-		nextExecution, eventEnded, overflowed, err := event.GetNextExecutionTime(curTime)
+		nextExecution, eventEnded, overflowed, err := event.NextExecutionTime(curTime)
 		if err != nil {
 			return nil, false, err
 		}
@@ -111,7 +111,7 @@ func (e *enabledEvent) updateEventAfterExecution(ctx *sql.Context, edb sql.Event
 		// one-time event is ended after one execution
 		ended = true
 	} else {
-		nextExecutionAt, ended, overflowed, err = e.event.GetNextExecutionTime(time.Now())
+		nextExecutionAt, ended, overflowed, err = e.event.NextExecutionTime(time.Now())
 		if err != nil {
 			return ended, err
 		}
