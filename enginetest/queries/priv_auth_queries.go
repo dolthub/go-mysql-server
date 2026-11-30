@@ -2662,6 +2662,79 @@ FROM ((SELECT 1 as found FROM information_schema.tables WHERE table_schema = 'te
 		},
 	},
 	{
+		Name: "CREATE and ALTER EVENT require SUPER to name another account as DEFINER",
+		SetUpScript: []string{
+			"CREATE USER tester@localhost;",
+			"GRANT USAGE ON *.* TO tester@localhost;",
+			"GRANT ALL ON mydb.* TO tester@localhost;",
+			"CREATE USER app@'%';",
+			"GRANT ALL ON mydb.* TO app@'%';",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE DEFINER = root@localhost EVENT mydb.e_root ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1;",
+				ExpectedErr: sql.ErrSpecificAccessDenied,
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE DEFINER = tester@localhost EVENT mydb.e_self ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE EVENT mydb.e_default ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "ALTER DEFINER = root@localhost EVENT mydb.e_self COMMENT 'x';",
+				ExpectedErr: sql.ErrSpecificAccessDenied,
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT event_name, definer FROM information_schema.events ORDER BY event_name;",
+				Expected: []sql.Row{{"e_default", "`tester`@`localhost`"}, {"e_self", "`tester`@`localhost`"}},
+			},
+			{
+				// The definer may name the matched account rather than the connecting host.
+				User:     "app",
+				Host:     "127.0.0.1",
+				Query:    "CREATE DEFINER = app@'%' EVENT mydb.e_app ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "app",
+				Host:        "127.0.0.1",
+				Query:       "CREATE DEFINER = app@localhost EVENT mydb.e_app2 ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1;",
+				ExpectedErr: sql.ErrSpecificAccessDenied,
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "GRANT SUPER ON *.* TO tester@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE DEFINER = root@localhost EVENT mydb.e_root ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "ALTER DEFINER = root@localhost EVENT mydb.e_self COMMENT 'x';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12207
 		Name: "SET SESSION and user-defined variables do not require privileges",
 		SetUpScript: []string{
