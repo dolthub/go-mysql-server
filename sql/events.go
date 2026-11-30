@@ -192,33 +192,36 @@ func (e *EventDefinition) CreateEventStatement() string {
 	return fmt.Sprintf("%s DO %s", stmt, e.EventBody)
 }
 
+var (
+	nanosPerYear   = big.NewInt(8766 * int64(time.Hour))
+	nanosPerMonth  = big.NewInt(730 * int64(time.Hour))
+	nanosPerDay    = big.NewInt(24 * int64(time.Hour))
+	nanosPerHour   = big.NewInt(int64(time.Hour))
+	nanosPerMinute = big.NewInt(int64(time.Minute))
+	nanosPerSecond = big.NewInt(int64(time.Second))
+)
+
 // convIntervalToDuration converts the given |every| interval to a time.Duration
 func convIntervalToDuration(every string) (resDuration time.Duration, overflow bool, err error) {
 	everyInterval, err := EventOnScheduleEveryIntervalFromString(every)
 	if err != nil {
 		return 0, false, err
 	}
-	// TODO: constants?
+
 	// time.Duration is an int64 representation of nanoseconds, but we use big.Int to detect overflows
-	nanos, scalar := big.NewInt(0), big.NewInt(0)
-	nanos.SetInt64(everyInterval.Years)
-	scalar = scalar.SetInt64(8766 * 60 * 60 * 1_000_000_000) // nanos per year
-	nanos = nanos.Add(nanos, nanos.Mul(nanos, scalar))
-
-	scalar.SetInt64(730 * 60 * 60 * 1_000_000_000) // nanos per month
-	nanos = nanos.Add(nanos, nanos.Mul(nanos, scalar))
-
-	scalar.SetInt64(24 * 60 * 60 * 1_000_000_000) // nanos per day
-	nanos = nanos.Add(nanos, nanos.Mul(nanos, scalar))
-
-	scalar.SetInt64(60 * 60 * 1_000_000_000) // nanos per hour
-	nanos = nanos.Add(nanos, nanos.Mul(nanos, scalar))
-
-	scalar.SetInt64(60 * 1_000_000_000) // nanos per minute
-	nanos = nanos.Add(nanos, nanos.Mul(nanos, scalar))
-
-	scalar.SetInt64(1_000_000_000) // nanos per second
-	nanos = nanos.Add(nanos, nanos.Mul(nanos, scalar))
+	nanos, interval := big.NewInt(0), big.NewInt(0)
+	interval = interval.SetInt64(everyInterval.Years)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerYear))
+	interval = interval.SetInt64(everyInterval.Months)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerMonth))
+	interval = interval.SetInt64(everyInterval.Days)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerDay))
+	interval = interval.SetInt64(everyInterval.Hours)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerHour))
+	interval = interval.SetInt64(everyInterval.Minutes)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerMinute))
+	interval = interval.SetInt64(everyInterval.Seconds)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerSecond))
 
 	if nanos.Cmp(big.NewInt(math.MaxInt64)) == 1 {
 		return 0, true, nil
@@ -267,6 +270,7 @@ func EventStatusFromString(status string) (EventStatus, error) {
 
 // EventOnScheduleEveryInterval is used to store ON SCHEDULE EVERY clause's interval definition.
 // It is equivalent of expression.TimeDelta without microseconds field.
+// TODO: consider refactoring this to an array
 type EventOnScheduleEveryInterval struct {
 	Years   int64
 	Months  int64
