@@ -17,6 +17,7 @@ package queries
 import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/vitess/go/mysql"
 )
 
 // EventTests tests any EVENT related behavior. Events have at least one timestamp value (AT/STARTS/ENDS), so to test
@@ -84,6 +85,61 @@ var EventTests = []ScriptTest{
 				// 768614336404564651 * 24 wraps a uint64 around to 8
 				Query:       "create event e on schedule every '768614336404564651 0' day_hour do select 1;",
 				ExpectedErr: sql.ErrEventInvalidInterval,
+			},
+		},
+	},
+	{
+		Name: "EVENTs with overflowing ON SCHEDULE EVERY",
+		SetUpScript: []string{
+			"USE mydb;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "create event e1 on schedule every 1000000000 year do select 1;",
+				Expected: []sql.Row{{types.OkResult{}}},
+			},
+			{
+				Query: "select event_name, status from information_schema.events where event_name = 'e1';",
+				Expected: []sql.Row{
+					{"e1", "DISABLED"},
+				},
+			},
+			{
+				Query:                           "alter event e1 enable;",
+				Expected:                        []sql.Row{{types.OkResult{}}},
+				ExpectedWarningsCount:           1,
+				ExpectedWarning:                 mysql.ErrWrongValueForType,
+				ExpectedWarningMessageSubstring: "datetime field overflow",
+			},
+			{
+				Query: "select event_name, status from information_schema.events where event_name = 'e1';",
+				Expected: []sql.Row{
+					{"e1", "DISABLED"},
+				},
+			},
+
+			{
+				Query:    "create event e2 on schedule every 10000 year do select 1;",
+				Expected: []sql.Row{{types.OkResult{}}},
+			},
+			{
+				Query: "select event_name, status from information_schema.events where event_name = 'e2';",
+				Expected: []sql.Row{
+					{"e2", "DISABLED"},
+				},
+			},
+			{
+				Query:                           "alter event e2 enable;",
+				Expected:                        []sql.Row{{types.OkResult{}}},
+				ExpectedWarningsCount:           1,
+				ExpectedWarning:                 mysql.ErrWrongValueForType,
+				ExpectedWarningMessageSubstring: "datetime field overflow",
+			},
+			{
+				Query: "select event_name, status from information_schema.events where event_name = 'e2';",
+				Expected: []sql.Row{
+					{"e2", "DISABLED"},
+				},
 			},
 		},
 	},
