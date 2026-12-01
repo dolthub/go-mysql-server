@@ -294,7 +294,7 @@ func (a *AlterEvent) RowIter(ctx *sql.Context, row sql.Row) (sql.RowIter, error)
 				if _, _, overflowed, err := ed.NextExecutionTime(eventAlteredTime); err != nil {
 					return nil, err
 				} else if overflowed {
-					ctx.Warn(mysql.ErrWrongValueForType, "datetime field overflow")
+					ctx.Warn(mysql.ErrWrongValueForType, sql.ErrDatetimeFieldOverflow.New().Error())
 				} else {
 					ed.Status = sql.EventStatus_Enable.String()
 				}
@@ -303,7 +303,7 @@ func (a *AlterEvent) RowIter(ctx *sql.Context, row sql.Row) (sql.RowIter, error)
 			ed.Status = sql.EventStatus_Disable.String()
 		case sql.EventStatus_DisableOnSlave:
 			// TODO: support DISABLE ON SLAVE event status
-			ctx.Warn(mysql.ERNotSupportedYet, "DISABLE ON SLAVE status is not supported yet, used DISABLE status instead.")
+			ctx.Warn(mysql.ERNotSupportedYet, sql.ErrDisableOnSlaveUnsupported.New().Error())
 			ed.Status = sql.EventStatus_Disable.String()
 		}
 	}

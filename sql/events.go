@@ -16,6 +16,7 @@ package sql
 
 import (
 	"fmt"
+	"gopkg.in/src-d/go-errors.v1"
 	"math"
 	"math/big"
 	"regexp"
@@ -248,6 +249,8 @@ const (
 	EventStatus_DisableOnSlave
 )
 
+var ErrDisableOnSlaveUnsupported = errors.NewKind("DISABLE ON SLAVE status is not supported yet, used DISABLE status instead.")
+
 // String returns the original SQL representation.
 func (e EventStatus) String() string {
 	switch e {
@@ -280,7 +283,6 @@ func EventStatusFromString(status string) (EventStatus, error) {
 
 // EventOnScheduleEveryInterval is used to store ON SCHEDULE EVERY clause's interval definition.
 // It is equivalent of expression.TimeDelta without microseconds field.
-// TODO: consider refactoring this to an array
 type EventOnScheduleEveryInterval struct {
 	Years   int64
 	Months  int64
