@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dolthub/vitess/go/sqltypes"
 	"github.com/dolthub/vitess/go/vt/proto/query"
 	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 
@@ -359,6 +360,12 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 
 		charFunc := f.(*function.Char)
 		charFunc.Collation = collId
+		// The result type panics for a character set or collation that is not implemented yet.
+		if collId != sql.Collation_Unspecified {
+			if _, err := types.CreateString(sqltypes.VarChar, 1, collId); err != nil {
+				b.handleErr(err)
+			}
+		}
 		return charFunc
 	case *ast.ConvertExpr:
 		var err error

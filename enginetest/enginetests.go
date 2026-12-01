@@ -5424,6 +5424,9 @@ func testCharsetCollationWire(t *testing.T, h Harness, sessionBuilder server.Ses
 					r, err := conn.Query(query.Query)
 					if query.Error {
 						require.Error(t, err)
+						if query.ErrorContains != "" {
+							assert.ErrorContains(t, err, query.ErrorContains)
+						}
 					} else if assert.NoError(t, err) {
 						rowIdx := -1
 						for r.Next() {
