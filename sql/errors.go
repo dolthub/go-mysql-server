@@ -22,6 +22,19 @@ import (
 	"gopkg.in/src-d/go-errors.v1"
 )
 
+// ErrInvalidJson is returned when a JSON string doesn't represent valid JSON.
+// We don't use errors.NewKind here because we may need to unwrap the underlying error to put it in an
+// ErrInvalidJSONText
+type ErrInvalidJson struct {
+	Message string
+}
+
+var _ error = ErrInvalidJson{}
+
+func (err ErrInvalidJson) Error() string {
+	return fmt.Sprintf("Invalid JSON text: \"%s\"", err.Message)
+}
+
 var (
 	// ErrSyntaxError is returned when a syntax error in vitess is encountered.
 	ErrSyntaxError = errors.NewKind("%s")
@@ -158,7 +171,7 @@ var (
 	ErrInvalidAsOfExpression = errors.NewKind("expression %s cannot be used in AS OF")
 
 	// ErrIncompatibleDefaultType is returned when a provided default cannot be coerced into the type of the column
-	ErrIncompatibleDefaultType = errors.NewKind("incompatible type for default value")
+	ErrIncompatibleDefaultType = newMySQLKind("incompatible type for default value", mysql.ERInvalidDefault, mysql.SSClientError)
 
 	// ErrColumnDefaultDatetimeOnlyFunc is returned when a non datetime/timestamp column attempts to declare now/current_timestamp as a default value literal.
 	ErrColumnDefaultDatetimeOnlyFunc = errors.NewKind("only datetime/timestamp may declare default values of now()/current_timestamp() without surrounding parentheses")
@@ -167,7 +180,7 @@ var (
 	ErrColumnDefaultSubquery = errors.NewKind("default value on column `%s` may not contain subqueries")
 
 	// ErrInvalidColumnDefaultValue is returned when column default function value is not wrapped in parentheses for column types excluding datetime and timestamp
-	ErrInvalidColumnDefaultValue = errors.NewKind("Invalid default value for '%s'")
+	ErrInvalidColumnDefaultValue = newMySQLKind("Invalid default value for '%s'", mysql.ERInvalidDefault, mysql.SSClientError)
 
 	// ErrColumnDefaultUserVariable is returned when a column default expression contains user or system variables
 	ErrColumnDefaultUserVariable = errors.NewKind("Default value expression of column '%s' cannot refer user or system variables.")
@@ -327,7 +340,7 @@ var (
 	ErrUnknownPreparedStatement = errors.NewKind(`Unknown prepared statement handler (%s) given to EXECUTE`)
 
 	// ErrUnsupportedPreparedStatement is returned when an unsupported query is prepared.
-	ErrUnsupportedPreparedStatement = errors.NewKind("This command is not supported in the prepared statement protocol yet")
+	ErrUnsupportedPreparedStatement = newMySQLKind("This command is not supported in the prepared statement protocol yet", 1295, mysql.SSUnknownSQLState)
 
 	// ErrTruncateReferencedFromForeignKey is returned when a table is referenced in a foreign key and TRUNCATE is called on it.
 	ErrTruncateReferencedFromForeignKey = errors.NewKind("cannot truncate table %s as it is referenced in foreign key %s on table %s")
@@ -353,8 +366,9 @@ var (
 	// ErrInvalidConstraintSubqueryNotSupported is returned when a CONSTRAINT CHECK is called with a sub-query expression.
 	ErrInvalidConstraintSubqueryNotSupported = errors.NewKind("Invalid constraint expression, sub-queries not supported: %s")
 
-	// ErrCheckConstraintViolated is returned when a CONSTRAINT CHECK is called with a sub-query expression.
-	ErrCheckConstraintViolated = errors.NewKind("Check constraint %q violated")
+	// ErrCheckConstraintViolated is returned when a row fails an enforced CHECK
+	// constraint during insert, update, or table alteration.
+	ErrCheckConstraintViolated = newMySQLKind("Check constraint %q violated", 3819, mysql.SSUnknownSQLState)
 
 	// ErrCheckConstraintInvalidatedByColumnAlter is returned when an alter column statement would invalidate a check constraint.
 	ErrCheckConstraintInvalidatedByColumnAlter = errors.NewKind("can't alter column %q because it would invalidate check constraint %q")
@@ -437,7 +451,7 @@ var (
 	ErrUnknownConstraint = errors.NewKind("Constraint %q does not exist")
 
 	// ErrFieldNoDefaultValue is returned when an expression references a default value for a column that does not have one.
-	ErrFieldNoDefaultValue = errors.NewKind("Field '%s' doesn't have a default value")
+	ErrFieldNoDefaultValue = newMySQLKind("Field '%s' doesn't have a default value", mysql.ERNoDefaultForField, mysql.SSUnknownSQLState)
 
 	// ErrAlterTableNotSupported is thrown when the table doesn't support ALTER TABLE statements
 	ErrAlterTableNotSupported = errors.NewKind("table %s cannot be altered")
@@ -928,9 +942,6 @@ var (
 	// ErrNoTablesUsed is returned when there is no table provided or dual table is defined with column access.
 	ErrNoTablesUsed = errors.NewKind("No tables used")
 
-	// ErrInvalidJson is returned when a JSON string doesn't represent valid JSON.
-	ErrInvalidJson = errors.NewKind("Invalid JSON text: %s")
-
 	// ErrNoAutoIncrementCol is returned when there is no auto increment column defined on a table.
 	ErrNoAutoIncrementCol = fmt.Errorf("this table has no AUTO_INCREMENT columns")
 
@@ -1020,6 +1031,9 @@ var (
 	// ErrGeneratedColumnValue is returned when a value is provided for a generated column
 	ErrGeneratedColumnValue = newMySQLKind("The value specified for generated column %q in table %q is not allowed.", 3105, mysql.SSUnknownSQLState)
 
+	// ErrUnsupportedOnGeneratedColumn is returned for actions not supported on generated columns
+	ErrUnsupportedOnGeneratedColumn = newMySQLKind("'%s' is not supported for generated columns.", 3106, mysql.SSUnknownSQLState)
+
 	// ErrVirtualColumnPrimaryKey is returned when a virtual column is defined as a primary key
 	ErrVirtualColumnPrimaryKey = errors.NewKind("Defining a virtual generated column as primary key is not supported")
 
@@ -1103,6 +1117,10 @@ var (
 	// ErrDeprecatedDelimiter is returned when a type receives a precision that is too large.
 	// TODO: this error should include position and row number
 	ErrDeprecatedDelimiter = newMySQLKind("Delimiter '%c' in %s value '%s' is superfluous and deprecated. Prefer the standard '-'.", 4095, mysql.SSClientError)
+
+	// ErrAllowedPacketOverflowed is returned in strict SQL mode when a
+	// string function result exceeds @@max_allowed_packet.
+	ErrAllowedPacketOverflowed = newMySQLKind("%s", 1301, mysql.SSUnknownSQLState)
 )
 
 // CastSQLError returns a *mysql.SQLError with the error code and in some cases, also a SQL state, populated for the

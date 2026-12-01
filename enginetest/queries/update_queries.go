@@ -1101,7 +1101,7 @@ var UpdateIgnoreScripts = []ScriptTest{
 				Query:                 "UPDATE IGNORE checksTable SET pk = pk + 1 where pk = 4",
 				Expected:              []sql.Row{{NewUpdateResult(1, 0)}},
 				ExpectedWarningsCount: 1,
-				ExpectedWarning:       mysql.ERUnknownError,
+				ExpectedWarning:       3819,
 			},
 			{
 				Query:    "SELECT * from checksTable ORDER BY pk",

@@ -58,21 +58,23 @@ func (b *Builder) buildPrepare(inScope *scope, n *ast.Prepare) (outScope *scope)
 		}
 	}
 
-	childStmt, _, _, err := b.parser.ParseWithOptions(b.ctx, expr, ';', false, sql.LoadSqlMode(b.ctx).ParserOptions())
+	childStmt, parsed, _, err := b.parser.ParseWithOptions(b.ctx, expr, ';', false, sql.LoadSqlMode(b.ctx).ParserOptions())
 	if err != nil {
 		b.handleErr(err)
 	}
 
-	// Prevent certain statements from getting prepared
-	// TODO: MySQL doesn't currently support these, but by either saving the original query or avoiding reparsing,
-	//  we can make these statements work
-	switch stmt := childStmt.(type) {
-	case *ast.DDL:
-		if stmt.EventSpec != nil {
-			b.handleErr(sql.ErrUnsupportedPreparedStatement.New())
-		}
-		if stmt.ProcedureSpec != nil {
-			b.handleErr(sql.ErrUnsupportedPreparedStatement.New())
+	allowDDL, err := allowDDLInPreparedStatements(b.ctx)
+	if err != nil {
+		b.handleErr(err)
+	}
+
+	// MySQL does not support preparing procedure, trigger, or event DDL statements unless opted in.
+	if !allowDDL {
+		switch stmt := childStmt.(type) {
+		case *ast.DDL:
+			if stmt.EventSpec != nil || stmt.ProcedureSpec != nil || stmt.TriggerSpec != nil {
+				b.handleErr(sql.ErrUnsupportedPreparedStatement.New())
+			}
 		}
 	}
 
@@ -82,9 +84,23 @@ func (b *Builder) buildPrepare(inScope *scope, n *ast.Prepare) (outScope *scope)
 	}()
 	// test for query structure; bind variables will be discarded
 	b.bindCtx = &BindvarContext{resolveOnly: true}
-	childScope := b.build(inScope, childStmt, expr)
+	childScope := b.build(inScope, childStmt, parsed)
 	outScope.node = plan.NewPrepareQuery(n.Name, childScope.node, n)
 	return outScope
+}
+
+func allowDDLInPreparedStatements(ctx *sql.Context) (bool, error) {
+	val, err := ctx.GetSessionVariable(ctx, "allow_ddl_in_prepared_statements")
+	if err != nil {
+		if sql.ErrUnknownSystemVariable.Is(err) {
+			return false, nil
+		}
+
+		return false, err
+	}
+
+	b, ok := val.(int8)
+	return ok && b == 1, nil
 }
 
 func (b *Builder) buildExecute(inScope *scope, n *ast.Execute) (outScope *scope) {

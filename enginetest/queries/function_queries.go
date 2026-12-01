@@ -34,7 +34,12 @@ var FunctionQueryTests = []QueryTest{
 	},
 	{
 		Query:    `SELECT FIRST_VALUE(TIME_TO_SEC('25:00:00')) OVER ()`,
-		Expected: []sql.Row{{uint64(90000)}},
+		Expected: []sql.Row{{int64(90000)}},
+	},
+	// https://github.com/dolthub/dolt/issues/12609
+	{
+		Query:    `SELECT TIME_TO_SEC('-00:00:05'), TIME_TO_SEC(TIME'-838:59:59'), TIME_TO_SEC(-100), TIME_TO_SEC(-5.5), TIME_TO_SEC(-0.5)`,
+		Expected: []sql.Row{{int64(-5), int64(-3020399), int64(-60), int64(-5), int64(0)}},
 	},
 	// Truncate function https://github.com/dolthub/dolt/issues/9916
 	{
@@ -125,6 +130,31 @@ var FunctionQueryTests = []QueryTest{
 		Query: "SELECT TRUNCATE('abc',1)",
 		Expected: []sql.Row{
 			{0.0},
+		},
+	},
+	// https://github.com/dolthub/dolt/issues/12669
+	{
+		Query: "SELECT TRUNCATE(1.7976931348623157e308, 1.7976931348623157e308)",
+		Expected: []sql.Row{
+			{1.7976931348623157e308},
+		},
+	},
+	{
+		Query: "SELECT TRUNCATE(1e300, 1)",
+		Expected: []sql.Row{
+			{1e300},
+		},
+	},
+	{
+		Query: "SELECT TRUNCATE(-1.5e300, -300)",
+		Expected: []sql.Row{
+			{-1e300},
+		},
+	},
+	{
+		Query: "SELECT TRUNCATE('1e300', 2)",
+		Expected: []sql.Row{
+			{1e300},
 		},
 	},
 	{
@@ -3733,6 +3763,82 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query:    "SELECT FROM_BASE64('YmFy')",
 		Expected: []sql.Row{{[]byte("bar")}},
+	},
+	// https://github.com/dolthub/dolt/issues/12606
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('!!!!')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('YQ')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('YQ===')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('YQ==YQ==')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(' YQ==')",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(x'090a0b0c0d2059513d3d')",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('   ')",
+		Expected: []sql.Row{{[]byte{}}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(x'ff')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(x'0059513d3d')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(1234)",
+		Expected: []sql.Row{{[]byte{0xd7, 0x6d, 0xf8}}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(123)",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_latin7 x'a059513d3d')",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_utf8mb4 0xc2a059513d3d)",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_utf16 0x00a000590051003d003d)",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_utf32 0x000000a000000059000000510000003d0000003d)",
+		Expected: []sql.Row{{[]byte("a")}},
 	},
 
 	// Comparison Function Tests

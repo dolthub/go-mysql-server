@@ -487,7 +487,7 @@ func (h *Handler) doQuery(
 
 	var prequery string
 	if parsed == nil {
-		_, isPrepared := sqlCtx.Session.GetPreparedQuery(query)
+		_, _, isPrepared := sqlCtx.Session.GetPreparedQuery(query)
 		if mode == MultiStmtModeOn && !isPrepared {
 			parsed, prequery, remainder, err = h.e.Parser.Parse(sqlCtx, query, true)
 			if prequery != "" {

@@ -561,7 +561,8 @@ func isUnderSecureFileDir(secureFileDir interface{}, fileStr string) error {
 		return filePathErr
 	}
 	secureFileDirAbsPath, _ := filepath.Abs(secureFileDir.(string))
-	if strings.HasPrefix(fileAbsPath, secureFileDirAbsPath) {
+	rel, err := filepath.Rel(secureFileDirAbsPath, fileAbsPath)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil
 	}
 	return sql.ErrSecureFilePriv.New()
