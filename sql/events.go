@@ -16,13 +16,14 @@ package sql
 
 import (
 	"fmt"
-	"gopkg.in/src-d/go-errors.v1"
 	"math"
 	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"gopkg.in/src-d/go-errors.v1"
 )
 
 const EventDateSpaceTimeFormat = "2006-01-02 15:04:05"
