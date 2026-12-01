@@ -170,6 +170,44 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12647
+		Name: "comparing a non-JSON value with a JSON value does not depend on operand order",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, n INT, j JSON)",
+			`INSERT INTO t VALUES (1, 1, '{"a": 1}'), (2, 2, '{"a": 2}')`,
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(10))",
+			`INSERT INTO s VALUES (1, 'x')`,
+			"CREATE TABLE sj (id INT PRIMARY KEY, j JSON)",
+			`INSERT INTO sj VALUES (1, '{"a": "x"}')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT id, j->'$.a' = n, n = j->'$.a' FROM t ORDER BY id",
+				Expected: []sql.Row{{1, true, true}, {2, true, true}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE n IN (SELECT j->'$.a' FROM t) ORDER BY id",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT 1 = CAST('1' AS JSON), CAST('1' AS JSON) = 1",
+				Expected: []sql.Row{{true, true}},
+			},
+			{
+				Query:    "SELECT t1.id, t2.id FROM t t1 JOIN t t2 ON t1.n = t2.j->'$.a' ORDER BY t1.id",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT s.id FROM s JOIN sj ON s.v = sj.j->'$.a'",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT s.id FROM s JOIN sj ON sj.j->'$.a' = s.v",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
 		Name: "json_object works on text values from tables",
 		Assertions: []ScriptTestAssertion{
 			{

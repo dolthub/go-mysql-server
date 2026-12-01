@@ -746,6 +746,15 @@ func CompareJSON(ctx context.Context, a, b interface{}) (int, error) {
 		return -result, err
 	}
 
+	// Unwrap a JSON document on the right, so that the cases below compare the
+	// same values whichever side of the comparison it is on.
+	if jw, ok := b.(sql.JSONWrapper); ok {
+		b, err = jw.ToInterface(ctx)
+		if err != nil {
+			return 0, err
+		}
+	}
+
 	switch a := a.(type) {
 	case bool:
 		return compareJSONBool(a, b)
@@ -761,12 +770,6 @@ func CompareJSON(ctx context.Context, a, b interface{}) (int, error) {
 		af, _ := a.Float64()
 		return compareJSONNumber(af, b)
 	case sql.JSONWrapper:
-		if jw, ok := b.(sql.JSONWrapper); ok {
-			b, err = jw.ToInterface(ctx)
-			if err != nil {
-				return 0, err
-			}
-		}
 		aVal, err := a.ToInterface(ctx)
 		if err != nil {
 			return 0, err
