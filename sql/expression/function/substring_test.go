@@ -226,7 +226,9 @@ func TestLeft(t *testing.T) {
 		{"len == 0", sql.NewRow("foo", 0), "", false},
 		{"len < 0", sql.NewRow("foo", -1), "", false},
 		{"len < string.len", sql.NewRow("foo", 2), "fo", false},
-		{"bad string type", sql.NewRow(1, 1), "", true},
+		{"int8 string", sql.NewRow(int8(105), 2), "10", false},
+		{"negative int64 string", sql.NewRow(int64(-5), 2), "-5", false},
+		{"uint64 string", sql.NewRow(uint64(18446744073709551615), 3), "184", false},
 		{"bad len type", sql.NewRow("hello", "hello"), "", true},
 	}
 
@@ -267,7 +269,9 @@ func TestRight(t *testing.T) {
 		{"len == 0", sql.NewRow("foo", 0), "", false},
 		{"len < 0", sql.NewRow("foo", -1), "", false},
 		{"len < string.len", sql.NewRow("foo", 2), "oo", false},
-		{"bad string type", sql.NewRow(1, 1), "", true},
+		{"int8 string", sql.NewRow(int8(105), 2), "05", false},
+		{"int32 string", sql.NewRow(int32(2147483647), 2), "47", false},
+		{"negative int64 string", sql.NewRow(int64(-5), 2), "-5", false},
 		{"bad len type", sql.NewRow("hello", "hello"), "", true},
 	}
 
