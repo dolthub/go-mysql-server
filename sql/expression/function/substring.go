@@ -155,7 +155,7 @@ func (s *Substring) Eval(
 		return "", nil
 	}
 
-	if startIdx+length > runeCount {
+	if length > runeCount-startIdx {
 		length = int64(runeCount) - startIdx
 	}
 
