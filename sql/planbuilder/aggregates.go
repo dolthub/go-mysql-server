@@ -308,6 +308,7 @@ func (b *Builder) buildAggregation(fromScope, projScope *scope, groupingCols []s
 		inspectSelectDeps(col.scalar, false)
 	}
 	var aliases []sql.Expression
+	windowAliases := make(map[columnId]string)
 	for _, col := range projScope.cols {
 		inAlias := false
 		// eval aliases in project scope
@@ -320,6 +321,9 @@ func (b *Builder) buildAggregation(fromScope, projScope *scope, groupingCols []s
 		}
 
 		hasWindowDep := inspectSelectDeps(col.scalar, inAlias)
+		if hasWindowDep {
+			windowAliases[col.id] = col.col
+		}
 		if inAlias && !hasWindowDep {
 			aliases = append(aliases, col.scalar.(*expression.Alias).WithId(sql.ColumnId(col.id)).(*expression.Alias))
 		}
@@ -340,12 +344,37 @@ func (b *Builder) buildAggregation(fromScope, projScope *scope, groupingCols []s
 		outScope.node = plan.NewProject(b.ctx, append(selectGfs, aliases...), outScope.node).WithAliasDeps(aliasDeps)
 	}
 
+	if alias, ok := findWindowAliasRef(b.ctx, having, windowAliases); ok {
+		b.handleErr(sql.ErrWindowAliasInHaving.New(alias))
+	}
 	b.attachHaving(outScope, having)
 	if len(fromScope.windowFuncs) > 0 {
 		outScope.windowFuncs = fromScope.windowFuncs
 		outScope = b.buildWindow(outScope, projScope)
 	}
 	return outScope
+}
+
+// findWindowAliasRef returns the name of the first alias in |windowAliases| that |expr| references, including through
+// correlated subqueries.
+func findWindowAliasRef(ctx *sql.Context, expr sql.Expression, windowAliases map[columnId]string) (alias string, found bool) {
+	if expr == nil || len(windowAliases) == 0 {
+		return "", false
+	}
+	transform.InspectExpr(ctx, expr, func(ctx *sql.Context, e sql.Expression) bool {
+		switch e := e.(type) {
+		case *expression.GetField:
+			alias, found = windowAliases[columnId(e.Id())]
+		case *plan.Subquery:
+			e.Correlated().ForEach(func(id sql.ColumnId) {
+				if !found {
+					alias, found = windowAliases[columnId(id)]
+				}
+			})
+		}
+		return found
+	})
+	return alias, found
 }
 
 // IsAggregateFunc is a hacky "extension point" to allow for other dialects to declare additional aggregate functions

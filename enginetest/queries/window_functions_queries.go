@@ -120,6 +120,35 @@ var WindowFunctionsScriptTests = []ScriptTest{
 				Expected: []sql.Row{{1, int64(1)}},
 			},
 			{
+				Query:    "SELECT g, ROW_NUMBER() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING COUNT(*) = 2 ORDER BY g",
+				Expected: []sql.Row{{0, int64(1)}},
+			},
+			{
+				// https://github.com/dolthub/dolt/issues/12283
+				Query:       "SELECT COUNT(*), v, LAG(v) OVER (ORDER BY id) AS prev FROM grouped_window HAVING prev IS NULL",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, COUNT(*) AS n, LAG(g) OVER (ORDER BY g) AS prev FROM grouped_window GROUP BY g HAVING prev IS NOT NULL",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, ROW_NUMBER() OVER (ORDER BY g) + 1 AS r FROM grouped_window GROUP BY g HAVING r > 1",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, RANK() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING COUNT(*) > 1 AND r > 1",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, SUM(v) AS s, SUM(SUM(v)) OVER (ORDER BY g) AS running FROM grouped_window GROUP BY g HAVING running > 30",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, ROW_NUMBER() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING (SELECT r) > 1",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
 				Query:    "SELECT g, COUNT(*) AS n, ROW_NUMBER() OVER (PARTITION BY g ORDER BY g) AS r FROM grouped_window GROUP BY g ORDER BY g",
 				Expected: []sql.Row{{0, int64(2), int64(1)}, {1, int64(1), int64(1)}},
 			},
