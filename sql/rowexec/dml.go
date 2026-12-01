@@ -27,6 +27,8 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
+// buildInsertInto constructs the row iterator for |ii|, opening the
+// destination editors.
 func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row sql.Row) (_ sql.RowIter, err error) {
 	insertable, err := plan.GetInsertable(ii.Destination)
 	if err != nil {
@@ -60,8 +62,12 @@ func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row
 		}
 	}
 
+	prevWarningCount := ctx.Session.WarningCount()
 	rowIter, err = b.buildNodeExec(ctx, ii.Source, row)
 	if err != nil {
+		return nil, err
+	}
+	if err = packetOverflowError(ctx, prevWarningCount, ii.Ignore); err != nil {
 		return nil, err
 	}
 
@@ -465,16 +471,23 @@ func (b *BaseBuilder) buildUpdateJoin(ctx *sql.Context, n *plan.UpdateJoin, row 
 	}
 
 	// The parent Update node's updater does the writes, so only the target names are needed here.
-	for _, target := range n.UpdateTargets {
-		if _, err = plan.GetUpdatable(target); err != nil {
+	keylessTargets := make(map[string]bool)
+	for tableName, target := range n.UpdateTargets {
+		updatable, err := plan.GetUpdatable(target)
+		if err != nil {
 			_ = ji.Close(ctx)
 			return nil, err
+		}
+
+		if sql.IsKeyless(updatable.Schema(ctx)) {
+			keylessTargets[strings.ToLower(tableName)] = true
 		}
 	}
 	return &updateJoinIter{
 		updateSourceIter: ji,
 		joinSchema:       n.Child.(*plan.UpdateSource).Child.Schema(ctx),
 		updateTargets:    n.UpdateTargets,
+		keylessTargets:   keylessTargets,
 		caches:           make(map[string]sql.KeyValueCache),
 		disposals:        make(map[string]sql.DisposeFunc),
 		joinNode:         n.Child.(*plan.UpdateSource).Child,
@@ -526,4 +539,31 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 
 func (b *BaseBuilder) buildOnDupUpdateSource(ctx *sql.Context, n *plan.OnDuplicateKeyUpdateSource, row sql.Row) (sql.RowIter, error) {
 	return &duplicateKeyUpdateIter{schema: n.Child.Schema(ctx), updateExprs: n.UpdateExprs, ignore: n.Ignore, row: row}, nil
+}
+
+// packetOverflowError promotes any warning 1301 recorded on |ctx| since
+// |prevWarningCount| to [sql.ErrAllowedPacketOverflowed] when |ignore| is
+// false and strict SQL mode is active.
+//
+// [sql.Expression.Eval] has no DML or IGNORE context and must return NULL with
+// warning 1301 so SELECT and outer expressions continue evaluating, leaving
+// DML iterators to promote the warning under strict mode.
+func packetOverflowError(ctx *sql.Context, prevWarningCount uint16, ignore bool) error {
+	if ignore || ctx.Session.WarningCount() <= prevWarningCount {
+		return nil
+	}
+	if !sql.LoadSqlMode(ctx).Strict() {
+		return nil
+	}
+	warns := ctx.Session.Warnings()
+	newCount := int(ctx.Session.WarningCount() - prevWarningCount)
+	if newCount > len(warns) {
+		newCount = len(warns)
+	}
+	for i := newCount - 1; i >= 0; i-- {
+		if warns[i].Code == 1301 {
+			return sql.ErrAllowedPacketOverflowed.New(warns[i].Message)
+		}
+	}
+	return nil
 }

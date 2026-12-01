@@ -229,7 +229,7 @@ func (e *Engine) PrepareParsedQuery(
 		return nil, err
 	}
 
-	ctx.Session.PrepareQuery(statementKey, stmt)
+	ctx.Session.PrepareQuery(statementKey, query, stmt)
 
 	return node, nil
 }
@@ -532,7 +532,7 @@ func (e *Engine) BoundQueryPlan(ctx *sql.Context, query string, parsed sqlparser
 }
 
 func (e *Engine) preparedStatement(ctx *sql.Context, query string, parsed sqlparser.Statement, bindings map[string]sqlparser.Expr) (sqlparser.Statement, *planbuilder.Builder, error) {
-	preparedAst, preparedDataFound := ctx.Session.GetPreparedQuery(query)
+	preparedAst, _, preparedDataFound := ctx.Session.GetPreparedQuery(query)
 
 	// This means that we have bindings but no prepared statement cached, which occurs in tests and in the
 	// dolthub/driver package. We prepare the statement from the query string in this case
@@ -544,7 +544,7 @@ func (e *Engine) preparedStatement(ctx *sql.Context, query string, parsed sqlpar
 			return nil, nil, err
 		}
 
-		preparedAst, preparedDataFound = ctx.Session.GetPreparedQuery(query)
+		preparedAst, _, preparedDataFound = ctx.Session.GetPreparedQuery(query)
 	}
 
 	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
@@ -561,27 +561,34 @@ func (e *Engine) analyzeNode(ctx *sql.Context, query string, bound sql.Node, qFl
 	case *plan.PrepareQuery:
 		sqlMode := sql.LoadSqlMode(ctx)
 		prepare := n.PrepStmt
-		cacheStmt, _, err := e.Parser.ParseOneWithOptions(ctx, prepare.Expr, sqlMode.ParserOptions())
-		if err != nil && strings.HasPrefix(prepare.Expr, "@") {
+		preparedQuery := prepare.Expr
+		if strings.HasPrefix(prepare.Expr, "@") {
 			val, err := expression.NewUserVar(strings.TrimPrefix(prepare.Expr, "@")).Eval(ctx, nil)
 			if err != nil {
 				return nil, err
 			}
-			valStr, ok := val.(string)
-			if !ok {
-				return nil, fmt.Errorf("expected string, found %T", val)
-			}
-			cacheStmt, _, err = e.Parser.ParseOneWithOptions(ctx, valStr, sqlMode.ParserOptions())
+
+			strVal, _, err := types.LongText.Convert(ctx, val)
 			if err != nil {
 				return nil, err
 			}
-		} else if err != nil {
+
+			if strVal == nil {
+				preparedQuery = "NULL"
+			} else {
+				preparedQuery = strVal.(string)
+			}
+		}
+
+		cacheStmt, parsedQuery, _, err := e.Parser.ParseWithOptions(ctx, preparedQuery, ';', false, sqlMode.ParserOptions())
+		if err != nil {
 			return nil, err
 		}
-		ctx.Session.PrepareQuery(n.Name, cacheStmt)
+
+		ctx.Session.PrepareQuery(n.Name, parsedQuery, cacheStmt)
 		return bound, nil
 	case *plan.DeallocateQuery:
-		if _, ok := ctx.Session.GetPreparedQuery(n.Name); !ok {
+		if _, _, ok := ctx.Session.GetPreparedQuery(n.Name); !ok {
 			return nil, sql.ErrUnknownPreparedStatement.New(n.Name)
 		}
 		ctx.Session.UnprepareQuery(n.Name)
@@ -612,25 +619,27 @@ func (e *Engine) bindQuery(ctx *sql.Context, query string, parsed sqlparser.Stat
 	// ExecuteQuery nodes have their own special var binding step
 	eq, ok := bound.(*plan.ExecuteQuery)
 	if ok {
-		ret, err := e.bindExecuteQueryNode(ctx, query, eq, bindings, binder)
-		return ret, qFlags, err
+		return e.bindExecuteQueryNode(ctx, query, eq, bindings, binder)
 	}
 
 	return bound, qFlags, nil
 }
 
-// bindExecuteQueryNode returns the
-func (e *Engine) bindExecuteQueryNode(ctx *sql.Context, query string, eq *plan.ExecuteQuery, bindings map[string]sqlparser.Expr, binder *planbuilder.Builder) (sql.Node, error) {
-	prep, ok := ctx.Session.GetPreparedQuery(eq.Name)
+// bindExecuteQueryNode binds a prepared statement referenced by EXECUTE, preserving the original prepared SQL text
+// and query flags.
+func (e *Engine) bindExecuteQueryNode(ctx *sql.Context, query string, eq *plan.ExecuteQuery, bindings map[string]sqlparser.Expr, binder *planbuilder.Builder) (sql.Node, *sql.QueryFlags, error) {
+	prep, prepQuery, ok := ctx.Session.GetPreparedQuery(eq.Name)
 	if !ok {
-		return nil, sql.ErrUnknownPreparedStatement.New(eq.Name)
+		return nil, nil, sql.ErrUnknownPreparedStatement.New(eq.Name)
 	}
+
 	// A procedure called from a trigger is checked when it's called, but the statements it prepares aren't known then.
 	if ctx.IsSubStatement() {
 		if err := procedures.SubStatementError(ctx, e.Analyzer.Catalog, prep); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
+
 	// todo validate expected and actual args -- not just count, by name
 	// if prep.ArgCount() < 1 {
 	//	return nil, nil, fmt.Errorf("invalid bind variable count: expected %d, found %d", prep.ArgCount(), len(bindings))
@@ -642,17 +651,20 @@ func (e *Engine) bindExecuteQueryNode(ctx *sql.Context, query string, eq *plan.E
 		if userVar, ok := binding.(*expression.UserVar); ok {
 			t, val, err := ctx.GetUserVariable(ctx, userVar.Name)
 			if err != nil {
-				return nil, nil
+				return nil, nil, err
 			}
+
 			if t == nil {
 				t = types.Null
 			}
+
 			if val != nil {
 				val, _, err = t.Promote().Convert(ctx, val)
 				if err != nil {
-					return nil, nil
+					return nil, nil, err
 				}
 			}
+
 			tempBindings[fmt.Sprintf("v%d", i+1)] = expression.NewLiteral(val, t)
 		} else {
 			tempBindings[fmt.Sprintf("v%d", i)] = binding
@@ -665,12 +677,16 @@ func (e *Engine) bindExecuteQueryNode(ctx *sql.Context, query string, eq *plan.E
 		binder.SetBindingsWithExpr(tempBindings)
 	}
 
-	bound, _, err := binder.BindOnly(prep, query, nil)
-	if err != nil {
-		return nil, err
+	if prepQuery == "" {
+		prepQuery = query
 	}
 
-	return bound, nil
+	bound, qFlags, err := binder.BindOnly(prep, prepQuery, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return bound, qFlags, nil
 }
 
 // clearAutocommitOnError clears an implicitly created autocommit transaction when `err` holds an error.

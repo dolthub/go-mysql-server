@@ -103,7 +103,6 @@ func (b *Builder) buildAlterTable(inScope *scope, query string, c *ast.AlterTabl
 	}
 	statements := make([]sql.Node, 0, len(c.Statements))
 	for i := 0; i < len(c.Statements); i++ {
-		inScope.schemaName = c.Table.SchemaQualifier.String()
 		scopes := b.buildAlterTableClause(inScope, c.Statements[i])
 		for _, scope := range scopes {
 			statements = append(statements, scope.node)
@@ -438,11 +437,12 @@ func (b *Builder) getIndexDefs(table sql.Table) sql.IndexDefs {
 			}
 		}
 		idxDefs = append(idxDefs, &sql.IndexDef{
-			Name:       idx.ID(),
-			Storage:    sql.IndexUsing_Default,
-			Constraint: constraint,
-			Columns:    columns,
-			Comment:    idx.Comment(),
+			Name:             idx.ID(),
+			Storage:          sql.IndexUsing_Default,
+			Constraint:       constraint,
+			Columns:          columns,
+			Comment:          idx.Comment(),
+			NullsNotDistinct: sql.IndexNullsNotDistinct(idx),
 		})
 	}
 	return idxDefs
@@ -955,12 +955,15 @@ func (b *Builder) buildIndexDefs(inScope *scope, spec *ast.TableSpec) (idxDefs s
 
 		var comment string
 		var vectorProps sql.VectorProperties
+		var nullsNotDistinct bool
 		for _, option := range idxDef.Options {
 			optionName := strings.ToLower(option.Name)
 			if optionName == strings.ToLower(ast.KeywordString(ast.COMMENT_KEYWORD)) {
 				comment = string(option.Value.Val)
 			} else if optionName == sql.VectorDistanceTypeOptionName {
 				vectorProps.DistanceType = b.buildVectorDistanceType(string(option.Value.Val))
+			} else if optionName == sql.NullsNotDistinctOptionName {
+				nullsNotDistinct = true
 			}
 		}
 		if constraint == sql.IndexConstraint_Vector && vectorProps.DistanceType == nil {
@@ -972,6 +975,7 @@ func (b *Builder) buildIndexDefs(inScope *scope, spec *ast.TableSpec) (idxDefs s
 			Constraint:       constraint,
 			Columns:          columns,
 			Comment:          comment,
+			NullsNotDistinct: nullsNotDistinct,
 			VectorProperties: vectorProps,
 		})
 	}
@@ -1112,6 +1116,7 @@ func (b *Builder) buildAlterIndex(inScope *scope, ddl *ast.DDL, table *plan.Reso
 		var comment string
 		var vectorProps sql.VectorProperties
 		var vectorAccessMethod, vectorOpClass string
+		var nullsNotDistinct bool
 		for _, option := range ddl.IndexSpec.Options {
 			optionName := strings.ToLower(option.Name)
 			if optionName == strings.ToLower(ast.KeywordString(ast.COMMENT_KEYWORD)) {
@@ -1122,6 +1127,8 @@ func (b *Builder) buildAlterIndex(inScope *scope, ddl *ast.DDL, table *plan.Reso
 				vectorAccessMethod = string(option.Value.Val)
 			} else if optionName == sql.VectorOpClassOptionName {
 				vectorOpClass = string(option.Value.Val)
+			} else if optionName == sql.NullsNotDistinctOptionName {
+				nullsNotDistinct = true
 			}
 		}
 		if constraint == sql.IndexConstraint_Vector && vectorProps.DistanceType == nil {
@@ -1155,6 +1162,7 @@ func (b *Builder) buildAlterIndex(inScope *scope, ddl *ast.DDL, table *plan.Reso
 			comment,
 			predicate,
 		)
+		createIndex.NullsNotDistinct = nullsNotDistinct
 		createIndex.VectorProperties = vectorProps
 		createIndex.VectorAccessMethod = vectorAccessMethod
 		createIndex.VectorOpClass = vectorOpClass
@@ -1363,7 +1371,7 @@ func (b *Builder) buildAlterDefault(inScope *scope, ddl *ast.DDL, table *plan.Re
 	case ast.SetStr:
 		for _, c := range table.Schema(b.ctx) {
 			if strings.EqualFold(c.Name, ddl.DefaultSpec.Column.String()) {
-				defaultExpr := b.convertDefaultExpression(inScope, ddl.DefaultSpec.Value, c.Type, c.Nullable)
+				defaultExpr := b.convertDefaultExpression(inScope, ddl.DefaultSpec.Value, c.Name, c.Type, c.Nullable)
 				defSet := plan.NewAlterDefaultSet(table.Database(), table, ddl.DefaultSpec.Column.String(), defaultExpr)
 				outScope.node = b.modifySchemaTarget(inScope, defSet, table.Schema(b.ctx))
 				return
@@ -1656,7 +1664,7 @@ func (b *Builder) tableSpecToSchema(inScope, outScope *scope, db sql.Database, t
 			}
 		}
 
-		schema[i].Default = b.convertDefaultExpression(outScope, def, schema[i].Type, schema[i].Nullable)
+		schema[i].Default = b.convertDefaultExpression(outScope, def, schema[i].Name, schema[i].Type, schema[i].Nullable)
 		err := validateDefaultExprs(schema[i])
 		if err != nil {
 			b.handleErr(err)
@@ -1669,7 +1677,7 @@ func (b *Builder) tableSpecToSchema(inScope, outScope *scope, db sql.Database, t
 	for i, gen := range generated {
 		if gen != nil {
 			virtual := !bool(tableSpec.Columns[i].Type.Stored)
-			schema[i].Generated = b.convertDefaultExpression(outScope, gen, schema[i].Type, schema[i].Nullable)
+			schema[i].Generated = b.convertDefaultExpression(outScope, gen, schema[i].Name, schema[i].Type, schema[i].Nullable)
 			// generated expressions are always parenthesized, but we don't record this in the parser
 			schema[i].Generated.Parenthesized = true
 			schema[i].Generated.Literal = false
@@ -1678,7 +1686,7 @@ func (b *Builder) tableSpecToSchema(inScope, outScope *scope, db sql.Database, t
 	}
 
 	for i, onUpdateExpr := range updates {
-		schema[i].OnUpdate = b.convertDefaultExpression(outScope, onUpdateExpr, schema[i].Type, schema[i].Nullable)
+		schema[i].OnUpdate = b.convertDefaultExpression(outScope, onUpdateExpr, schema[i].Name, schema[i].Type, schema[i].Nullable)
 		err := validateOnUpdateExprs(schema[i])
 		if err != nil {
 			b.handleErr(err)
@@ -1853,7 +1861,6 @@ func (b *Builder) ResolveSchemaDefaults(db string, tableName string, schema sql.
 			nullable:    c.Nullable,
 		})
 	}
-
 	return b.resolveSchemaDefaults(tableScope, schema), nil
 }
 
@@ -1955,7 +1962,7 @@ func (b *Builder) resolveColumnDefaultExpression(inScope *scope, columnDef *sql.
 	// TODO: why isn't this serialized as ''
 	defStr := def.String()
 	if defStr == "" {
-		return b.convertDefaultExpression(inScope, &ast.SQLVal{Val: []byte{}, Type: ast.StrVal}, columnDef.Type, columnDef.Nullable)
+		return b.convertDefaultExpression(inScope, &ast.SQLVal{Val: []byte{}, Type: ast.StrVal}, columnDef.Name, columnDef.Type, columnDef.Nullable)
 	}
 
 	parsed, err := b.parser.ParseSimple("SELECT " + defStr)
@@ -1992,13 +1999,14 @@ func (b *Builder) resolveColumnDefaultExpression(inScope *scope, columnDef *sql.
 			Literal:       false,
 			ReturnNil:     columnDef.Nullable,
 			Parenthesized: true,
+			ColName:       columnDef.Name,
 		}
 	}
 
-	return b.convertDefaultExpression(inScope, ae.Expr, columnDef.Type, columnDef.Nullable)
+	return b.convertDefaultExpression(inScope, ae.Expr, columnDef.Name, columnDef.Type, columnDef.Nullable)
 }
 
-func (b *Builder) convertDefaultExpression(inScope *scope, defaultExpr ast.Expr, typ sql.Type, nullable bool) *sql.ColumnDefaultValue {
+func (b *Builder) convertDefaultExpression(inScope *scope, defaultExpr ast.Expr, colName string, typ sql.Type, nullable bool) *sql.ColumnDefaultValue {
 	if defaultExpr == nil {
 		return nil
 	}
@@ -2049,6 +2057,7 @@ func (b *Builder) convertDefaultExpression(inScope *scope, defaultExpr ast.Expr,
 		Literal:       isLiteral,
 		ReturnNil:     nullable,
 		Parenthesized: isParenthesized,
+		ColName:       colName,
 	}
 }
 

@@ -16,7 +16,6 @@ package rowexec
 
 import (
 	"context"
-	"fmt"
 	"io"
 
 	"github.com/dolthub/vitess/go/mysql"
@@ -70,6 +69,7 @@ type insertIter struct {
 	returnSchema     sql.Schema
 	returnExprs      []sql.Expression
 	insertExprs      []sql.Expression
+	virtualColumns   []sql.Expression
 
 	firstGeneratedAutoIncRowIdx int
 	rowNumber                   int64
@@ -110,6 +110,10 @@ func (b *BaseBuilder) newInsertIter(
 		returnSchema:                ii.Schema(ctx),
 		deferredDefaults:            ii.DeferredDefaults,
 		hasAfterTrigger:             ii.HasAfterTrigger,
+	}
+
+	if vct, ok := findVirtualColumnTable(ii.Destination); ok && len(vct.Projections) == len(i.schema) {
+		i.virtualColumns = vct.Projections
 	}
 
 	if ii.OnDup != nil {
@@ -189,6 +193,7 @@ func (i *insertIter) Next(ctx *sql.Context) (returnRow sql.Row, returnErr error)
 
 // next processes one row from the insert source.
 func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, returnErr error) {
+	prevWarningCount := ctx.Session.WarningCount()
 	row, err := i.rowSource.Next(ctx)
 	if err == io.EOF {
 		return nil, false, err
@@ -198,6 +203,9 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 		if errors.Is(err, sql.ErrRowEditCanceled) {
 			return nil, false, err
 		}
+		return nil, false, i.ignoreOrClose(ctx, row, err)
+	}
+	if err = packetOverflowError(ctx, prevWarningCount, i.ignore); err != nil {
 		return nil, false, i.ignoreOrClose(ctx, row, err)
 	}
 
@@ -348,8 +356,13 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 				// TODO: For multitables, UniqueKeyError.Existing might not be the correct row if the error is coming
 				//  from a secondary table. https://github.com/dolthub/dolt/issues/10882#issuecomment-4255176383
 				if uniqueKeyError, ok := err.(*errors.Error).Cause().(sql.UniqueKeyError); ok {
+					existing, err := i.completeExistingRow(ctx, uniqueKeyError.Existing)
+					if err != nil {
+						return nil, false, err
+					}
+
 					if i.onDupWhere != nil {
-						matches, err := i.onDupWhere.Eval(ctx, append(uniqueKeyError.Existing, row...))
+						matches, err := i.onDupWhere.Eval(ctx, existing.Append(row))
 						if err != nil {
 							return nil, false, err
 						}
@@ -357,7 +370,7 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 							return nil, true, nil
 						}
 					}
-					updatedRow, err := i.duplicateKeyHandler.update(ctx, uniqueKeyError.Existing, row)
+					updatedRow, err := i.duplicateKeyHandler.update(ctx, existing, row)
 					return updatedRow, false, err
 				}
 			}
@@ -365,7 +378,9 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 		}
 	}
 
-	i.updateLastInsertId(ctx, row)
+	if err := i.updateLastInsertId(ctx, row); err != nil {
+		return nil, false, err
+	}
 
 	if len(i.returnExprs) > 0 && !i.hasAfterTrigger {
 		returningRow, err := i.getReturningRow(ctx, row)
@@ -395,6 +410,7 @@ func (i *insertIter) getReturningRow(ctx *sql.Context, row sql.Row) (sql.Row, er
 // closest value the column accepts, with a warning.
 func applyInsertUpdates(ctx *sql.Context, schema sql.Schema, ignore bool, updateExprs []sql.Expression, updateAccumulator sql.Row) (sql.Row, error) {
 	// TODO(max): this SET <val> indexes into LHS, but the <expr> can reference the new row on RHS
+	prevWarningCount := ctx.Session.WarningCount()
 	for _, updateExpr := range updateExprs {
 		val, err := updateExpr.Eval(ctx, updateAccumulator)
 		if err != nil {
@@ -405,6 +421,9 @@ func applyInsertUpdates(ctx *sql.Context, schema sql.Schema, ignore bool, update
 			val = convertDataAndWarn(ctx, schema, updateAccumulator.Copy(), wtce.OffendingIdx, wtce.OffendingVal, wtce.Err)
 		}
 		updateAccumulator = val.(sql.Row)
+	}
+	if err := packetOverflowError(ctx, prevWarningCount, ignore); err != nil {
+		return nil, err
 	}
 	return updateAccumulator, nil
 }
@@ -506,24 +525,29 @@ func (i *insertIter) Close(ctx *sql.Context) error {
 	return nil
 }
 
-func (i *insertIter) updateLastInsertId(ctx *sql.Context, row sql.Row) {
+func (i *insertIter) updateLastInsertId(ctx *sql.Context, row sql.Row) error {
 	if i.firstGeneratedAutoIncRowIdx < 0 {
-		return
+		return nil
 	}
 	if i.firstGeneratedAutoIncRowIdx == 0 {
-		autoIncVal := i.getAutoIncVal(row)
+		autoIncVal, err := i.getAutoIncVal(row)
+		if err != nil {
+			return err
+		}
 		ctx.GetLastQueryInfo().LastInsertId.Store(autoIncVal)
 	}
 	i.firstGeneratedAutoIncRowIdx--
+	return nil
 }
 
-func (i *insertIter) getAutoIncVal(row sql.Row) int64 {
+// getAutoIncVal returns the auto-increment column value from |row|.
+func (i *insertIter) getAutoIncVal(row sql.Row) (int64, error) {
 	for i, expr := range i.insertExprs {
 		if _, ok := expr.(*expression.AutoIncrement); ok {
-			return toInt64(row[i])
+			return sql.Int64Value(row[i])
 		}
 	}
-	return 0
+	return 0, nil
 }
 
 func (i *insertIter) ignoreOrClose(ctx *sql.Context, row sql.Row, err error) error {
@@ -562,6 +586,48 @@ func (i *insertIter) matchesIgnoreTarget(ctx *sql.Context, row sql.Row, err erro
 		return false, nil
 	}
 	return checker.HasUniqueKeyConflict(ctx, row, i.ignoreTarget)
+}
+
+// findVirtualColumnTable returns the VirtualColumnTable that wraps the table written by |destination|, if any.
+func findVirtualColumnTable(destination sql.Node) (*plan.VirtualColumnTable, bool) {
+	var vct *plan.VirtualColumnTable
+	transform.Inspect(destination, func(n sql.Node) bool {
+		if rt, ok := n.(*plan.ResolvedTable); ok {
+			vct, _ = plan.FindVirtualColumnTable(rt.Table)
+			return false
+		}
+		return vct == nil
+	})
+	return vct, vct != nil
+}
+
+// completeExistingRow returns |existing|, the stored row reported by a unique key violation, as a row of the
+// destination schema. Integrators do not store virtual columns, so they may report the row without them, or shorter
+// than the schema when virtual columns come last, such as the hidden columns that back expression indexes. Duplicate
+// key update expressions address the existing row and the proposed row as a single row, so the existing row must have
+// exactly one value per column of the schema, and its virtual columns must be computed from the stored values.
+func (i *insertIter) completeExistingRow(ctx *sql.Context, existing sql.Row) (sql.Row, error) {
+	if i.virtualColumns == nil && len(existing) >= len(i.schema) {
+		return existing, nil
+	}
+
+	row := make(sql.Row, len(i.schema))
+	copy(row, existing)
+	for idx, expr := range i.virtualColumns {
+		if !i.schema[idx].Virtual {
+			continue
+		}
+
+		// Each virtual column sees the virtual columns computed before it, since a generated column may reference
+		// any column defined earlier in the table.
+		val, err := expr.Eval(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		row[idx] = val
+	}
+
+	return row, nil
 }
 
 // rowsMatchTarget compares two rows using only the selected conflict-target columns.
@@ -659,37 +725,6 @@ func (i *insertIter) validateNullability(ctx *sql.Context, dstSchema sql.Schema,
 		}
 	}
 	return nil
-}
-
-func toInt64(x interface{}) int64 {
-	switch x := x.(type) {
-	case int:
-		return int64(x)
-	case uint:
-		return int64(x)
-	case int8:
-		return int64(x)
-	case uint8:
-		return int64(x)
-	case int16:
-		return int64(x)
-	case uint16:
-		return int64(x)
-	case int32:
-		return int64(x)
-	case uint32:
-		return int64(x)
-	case int64:
-		return x
-	case uint64:
-		return int64(x)
-	case float32:
-		return int64(x)
-	case float64:
-		return int64(x)
-	default:
-		panic(fmt.Sprintf("Expected a numeric auto increment value, but got %T", x))
-	}
 }
 
 // duplicateKeyUpdateBuilder supplies the iterator for one execution's duplicate

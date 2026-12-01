@@ -171,7 +171,7 @@ var (
 	ErrInvalidAsOfExpression = errors.NewKind("expression %s cannot be used in AS OF")
 
 	// ErrIncompatibleDefaultType is returned when a provided default cannot be coerced into the type of the column
-	ErrIncompatibleDefaultType = errors.NewKind("incompatible type for default value")
+	ErrIncompatibleDefaultType = newMySQLKind("incompatible type for default value", mysql.ERInvalidDefault, mysql.SSClientError)
 
 	// ErrColumnDefaultDatetimeOnlyFunc is returned when a non datetime/timestamp column attempts to declare now/current_timestamp as a default value literal.
 	ErrColumnDefaultDatetimeOnlyFunc = errors.NewKind("only datetime/timestamp may declare default values of now()/current_timestamp() without surrounding parentheses")
@@ -180,7 +180,7 @@ var (
 	ErrColumnDefaultSubquery = errors.NewKind("default value on column `%s` may not contain subqueries")
 
 	// ErrInvalidColumnDefaultValue is returned when column default function value is not wrapped in parentheses for column types excluding datetime and timestamp
-	ErrInvalidColumnDefaultValue = errors.NewKind("Invalid default value for '%s'")
+	ErrInvalidColumnDefaultValue = newMySQLKind("Invalid default value for '%s'", mysql.ERInvalidDefault, mysql.SSClientError)
 
 	// ErrColumnDefaultUserVariable is returned when a column default expression contains user or system variables
 	ErrColumnDefaultUserVariable = errors.NewKind("Default value expression of column '%s' cannot refer user or system variables.")
@@ -283,11 +283,17 @@ var (
 	// ErrEventDoesNotExist is returned when an event does not exist.
 	ErrEventDoesNotExist = errors.NewKind("Event '%s' does not exist")
 
-	// ErrUndceclaredVariable is return when a variable is undeclared.
+	// ErrEventInvalidInterval is returned when attempting to create an event with an invalid interval schedule.
+	ErrEventInvalidInterval = errors.NewKind("INTERVAL is either not positive or too big")
+
+	// ErrUndeclaredVariable is return when a variable is undeclared.
 	ErrUndeclaredVariable = errors.NewKind("Undeclared variable: %s")
 
 	// ErrUnknownEvent is returned when a query references an event that doesn't exist
 	ErrUnknownEvent = errors.NewKind("Unknown event '%s'")
+
+	// ErrEventEndsBeforeStarts is returned when an event's ENDS time is NULL or before its STARTS time
+	ErrEventEndsBeforeStarts = errors.NewKind("ENDS is either invalid or before STARTS")
 
 	// ErrEventCreateStatementInvalid is returned when an EventDatabase returns a CREATE EVENT statement that is invalid
 	ErrEventCreateStatementInvalid = errors.NewKind(`Invalid CREATE TRIGGER statement: %s`)
@@ -334,7 +340,7 @@ var (
 	ErrUnknownPreparedStatement = errors.NewKind(`Unknown prepared statement handler (%s) given to EXECUTE`)
 
 	// ErrUnsupportedPreparedStatement is returned when an unsupported query is prepared.
-	ErrUnsupportedPreparedStatement = errors.NewKind("This command is not supported in the prepared statement protocol yet")
+	ErrUnsupportedPreparedStatement = newMySQLKind("This command is not supported in the prepared statement protocol yet", 1295, mysql.SSUnknownSQLState)
 
 	// ErrTruncateReferencedFromForeignKey is returned when a table is referenced in a foreign key and TRUNCATE is called on it.
 	ErrTruncateReferencedFromForeignKey = errors.NewKind("cannot truncate table %s as it is referenced in foreign key %s on table %s")
@@ -360,8 +366,9 @@ var (
 	// ErrInvalidConstraintSubqueryNotSupported is returned when a CONSTRAINT CHECK is called with a sub-query expression.
 	ErrInvalidConstraintSubqueryNotSupported = errors.NewKind("Invalid constraint expression, sub-queries not supported: %s")
 
-	// ErrCheckConstraintViolated is returned when a CONSTRAINT CHECK is called with a sub-query expression.
-	ErrCheckConstraintViolated = errors.NewKind("Check constraint %q violated")
+	// ErrCheckConstraintViolated is returned when a row fails an enforced CHECK
+	// constraint during insert, update, or table alteration.
+	ErrCheckConstraintViolated = newMySQLKind("Check constraint %q violated", 3819, mysql.SSUnknownSQLState)
 
 	// ErrCheckConstraintInvalidatedByColumnAlter is returned when an alter column statement would invalidate a check constraint.
 	ErrCheckConstraintInvalidatedByColumnAlter = errors.NewKind("can't alter column %q because it would invalidate check constraint %q")
@@ -444,7 +451,7 @@ var (
 	ErrUnknownConstraint = errors.NewKind("Constraint %q does not exist")
 
 	// ErrFieldNoDefaultValue is returned when an expression references a default value for a column that does not have one.
-	ErrFieldNoDefaultValue = errors.NewKind("Field '%s' doesn't have a default value")
+	ErrFieldNoDefaultValue = newMySQLKind("Field '%s' doesn't have a default value", mysql.ERNoDefaultForField, mysql.SSUnknownSQLState)
 
 	// ErrAlterTableNotSupported is thrown when the table doesn't support ALTER TABLE statements
 	ErrAlterTableNotSupported = errors.NewKind("table %s cannot be altered")
@@ -881,6 +888,9 @@ var (
 	// See [analyzer.MaxBytePrefix] for the limit.
 	ErrKeyTooLong = newMySQLKind("specified key was too long; max key length is 3072 bytes", mysql.ERTooLongKey)
 
+	// ErrTooManyTables is returned when a join references more tables than the join planner supports.
+	ErrTooManyTables = newMySQLKind("Too many tables; can only use %d tables in a join", mysql.ERTooManyTables, "HY000")
+
 	// ErrKeyZero is returned when a column is given a prefix index length of zero.
 	// The corresponding MySQL error code is 1391 (ER_KEY_PART_0), which is not yet defined in vitess.
 	ErrKeyZero = newMySQLKind("key part '%s' length cannot be 0", 1391)
@@ -1021,6 +1031,9 @@ var (
 	// ErrGeneratedColumnValue is returned when a value is provided for a generated column
 	ErrGeneratedColumnValue = newMySQLKind("The value specified for generated column %q in table %q is not allowed.", 3105, mysql.SSUnknownSQLState)
 
+	// ErrUnsupportedOnGeneratedColumn is returned for actions not supported on generated columns
+	ErrUnsupportedOnGeneratedColumn = newMySQLKind("'%s' is not supported for generated columns.", 3106, mysql.SSUnknownSQLState)
+
 	// ErrVirtualColumnPrimaryKey is returned when a virtual column is defined as a primary key
 	ErrVirtualColumnPrimaryKey = errors.NewKind("Defining a virtual generated column as primary key is not supported")
 
@@ -1045,6 +1058,10 @@ var (
 
 	// ErrTruncatedIncorrect is thrown when converting a value results in portions of the data to be trimmed.
 	ErrTruncatedIncorrect = errors.NewKind("Truncated incorrect %s value: '%v'")
+
+	// ErrDataTruncatedForColumn is returned when converting or re-encoding a
+	// column value drops data in strict mode.
+	ErrDataTruncatedForColumn = newMySQLKind("Data truncated for column '%s'", mysql.ERWarnDataTruncated, "01000")
 
 	// ErrUnresolvedTableLock is returned when a FOR UPDATE OF clause references a table that doesn't exist in the query context.
 	ErrUnresolvedTableLock = errors.NewKind("unresolved table name `%s` in locking clause.")
@@ -1078,6 +1095,19 @@ var (
 	// used in an invalid context, such as nested in another aggregate.
 	ErrInvalidGroupFuncUse = newMySQLKind("Invalid use of group function", mysql.ERInvalidGroupFuncUse, mysql.SSUnknownSQLState)
 
+	// ErrFilterOnNonAggregate is returned when a FILTER clause is given for a function that is not an aggregate.
+	ErrFilterOnNonAggregate = errors.NewKind("FILTER specified, but %s is not an aggregate function")
+
+	// ErrFilterOnNonAggregateWindow is returned when a FILTER clause is given for a window function that is not an
+	// aggregate.
+	ErrFilterOnNonAggregateWindow = errors.NewKind("FILTER is not implemented for non-aggregate window functions")
+
+	// ErrAggregateInFilter is returned when an aggregate function is used in the condition of a FILTER clause.
+	ErrAggregateInFilter = errors.NewKind("aggregate functions are not allowed in FILTER")
+
+	// ErrWindowInFilter is returned when a window function is used in the condition of a FILTER clause.
+	ErrWindowInFilter = errors.NewKind("window functions are not allowed in FILTER")
+
 	// ErrTooBigScale is returned when a type receives a scale that is too large.
 	ErrTooBigScale = newMySQLKind("Too big scale %v specified. Maximum is %v.", 1425, mysql.SSClientError)
 
@@ -1087,6 +1117,10 @@ var (
 	// ErrDeprecatedDelimiter is returned when a type receives a precision that is too large.
 	// TODO: this error should include position and row number
 	ErrDeprecatedDelimiter = newMySQLKind("Delimiter '%c' in %s value '%s' is superfluous and deprecated. Prefer the standard '-'.", 4095, mysql.SSClientError)
+
+	// ErrAllowedPacketOverflowed is returned in strict SQL mode when a
+	// string function result exceeds @@max_allowed_packet.
+	ErrAllowedPacketOverflowed = newMySQLKind("%s", 1301, mysql.SSUnknownSQLState)
 )
 
 // CastSQLError returns a *mysql.SQLError with the error code and in some cases, also a SQL state, populated for the
@@ -1136,7 +1170,7 @@ func CastSQLError(err error) *mysql.SQLError {
 	case ErrUniqueKeyViolation.Is(err):
 		code = mysql.ERDupEntry
 	case ErrPartitionNotFound.Is(err):
-		code = 1526 // TODO: Needs to be added to vitess
+		code = mysql.ERNoPartitionForGivenValue
 	case ErrForeignKeyChildViolation.Is(err):
 		code = mysql.ErNoReferencedRow2 // test with mysql returns 1452 vs 1216
 	case ErrForeignKeyParentViolation.Is(err):
@@ -1144,7 +1178,7 @@ func CastSQLError(err error) *mysql.SQLError {
 	case ErrDuplicateEntry.Is(err):
 		code = mysql.ERDupEntry
 	case ErrInvalidJSONText.Is(err):
-		code = 3141 // TODO: Needs to be added to vitess
+		code = mysql.ERInvalidJSONTextInParams
 	case ErrMultiplePrimaryKeysDefined.Is(err):
 		code = mysql.ERMultiplePriKey
 	case ErrWrongAutoKey.Is(err):
@@ -1154,9 +1188,15 @@ func CastSQLError(err error) *mysql.SQLError {
 	case ErrCantDropFieldOrKey.Is(err):
 		code = mysql.ERCantDropFieldOrKey
 	case ErrReadOnlyTransaction.Is(err):
-		code = 1792 // TODO: Needs to be added to vitess
+		code = mysql.ERCantExecuteInReadOnlyTransaction
 	case ErrCantDropIndex.Is(err):
-		code = 1553 // TODO: Needs to be added to vitess
+		code = mysql.ERDropIndexFK
+	case ErrIncorrectValue.Is(err):
+		code = mysql.ERWrongValue
+	case ErrEventInvalidInterval.Is(err):
+		code = mysql.EREventIntervalNotPositiveOrTooBig
+	case ErrEventEndsBeforeStarts.Is(err):
+		code = mysql.EREventEndsBeforeStarts
 	case ErrInvalidValue.Is(err):
 		code = mysql.ERTruncatedWrongValueForField
 	case ErrUnknownColumn.Is(err):
@@ -1314,9 +1354,23 @@ func HandleConvertWarning(ctx *Context, err error) bool {
 	case ErrTruncatedIncorrect.Is(err):
 		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
 	case ErrDeprecatedDelimiter.Is(err):
-		ctx.Warn(4096, "%s", err.Error()) // TODO: update vitess with warning code
+		ctx.Warn(mysql.ERWarnDeprecatedSuperfluousDelimiter, "%s", err.Error())
 	default:
 		return false
 	}
 	return true
+}
+
+// StrictError returns |err| when strict SQL mode is active, or records it as a
+// session warning and returns nil otherwise.
+func StrictError(ctx *Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if ctx != nil && ctx.Session != nil && LoadSqlMode(ctx).Strict() {
+		return err
+	}
+	sqlErr := CastSQLError(err)
+	ctx.Warn(sqlErr.Num, "%s", sqlErr.Message)
+	return nil
 }
