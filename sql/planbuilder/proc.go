@@ -239,6 +239,10 @@ func BuildProcedureHelper(ctx *sql.Context, cat sql.Catalog, isCreateProc bool, 
 		}
 	}()
 	b := New(ctx, cat, nil)
+	if inScope != nil && inScope.b != nil {
+		b.SetSubqueryEvaluator(inScope.b.subqueryEval)
+	}
+
 	b.DisableAuth()
 	b.SetParserOptions(sql.NewSqlModeFromString(procDetails.SqlMode).ParserOptions())
 	if asOf != nil {
