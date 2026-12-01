@@ -514,10 +514,26 @@ func (b *Builder) resolveTable(tab, db string, asOf interface{}) *plan.ResolvedT
 func (b *Builder) buildTableFunc(inScope *scope, t *ast.TableFuncExpr) (outScope *scope) {
 	//TODO what are valid mysql table arguments
 	args := make([]sql.Expression, 0, len(t.Exprs))
+	evaluator, isEvaluator := b.cat.(SubqueryEvaluator)
 	for _, expr := range t.Exprs {
 		switch e := expr.(type) {
 		case *ast.AliasedExpr:
 			scalarExpr := b.buildScalar(inScope, e.Expr)
+			if sq, ok := scalarExpr.(*plan.Subquery); ok && sq.CanCacheResults() && isEvaluator {
+				if nc := len(sq.Query.Schema(b.ctx)); nc != 1 {
+					b.handleErr(sql.ErrInvalidOperandColumns.New(1, nc))
+				}
+
+				val, evaluated, err := evaluator.EvalSubquery(b.ctx, sq, &sql.QueryFlags{Flags: b.qFlags.Flags.Copy()})
+				if err != nil {
+					b.handleErr(err)
+				}
+
+				if evaluated {
+					scalarExpr = expression.NewLiteral(val, sq.Type(b.ctx))
+				}
+			}
+
 			args = append(args, scalarExpr)
 		default:
 			b.handleErr(sql.ErrUnsupportedSyntax.New(ast.String(e)))
