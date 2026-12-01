@@ -249,7 +249,7 @@ func (s *ServerQueryEngine) queryOrExec(ctx *sql.Context, stmt *gosql.Stmt, pars
 		// Each ServerQueryEngine has its own server and a single client session.
 		var prepared sqlparser.Statement
 		err := s.server.SessionManager().Iter(func(session sql.Session) (bool, error) {
-			prepared, _ = session.GetPreparedQuery(p.Name)
+			prepared, _, _ = session.GetPreparedQuery(p.Name)
 			return prepared != nil, nil
 		})
 		if err != nil {
