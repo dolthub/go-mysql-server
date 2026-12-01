@@ -3031,6 +3031,22 @@ func TestPlanBuilderErr(t *testing.T) {
 			Query: "SELECT CAST('10:00:00' AS TIME(7))",
 			Err:   "Too big precision 7 specified. Maximum is 6.",
 		},
+		{
+			Query: "SELECT ABS(*)",
+			Err:   "a '*' is in a context where it is not allowed.",
+		},
+		{
+			Query: "SELECT LEFT(*, 1)",
+			Err:   "a '*' is in a context where it is not allowed.",
+		},
+		{
+			Query: "SELECT COALESCE(*)",
+			Err:   "a '*' is in a context where it is not allowed.",
+		},
+		{
+			Query: "SELECT ST_GEOHASH(*, 0, 0)",
+			Err:   "a '*' is in a context where it is not allowed.",
+		},
 	}
 
 	db := memory.NewDatabase("mydb")
