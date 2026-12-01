@@ -17,6 +17,7 @@ package queries
 import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 var TableFunctionScriptTests = []ScriptTest{
@@ -249,5 +250,114 @@ end;
 			{1},
 			{2},
 		},
+	},
+	{
+		Name: "scalar subquery table function arguments",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select x from sequence_table((select 'x' from xy where y = 1), 3)",
+				Expected: []sql.Row{
+					{0},
+					{1},
+					{2},
+				},
+			},
+			{
+				Query: "select x from sequence_table((select 'x' from xy where y = 1 and now() is not null), 3)",
+				Expected: []sql.Row{
+					{0},
+					{1},
+					{2},
+				},
+			},
+			{
+				Query:          "select x from sequence_table((select 'x' from xy where y = 999), 3)",
+				ExpectedErrStr: "sequence table expects 1st argument to be column name",
+			},
+			{
+				Query:          "select * from xy where exists (select * from sequence_table((select 'x' from xy xy2 where xy2.y = xy.x limit 1), 3))",
+				ExpectedErrStr: "sequence table expects arguments to be literal expressions",
+			},
+			{
+				Query:          "select x from sequence_table(coalesce((select 'x' from xy where y = 999), 'x'), 3)",
+				ExpectedErrStr: "sequence table expects arguments to be literal expressions",
+			},
+			{
+				Query:          "select x from sequence_table(cast((select y from xy where y = 1) as char), 3)",
+				ExpectedErrStr: "sequence table expects arguments to be literal expressions",
+			},
+			{
+				Query:          "prepare seq_subq_stmt from 'select x from sequence_table((select ''x'' from xy where y = ?), 3)'",
+				ExpectedErrStr: "sequence table expects arguments to be literal expressions",
+			},
+			{
+				Query:       "select x from sequence_table((select 'x' from xy), 3)",
+				ExpectedErr: sql.ErrExpectedSingleRow,
+			},
+			{
+				Query:       "select x from sequence_table((select 'x', 'y' from xy where y = 1), 3)",
+				ExpectedErr: sql.ErrInvalidOperandColumns,
+			},
+		},
+	},
+	{
+		Name: "stored procedure with table function subquery argument",
+		SetUpScript: []string{
+			`
+create procedure proc_subq(in target int)
+begin
+  select z from sequence_table((select 'z' from xy where y = target), 3);
+end;
+`,
+			`
+create procedure proc_subq_after_insert()
+begin
+  insert into xy values (99, 99);
+  select z from sequence_table((select 'z' from xy where y = 99), 2);
+  delete from xy where x = 99;
+end;
+`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "call proc_subq(1)",
+				Expected: []sql.Row{
+					{0},
+					{1},
+					{2},
+				},
+			},
+			{
+				Query: "call proc_subq_after_insert()",
+				Expected: []sql.Row{
+					{0},
+					{1},
+				},
+			},
+		},
+	},
+	{
+		Name: "view with table function subquery argument",
+		SetUpScript: []string{
+			"create view v_seq_subq as select x from sequence_table((select 'x' from xy where y = 1), 3)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select x from v_seq_subq",
+				Expected: []sql.Row{
+					{0},
+					{1},
+					{2},
+				},
+			},
+			{
+				Query:    "drop view v_seq_subq",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
+		Query:       "select * from required_lookup_table('x', 5) where x = (select y from xy)",
+		ExpectedErr: sql.ErrExpectedSingleRow,
 	},
 }
