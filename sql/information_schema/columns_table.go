@@ -503,6 +503,16 @@ func GetColumnDefault(ctx *sql.Context, cd *sql.ColumnDefaultValue) interface{} 
 		return nil
 	}
 
+	// A generated column defined as a bare subquery (e.g. `b INT AS (SELECT ...)`) is stored with
+	// Literal set, but its expression is a *plan.Subquery rather than a true literal. Evaluating it
+	// as a literal fails (subqueries cannot be evaluated without a row context), which previously
+	// caused generation_expression to be reported as empty. The subquery's String() already includes
+	// the surrounding parentheses that MySQL reports, so return it directly.
+	// See https://github.com/dolthub/go-mysql-server/issues/4091.
+	if _, isSubquery := cd.Expr.(*plan.Subquery); isSubquery {
+		return defStr
+	}
+
 	if !cd.IsLiteral() {
 		if strings.HasPrefix(defStr, "(") && strings.HasSuffix(defStr, ")") {
 			defStr = strings.TrimSuffix(strings.TrimPrefix(defStr, "("), ")")
