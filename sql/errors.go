@@ -628,6 +628,9 @@ var (
 	// such as the argument of an aggregate function.
 	ErrWindowInvalidWindowFuncUse = newMySQLKind("You cannot use the window function '%s' in this context.'", 3593, "HY000")
 
+	// ErrWindowAliasInHaving is returned when HAVING references the alias of an expression containing a window function.
+	ErrWindowAliasInHaving = newMySQLKind("You cannot use the alias '%s' of an expression containing a window function in this context.'", 3594, "HY000")
+
 	// ErrInvalidArgumentNumber is returned when the number of arguments to call a
 	// function is different from the function arity.
 	ErrInvalidArgumentNumber = errors.NewKind("function '%s' expected %v arguments, %v received")
