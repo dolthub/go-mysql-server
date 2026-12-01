@@ -100,11 +100,12 @@ func (m *MakeTime) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
+	// TODO: decimal?
 	second, ok, err := evalDecimal(ctx, m.second, row)
 	if err != nil || !ok {
 		return nil, err
 	}
-	if minute < 0 || minute > 59 || second.Sign() < 0 || second.Cmp(sixtySeconds) >= 0 {
+	if minute < 0 || minute > types.MaxMinute || second.Negative || second.Cmp(sixtySeconds) >= 0 {
 		return nil, nil
 	}
 

@@ -88,6 +88,9 @@ func evalInt64(ctx *sql.Context, expr sql.Expression, row sql.Row) (int64, bool,
 // evalDecimal evaluates |expr| against |row| and converts the result to a decimal, recording a warning on |ctx| for
 // values that are truncated during the conversion. It returns (nil, false, nil) if the evaluated value is SQL NULL.
 func evalDecimal(ctx *sql.Context, expr sql.Expression, row sql.Row) (*apd.Decimal, bool, error) {
+	if expr == nil {
+		return nil, false, nil
+	}
 	v, err := expr.Eval(ctx, row)
 	if err != nil || v == nil {
 		return nil, false, err
