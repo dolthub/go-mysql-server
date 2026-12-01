@@ -1755,30 +1755,30 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"ts1", "timestamp", "YES", "", "NULL", "on update CURRENT_TIMESTAMP"},
-					{"ts2", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
-					{"ts3", "datetime(6)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(6)"},
-					{"ts4", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
+					{"ts1", "timestamp", "YES", "", nil, "on update CURRENT_TIMESTAMP"},
+					{"ts2", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
+					{"ts3", "datetime(6)", "YES", "", nil, "on update CURRENT_TIMESTAMP(6)"},
+					{"ts4", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
 				},
 			},
 			{
 				Query: "show columns from t;",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"ts1", "timestamp", "YES", "", "NULL", "on update CURRENT_TIMESTAMP"},
-					{"ts2", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
-					{"ts3", "datetime(6)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(6)"},
-					{"ts4", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
+					{"ts1", "timestamp", "YES", "", nil, "on update CURRENT_TIMESTAMP"},
+					{"ts2", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
+					{"ts3", "datetime(6)", "YES", "", nil, "on update CURRENT_TIMESTAMP(6)"},
+					{"ts4", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
 				},
 			},
 			{
 				Query: "show full columns from t;",
 				Expected: []sql.Row{
 					{"i", "int", nil, "NO", "PRI", nil, "", "", ""},
-					{"ts1", "timestamp", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP", "", ""},
-					{"ts2", "timestamp(3)", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)", "", ""},
-					{"ts3", "datetime(6)", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP(6)", "", ""},
-					{"ts4", "timestamp(3)", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)", "", ""},
+					{"ts1", "timestamp", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP", "", ""},
+					{"ts2", "timestamp(3)", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP(3)", "", ""},
+					{"ts3", "datetime(6)", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP(6)", "", ""},
+					{"ts4", "timestamp(3)", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP(3)", "", ""},
 				},
 			},
 			{
@@ -1839,7 +1839,7 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"id", "int", "NO", "PRI", nil, ""},
-					{"ts", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
+					{"ts", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
 				},
 			},
 			{
@@ -1859,7 +1859,7 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"id", "int", "NO", "PRI", nil, ""},
-					{"ts", "timestamp(3)", "YES", "", "'2020-01-01 00:00:00'", ""},
+					{"ts", "timestamp(3)", "YES", "", "2020-01-01 00:00:00.000", ""},
 				},
 			},
 			{
@@ -1869,7 +1869,7 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"id", "int", "NO", "PRI", nil, ""},
-					{"ts", "timestamp(3)", "YES", "", "NULL", ""},
+					{"ts", "timestamp(3)", "YES", "", nil, ""},
 				},
 			},
 		},

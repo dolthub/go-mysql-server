@@ -16,14 +16,10 @@ package information_schema
 
 import (
 	"bytes"
-	"encoding/hex"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 
-	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/sqltypes"
 	"github.com/dolthub/vitess/go/vt/proto/query"
 
@@ -279,13 +275,20 @@ func getRowFromColumn(ctx *sql.Context, curOrdPos int, col *sql.Column, catName,
 		datetimePrecision = typ.(sql.DatetimeType).Precision()
 	}
 
-	columnDefault := GetColumnDefault(ctx, col.Default)
+	var columnDefault interface{}
+	if formatted, ok := sql.DefaultMySQLSchemaFormatter.FormatColumnDefault(ctx, col.Default); ok {
+		columnDefault = formatted
+	}
 
 	extra := sql.FormatColumnExtra(col)
 
 	var generationExpression interface{} = ""
 	if col.Generated != nil {
-		generationExpression = GetColumnDefault(ctx, col.Generated) // Always returns either nil or a string
+		if formatted, ok := sql.DefaultMySQLSchemaFormatter.FormatColumnDefault(ctx, col.Generated); ok {
+			generationExpression = formatted
+		} else {
+			generationExpression = nil
+		}
 		if col.Virtual {
 			extra = "VIRTUAL GENERATED"
 		} else {
@@ -490,57 +493,6 @@ func getIndexKeyInfo(ctx *sql.Context, t sql.Table) (map[string]string, bool, er
 	}
 
 	return columnKeyMap, hasPK, nil
-}
-
-// GetColumnDefault returns the column default value for given sql.ColumnDefaultValue
-func GetColumnDefault(ctx *sql.Context, cd *sql.ColumnDefaultValue) interface{} {
-	if cd == nil {
-		return nil
-	}
-
-	defStr := cd.String()
-	if defStr == "NULL" {
-		return nil
-	}
-
-	if !cd.IsLiteral() {
-		if strings.HasPrefix(defStr, "(") && strings.HasSuffix(defStr, ")") {
-			defStr = strings.TrimSuffix(strings.TrimPrefix(defStr, "("), ")")
-		}
-		if types.IsTime(cd.Type(ctx)) && (strings.HasPrefix(defStr, "NOW") || strings.HasPrefix(defStr, "CURRENT_TIMESTAMP")) {
-			defStr = strings.Replace(defStr, "NOW", "CURRENT_TIMESTAMP", -1)
-			defStr = strings.TrimSuffix(defStr, "()")
-		}
-		return fmt.Sprint(defStr)
-	}
-
-	if types.IsEnum(cd.Type(ctx)) || types.IsSet(cd.Type(ctx)) {
-		return strings.Trim(defStr, "'")
-	}
-
-	v, err := cd.Eval(ctx, nil)
-	if err != nil {
-		return ""
-	}
-
-	switch l := v.(type) {
-	case time.Time:
-		v = l.Format("2006-01-02 15:04:05")
-	case []uint8:
-		hexStr := hex.EncodeToString(l)
-		v = fmt.Sprintf("0x%s", hexStr)
-	case *apd.Decimal:
-		v = l.Text('f')
-	}
-
-	if types.IsBit(cd.Type(ctx)) {
-		if i, ok := v.(uint64); ok {
-			bitStr := strconv.FormatUint(i, 2)
-			v = fmt.Sprintf("b'%s'", bitStr)
-		}
-	}
-
-	return fmt.Sprint(v)
 }
 
 func SchemaForTable(t sql.Table, db sql.Database, allColsWithDefaultValue sql.Schema) sql.Schema {

@@ -630,6 +630,14 @@ func DecimalTruncate(val *apd.Decimal, scale int32) *apd.Decimal {
 	return val
 }
 
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (DecimalType_) FormatColumnDefault(val interface{}) (string, bool) {
+	if d, ok := val.(*apd.Decimal); ok {
+		return d.Text('f'), true
+	}
+	return "", false
+}
+
 func DateToNumber(t time.Time) (res int) {
 	y, m, d := t.Date()
 	res += y * 100 * 100
