@@ -2664,6 +2664,179 @@ var GeneratedColumnTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/11338
+		Name: "generated columns cannot read themselves or later generated columns",
+		// The error is MySQL's, and PostgreSQL has its own rules for generated columns.
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (a int, b int as (a + 1), c int as (b + 1))",
+			"create table u (a int, b int as (c + 1), c int)",
+			"create table w (a int, b int as (a + 1), c int as (b + 1))",
+			"create table r (a int, k int, c int as (a + 1))",
+			"create table dd (a int, z int as (a + 1), y int as (z + 1), c int)",
+			"create table g (a int, c int default (a + 1))",
+			"create table cc (a int, c int as (a + 1), b int as (c + 1))",
+			"create table f (a int default (1), pk int primary key)",
+			"create index i on f ((a + 1))",
+			"alter table f add column z int",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "create table c1 (a int, b int as (a + c) virtual, c int as (a + 1) virtual)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create table c1 (a int, b int as (c + 1) stored, c int as (a + 1) stored)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create table c1 (a int, b int as (b + 1))",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create table c1 (a int, b int as (coalesce(a, abs(`C`))), c int as (a + 1))",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create table c1 (b int as (c + 1), c int default (5))",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create table c1 (b datetime as (c), c datetime default (now()))",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create temporary table c1 (b int as (c + 1), c int as (a + 1), a int)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:    "create table c2 (b int as (c + 1), c int)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "create table c3 (b int as (c + 1), c int default 5)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "create table c4 (b datetime as (c), c timestamp default current_timestamp)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "create table c5 (c int default (5), b int as (c + 1))",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "create table c6 (a int, b int as (a + 1), c int as (b + 1))",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "alter table t modify column b int as (a + 1) after c",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t modify column c int as (b + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t modify column b int as (c + 1)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t modify column b int as (b + 1)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t add column z int as (b + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t add column z int as (b + 1) after a",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t change column c c2 int as (b + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table u modify column c int as (a + 1) stored",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table u modify column c int default (a + 1)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table u alter column c set default (a + 1)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// rejected statements leave the tables unchanged
+				Query:    "insert into t (a) values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select * from t",
+				Expected: []sql.Row{{1, 2, 3}},
+			},
+			{
+				Query:    "alter table t add column y int as (b + 1) after b",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "alter table t add column x int as (c + 1)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "alter table u add column z int, rename column a to a2",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select a, b, y, c, x from t",
+				Expected: []sql.Row{{1, 2, 3, 3, 4}},
+			},
+			{
+				// only the order that the whole statement leaves behind matters
+				Query:    "alter table w modify column b int as (a + 1) after c, modify column c int as (a + 2)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "insert into w (a) values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select * from w",
+				Expected: []sql.Row{{1, 3, 2}},
+			},
+			{
+				Query:       "alter table w modify column b int as (a + 1) first, modify column c int as (b + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table r rename column k to k2, add column z int as (c + 1) after k2",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// a dropped column's references go with it
+				Query:    "alter table dd drop column y, modify column z int as (a + 1) after c",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "alter table g alter column c drop default, add column b int as (c + 1) first",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				// b goes on to read c2. MySQL refuses to rename a column that is read at all (error 3108).
+				Query:       "alter table cc change column c c2 int as (a + 1) after b",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// the hidden column behind a functional index doesn't count
+				Query:    "alter table f modify column a int default (1) after z",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
 }
 
 var BrokenGeneratedColumnTests = []ScriptTest{

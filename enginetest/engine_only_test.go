@@ -280,6 +280,44 @@ func (t *nonIndexableTable) IgnoreSessionData() bool {
 	return true
 }
 
+// TestAlterTableWithExistingNonPriorGeneratedColumn verifies that a table which already holds a generated column
+// reading a later one, as tables created by earlier versions can, may still be altered and repaired.
+func TestAlterTableWithExistingNonPriorGeneratedColumn(t *testing.T) {
+	require := require.New(t)
+	db := memory.NewDatabase("db")
+	pro := memory.NewDBProvider(db)
+	e := sqle.New(analyzer.NewDefault(pro), nil)
+	client := sql.Client{Address: "localhost", User: "root"}
+	session := sql.NewBaseSessionWithClientServerWithVariables("address", client, 1, e.Variables())
+	ctx := e.NewContext(context.Background(), sql.WithSession(memory.NewSession(session, pro)))
+	ctx.SetCurrentDatabase("db")
+
+	generated := func(name, expr string) *sql.Column {
+		return &sql.Column{Name: name, Source: "t", Type: types.Int32, Nullable: true, Virtual: true,
+			Generated: sql.NewUnresolvedColumnDefaultValue(expr)}
+	}
+	db.AddTable("t", memory.NewTable(ctx, db, "t", sql.NewPrimaryKeySchema(sql.Schema{
+		{Name: "a", Source: "t", Type: types.Int32, Nullable: true},
+		generated("b", "(c + 1)"),
+		generated("c", "(a + 1)"),
+	}), nil))
+
+	query := func(q string) error {
+		_, iter, _, err := e.Query(ctx, q)
+		if err != nil {
+			return err
+		}
+		_, err = sql.RowIterToRows(ctx, iter)
+		return err
+	}
+
+	require.NoError(query("alter table t add column d int"))
+	require.NoError(query("alter table t rename column b to B2"))
+	err := query("alter table t add column z int as (b2 + 1) first")
+	require.Truef(sql.ErrGeneratedColumnNonPrior.Is(err), "got %v", err)
+	require.NoError(query("alter table t modify column B2 int as (a + 1)"))
+}
+
 func TestLockTables(t *testing.T) {
 	require := require.New(t)
 	db := memory.NewDatabase("db")
