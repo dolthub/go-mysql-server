@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dolthub/vitess/go/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -190,4 +191,22 @@ func TestDateFormatEval(t *testing.T) {
 	res, err = dateFormat.Eval(nil, nil)
 	assert.NoError(t, err)
 	assert.Nil(t, res)
+}
+
+// https://github.com/dolthub/dolt/issues/12683
+func TestDateFormatZeroDate(t *testing.T) {
+	for _, zero := range []interface{}{"0000-00-00", "0000-00-00 00:00:00", types.ZeroTime} {
+		for _, format := range []string{"%x-%v", "%X-%V", "%x", "%v", "%Y-%m-%d"} {
+			t.Run(fmt.Sprintf("%v %s", zero, format), func(t *testing.T) {
+				ctx := sql.NewEmptyContext()
+				f := NewDateFormat(ctx, expression.NewLiteral(zero, types.Text), expression.NewLiteral(format, types.Text))
+				res, err := f.Eval(ctx, nil)
+				require.NoError(t, err)
+				require.Nil(t, res)
+				require.Equal(t, uint16(1), ctx.WarningCount())
+				require.Equal(t, mysql.ERTruncatedWrongValue, ctx.Warnings()[0].Code)
+				require.Contains(t, ctx.Warnings()[0].Message, "'0000-00-00")
+			})
+		}
+	}
 }
