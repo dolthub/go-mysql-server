@@ -1038,6 +1038,8 @@ var InsertScripts = []ScriptTest{
 	{
 		// https://github.com/dolthub/dolt/issues/11608
 		Name: "explicit DEFAULT for a NOT NULL column without a default value",
+		// The expected errors are MySQL's, and the trigger uses MySQL syntax.
+		Dialect: "mysql",
 		SetUpScript: []string{
 			"create table t (pk int primary key, v int not null, n int, d int not null default 7)",
 			"create table types (pk int primary key, vc varchar(10) not null, dt datetime not null, j json not null, b blob not null)",
