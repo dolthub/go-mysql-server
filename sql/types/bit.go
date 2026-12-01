@@ -287,3 +287,11 @@ func (t BitType_) Zero() interface{} {
 func (t BitType_) NumberOfBits() uint8 {
 	return t.numOfBits
 }
+
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (BitType_) FormatColumnDefault(val interface{}) (string, bool) {
+	if i, ok := val.(uint64); ok {
+		return fmt.Sprintf("b'%b'", i), true
+	}
+	return "", false
+}

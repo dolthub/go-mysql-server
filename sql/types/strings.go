@@ -929,6 +929,14 @@ func (t StringType) IsStringType() bool {
 	return true
 }
 
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (StringType) FormatColumnDefault(val interface{}) (string, bool) {
+	if b, ok := val.([]uint8); ok {
+		return fmt.Sprintf("0x%x", b), true
+	}
+	return "", false
+}
+
 // TODO: move me
 func AppendAndSliceString(buffer []byte, addition string) (slice []byte) {
 	stop := len(buffer)

@@ -76,6 +76,13 @@ type SchemaFormatter interface {
 	// FormatExpression returns the text shown for an expression that a table persists, such as a column default, a
 	// generated column, or a check constraint.
 	FormatExpression(ctx *Context, expr Expression) string
+	// FormatColumnDefault formats |def| as a metadata column default and reports
+	// whether a non-NULL default is present.
+	//
+	// Unlike FormatExpression, which preserves SQL quoting and outer parentheses
+	// for DDL statements, this returns the unquoted display value expected in
+	// catalog metadata views.
+	FormatColumnDefault(ctx *Context, def *ColumnDefaultValue) (string, bool)
 	// QuoteIdentifier returns the identifier given quoted according to this parser's dialect. This is used to
 	// standardize identifiers that cannot be parsed without quoting, because they break the normal identifier naming
 	// rules (such as containing spaces)
@@ -297,6 +304,36 @@ func (m *MySqlSchemaFormatter) GenerateCreateTableCheckConstraintClause(checkNam
 // FormatExpression implements the SchemaFormatter interface.
 func (m *MySqlSchemaFormatter) FormatExpression(ctx *Context, expr Expression) string {
 	return expr.String()
+}
+
+// FormatColumnDefault implements SchemaFormatter.
+func (m *MySqlSchemaFormatter) FormatColumnDefault(ctx *Context, def *ColumnDefaultValue) (string, bool) {
+	if def == nil {
+		return "", false
+	}
+
+	if !def.IsLiteral() {
+		if def.IsParenthesized() {
+			return m.FormatExpression(ctx, def.Expr), true
+		}
+		return m.FormatExpression(ctx, def), true
+	}
+
+	v, err := def.Eval(ctx, nil)
+	if err != nil {
+		return "", true
+	}
+	if v == nil {
+		return "", false
+	}
+
+	if df, ok := def.Type(ctx).(ColumnDefaultFormatter); ok {
+		if s, formatted := df.FormatColumnDefault(v); formatted {
+			return s, true
+		}
+	}
+
+	return fmt.Sprint(v), true
 }
 
 // QuoteIdentifier wraps the specified identifier in backticks and escapes all occurrences of backticks in the

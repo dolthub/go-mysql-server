@@ -417,6 +417,15 @@ func (t datetimeType) ToString(val time.Time) (string, error) {
 	return encodings.BytesToString(buf), nil
 }
 
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (t datetimeType) FormatColumnDefault(val interface{}) (string, bool) {
+	if tm, ok := val.(time.Time); ok {
+		s, err := t.ToString(tm)
+		return s, err == nil
+	}
+	return "", false
+}
+
 // precisionConversion is a conversion ratio to divide time.Second by to truncate the appropriate amount for the
 // precision of a type with time info
 var precisionConversion = [7]int64{
