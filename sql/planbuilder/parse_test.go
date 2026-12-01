@@ -3072,6 +3072,22 @@ func TestPlanBuilderErr(t *testing.T) {
 			Query: "SELECT CAST('abc' AS NCHAR(1431655766))",
 			Err:   "char(n) value is out of range in 'cast_as_char'",
 		},
+		{
+			Query: "SELECT ABS(*)",
+			Err:   "a '*' is in a context where it is not allowed.",
+		},
+		{
+			Query: "SELECT LEFT(*, 1)",
+			Err:   "a '*' is in a context where it is not allowed.",
+		},
+		{
+			Query: "SELECT COALESCE(*)",
+			Err:   "a '*' is in a context where it is not allowed.",
+		},
+		{
+			Query: "SELECT ST_GEOHASH(*, 0, 0)",
+			Err:   "a '*' is in a context where it is not allowed.",
+		},
 	}
 
 	db := memory.NewDatabase("mydb")
