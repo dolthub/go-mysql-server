@@ -766,7 +766,20 @@ func getResolvedTable(ctx *sql.Context, node sql.Node) *plan.ResolvedTable {
 	return table
 }
 
+// checkFilePrivilege requires the global FILE privilege, which guards every statement that reads or writes files on
+// the server host.
+func (b *Builder) checkFilePrivilege() {
+	auth := ast.AuthInformation{AuthType: ast.AuthType_FILE, TargetType: ast.AuthTargetType_Global}
+	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil && b.authEnabled {
+		b.handleErr(err)
+	}
+}
+
 func (b *Builder) buildInto(inScope *scope, into *ast.Into) {
+	if into.Dumpfile != "" || into.Outfile != "" {
+		b.checkFilePrivilege()
+	}
+
 	if into.Dumpfile != "" {
 		inScope.node = plan.NewInto(inScope.node, nil, "", into.Dumpfile)
 		return

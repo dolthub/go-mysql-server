@@ -132,6 +132,148 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
+		// No assertion here opens a file: either the privilege check rejects the statement, the file to read does
+		// not exist, or the file to write ("." is used) already exists.
+		Name: "Reading or writing server files requires the FILE privilege",
+		SetUpScript: []string{
+			"CREATE TABLE file_t (pk INT PRIMARY KEY);",
+			"CREATE USER usage_only@localhost;",
+			"CREATE USER all_on_db@localhost;",
+			"GRANT ALL ON mydb.* TO all_on_db@localhost;",
+			"CREATE USER file_user@localhost;",
+			"GRANT FILE ON *.* TO file_user@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "usage_only",
+				Host:        "localhost",
+				Query:       "SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "SELECT pk FROM mydb.file_t WHERE pk IN (SELECT LENGTH(LOAD_FILE('/nonexistent/file_priv_test')));",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CREATE VIEW mydb.file_v AS SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "PREPARE file_stmt FROM 'SELECT LOAD_FILE(?)';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CREATE TABLE mydb.file_default (pk INT PRIMARY KEY, b LONGBLOB DEFAULT (LOAD_FILE('/nonexistent/file_priv_test')));",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CREATE TABLE mydb.file_generated (pk INT PRIMARY KEY, b LONGBLOB AS (LOAD_FILE('/nonexistent/file_priv_test')));",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER mydb.file_trigger BEFORE INSERT ON mydb.file_t FOR EACH ROW SET @file_priv_var = LOAD_FILE('/nonexistent/file_priv_test');",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CREATE EVENT mydb.file_event ON SCHEDULE EVERY 1 HOUR DO SET @file_priv_var = LOAD_FILE('/nonexistent/file_priv_test');",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				// Procedure bodies are checked when called, against the caller's privileges.
+				User:     "all_on_db",
+				Host:     "localhost",
+				Query:    "CREATE PROCEDURE mydb.file_proc() SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CALL mydb.file_proc();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "file_user",
+				Host:     "localhost",
+				Query:    "SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				User:        "usage_only",
+				Host:        "localhost",
+				Query:       "SELECT 1 INTO OUTFILE '.';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "SELECT * FROM mydb.file_t INTO OUTFILE '.';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "SELECT * FROM mydb.file_t INTO DUMPFILE '.';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "file_user",
+				Host:        "localhost",
+				Query:       "SELECT 1 INTO OUTFILE '.';",
+				ExpectedErr: sql.ErrFileExists,
+			},
+			{
+				User:        "file_user",
+				Host:        "localhost",
+				Query:       "SELECT 1 INTO DUMPFILE '.';",
+				ExpectedErr: sql.ErrFileExists,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "SELECT 1 INTO OUTFILE '.';",
+				ExpectedErr: sql.ErrFileExists,
+			},
+			{
+				User:     "all_on_db",
+				Host:     "localhost",
+				Query:    "SELECT 1 INTO @file_priv_var;",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "LOAD DATA INFILE '/nonexistent/file_priv_test' INTO TABLE mydb.file_t;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+		},
+	},
+	{
 		Name: "Create user limits",
 		Assertions: []UserPrivilegeTestAssertion{
 			{
