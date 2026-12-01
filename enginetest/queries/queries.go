@@ -4916,6 +4916,13 @@ SELECT * FROM cte WHERE  d = 2;`,
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12678
+		Query: `SELECT substr('abcdefgh', 6, 9223372036854775807), mid('abcdefgh', -3, 9223372036854775807), substring('abcdefgh' FROM 1 FOR 9223372036854775807)`,
+		Expected: []sql.Row{
+			{"fgh", "fgh", "abcdefgh"},
+		},
+	},
+	{
 		Query: `SELECT COUNT(*) AS cnt, fi FROM (
 			SELECT tbl.s AS fi
 			FROM mytable tbl
