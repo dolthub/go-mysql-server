@@ -170,6 +170,24 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12646
+		Name: "LEFT and RIGHT take the text of a JSON value",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, j JSON)",
+			`INSERT INTO t VALUES (1, '{"a": 1}')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT LEFT(j, 2), RIGHT(j, 2) FROM t",
+				Expected: []sql.Row{{`{"`, "1}"}},
+			},
+			{
+				Query:    "SELECT LEFT(JSON_OBJECT('a', 1), 2), RIGHT(CAST('[1, 2]' AS JSON), 3)",
+				Expected: []sql.Row{{`{"`, " 2]"}},
+			},
+		},
+	},
+	{
 		Name: "json_object works on text values from tables",
 		Assertions: []ScriptTestAssertion{
 			{

@@ -389,6 +389,13 @@ func (l Left) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			return nil, err
 		}
 		text = []rune(string(b))
+	case sql.JSONWrapper:
+		// MySQL takes the characters of the JSON value's text.
+		s, err := types.JsonToMySqlString(ctx, str)
+		if err != nil {
+			return nil, err
+		}
+		text = []rune(s)
 	case nil:
 		return nil, nil
 	default:
@@ -507,6 +514,13 @@ func (r Right) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			return nil, err
 		}
 		text = []rune(string(b))
+	case sql.JSONWrapper:
+		// MySQL takes the characters of the JSON value's text.
+		s, err := types.JsonToMySqlString(ctx, str)
+		if err != nil {
+			return nil, err
+		}
+		text = []rune(s)
 	case nil:
 		return nil, nil
 	default:

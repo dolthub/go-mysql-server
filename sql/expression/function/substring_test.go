@@ -226,6 +226,7 @@ func TestLeft(t *testing.T) {
 		{"len == 0", sql.NewRow("foo", 0), "", false},
 		{"len < 0", sql.NewRow("foo", -1), "", false},
 		{"len < string.len", sql.NewRow("foo", 2), "fo", false},
+		{"json document", sql.NewRow(types.MustJSON(`{"a": 1}`), 2), `{"`, false},
 		{"bad string type", sql.NewRow(1, 1), "", true},
 		{"bad len type", sql.NewRow("hello", "hello"), "", true},
 	}
@@ -267,6 +268,7 @@ func TestRight(t *testing.T) {
 		{"len == 0", sql.NewRow("foo", 0), "", false},
 		{"len < 0", sql.NewRow("foo", -1), "", false},
 		{"len < string.len", sql.NewRow("foo", 2), "oo", false},
+		{"json document", sql.NewRow(types.MustJSON(`{"a": 1}`), 2), "1}", false},
 		{"bad string type", sql.NewRow(1, 1), "", true},
 		{"bad len type", sql.NewRow("hello", "hello"), "", true},
 	}
