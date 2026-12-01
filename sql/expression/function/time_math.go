@@ -680,6 +680,12 @@ func (t *TimestampDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error)
 
 	unit = strings.TrimPrefix(strings.ToLower(unit.(string)), "sql_tsi_")
 
+	// A value that cannot be converted to a datetime, such as the number 1,
+	// converts to nil with a truncation warning. MySQL returns NULL for it.
+	if expr1 == nil || expr2 == nil {
+		return nil, nil
+	}
+
 	time1 := expr1.(time.Time)
 	time2 := expr2.(time.Time)
 

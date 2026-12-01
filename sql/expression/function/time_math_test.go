@@ -690,6 +690,11 @@ func TestTimestampDiff(t *testing.T) {
 		{"first timestamp is null", types.Text, types.Text, types.Text, sql.NewRow("YEAR", nil, "2021-09-04 02:00:02"), nil, false},
 		{"second timestamp is null", types.Text, types.Text, types.Text, sql.NewRow("YEAR", "2016-09-04 00:00:01", nil), nil, false},
 		{"both timestamps are null", types.Text, types.Text, types.Text, sql.NewRow("YEAR", nil, nil), nil, false},
+		// https://github.com/dolthub/dolt/issues/12679
+		{"numeric arguments that are not datetimes", types.Text, types.Int64, types.Int64, sql.NewRow("SECOND", int64(1), int64(1)), nil, false},
+		{"first argument is not a datetime number", types.Text, types.Int64, types.Text, sql.NewRow("SECOND", int64(1), "2020-12-12"), nil, false},
+		{"second argument is not a datetime number", types.Text, types.Text, types.Int64, sql.NewRow("MICROSECOND", "2020-12-12", int64(1)), nil, false},
+		{"numeric datetime arguments", types.Text, types.Int64, types.Int64, sql.NewRow("DAY", int64(20201212), int64(20201215)), int64(3), false},
 	}
 
 	for _, tt := range testCases {
