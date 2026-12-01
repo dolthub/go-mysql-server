@@ -47,12 +47,17 @@ func newEnabledEvent(ctx *sql.Context, edb sql.EventDatabase, event sql.EventDef
 		return nil, false, err
 	}
 	if eventEnded {
-		if event.OnCompletionPreserve || overflowed {
+		if event.OnCompletionPreserve {
 			event.Status = sql.EventStatus_Disable.String()
 			_, err = edb.UpdateEvent(ctx, event.Name, event)
 		} else {
 			err = edb.DropEvent(ctx, event.Name)
 		}
+		return nil, false, err
+	}
+	if overflowed {
+		event.Status = sql.EventStatus_Disable.String()
+		_, err = edb.UpdateEvent(ctx, event.Name, event)
 		return nil, false, err
 	}
 	username, address, err := getUsernameAndAddressFromDefiner(event.Definer)
@@ -112,9 +117,8 @@ func (e *enabledEvent) updateEventAfterExecution(ctx *sql.Context, edb sql.Event
 			return ended, err
 		}
 	}
-
 	if ended {
-		if e.event.OnCompletionPreserve || overflowed {
+		if e.event.OnCompletionPreserve {
 			e.event.Status = sql.EventStatus_Disable.String()
 		} else {
 			err = edb.DropEvent(ctx, e.event.Name)
@@ -123,6 +127,8 @@ func (e *enabledEvent) updateEventAfterExecution(ctx *sql.Context, edb sql.Event
 			}
 			return true, nil
 		}
+	} else if overflowed {
+		e.event.Status = sql.EventStatus_Disable.String()
 	} else {
 		e.nextExecutionAt = nextExecutionAt
 	}
