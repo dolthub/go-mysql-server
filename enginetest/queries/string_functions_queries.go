@@ -553,6 +553,60 @@ var StringFunctionsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12612
+		Name:    "REVERSE and SUBSTRING of integer arguments return strings",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE r (id INT PRIMARY KEY, t TINYINT, i INT, b BIGINT, v VARCHAR(20));",
+			"INSERT INTO r VALUES (1, 127, 2147483647, 9223372036854775807, '127'), (2, 105, 105, 105, '105'), (3, -5, -5, -5, '-5'), (4, 100, 100, 100, '100');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT REVERSE(t) AS rt, REVERSE(i) AS ri, REVERSE(b) AS rb, REVERSE(v) AS rv FROM r ORDER BY id;",
+				Expected: []sql.Row{
+					{"721", "7463847412", "7085774586302733229", "721"},
+					{"501", "501", "501", "501"},
+					{"5-", "5-", "5-", "5-"},
+					{"001", "001", "001", "001"},
+				},
+				ExpectedColumns: sql.Schema{
+					{Name: "rt", Type: types.LongText},
+					{Name: "ri", Type: types.LongText},
+					{Name: "rb", Type: types.LongText},
+					{Name: "rv", Type: types.LongText},
+				},
+			},
+			{
+				Query: "SELECT SUBSTRING(t, 2) AS st, SUBSTRING(i, 2) AS si, SUBSTRING(b, 2) AS sb, SUBSTRING(v, 2) AS sv, MID(i, 2) AS mi FROM r ORDER BY id;",
+				Expected: []sql.Row{
+					{"27", "147483647", "223372036854775807", "27", "147483647"},
+					{"05", "05", "05", "05", "05"},
+					{"5", "5", "5", "5", "5"},
+					{"00", "00", "00", "00", "00"},
+				},
+				ExpectedColumns: sql.Schema{
+					{Name: "st", Type: types.LongText},
+					{Name: "si", Type: types.LongText},
+					{Name: "sb", Type: types.LongText},
+					{Name: "sv", Type: types.LongText},
+					{Name: "mi", Type: types.LongText},
+				},
+			},
+			{
+				Query: "SELECT REVERSE(127) AS r127, REVERSE(100) AS r100, REVERSE(2147483647) AS rmax, SUBSTRING(105, 2) AS s105;",
+				Expected: []sql.Row{
+					{"721", "001", "7463847412", "05"},
+				},
+				ExpectedColumns: sql.Schema{
+					{Name: "r127", Type: types.LongText},
+					{Name: "r100", Type: types.LongText},
+					{Name: "rmax", Type: types.LongText},
+					{Name: "s105", Type: types.LongText},
+				},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12606
 		Name:    "FROM_BASE64 nullability, ENUM, SET, and utf16 columns",
 		Dialect: "mysql",
