@@ -118,6 +118,42 @@ var CharsetCollationEngineTests = []ScriptTest{
 				Query:       "ALTER TABLE test3 MODIFY COLUMN v1 VARCHAR(255) COLLATE utf8mb4_sr_latn_0900_as_cs;",
 				ExpectedErr: sql.ErrCollationNotYetImplementedTemp,
 			},
+			{
+				// https://github.com/dolthub/dolt/issues/12680
+				Query:       "SELECT CONVERT('abc' USING ujis);",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				Query:       "SELECT CONVERT('abc' USING sjis);",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				// https://github.com/dolthub/dolt/issues/12677
+				Query:       "SELECT INET6_ATON(CONVERT('1::1' USING ucs2));",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				Query:       "SELECT CHAR(65 USING ujis);",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				Query:       "SELECT CHAR(65 USING ucs2) IS NULL;",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				Query:       "SELECT CHAR(NULL USING ujis);",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				// A NULL value needs no conversion.
+				Query:    "SELECT CONVERT(NULL USING ujis);",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				// Implemented character sets still convert.
+				Query:    "SELECT CONVERT('abc' USING latin1), CHAR(65 USING latin1);",
+				Expected: []sql.Row{{"abc", "A"}},
+			},
 		},
 	},
 	{
