@@ -305,8 +305,7 @@ func TestEventSchedulerKeepsFutureAtEvent(t *testing.T) {
 	ee.addEvent(sqlCtx, db, event)
 	ee.notify()
 
-	time.Sleep(5 * time.Second)
-
+	time.Sleep(3 * time.Second)
 	require.Equal(t, ee.list.len(), 1)
 	runningEvent := ee.list.peek()
 	if runningEvent.event.Status != sql.EventStatus_Enable.String() {
