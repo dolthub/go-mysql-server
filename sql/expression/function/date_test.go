@@ -193,10 +193,12 @@ func TestUnixTimestamp(t *testing.T) {
 		// []byte rather than string. Before the []byte handling in NewUnixTimestamp, any of
 		// these arguments panicked at plan-build time (e.g. SELECT UNIX_TIMESTAMP(x'32303030')).
 		{
-			name: "binary non-date gives 0",
-			args: []sql.Expression{expression.NewLiteral([]byte("d0lthub"), types.Blob)},
-			typ:  types.Int64,
-			exp:  int64(0),
+			name:     "binary non-date gives 0",
+			args:     []sql.Expression{expression.NewLiteral([]byte("d0lthub"), types.Blob)},
+			typ:      types.Int64,
+			exp:      int64(0),
+			warnCode: 1292,
+			warnMsg:  "Incorrect datetime value: 0x64306C74687562",
 		},
 		{
 			name: "binary date",

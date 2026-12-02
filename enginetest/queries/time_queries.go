@@ -17,6 +17,8 @@ package queries
 import (
 	"time"
 
+	"github.com/dolthub/vitess/go/mysql"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -766,6 +768,33 @@ var TemporalScriptTests = []ScriptTest{
 				Expected: []sql.Row{
 					{"1577898000", "123456"},
 				},
+			},
+		},
+	},
+	{
+		Name:        "unix_timestamp with binary string literals",
+		Dialect:     "mysql",
+		SetUpScript: []string{"set time_zone = 'UTC';"},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select unix_timestamp(x'32303030');",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "show warnings;",
+				Expected: []sql.Row{{"Warning", mysql.ERTruncatedWrongValue, "Incorrect datetime value: 0x32303030"}},
+			},
+			{
+				// TODO: server engine is not respecting timezone
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "select unix_timestamp(x'323031382d30352d30322031323a33343a3536');",
+				Expected:                      []sql.Row{{1525264496}},
+			},
+			{
+				// TODO: server engine is not respecting timezone
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "select unix_timestamp(0x323031382d30352d30322031323a33343a35362e313233);",
+				Expected:                      []sql.Row{{"1525264496.123"}},
 			},
 		},
 	},
