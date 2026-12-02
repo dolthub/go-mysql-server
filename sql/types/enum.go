@@ -338,6 +338,14 @@ func (t EnumType) At(idx int) (string, bool) {
 	return t.idxToVal[idx-1], true
 }
 
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (t EnumType) FormatColumnDefault(val interface{}) (string, bool) {
+	if idx, ok := val.(uint16); ok {
+		return t.At(int(idx))
+	}
+	return "", false
+}
+
 // CharacterSet implements EnumType interface.
 func (t EnumType) CharacterSet() sql.CharacterSetID {
 	return t.collation.CharacterSet()

@@ -355,6 +355,15 @@ func (t SetType) NewReencoder(dstType sql.Type) (sql.Reencoder, bool) {
 	return r, true
 }
 
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (t SetType) FormatColumnDefault(val interface{}) (string, bool) {
+	if bits, ok := val.(uint64); ok {
+		s, err := t.BitsToString(bits)
+		return s, err == nil
+	}
+	return "", false
+}
+
 type setReencoder struct {
 	src         SetType
 	validMask   uint64

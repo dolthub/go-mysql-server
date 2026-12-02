@@ -443,6 +443,23 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		Name: "json_value rejects an invalid coercion type",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          `select json_value('{"a": 1}', '$.a', 'bogus')`,
+				ExpectedErrStr: "invalid type for json_value: bogus",
+			},
+			{
+				Query:          `select json_value('{"a": 1}', '$.a', NULL)`,
+				ExpectedErrStr: "invalid type for json_value: NULL",
+			},
+			{
+				Query:          `select json_value(NULL, NULL, NULL)`,
+				ExpectedErrStr: "invalid type for json_value: NULL",
+			},
+		},
+	},
+	{
 		Name: "json_value preserves types",
 		Assertions: []ScriptTestAssertion{
 			{
@@ -1526,6 +1543,36 @@ var JsonScripts = []ScriptTest{
 			{
 				Query:          `select JSON_LENGTH('[1e1000]');`,
 				ExpectedErrStr: "Invalid JSON text in argument 1 to function json_length: \"Number too big to be stored in double.\"",
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12626
+		Name: "json_value and json_contains with null or non-string path",
+		SetUpScript: []string{
+			"create table t (id int primary key, p json, jp varchar(10));",
+			"insert into t values (1, '{\"a\":1}', null), (2, '{\"a\":2}', '$.a');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `select json_value('{"a":1}', null);`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `select id, json_value(p, jp) from t order by id;`,
+				Expected: []sql.Row{{1, nil}, {2, "2"}},
+			},
+			{
+				Query:          `select json_value('{"a":1}', 1);`,
+				ExpectedErrStr: "Invalid JSON path expression. Path must start with '$', but received: '1'",
+			},
+			{
+				Query:          `select json_value('{"a":1}', 1+1);`,
+				ExpectedErrStr: "Invalid JSON path expression. Path must start with '$', but received: '2'",
+			},
+			{
+				Query:    `select json_contains('{"a":1}', '1', null);`,
+				Expected: []sql.Row{{nil}},
 			},
 		},
 	},
