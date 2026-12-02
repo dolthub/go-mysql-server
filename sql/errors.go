@@ -176,6 +176,9 @@ var (
 	// ErrColumnDefaultDatetimeOnlyFunc is returned when a non datetime/timestamp column attempts to declare now/current_timestamp as a default value literal.
 	ErrColumnDefaultDatetimeOnlyFunc = errors.NewKind("only datetime/timestamp may declare default values of now()/current_timestamp() without surrounding parentheses")
 
+	// ErrDatetimeFieldOverflow is returned when a datetime field exceeds the max datetime value.
+	ErrDatetimeFieldOverflow = errors.NewKind("datetime field overflow")
+
 	// ErrColumnDefaultSubquery is returned when a default value contains a subquery.
 	ErrColumnDefaultSubquery = errors.NewKind("default value on column `%s` may not contain subqueries")
 

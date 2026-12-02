@@ -230,8 +230,8 @@ func (c *CreateEvent) WithExpressions(ctx *sql.Context, exprs ...sql.Expression)
 
 // RowIter implements the sql.Node interface.
 func (c *CreateEvent) RowIter(ctx *sql.Context, _ sql.Row) (sql.RowIter, error) {
-	eventCreationTime := ctx.QueryTime()
 	// TODO: event time values are evaluated in 'SYSTEM' TZ for now (should be session TZ)
+	eventCreationTime := ctx.QueryTime().Truncate(time.Second)
 	eventDefinition, err := c.GetEventDefinition(ctx, eventCreationTime, eventCreationTime, time.Time{}, sql.SystemTimezoneOffset())
 	if err != nil {
 		return nil, err
@@ -382,10 +382,17 @@ func (c *createEventIter) Next(ctx *sql.Context) (sql.Row, error) {
 	c.event.SqlMode = mode.String()
 
 	// checks if the defined ENDS time is before STARTS time
-	if c.event.HasEnds {
-		if c.event.Ends.Sub(c.event.Starts).Seconds() < 0 {
-			return nil, sql.ErrEventEndsBeforeStarts.New()
-		}
+	if c.event.HasEnds && c.event.Ends.Before(c.event.Starts) {
+		return nil, sql.ErrEventEndsBeforeStarts.New()
+	}
+
+	// Silently disable events that would overflow the duration or datetime
+	_, _, overflows, err := c.event.NextExecutionTime(c.event.Starts)
+	if err != nil {
+		return nil, err
+	}
+	if overflows {
+		c.event.Status = sql.EventStatus_Disable.String()
 	}
 
 	enabled, err := c.eventDb.SaveEvent(ctx, c.event)
@@ -403,7 +410,7 @@ func (c *createEventIter) Next(ctx *sql.Context) (sql.Row, error) {
 
 	if c.event.HasExecuteAt {
 		// If the event execution time is in the past and is set.
-		if c.event.ExecuteAt.Sub(c.event.CreatedAt).Seconds() <= -1 {
+		if c.event.ExecuteAt.Before(c.event.CreatedAt) {
 			if c.event.OnCompletionPreserve && ctx != nil && ctx.Session != nil {
 				// If ON COMPLETION PRESERVE is defined, the event is disabled.
 				c.event.Status = sql.EventStatus_Disable.String()
