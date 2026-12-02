@@ -416,17 +416,20 @@ func (b *Builder) simplifySetExpr(name *ast.ColName, varScope ast.SetScope, val 
 		}
 
 		switch varScope {
-		case ast.SetScope_None, ast.SetScope_Session, ast.SetScope_Global:
+		case ast.SetScope_None, ast.SetScope_Session:
 			// The reset value may have been defined when this session started.
 			value, defaultErr := b.ctx.GetSessionVariableDefault(b.ctx, varName)
-			if defaultErr != nil && varScope == ast.SetScope_Global {
-				// GLOBAL-only variables have no session default.
-				value, defaultErr = b.globalVariableDefault(varName)
+			if defaultErr != nil {
+				b.handleErr(defaultErr)
 			}
-			if defaultErr == nil {
-				return expression.NewLiteral(value, types.ApproximateTypeFromValue(value)), true
+			return expression.NewLiteral(value, types.ApproximateTypeFromValue(value)), true
+		case ast.SetScope_Global:
+			globalVar, _, ok := b.ctx.SystemVariables().GetGlobal(varName)
+			if !ok {
+				b.handleErr(sql.ErrUnknownSystemVariable.New(varName))
 			}
-			err = defaultErr
+			value := globalVar.GetDefault()
+			return expression.NewLiteral(value, types.ApproximateTypeFromValue(value)), true
 		case ast.SetScope_Persist, ast.SetScope_PersistOnly:
 			err = fmt.Errorf("%wsetting default for '%s'", sql.ErrUnsupportedFeature.New(), varScope)
 		case ast.SetScope_User:
@@ -437,20 +440,4 @@ func (b *Builder) simplifySetExpr(name *ast.ColName, varScope ast.SetScope, val 
 		b.handleErr(err)
 	}
 	return nil, false
-}
-
-// globalVariableDefault returns the default value of the system variable |varName|, as a value that can be assigned
-// to it.
-func (b *Builder) globalVariableDefault(varName string) (interface{}, error) {
-	sysVar, _, ok := b.ctx.SystemVariables().GetGlobal(varName)
-	if !ok {
-		return nil, sql.ErrUnknownSystemVariable.New(varName)
-	}
-	value := sysVar.GetDefault()
-	if setType, ok := sysVar.GetType().(sql.SetType); ok {
-		if bits, ok := value.(uint64); ok {
-			return setType.BitsToString(bits)
-		}
-	}
-	return value, nil
 }
