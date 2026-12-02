@@ -168,7 +168,15 @@ func NewUnixTimestamp(ctx *sql.Context, args ...sql.Expression) (sql.Expression,
 	// special case: text types with fractional seconds preserve scale
 	// e.g. '2000-01-02 12:34:56.000' -> scale 3
 	if types.IsText(arg.Type(ctx)) {
-		dateStr := date.(string)
+		// Binary string types (BINARY/VARBINARY/BLOB) satisfy IsText but evaluate to []byte
+		// rather than string, so handle both representations here.
+		var dateStr string
+		switch v := date.(type) {
+		case string:
+			dateStr = v
+		case []byte:
+			dateStr = string(v)
+		}
 		idx := strings.Index(dateStr, ".")
 		if idx != -1 {
 			dateStr = strings.TrimSpace(dateStr[idx:])
