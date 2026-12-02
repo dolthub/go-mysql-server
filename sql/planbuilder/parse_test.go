@@ -3031,6 +3031,19 @@ func TestPlanBuilderErr(t *testing.T) {
 			Query: "SELECT CAST('10:00:00' AS TIME(7))",
 			Err:   "Too big precision 7 specified. Maximum is 6.",
 		},
+		// Test display width out of range (MySQL error 1439, dolthub/dolt#12676)
+		{
+			Query: "SELECT CAST('abc' AS BINARY(9223372036854775807))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS CHAR(9223372036854775807))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CONVERT('abc', BINARY(9223372036854775807))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
 	}
 
 	db := memory.NewDatabase("mydb")

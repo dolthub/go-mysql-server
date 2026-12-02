@@ -79,6 +79,10 @@ var (
 	// ErrViewRecursion is returned when a view references itself, either directly or through other views.
 	ErrViewRecursion = newMySQLKind("`%s`.`%s` contains view recursion", 1462, mysql.SSUnknownSQLState)
 
+	// ErrTooBigDisplayWidth is returned when a CAST/CONVERT display width exceeds the maximum allowed value.
+	// MySQL raises error 1439 in this case, e.g. CAST(x AS CHAR(n)) or CAST(x AS BINARY(n)) with a huge n.
+	ErrTooBigDisplayWidth = newMySQLKind("Display width out of range for column '%s' (max = %d)", 1439, mysql.SSUnknownSQLState)
+
 	// ErrGeneratedColumnRecursion is returned when resolving a table's generated column expressions requires resolving
 	// the same table's generated columns again, e.g. through a subquery stored in a functional index expression.
 	ErrGeneratedColumnRecursion = errors.NewKind("generated column expressions on table `%s`.`%s` reference the table recursively")

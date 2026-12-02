@@ -124,6 +124,12 @@ func (f *factory) buildConvert(ctx *sql.Context, expr sql.Expression, castToType
 		truncates = hasTypeLength
 	}
 
+	// MySQL rejects display widths above 4294967295 for CHAR/NCHAR/BINARY conversions with error 1439,
+	// instead of attempting a huge allocation that panics (see dolthub/dolt#12676).
+	if truncates && typeLength > 4294967295 {
+		return nil, sql.ErrTooBigDisplayWidth.New("cast as char", 4294967295)
+	}
+
 	if truncates {
 		n = expression.NewConvertWithExplicitLength(expr, convType, castToType, typeLength, typeScale)
 	} else {
