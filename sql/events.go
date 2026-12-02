@@ -129,7 +129,7 @@ func (e *EventDefinition) NextExecutionTime(curTime time.Time) (
 	err error,
 ) {
 	if e.HasExecuteAt {
-		return e.ExecuteAt, curTime.Before(e.ExecuteAt), false, nil
+		return e.ExecuteAt, e.ExecuteAt.Before(curTime), false, nil
 	}
 
 	duration, overflow, err := convIntervalToDuration(e.ExecuteEvery)

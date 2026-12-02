@@ -290,13 +290,14 @@ func TestEventSchedulerKeepsFutureAtEvent(t *testing.T) {
 
 	now := time.Now().Truncate(time.Second)
 	event := sql.EventDefinition{
-		Name:        "event1",
-		EventBody:   "SELECT 1",
-		Status:      sql.EventStatus_Enable.String(),
-		Definer:     "`root`@`localhost`",
-		CreatedAt:   now,
-		LastAltered: now,
-		Starts:      now.Add(time.Hour),
+		Name:         "event1",
+		EventBody:    "SELECT 1",
+		Status:       sql.EventStatus_Enable.String(),
+		Definer:      "`root`@`localhost`",
+		CreatedAt:    now,
+		LastAltered:  now,
+		HasExecuteAt: true,
+		ExecuteAt:    now.Add(time.Hour),
 	}
 	db.setEvents(0, event)
 	sqlCtx, err := newCtx()
@@ -304,9 +305,11 @@ func TestEventSchedulerKeepsFutureAtEvent(t *testing.T) {
 	ee.addEvent(sqlCtx, db, event)
 	ee.notify()
 
-	select {
-	case <-executed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the enabled event was never executed")
+	time.Sleep(5 * time.Second)
+
+	require.Equal(t, ee.list.len(), 1)
+	runningEvent := ee.list.peek()
+	if runningEvent.event.Status != sql.EventStatus_Enable.String() {
+		t.Fatalf("the event was not enabled, got %s", event.Status)
 	}
 }
