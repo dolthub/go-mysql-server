@@ -211,3 +211,102 @@ func TestEventExecutorRunsEventsWhenDue(t *testing.T) {
 		}
 	}
 }
+
+// TestEventSchedulerRunsEveryEventOnCreation verifies that the event executor runs the moment it is created.
+func TestEventSchedulerRunsEveryEventOnCreation(t *testing.T) {
+	db := &quiescableEventDatabase{
+		Database: memory.NewDatabase("db"),
+		loaded:   make(chan struct{}, 1),
+	}
+	newCtx := func() (*sql.Context, error) {
+		return sql.NewContext(context.Background(), sql.WithSession(sql.NewBaseSession())), nil
+	}
+	executed := make(chan struct{}, 10)
+	runQuery := func(*sql.Context, string, string, string, string) error {
+		select {
+		case executed <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	bThreads := sql.NewBackgroundThreads()
+	defer bThreads.Shutdown()
+	ee := newEventExecutor(bThreads, newCtx, runQuery, 30)
+	ee.catalog = singleDatabaseCatalog{db: db}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go ee.start(ctx)
+
+	now := time.Now().Truncate(time.Second)
+	event := sql.EventDefinition{
+		Name:         "event1",
+		EventBody:    "SELECT 1",
+		Status:       sql.EventStatus_Enable.String(),
+		Definer:      "`root`@`localhost`",
+		CreatedAt:    now,
+		LastAltered:  now,
+		Starts:       now,
+		ExecuteEvery: "1 HOUR",
+	}
+	db.setEvents(0, event)
+	sqlCtx, err := newCtx()
+	require.NoError(t, err)
+	ee.addEvent(sqlCtx, db, event)
+	ee.notify()
+
+	select {
+	case <-executed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the enabled event was never executed")
+	}
+}
+
+// TestEventSchedulerKeepsFutureAtEvent verifies that the event executor runs the moment it is created.
+func TestEventSchedulerKeepsFutureAtEvent(t *testing.T) {
+	db := &quiescableEventDatabase{
+		Database: memory.NewDatabase("db"),
+		loaded:   make(chan struct{}, 1),
+	}
+	newCtx := func() (*sql.Context, error) {
+		return sql.NewContext(context.Background(), sql.WithSession(sql.NewBaseSession())), nil
+	}
+	executed := make(chan struct{}, 10)
+	runQuery := func(*sql.Context, string, string, string, string) error {
+		select {
+		case executed <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	bThreads := sql.NewBackgroundThreads()
+	defer bThreads.Shutdown()
+	ee := newEventExecutor(bThreads, newCtx, runQuery, 30)
+	ee.catalog = singleDatabaseCatalog{db: db}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go ee.start(ctx)
+
+	now := time.Now().Truncate(time.Second)
+	event := sql.EventDefinition{
+		Name:        "event1",
+		EventBody:   "SELECT 1",
+		Status:      sql.EventStatus_Enable.String(),
+		Definer:     "`root`@`localhost`",
+		CreatedAt:   now,
+		LastAltered: now,
+		Starts:      now.Add(time.Hour),
+	}
+	db.setEvents(0, event)
+	sqlCtx, err := newCtx()
+	require.NoError(t, err)
+	ee.addEvent(sqlCtx, db, event)
+	ee.notify()
+
+	select {
+	case <-executed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the enabled event was never executed")
+	}
+}

@@ -466,7 +466,7 @@ func (ee *eventExecutor) addEvent(ctx *sql.Context, edb sql.EventDatabase, event
 		} else {
 			firstExecutionTime = newEvent.Starts
 		}
-		if firstExecutionTime.Before(newEvent.CreatedAt) {
+		if !firstExecutionTime.After(newEvent.CreatedAt) {
 			// after execution, the event is added to the list if applicable (if the event is not ended)
 			err = ee.executeEventAndUpdateList(ctx, enabledEvent, newEvent.CreatedAt)
 			if err != nil {
