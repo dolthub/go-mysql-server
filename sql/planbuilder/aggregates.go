@@ -377,6 +377,22 @@ func findWindowAliasRef(ctx *sql.Context, expr sql.Expression, windowAliases map
 	return alias, found
 }
 
+// windowAliasCols returns the columns of |projScope| whose expressions contain a window function of |fromScope|, keyed
+// by column id.
+func windowAliasCols(ctx *sql.Context, fromScope, projScope *scope) map[columnId]string {
+	windowFuncs := make(map[columnId]string, len(fromScope.windowFuncs))
+	for _, col := range fromScope.windowFuncs {
+		windowFuncs[col.id] = col.col
+	}
+	windowAliases := make(map[columnId]string)
+	for _, col := range projScope.cols {
+		if _, ok := findWindowAliasRef(ctx, col.scalar, windowFuncs); ok {
+			windowAliases[col.id] = col.col
+		}
+	}
+	return windowAliases
+}
+
 // IsAggregateFunc is a hacky "extension point" to allow for other dialects to declare additional aggregate functions
 var IsAggregateFunc = IsMySQLAggregateFuncName
 
