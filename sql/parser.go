@@ -162,15 +162,22 @@ func RemoveSpaceAndDelimiter(query string, d rune) string {
 
 // EscapeSpecialCharactersInComment escapes special characters in a comment string.
 func EscapeSpecialCharactersInComment(comment string) string {
-	commentString := comment
-	commentString = strings.ReplaceAll(commentString, "'", "''")
-	commentString = strings.ReplaceAll(commentString, "\\", "\\\\")
-	commentString = strings.ReplaceAll(commentString, "\"", "\\\"")
-	commentString = strings.ReplaceAll(commentString, "\n", "\\n")
-	commentString = strings.ReplaceAll(commentString, "\r", "\\r")
-	commentString = strings.ReplaceAll(commentString, "\x00", "\\0")
-	return commentString
+	return strings.ReplaceAll(StringEscaper.Replace(comment), `"`, `\"`)
 }
+
+// StringEscaper escapes special characters in single-quoted [string literals].
+//
+// Formatted DDL statements and column definitions are persisted and re-parsed
+// as SQL text, so escaping preserves the original bytes when read back.
+//
+// [string literals]: https://dev.mysql.com/doc/refman/8.4/en/string-literals.html
+var StringEscaper = strings.NewReplacer(
+	`\`, `\\`,
+	`'`, `''`,
+	"\x00", `\0`,
+	"\n", `\n`,
+	"\r", `\r`,
+)
 
 type MySqlSchemaFormatter struct{}
 
