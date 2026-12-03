@@ -454,11 +454,6 @@ func (t EnumType) WithNewCollation(collation sql.CollationID) (sql.Type, error) 
 	return CreateEnumType(t.idxToVal, collation)
 }
 
-// StringWithTableCollation implements sql.TypeWithCollation interface.
-func (t EnumType) StringWithTableCollation(tableCollation sql.CollationID) string {
-	return formatMemberType("enum", t.idxToVal, t.collation, tableCollation)
-}
-
 // enumSetValueEscaper escapes special characters in ENUM and SET member values
 // so formatted column type strings round-trip through the SQL parser.
 var enumSetValueEscaper = strings.NewReplacer(
@@ -469,29 +464,24 @@ var enumSetValueEscaper = strings.NewReplacer(
 	"\r", `\r`,
 )
 
-// formatMemberType formats an ENUM or SET column type string for |typeName|
-// and |values| relative to |tableCollation|.
-//
-// It appends CHARACTER SET and COLLATE clauses when |collation| differs from
-// |tableCollation|.
-func formatMemberType(typeName string, values []string, collation, tableCollation sql.CollationID) string {
+// StringWithTableCollation implements sql.TypeWithCollation interface.
+func (t EnumType) StringWithTableCollation(tableCollation sql.CollationID) string {
 	var b strings.Builder
-	b.WriteString(typeName)
-	b.WriteString("('")
-	for i, value := range values {
+	b.WriteString("enum('")
+	for i, value := range t.idxToVal {
 		if i > 0 {
 			b.WriteString("','")
 		}
 		b.WriteString(enumSetValueEscaper.Replace(value))
 	}
 	b.WriteString("')")
-	if collation.CharacterSet() != tableCollation.CharacterSet() {
+	if t.CharacterSet() != tableCollation.CharacterSet() {
 		b.WriteString(" CHARACTER SET ")
-		b.WriteString(collation.CharacterSet().String())
+		b.WriteString(t.CharacterSet().String())
 	}
-	if collation != tableCollation {
+	if t.collation != tableCollation {
 		b.WriteString(" COLLATE ")
-		b.WriteString(collation.String())
+		b.WriteString(t.collation.String())
 	}
 	return b.String()
 }

@@ -457,7 +457,24 @@ func (t SetType) WithNewCollation(collation sql.CollationID) (sql.Type, error) {
 
 // StringWithTableCollation implements sql.TypeWithCollation interface.
 func (t SetType) StringWithTableCollation(tableCollation sql.CollationID) string {
-	return formatMemberType("set", t.members, t.collation, tableCollation)
+	var b strings.Builder
+	b.WriteString("set('")
+	for i, value := range t.members {
+		if i > 0 {
+			b.WriteString("','")
+		}
+		b.WriteString(enumSetValueEscaper.Replace(value))
+	}
+	b.WriteString("')")
+	if t.CharacterSet() != tableCollation.CharacterSet() {
+		b.WriteString(" CHARACTER SET ")
+		b.WriteString(t.CharacterSet().String())
+	}
+	if t.collation != tableCollation {
+		b.WriteString(" COLLATE ")
+		b.WriteString(t.collation.String())
+	}
+	return b.String()
 }
 
 // allValuesBitField returns a bit field that references every value that the set contains.
