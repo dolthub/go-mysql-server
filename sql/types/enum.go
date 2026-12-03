@@ -454,6 +454,11 @@ func (t EnumType) WithNewCollation(collation sql.CollationID) (sql.Type, error) 
 	return CreateEnumType(t.idxToVal, collation)
 }
 
+// StringWithTableCollation implements sql.TypeWithCollation interface.
+func (t EnumType) StringWithTableCollation(tableCollation sql.CollationID) string {
+	return formatMemberType("enum", t.idxToVal, t.collation, tableCollation)
+}
+
 // enumSetValueEscaper escapes special characters in ENUM and SET member values
 // so formatted column type strings round-trip through the SQL parser.
 var enumSetValueEscaper = strings.NewReplacer(
@@ -464,18 +469,29 @@ var enumSetValueEscaper = strings.NewReplacer(
 	"\r", `\r`,
 )
 
-// StringWithTableCollation implements sql.TypeWithCollation interface.
-func (t EnumType) StringWithTableCollation(tableCollation sql.CollationID) string {
-	escapedValues := make([]string, len(t.idxToVal))
-	for i, value := range t.idxToVal {
-		escapedValues[i] = enumSetValueEscaper.Replace(value)
+// formatMemberType formats an ENUM or SET column type string for |typeName|
+// and |values| relative to |tableCollation|.
+//
+// It appends CHARACTER SET and COLLATE clauses when |collation| differs from
+// |tableCollation|.
+func formatMemberType(typeName string, values []string, collation, tableCollation sql.CollationID) string {
+	var b strings.Builder
+	b.WriteString(typeName)
+	b.WriteString("('")
+	for i, value := range values {
+		if i > 0 {
+			b.WriteString("','")
+		}
+		b.WriteString(enumSetValueEscaper.Replace(value))
 	}
-	s := fmt.Sprintf("enum('%s')", strings.Join(escapedValues, `','`))
-	if t.CharacterSet() != tableCollation.CharacterSet() {
-		s += " CHARACTER SET " + t.CharacterSet().String()
+	b.WriteString("')")
+	if collation.CharacterSet() != tableCollation.CharacterSet() {
+		b.WriteString(" CHARACTER SET ")
+		b.WriteString(collation.CharacterSet().String())
 	}
-	if t.collation != tableCollation {
-		s += " COLLATE " + t.collation.String()
+	if collation != tableCollation {
+		b.WriteString(" COLLATE ")
+		b.WriteString(collation.String())
 	}
-	return s
+	return b.String()
 }
