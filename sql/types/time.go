@@ -36,9 +36,9 @@ import (
 const (
 	timespanMinimum int64 = -3020399000000
 	timespanMaximum int64 = 3020399000000
-	microsPerSec    int64 = 1_000_000
-	microsPerMin    int64 = 60 * microsPerSec
-	microsPerHour   int64 = 60 * microsPerMin
+	MicrosPerSec    int64 = 1_000_000
+	MicrosPerMin    int64 = 60 * MicrosPerSec
+	MicrosPerHour   int64 = 60 * MicrosPerMin
 	nanosPerMicro   int64 = 1000
 
 	// MaxTimespan represents the largest valid TIME value -838:59:59 during string conversion
@@ -172,7 +172,7 @@ func (t TimespanType_) Convert(ctx context.Context, v any) (any, sql.ConvertInRa
 		if !value {
 			return Timespan(0), sql.InRange, nil
 		}
-		return Timespan(microsPerSec), sql.InRange, nil
+		return Timespan(MicrosPerSec), sql.InRange, nil
 	case int:
 		res, ok = t.convertNumber(int64(value), 0)
 	case int8:
@@ -254,7 +254,7 @@ func (t TimespanType_) ConvertToTimespan(v any) (Timespan, error) {
 		if !value {
 			return Timespan(0), nil
 		}
-		return Timespan(microsPerSec), nil
+		return Timespan(MicrosPerSec), nil
 	case int:
 		res, ok = t.convertNumber(int64(value), 0)
 	case int8:
@@ -401,9 +401,9 @@ func (t TimespanType_) makeTime(isNeg bool, hours, mins, secs, nanos int64) Time
 	microsFrac := float64(nanos) / float64(precConv*nanosPerMicro)
 	microsFrac = math.Round(microsFrac)
 	micros := int64(microsFrac * float64(precConv))
-	res := Timespan(neg * (microsPerSec*secs +
-		microsPerMin*mins +
-		microsPerHour*hours +
+	res := Timespan(neg * (MicrosPerSec*secs +
+		MicrosPerMin*mins +
+		MicrosPerHour*hours +
 		micros))
 
 	return res
@@ -546,7 +546,7 @@ func (t TimespanType_) parseTimeNoDelim(isNeg bool, str string) (any, bool) {
 		}
 	}
 	res := t.makeTime(isNeg, hours, mins, secs, micros*nanosPerMicro)
-	res, didClip := ClipTimespan(res)
+	res, didClip := clipTimespan(res)
 	if didClip {
 		return res, false
 	}
@@ -580,7 +580,7 @@ func trimMySQLDatetimeWhitespaces(str string) (string, bool) {
 	return "", true
 }
 
-func ClipTimespan(val Timespan) (Timespan, bool) {
+func clipTimespan(val Timespan) (Timespan, bool) {
 	if val > MaxTimespan {
 		return MaxTimespan, true
 	}
@@ -707,7 +707,7 @@ func (t TimespanType_) parseTime(origStr string) (any, error) {
 		}
 	}
 	res := t.makeTime(isNeg, hours, mins, secs, micros*nanosPerMicro)
-	res, didClip := ClipTimespan(res)
+	res, didClip := clipTimespan(res)
 	if didClip {
 		err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 	}
@@ -751,7 +751,7 @@ func (t TimespanType_) parseTimeParts(hourStr, minStr, secStr, microStr string) 
 		if err != nil {
 			return 0, 0, 0, 0, false
 		}
-		micros = int64(math.Round(microsf64 * float64(microsPerSec)))
+		micros = int64(math.Round(microsf64 * float64(MicrosPerSec)))
 	}
 	return hours, mins, secs, micros, true
 }
@@ -910,9 +910,9 @@ func unitsToTimespan(isNegative bool, hours int16, minutes int8, seconds int8, m
 	}
 	return Timespan(negative *
 		(int64(microseconds) +
-			(int64(seconds) * microsPerSec) +
-			(int64(minutes) * microsPerMin) +
-			(int64(hours) * microsPerHour)))
+			(int64(seconds) * MicrosPerSec) +
+			(int64(minutes) * MicrosPerMin) +
+			(int64(hours) * MicrosPerHour)))
 }
 
 // Timespan is the value type returned by TimeType.Convert().
@@ -921,10 +921,10 @@ type Timespan int64
 func (t Timespan) timespanToUnits() (isNegative bool, hours int16, minutes int8, seconds int8, microseconds int32) {
 	isNegative = t < 0
 	absV := int64Abs(int64(t))
-	hours = int16(absV / microsPerHour)
-	minutes = int8((absV / microsPerMin) % 60)
-	seconds = int8((absV / microsPerSec) % 60)
-	microseconds = int32(absV % microsPerSec)
+	hours = int16(absV / MicrosPerHour)
+	minutes = int8((absV / MicrosPerMin) % 60)
+	seconds = int8((absV / MicrosPerSec) % 60)
+	microseconds = int32(absV % MicrosPerSec)
 	return
 }
 

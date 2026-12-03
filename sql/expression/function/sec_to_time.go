@@ -61,37 +61,36 @@ func (*SecToTime) CollationCoercibility(ctx *sql.Context) (collation sql.Collati
 	return sql.Collation_binary, 5
 }
 
-// secondsToTimespan converts |secs| to a Timespan, rounded to microseconds. Values outside the TIME range are clipped
-// to the nearest bound, which is reported by the returned bool.
-func secondsToTimespan(secs *apd.Decimal) (types.Timespan, bool) {
-	micros := new(apd.Decimal).Set(secs)
-	micros.Exponent += 6
-	micros, err := sql.DecimalRound(micros, 0)
-	if err == nil {
-		var microsI64 int64
-		microsI64, err = micros.Int64()
-		if err == nil {
-			res := types.Timespan(microsI64)
-			return types.ClipTimespan(res)
+// secsDecToMicros converts the Decimal representation of seconds into a int64 representation of microseconds.
+// The results are rounded to the nearest microsecond.
+func secsDecToMicros(secsDec *apd.Decimal) (micros int64, ok bool) {
+	if microsDec, err := sql.DecimalRound(secsDec, types.MaxDatetimePrecision); err == nil {
+		microsDec.Exponent += types.MaxDatetimePrecision
+		if micros, err = microsDec.Int64(); err == nil {
+			return micros, true
 		}
 	}
-	if secs.Negative {
-		return types.MinTimespan, true
-	}
-	return types.MaxTimespan, true
+	return 0, false
 }
 
 // Eval implements the sql.Expression interface.
 func (s *SecToTime) Eval(ctx *sql.Context, row sql.Row) (any, error) {
-	secs, ok, err := evalDecimal(ctx, s.Child, row)
+	secsDec, ok, err := evalDecimal(ctx, s.Child, row)
 	if err != nil || !ok {
 		return nil, err
 	}
-	res, clipped := secondsToTimespan(secs)
-	if clipped {
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", secs.Text('f')).Error())
+	var micros int64
+	if micros, ok = secsDecToMicros(secsDec); ok {
+		res := types.Timespan(micros)
+		if res >= types.MinTimespan && res <= types.MaxTimespan {
+			return res, nil
+		}
 	}
-	return res, nil
+	ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", secsDec.Text('f')).Error())
+	if secsDec.Negative {
+		return types.MinTimespan, nil
+	}
+	return types.MaxTimespan, nil
 }
 
 // WithChildren implements the sql.Expression interface.
