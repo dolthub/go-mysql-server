@@ -584,7 +584,7 @@ var StringFunctionsScriptTests = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/12612
-		Name:    "REVERSE and SUBSTRING return string types for non-text arguments and preserve text collation",
+		Name:    "REVERSE and SUBSTRING return string types without numeric coercion",
 		Dialect: "mysql",
 		SetUpScript: []string{
 			"CREATE TABLE r (id INT PRIMARY KEY, t TINYINT, i INT, b BIGINT, v VARCHAR(20), d DECIMAL(10, 2), l1 VARCHAR(20) CHARACTER SET latin1 COLLATE latin1_swedish_ci, bin VARBINARY(20));",
