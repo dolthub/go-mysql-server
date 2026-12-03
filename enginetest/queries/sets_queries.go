@@ -472,7 +472,8 @@ var SetsScriptTests = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/12256
-		Name: "set member backslash and special character escaping",
+		Name:    "set member backslash and special character escaping",
+		Dialect: "mysql",
 		SetUpScript: []string{
 			`CREATE TABLE s_esc (s SET('a\\b', 'c\'d', 'e\\\'f', 'g\'\\h', 'i\\\\j', 'k\\', 'm\nn', 'o\rp', 'q\0r'));`,
 			`CREATE TABLE s_roundtrip (s set('a\\b','c''d','e\\''f','g''\\h','i\\\\j','k\\','m\nn','o\rp','q\0r'));`,

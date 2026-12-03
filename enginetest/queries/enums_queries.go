@@ -896,7 +896,8 @@ var EnumsScriptTests = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/12256
-		Name: "enum member backslash and special character escaping",
+		Name:    "enum member backslash and special character escaping",
+		Dialect: "mysql",
 		SetUpScript: []string{
 			`CREATE TABLE t (e ENUM('a\\b', 'c'));`,
 			`CREATE TABLE t_esc (e ENUM('a\\b', 'c\'d', 'e\\\'f', 'g\'\\h', 'i\\\\j', 'k\\', 'm\nn', 'o\rp', 'q\0r'));`,
