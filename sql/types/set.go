@@ -463,7 +463,7 @@ func (t SetType) StringWithTableCollation(tableCollation sql.CollationID) string
 		if i > 0 {
 			b.WriteString("','")
 		}
-		b.WriteString(sql.EscapeStringLiteral(value))
+		b.WriteString(sql.EscapeString(value))
 	}
 	b.WriteString("')")
 	if t.CharacterSet() != tableCollation.CharacterSet() {

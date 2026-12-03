@@ -160,25 +160,46 @@ func RemoveSpaceAndDelimiter(query string, d rune) string {
 	})
 }
 
-// sqlStringLiteralEscaper escapes special characters in single-quoted SQL
-// string literals so formatted definitions round-trip through the parser.
-var sqlStringLiteralEscaper = strings.NewReplacer(
-	`\`, `\\`,
-	`'`, `''`,
-	"\x00", `\0`,
-	"\n", `\n`,
-	"\r", `\r`,
-)
-
-// EscapeStringLiteral escapes special characters in |s| for single-quoted SQL
-// string literals so formatted definitions round-trip through the parser.
-func EscapeStringLiteral(s string) string {
-	return sqlStringLiteralEscaper.Replace(s)
+// EscapeString escapes special characters in |s| for single-quoted
+// [string literals].
+//
+// [string literals]: https://dev.mysql.com/doc/refman/8.4/en/string-literals.html
+func EscapeString(s string) string {
+	var b strings.Builder
+	last := 0
+	for i := 0; i < len(s); i++ {
+		var esc string
+		switch s[i] {
+		case '\x00':
+			esc = `\0`
+		case '\n':
+			esc = `\n`
+		case '\r':
+			esc = `\r`
+		case '\\':
+			esc = `\\`
+		case '\'':
+			esc = `''`
+		default:
+			continue
+		}
+		if b.Len() == 0 {
+			b.Grow(len(s) + 1)
+		}
+		b.WriteString(s[last:i])
+		b.WriteString(esc)
+		last = i + 1
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // EscapeSpecialCharactersInComment escapes special characters in a comment string.
 func EscapeSpecialCharactersInComment(comment string) string {
-	return strings.ReplaceAll(EscapeStringLiteral(comment), `"`, `\"`)
+	return strings.ReplaceAll(EscapeString(comment), `"`, `\"`)
 }
 
 type MySqlSchemaFormatter struct{}
