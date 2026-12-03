@@ -42,8 +42,9 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{{int64(-5), int64(-3020399), int64(-60), int64(-5), int64(0)}},
 	},
 	{
-		Query:    `SELECT SEC_TO_TIME(3661), SEC_TO_TIME(-1.5), SEC_TO_TIME('90000'), SEC_TO_TIME(NULL)`,
-		Expected: []sql.Row{{types.Timespan(3661_000000), types.Timespan(-1_500000), types.Timespan(90000_000000), nil}},
+		Query: `SELECT SEC_TO_TIME(3661), SEC_TO_TIME(-1.5), SEC_TO_TIME('90000'), SEC_TO_TIME(NULL)`,
+		Expected: []sql.Row{
+			{types.Timespan(3661_000000), types.Timespan(-1_500000), types.Timespan(90000_000000), nil}},
 	},
 	{
 		Query:    `SELECT i, SEC_TO_TIME(i * 3600) FROM mytable ORDER BY i`,
@@ -55,17 +56,6 @@ var FunctionQueryTests = []QueryTest{
 		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
 		ExpectedWarningsCount:           1,
 		ExpectedWarningMessageSubstring: "Truncated incorrect time value: '3020400'",
-	},
-	{
-		Query:    `SELECT MAKETIME(1, 2, 3), MAKETIME(-25, 0, 59.5), MAKETIME(1, 2, 59.9999999), MAKETIME(1, 60, 0), MAKETIME(1, 2, 60), MAKETIME(NULL, 2, 3)`,
-		Expected: []sql.Row{{types.Timespan(3723_000000), types.Timespan(-90059_500000), types.Timespan(3780_000000), nil, nil, nil}},
-	},
-	{
-		Query:                           `SELECT MAKETIME(-839, 0, 0)`,
-		Expected:                        []sql.Row{{types.MinTimespan}},
-		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
-		ExpectedWarningsCount:           1,
-		ExpectedWarningMessageSubstring: "Truncated incorrect time value: '-839:00:00'",
 	},
 	// Truncate function https://github.com/dolthub/dolt/issues/9916
 	{

@@ -15,7 +15,6 @@
 package function
 
 import (
-	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/mysql"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -44,7 +43,11 @@ func (s *SecToTime) Description() string {
 
 // Type implements the sql.Expression interface.
 func (s *SecToTime) Type(ctx *sql.Context) sql.Type {
-	return types.MustCreateTimespanType(secondsPrecision(ctx, s.Child))
+	prec, ok := timeFuncPrecFromType(s.Child.Type(ctx))
+	if !ok {
+		return types.TimeMaxPrecision
+	}
+	return types.MustCreateTimespanType(prec)
 }
 
 // IsNullable implements the sql.Expression interface.
@@ -63,9 +66,19 @@ func (s *SecToTime) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
-	res, clipped := secondsToTimespan(secs)
+	micros, err := sql.DecimalRound(secs, types.MaxDatetimePrecision)
+	if err != nil {
+		return nil, err
+	}
+	micros.Exponent += types.MaxDatetimePrecision
+	microsI64, err := micros.Int64()
+	if err != nil {
+		return nil, err
+	}
+	res := types.Timespan(microsI64)
+	res, clipped := types.ClipTimespan(res)
 	if clipped {
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", secs.Text('f')).Error())
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", secs).Error())
 	}
 	return res, nil
 }
@@ -76,37 +89,4 @@ func (s *SecToTime) WithChildren(ctx *sql.Context, children ...sql.Expression) (
 		return nil, sql.ErrInvalidChildrenNumber.New(s, len(children), 1)
 	}
 	return NewSecToTime(ctx, children[0]), nil
-}
-
-// secondsPrecision returns the fractional seconds precision of a TIME value built from a number of seconds given by
-// |arg|: 0 for integers, the scale for decimals, and the maximum precision for anything else.
-func secondsPrecision(ctx *sql.Context, arg sql.Expression) int {
-	switch t := arg.Type(ctx).(type) {
-	case sql.DecimalType:
-		return min(int(t.Scale()), types.MaxDatetimePrecision)
-	case sql.NumberType:
-		if t.IsFloat() {
-			return types.MaxDatetimePrecision
-		}
-		return 0
-	default:
-		return types.MaxDatetimePrecision
-	}
-}
-
-// secondsToTimespan converts |secs| to a Timespan, rounded to microseconds. Values outside the TIME range are clipped
-// to the nearest bound, which is reported by the returned bool.
-func secondsToTimespan(secs *apd.Decimal) (types.Timespan, bool) {
-	micros := new(apd.Decimal).Set(secs)
-	micros.Exponent += 6
-	rounded, err := sql.DecimalRound(micros, 0)
-	if err == nil {
-		if v, err := rounded.Int64(); err == nil && v >= int64(types.MinTimespan) && v <= int64(types.MaxTimespan) {
-			return types.Timespan(v), false
-		}
-	}
-	if secs.Negative {
-		return types.MinTimespan, true
-	}
-	return types.MaxTimespan, true
 }

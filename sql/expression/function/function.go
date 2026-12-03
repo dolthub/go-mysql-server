@@ -171,3 +171,23 @@ func unwrapBytes(ctx *sql.Context, v interface{}) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// timeFuncPrecFromType returns the resulting precision for time functions based on the type of the input argument.
+func timeFuncPrecFromType(typ sql.Type) (int, bool) {
+	switch t := typ.(type) {
+	case types.TimeType:
+		return t.Precision(), true
+	case sql.DatetimeType:
+		return t.Precision(), true
+	case sql.DecimalType:
+		return min(int(t.Scale()), types.MaxDatetimePrecision), true
+	case sql.NumberType:
+		if t.IsFloat() {
+			return types.MaxDatetimePrecision, true
+		}
+		return 0, true
+	// TODO: StringType arguments infer the precision based on the actual string value
+	default:
+		return 0, false
+	}
+}
