@@ -305,8 +305,7 @@ func (f *DateFormat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if !ok || t.Equal(types.ZeroTime) {
 		shown := left
 		if _, isTime := left.(time.Time); isTime {
-			// Don't show the time.Time that stands in for the zero date.
-			shown = "0000-00-00"
+			shown = types.ZeroDateStr
 		}
 		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrIncorrectValue.New("datetime", shown).Error())
 		return nil, nil
