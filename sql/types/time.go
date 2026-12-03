@@ -220,7 +220,7 @@ func (t TimespanType_) Convert(ctx context.Context, v any) (any, sql.ConvertInRa
 	case time.Time:
 		hours, mins, secs := value.Clock()
 		micros := int64(value.Nanosecond()) / nanosPerMicro
-		res = t.MakeTime(false, int64(hours), int64(mins), int64(secs), micros)
+		res = t.makeTime(false, int64(hours), int64(mins), int64(secs), micros)
 	case []byte:
 		return t.Convert(ctx, string(value))
 	case string:
@@ -302,7 +302,7 @@ func (t TimespanType_) ConvertToTimespan(v any) (Timespan, error) {
 	case time.Time:
 		hours, mins, secs := value.Clock()
 		micros := int64(value.Nanosecond()) / nanosPerMicro
-		res = t.MakeTime(false, int64(hours), int64(mins), int64(secs), micros)
+		res = t.makeTime(false, int64(hours), int64(mins), int64(secs), micros)
 	case []byte:
 		return t.ConvertToTimespan(string(value))
 	case string:
@@ -355,7 +355,7 @@ func (t TimespanType_) convertNumber(clock int64, nanos int64) (any, bool) {
 			return nil, false
 		}
 		hours, mins, secs := timeVal.Clock()
-		res := t.MakeTime(false, int64(hours), int64(mins), int64(secs), nanos)
+		res := t.makeTime(false, int64(hours), int64(mins), int64(secs), nanos)
 		return res, true
 	}
 	if clock < MinNumericTime || clock > MaxNumericTime {
@@ -379,7 +379,7 @@ func (t TimespanType_) convertNumber(clock int64, nanos int64) (any, bool) {
 	if secs > MaxSecond {
 		return nil, false
 	}
-	res := t.MakeTime(isNeg, hours, mins, secs, nanos)
+	res := t.makeTime(isNeg, hours, mins, secs, nanos)
 	if res > MaxNumericTimespan {
 		return MaxTimespan, true
 	}
@@ -389,9 +389,9 @@ func (t TimespanType_) convertNumber(clock int64, nanos int64) (any, bool) {
 	return res, true
 }
 
-// MakeTime creates a Timespan with the given parameters.
+// makeTime creates a Timespan with the given parameters.
 // nanos will be rounded according to TimespanType precision.
-func (t TimespanType_) MakeTime(isNeg bool, hours, mins, secs, nanos int64) Timespan {
+func (t TimespanType_) makeTime(isNeg bool, hours, mins, secs, nanos int64) Timespan {
 	var neg int64 = 1
 	if isNeg {
 		neg = -1
@@ -545,8 +545,8 @@ func (t TimespanType_) parseTimeNoDelim(isNeg bool, str string) (any, bool) {
 			return MaxTimespan, false
 		}
 	}
-	res := t.MakeTime(isNeg, hours, mins, secs, micros*nanosPerMicro)
-	res, didClip := clipTimespan(res)
+	res := t.makeTime(isNeg, hours, mins, secs, micros*nanosPerMicro)
+	res, didClip := ClipTimespan(res)
 	if didClip {
 		return res, false
 	}
@@ -580,7 +580,7 @@ func trimMySQLDatetimeWhitespaces(str string) (string, bool) {
 	return "", true
 }
 
-func clipTimespan(val Timespan) (Timespan, bool) {
+func ClipTimespan(val Timespan) (Timespan, bool) {
 	if val > MaxTimespan {
 		return MaxTimespan, true
 	}
@@ -602,7 +602,7 @@ func (t TimespanType_) parseTimeDatetime(str string) (any, error) {
 	}
 	hours, mins, secs := dt.Clock()
 	nanos := int64(dt.Nanosecond())
-	return t.MakeTime(false, int64(hours), int64(mins), int64(secs), nanos), err
+	return t.makeTime(false, int64(hours), int64(mins), int64(secs), nanos), err
 }
 
 func (t TimespanType_) parseTime(origStr string) (any, error) {
@@ -706,8 +706,8 @@ func (t TimespanType_) parseTime(origStr string) (any, error) {
 			return MaxTimespan, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 		}
 	}
-	res := t.MakeTime(isNeg, hours, mins, secs, micros*nanosPerMicro)
-	res, didClip := clipTimespan(res)
+	res := t.makeTime(isNeg, hours, mins, secs, micros*nanosPerMicro)
+	res, didClip := ClipTimespan(res)
 	if didClip {
 		err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 	}
@@ -864,7 +864,7 @@ func (t TimespanType_) stringToTimespan(s string) (Timespan, error) {
 		return MaxTimespan, nil
 	}
 
-	res := t.MakeTime(isNeg, hours, mins, secs, nanos)
+	res := t.makeTime(isNeg, hours, mins, secs, nanos)
 	return res, nil
 }
 

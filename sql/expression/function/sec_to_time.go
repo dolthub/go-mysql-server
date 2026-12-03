@@ -15,7 +15,6 @@
 package function
 
 import (
-	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/mysql"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -99,37 +98,4 @@ func (s *SecToTime) WithChildren(ctx *sql.Context, children ...sql.Expression) (
 		return nil, sql.ErrInvalidChildrenNumber.New(s, len(children), 1)
 	}
 	return NewSecToTime(ctx, children[0]), nil
-}
-
-// secondsPrecision returns the fractional seconds precision of a TIME value built from a number of seconds given by
-// |arg|: 0 for integers, the scale for decimals, and the maximum precision for anything else.
-func secondsPrecision(ctx *sql.Context, arg sql.Expression) int {
-	switch t := arg.Type(ctx).(type) {
-	case sql.DecimalType:
-		return min(int(t.Scale()), types.MaxDatetimePrecision)
-	case sql.NumberType:
-		if t.IsFloat() {
-			return types.MaxDatetimePrecision
-		}
-		return 0
-	default:
-		return types.MaxDatetimePrecision
-	}
-}
-
-// secondsToTimespan converts |secs| to a Timespan, rounded to microseconds. Values outside the TIME range are clipped
-// to the nearest bound, which is reported by the returned bool.
-func secondsToTimespan(secs *apd.Decimal) (types.Timespan, bool) {
-	micros := new(apd.Decimal).Set(secs)
-	micros.Exponent += 6
-	rounded, err := sql.DecimalRound(micros, 0)
-	if err == nil {
-		if v, err := rounded.Int64(); err == nil && v >= int64(types.MinTimespan) && v <= int64(types.MaxTimespan) {
-			return types.Timespan(v), false
-		}
-	}
-	if secs.Negative {
-		return types.MinTimespan, true
-	}
-	return types.MaxTimespan, true
 }
