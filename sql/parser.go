@@ -160,6 +160,11 @@ func RemoveSpaceAndDelimiter(query string, d rune) string {
 	})
 }
 
+// EscapeSpecialCharactersInComment escapes special characters in a comment string.
+func EscapeSpecialCharactersInComment(comment string) string {
+	return strings.ReplaceAll(StringEscaper.Replace(comment), `"`, `\"`)
+}
+
 // StringEscaper escapes special characters in single-quoted [string literals].
 //
 // [string literals]: https://dev.mysql.com/doc/refman/8.4/en/string-literals.html
@@ -170,11 +175,6 @@ var StringEscaper = strings.NewReplacer(
 	"\n", `\n`,
 	"\r", `\r`,
 )
-
-// EscapeSpecialCharactersInComment escapes special characters in a comment string.
-func EscapeSpecialCharactersInComment(comment string) string {
-	return strings.ReplaceAll(StringEscaper.Replace(comment), `"`, `\"`)
-}
 
 type MySqlSchemaFormatter struct{}
 
