@@ -288,26 +288,21 @@ func (f *DateFormat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	if left == nil {
 		return nil, nil
 	}
 
 	timeVal, _, err := types.DatetimeMaxPrecision.Convert(ctx, left)
-
 	if err != nil {
 		return nil, err
 	}
 
-	// MySQL returns NULL with warning 1292 for a zero date. The week and
-	// year-of-week specifiers cannot format it at all.
 	t, ok := timeVal.(time.Time)
 	if !ok || t.Equal(types.ZeroTime) {
-		shown := left
 		if _, isTime := left.(time.Time); isTime {
-			shown = types.ZeroDateStr
+			left = types.ZeroDateStr
 		}
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrIncorrectValue.New("datetime", shown).Error())
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrIncorrectValue.New(types.Datetime.String(), left).Error())
 		return nil, nil
 	}
 
