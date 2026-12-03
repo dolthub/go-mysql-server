@@ -51,7 +51,11 @@ func (m *MakeTime) Description() string {
 
 // Type implements [sql.Expression].
 func (m *MakeTime) Type(ctx *sql.Context) sql.Type {
-	return types.MustCreateTimespanType(secondsPrecision(ctx, m.second))
+	prec, ok := timeFuncPrecFromType(m.second.Type(ctx))
+	if !ok {
+		return types.TimeMaxPrecision
+	}
+	return types.MustCreateTimespanType(prec)
 }
 
 // CollationCoercibility implements [sql.CollationCoercible].
@@ -86,25 +90,25 @@ func (m *MakeTime) WithChildren(ctx *sql.Context, children ...sql.Expression) (s
 }
 
 var (
-	tenSeconds   = apd.New(10, 0)
-	sixtySeconds = apd.New(60, 0)
+	tenSeconds     = apd.New(10, 0)
+	maxTimeSecsDec = apd.New(types.MaxSecond, 0)
 )
 
 // Eval implements [sql.Expression].
 func (m *MakeTime) Eval(ctx *sql.Context, row sql.Row) (any, error) {
-	hour, ok, err := evalInt64(ctx, m.hour, row)
+	hours, ok, err := evalInt64(ctx, m.hour, row)
 	if err != nil || !ok {
 		return nil, err
 	}
-	minute, ok, err := evalInt64(ctx, m.minute, row)
+	mins, ok, err := evalInt64(ctx, m.minute, row)
 	if err != nil || !ok {
 		return nil, err
 	}
-	second, ok, err := evalDecimal(ctx, m.second, row)
+	secs, ok, err := evalDecimal(ctx, m.second, row)
 	if err != nil || !ok {
 		return nil, err
 	}
-	if minute < 0 || minute > 59 || second.Sign() < 0 || second.Cmp(sixtySeconds) >= 0 {
+	if mins < 0 || mins > types.MaxMinute || secs.Sign() < 0 || secs.Cmp(maxTimeSecsDec) > 0 {
 		return nil, nil
 	}
 
