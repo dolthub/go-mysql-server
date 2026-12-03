@@ -167,6 +167,10 @@ func EscapeSpecialCharactersInComment(comment string) string {
 
 // StringEscaper escapes special characters in single-quoted [string literals].
 //
+// Formatted DDL statements and column type definitions are persisted and
+// re-parsed as SQL text, so backslashes, single quotes, and control characters
+// must be escaped to preserve the original byte values on round-trip.
+//
 // [string literals]: https://dev.mysql.com/doc/refman/8.4/en/string-literals.html
 var StringEscaper = strings.NewReplacer(
 	`\`, `\\`,
