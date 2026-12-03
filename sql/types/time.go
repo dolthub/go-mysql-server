@@ -546,7 +546,7 @@ func (t TimespanType_) parseTimeNoDelim(isNeg bool, str string) (any, bool) {
 		}
 	}
 	res := t.makeTime(isNeg, hours, mins, secs, micros*nanosPerMicro)
-	res, didClip := ClipTimespan(res)
+	res, didClip := clipTimespan(res)
 	if didClip {
 		return res, false
 	}
@@ -580,7 +580,7 @@ func trimMySQLDatetimeWhitespaces(str string) (string, bool) {
 	return "", true
 }
 
-func ClipTimespan(val Timespan) (Timespan, bool) {
+func clipTimespan(val Timespan) (Timespan, bool) {
 	if val > MaxTimespan {
 		return MaxTimespan, true
 	}
@@ -707,7 +707,7 @@ func (t TimespanType_) parseTime(origStr string) (any, error) {
 		}
 	}
 	res := t.makeTime(isNeg, hours, mins, secs, micros*nanosPerMicro)
-	res, didClip := ClipTimespan(res)
+	res, didClip := clipTimespan(res)
 	if didClip {
 		err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 	}
