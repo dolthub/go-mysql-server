@@ -15,19 +15,7 @@
 package types
 
 import (
-	"strings"
-
 	"github.com/dolthub/go-mysql-server/sql"
-)
-
-// typeLiteralEscaper escapes special characters in single-quoted column type
-// literals so formatted type strings round-trip through the SQL parser.
-var typeLiteralEscaper = strings.NewReplacer(
-	`\`, `\\`,
-	`'`, `''`,
-	"\x00", `\0`,
-	"\n", `\n`,
-	"\r", `\r`,
 )
 
 // GetCompareType returns the type to use when comparing values of types left and right.

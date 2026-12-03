@@ -462,7 +462,7 @@ func (t EnumType) StringWithTableCollation(tableCollation sql.CollationID) strin
 		if i > 0 {
 			b.WriteString("','")
 		}
-		b.WriteString(typeLiteralEscaper.Replace(value))
+		b.WriteString(sql.EscapeStringLiteral(value))
 	}
 	b.WriteString("')")
 	if t.CharacterSet() != tableCollation.CharacterSet() {
