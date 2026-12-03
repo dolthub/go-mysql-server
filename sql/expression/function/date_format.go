@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/dolthub/vitess/go/mysql"
 	"github.com/lestrrat-go/strftime"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -298,7 +299,18 @@ func (f *DateFormat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	t := timeVal.(time.Time)
+	// MySQL returns NULL with warning 1292 for a zero date. The week and
+	// year-of-week specifiers cannot format it at all.
+	t, ok := timeVal.(time.Time)
+	if !ok || t.Equal(types.ZeroTime) {
+		shown := left
+		if _, isTime := left.(time.Time); isTime {
+			// Don't show the time.Time that stands in for the zero date.
+			shown = "0000-00-00"
+		}
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrIncorrectValue.New("datetime", shown).Error())
+		return nil, nil
+	}
 
 	right, err := f.RightChild.Eval(ctx, row)
 	if err != nil {
