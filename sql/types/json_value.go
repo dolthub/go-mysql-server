@@ -265,9 +265,8 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 		return nil, nil
 	}
 
-	// Paths MySQL certainly does not match, but the jsonpath library would: a
-	// member access against an array (which it searches element by element), or
-	// an index other than 0 on JSON null. Both return SQL NULL in MySQL.
+	// The jsonpath library has different behavior for key lookups on arrays and array indexes on non-arrays.
+	// jsonpath allows paths that MySQL doesn't. We must detect those here.
 	if pathCannotMatch(j, path) {
 		return nil, nil
 	}
@@ -300,16 +299,11 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 
 // pathCannotMatch reports whether evaluating |path| against |document| certainly
 // matches nothing in MySQL. That is the case when the path applies a member
-// access, .key or .*, to a value that is not an object, which MySQL matches only
-// against objects while the jsonpath library would instead search the elements
-// of an array. It is also the case when the path applies an array index other
-// than 0 to a value that is not an array: MySQL auto-wraps such a value as a
-// single-element array, while the jsonpath library matches any index on JSON
-// null.
+// access to a non-object, or an nonzero index to a non-array.
 //
 // It walks only the legs whose result is a single value, namely member accesses,
 // the member wildcard, and non-negative array indices, and reports true only
-// when it is certain the path matches nothing. Any other leg, such
+// when it is certain the path cannot match. Any other leg, such
 // as an array-cell wildcard, a range, or the ** ellipsis, stops the walk and
 // reports false so the caller falls back to the jsonpath library.
 //
