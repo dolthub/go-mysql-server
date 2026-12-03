@@ -1057,6 +1057,50 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{{nil}},
 	},
 	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(SECOND, 1, 1)",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "1").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(microsecond, \"2020-12-12\", 1)",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "1").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(SECOND, 1, \"2020-12-12\")",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "1").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(microsecond, \"2020-12-12\", \"hi\")",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "hi").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(SECOND, 'hi', 1)",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "hi").Error(),
+	},
+	{
+		Query:    "SELECT TIMESTAMPDIFF(DAY, 20201212, 20201215)",
+		Expected: []sql.Row{{3}},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11944
 		Query: "select cast(time(123456) as char);",
 		Expected: []sql.Row{
