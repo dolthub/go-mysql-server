@@ -553,60 +553,6 @@ var StringFunctionsScriptTests = []ScriptTest{
 		},
 	},
 	{
-		// https://github.com/dolthub/dolt/issues/12612
-		Name:    "REVERSE and SUBSTRING of integer arguments return strings",
-		Dialect: "mysql",
-		SetUpScript: []string{
-			"CREATE TABLE r (id INT PRIMARY KEY, t TINYINT, i INT, b BIGINT, v VARCHAR(20));",
-			"INSERT INTO r VALUES (1, 127, 2147483647, 9223372036854775807, '127'), (2, 105, 105, 105, '105'), (3, -5, -5, -5, '-5'), (4, 100, 100, 100, '100');",
-		},
-		Assertions: []ScriptTestAssertion{
-			{
-				Query: "SELECT REVERSE(t) AS rt, REVERSE(i) AS ri, REVERSE(b) AS rb, REVERSE(v) AS rv FROM r ORDER BY id;",
-				Expected: []sql.Row{
-					{"721", "7463847412", "7085774586302733229", "721"},
-					{"501", "501", "501", "501"},
-					{"5-", "5-", "5-", "5-"},
-					{"001", "001", "001", "001"},
-				},
-				ExpectedColumns: sql.Schema{
-					{Name: "rt", Type: types.LongText},
-					{Name: "ri", Type: types.LongText},
-					{Name: "rb", Type: types.LongText},
-					{Name: "rv", Type: types.LongText},
-				},
-			},
-			{
-				Query: "SELECT SUBSTRING(t, 2) AS st, SUBSTRING(i, 2) AS si, SUBSTRING(b, 2) AS sb, SUBSTRING(v, 2) AS sv, MID(i, 2) AS mi FROM r ORDER BY id;",
-				Expected: []sql.Row{
-					{"27", "147483647", "223372036854775807", "27", "147483647"},
-					{"05", "05", "05", "05", "05"},
-					{"5", "5", "5", "5", "5"},
-					{"00", "00", "00", "00", "00"},
-				},
-				ExpectedColumns: sql.Schema{
-					{Name: "st", Type: types.LongText},
-					{Name: "si", Type: types.LongText},
-					{Name: "sb", Type: types.LongText},
-					{Name: "sv", Type: types.LongText},
-					{Name: "mi", Type: types.LongText},
-				},
-			},
-			{
-				Query: "SELECT REVERSE(127) AS r127, REVERSE(100) AS r100, REVERSE(2147483647) AS rmax, SUBSTRING(105, 2) AS s105;",
-				Expected: []sql.Row{
-					{"721", "001", "7463847412", "05"},
-				},
-				ExpectedColumns: sql.Schema{
-					{Name: "r127", Type: types.LongText},
-					{Name: "r100", Type: types.LongText},
-					{Name: "rmax", Type: types.LongText},
-					{Name: "s105", Type: types.LongText},
-				},
-			},
-		},
-	},
-	{
 		// https://github.com/dolthub/dolt/issues/12606
 		Name:    "FROM_BASE64 nullability, ENUM, SET, and utf16 columns",
 		Dialect: "mysql",
@@ -633,6 +579,81 @@ var StringFunctionsScriptTests = []ScriptTest{
 			{
 				Query:    "SELECT id, FROM_BASE64(c), FROM_BASE64(e) FROM u ORDER BY id;",
 				Expected: []sql.Row{{1, nil, []byte("a")}, {2, []byte("a"), nil}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12612
+		Name:    "REVERSE and SUBSTRING return string types for non-text arguments and preserve text collation",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE r (id INT PRIMARY KEY, t TINYINT, i INT, b BIGINT, v VARCHAR(20), d DECIMAL(10, 2), l1 VARCHAR(20) CHARACTER SET latin1 COLLATE latin1_swedish_ci, bin VARBINARY(20));",
+			"INSERT INTO r VALUES (1, 127, 2147483647, 9223372036854775807, '127', 12.30, 'abc', _binary 'abc'), (2, 105, 105, 105, '105', 0.05, '105', _binary '010'), (3, -5, -5, -5, '-5', -5.00, '-5', _binary 0x010203), (4, 100, 100, 100, '100', 100.00, '100', NULL);",
+			"CREATE TABLE r_ctas AS SELECT id, REVERSE(t) AS rt, REVERSE(i) AS ri, REVERSE(d) AS rd, SUBSTRING(t, 2) AS st, SUBSTRING(t, 10) AS st10, SUBSTRING(i, 2, 2) AS si2 FROM r ORDER BY id;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT REVERSE(t) AS rt, REVERSE(i) AS ri, REVERSE(b) AS rb, REVERSE(v) AS rv, REVERSE(d) AS rd FROM r ORDER BY id;",
+				Expected: []sql.Row{{"721", "7463847412", "7085774586302733229", "721", "03.21"}, {"501", "501", "501", "501", "50.0"}, {"5-", "5-", "5-", "5-", "00.5-"}, {"001", "001", "001", "001", "00.001"}},
+				ExpectedColumns: sql.Schema{
+					{Name: "rt", Type: types.LongText},
+					{Name: "ri", Type: types.LongText},
+					{Name: "rb", Type: types.LongText},
+					{Name: "rv", Type: types.LongText},
+					{Name: "rd", Type: types.LongText},
+				},
+			},
+			{
+				Query:    "SELECT SUBSTRING(t, 2) AS st, SUBSTRING(i, 2) AS si, SUBSTRING(b, 2) AS sb, SUBSTRING(v, 2) AS sv, MID(i, 2) AS mi, SUBSTR(i, 2) AS ssi FROM r ORDER BY id;",
+				Expected: []sql.Row{{"27", "147483647", "223372036854775807", "27", "147483647", "147483647"}, {"05", "05", "05", "05", "05", "05"}, {"5", "5", "5", "5", "5", "5"}, {"00", "00", "00", "00", "00", "00"}},
+				ExpectedColumns: sql.Schema{
+					{Name: "st", Type: types.LongText},
+					{Name: "si", Type: types.LongText},
+					{Name: "sb", Type: types.LongText},
+					{Name: "sv", Type: types.LongText},
+					{Name: "mi", Type: types.LongText},
+					{Name: "ssi", Type: types.LongText},
+				},
+			},
+			{
+				Query:    "SELECT id, SUBSTRING(t, 10) AS st10, SUBSTRING(i, 10) AS si10 FROM r ORDER BY id;",
+				Expected: []sql.Row{{1, "", "7"}, {2, "", ""}, {3, "", ""}, {4, "", ""}},
+				ExpectedColumns: sql.Schema{
+					{Name: "id", Type: types.Int32},
+					{Name: "st10", Type: types.LongText},
+					{Name: "si10", Type: types.LongText},
+				},
+			},
+			{
+				Query:    "SELECT REVERSE(127) AS r127, REVERSE(100) AS r100, REVERSE(2147483647) AS rmax, SUBSTRING(105, 2) AS s105, SUBSTRING(105, 10) AS s105_10, REVERSE(NULL) AS rn, SUBSTRING(NULL, 2) AS sn;",
+				Expected: []sql.Row{{"721", "001", "7463847412", "05", "", nil, nil}},
+				ExpectedColumns: sql.Schema{
+					{Name: "r127", Type: types.LongText},
+					{Name: "r100", Type: types.LongText},
+					{Name: "rmax", Type: types.LongText},
+					{Name: "s105", Type: types.LongText},
+					{Name: "s105_10", Type: types.LongText},
+					{Name: "rn", Type: types.LongText},
+					{Name: "sn", Type: types.LongText},
+				},
+			},
+			{
+				Query:    "SELECT id, rt, ri, rd, st, st10, si2 FROM r_ctas ORDER BY id;",
+				Expected: []sql.Row{{1, "721", "7463847412", "03.21", "27", "", "14"}, {2, "501", "501", "50.0", "05", "", "05"}, {3, "5-", "5-", "00.5-", "5", "", "5"}, {4, "001", "001", "00.001", "00", "", "00"}},
+			},
+			{
+				Query:    "SELECT REVERSE(l1) AS rl1, SUBSTRING(l1, 2) AS sl1, REVERSE(bin) AS rbin, SUBSTRING(bin, 2) AS sbin FROM r WHERE id = 1;",
+				Expected: []sql.Row{{"cba", "bc", "cba", "bc"}},
+				ExpectedColumns: sql.Schema{
+					{Name: "rl1", Type: types.CreateLongText(sql.Collation_latin1_swedish_ci)},
+					{Name: "sl1", Type: types.CreateLongText(sql.Collation_latin1_swedish_ci)},
+					{Name: "rbin", Type: types.LongBlob},
+					{Name: "sbin", Type: types.LongBlob},
+				},
+			},
+			{
+				Query:    "SELECT HEX(REVERSE(bin)), HEX(SUBSTRING(bin, 2)), COLLATION(REVERSE(l1)), COLLATION(SUBSTRING(l1, 2)), COLLATION(REVERSE(bin)), COLLATION(SUBSTRING(bin, 2)) FROM r ORDER BY id;",
+				Expected: []sql.Row{{"636261", "6263", "latin1_swedish_ci", "latin1_swedish_ci", "binary", "binary"}, {"303130", "3130", "latin1_swedish_ci", "latin1_swedish_ci", "binary", "binary"}, {"030201", "0203", "latin1_swedish_ci", "latin1_swedish_ci", "binary", "binary"}, {nil, nil, "latin1_swedish_ci", "latin1_swedish_ci", "binary", "binary"}},
 			},
 		},
 	},

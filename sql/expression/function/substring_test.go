@@ -71,28 +71,6 @@ func TestSubstring(t *testing.T) {
 	}
 }
 
-func TestSubstringType(t *testing.T) {
-	ctx := sql.NewEmptyContext()
-	for _, typ := range []sql.Type{types.Int8, types.Int32, types.Int64} {
-		f, err := NewSubstring(
-			ctx,
-			expression.NewGetField(0, typ, "n", false),
-			expression.NewGetField(1, types.Int32, "start", false),
-		)
-		require.NoError(t, err)
-		require.Equal(t, types.LongText, f.Type(ctx))
-	}
-
-	latin1Type := types.MustCreateString(sqltypes.VarChar, 20, sql.Collation_latin1_swedish_ci)
-	f, err := NewSubstring(
-		ctx,
-		expression.NewGetField(0, latin1Type, "s", false),
-		expression.NewGetField(1, types.Int32, "start", false),
-	)
-	require.NoError(t, err)
-	require.Equal(t, types.CreateLongText(sql.Collation_latin1_swedish_ci), f.Type(ctx))
-}
-
 func TestSubstringIndex(t *testing.T) {
 	f := NewSubstringIndex(
 		sql.NewEmptyContext(),

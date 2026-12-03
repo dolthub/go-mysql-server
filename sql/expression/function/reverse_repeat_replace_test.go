@@ -17,7 +17,6 @@ package function
 import (
 	"testing"
 
-	"github.com/dolthub/vitess/go/sqltypes"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -54,18 +53,6 @@ func TestReverse(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestReverseType(t *testing.T) {
-	ctx := sql.NewEmptyContext()
-	for _, typ := range []sql.Type{types.Int8, types.Int32, types.Int64} {
-		f := NewReverse(ctx, expression.NewGetField(0, typ, "n", false))
-		require.Equal(t, types.LongText, f.Type(ctx))
-	}
-
-	latin1Type := types.MustCreateString(sqltypes.VarChar, 20, sql.Collation_latin1_swedish_ci)
-	f := NewReverse(ctx, expression.NewGetField(0, latin1Type, "s", false))
-	require.Equal(t, types.CreateLongText(sql.Collation_latin1_swedish_ci), f.Type(ctx))
 }
 
 func TestRepeat(t *testing.T) {
