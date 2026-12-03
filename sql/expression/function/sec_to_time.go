@@ -15,6 +15,7 @@
 package function
 
 import (
+	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/mysql"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -60,25 +61,35 @@ func (*SecToTime) CollationCoercibility(ctx *sql.Context) (collation sql.Collati
 	return sql.Collation_binary, 5
 }
 
+// secondsToTimespan converts |secs| to a Timespan, rounded to microseconds. Values outside the TIME range are clipped
+// to the nearest bound, which is reported by the returned bool.
+func secondsToTimespan(secs *apd.Decimal) (types.Timespan, bool) {
+	micros := new(apd.Decimal).Set(secs)
+	micros.Exponent += 6
+	micros, err := sql.DecimalRound(micros, 0)
+	if err == nil {
+		var microsI64 int64
+		microsI64, err = micros.Int64()
+		if err == nil {
+			res := types.Timespan(microsI64)
+			return types.ClipTimespan(res)
+		}
+	}
+	if secs.Negative {
+		return types.MinTimespan, true
+	}
+	return types.MaxTimespan, true
+}
+
 // Eval implements the sql.Expression interface.
 func (s *SecToTime) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 	secs, ok, err := evalDecimal(ctx, s.Child, row)
 	if err != nil || !ok {
 		return nil, err
 	}
-	micros, err := sql.DecimalRound(secs, types.MaxDatetimePrecision)
-	if err != nil {
-		return nil, err
-	}
-	micros.Exponent += types.MaxDatetimePrecision
-	microsI64, err := micros.Int64()
-	if err != nil {
-		return nil, err
-	}
-	res := types.Timespan(microsI64)
-	res, clipped := types.ClipTimespan(res)
+	res, clipped := secondsToTimespan(secs)
 	if clipped {
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", secs).Error())
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", secs.Text('f')).Error())
 	}
 	return res, nil
 }
