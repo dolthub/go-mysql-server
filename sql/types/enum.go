@@ -454,16 +454,6 @@ func (t EnumType) WithNewCollation(collation sql.CollationID) (sql.Type, error) 
 	return CreateEnumType(t.idxToVal, collation)
 }
 
-// enumSetValueEscaper escapes special characters in ENUM and SET member values
-// so formatted column type strings round-trip through the SQL parser.
-var enumSetValueEscaper = strings.NewReplacer(
-	`\`, `\\`,
-	`'`, `''`,
-	"\x00", `\0`,
-	"\n", `\n`,
-	"\r", `\r`,
-)
-
 // StringWithTableCollation implements sql.TypeWithCollation interface.
 func (t EnumType) StringWithTableCollation(tableCollation sql.CollationID) string {
 	var b strings.Builder
@@ -472,7 +462,7 @@ func (t EnumType) StringWithTableCollation(tableCollation sql.CollationID) strin
 		if i > 0 {
 			b.WriteString("','")
 		}
-		b.WriteString(enumSetValueEscaper.Replace(value))
+		b.WriteString(typeLiteralEscaper.Replace(value))
 	}
 	b.WriteString("')")
 	if t.CharacterSet() != tableCollation.CharacterSet() {
