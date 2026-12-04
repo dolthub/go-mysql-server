@@ -106,14 +106,10 @@ func (e *ExportSet) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible
 func (e *ExportSet) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	collation, coercibility = sql.GetCoercibility(ctx, e.on)
-	otherCollation, otherCoercibility := sql.GetCoercibility(ctx, e.off)
-	collation, coercibility = sql.ResolveCoercibility(collation, coercibility, otherCollation, otherCoercibility)
 	if e.separator != nil {
-		otherCollation, otherCoercibility = sql.GetCoercibility(ctx, e.separator)
-		collation, coercibility = sql.ResolveCoercibility(collation, coercibility, otherCollation, otherCoercibility)
+		return sql.ResolveCoercibilityExpressions(ctx, true, e.on, e.off, e.separator)
 	}
-	return collation, coercibility
+	return sql.ResolveCoercibilityExpressions(ctx, true, e.on, e.off)
 }
 
 // String implements the Expression interface

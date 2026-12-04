@@ -56,7 +56,10 @@ func (e *Elt) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (e *Elt) CollationCoercibility(ctx *sql.Context) (sql.CollationID, byte) {
-	return sql.ResolveCoercibilityExpressions(ctx, e.args...)
+	if len(e.args) < 2 {
+		return sql.Collation_binary, sql.CoercibilityIgnorable
+	}
+	return sql.ResolveCoercibilityExpressions(ctx, true, e.args[1:]...)
 }
 
 // IsNullable implements the Expression interface.

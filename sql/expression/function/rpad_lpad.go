@@ -145,7 +145,7 @@ func (p *pad) Type(ctx *sql.Context) sql.Type {
 // returns the collation and coercibility of the string expression,
 // deriving them solely from the first argument.
 func (p *pad) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.ResolveCoercibilityExpressions(ctx, p.str)
+	return sql.ResolveCoercibilityExpressions(ctx, true, p.str)
 }
 
 // eval pads |p.str| using |funcName| to |p.length| characters with

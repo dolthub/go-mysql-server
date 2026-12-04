@@ -100,7 +100,7 @@ func (r *Reverse) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (r *Reverse) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.GetCoercibility(ctx, r.Child)
+	return sql.ResolveCoercibilityExpressions(ctx, true, r.Child)
 }
 
 var ErrNegativeRepeatCount = errors.NewKind("negative Repeat count: %v")
@@ -139,9 +139,7 @@ func (r *Repeat) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (r *Repeat) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	leftCollation, leftCoercibility := sql.GetCoercibility(ctx, r.LeftChild)
-	rightCollation, rightCoercibility := sql.GetCoercibility(ctx, r.RightChild)
-	return sql.ResolveCoercibility(leftCollation, leftCoercibility, rightCollation, rightCoercibility)
+	return sql.ResolveCoercibilityExpressions(ctx, true, r.LeftChild)
 }
 
 // WithChildren implements the Expression interface.
@@ -251,7 +249,7 @@ func (r *Replace) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (r *Replace) CollationCoercibility(ctx *sql.Context) (sql.CollationID, byte) {
-	return sql.ResolveCoercibilityExpressions(ctx, r.str, r.fromStr, r.toStr)
+	return sql.ResolveCoercibilityExpressions(ctx, true, r.str)
 }
 
 // WithChildren implements the Expression interface.

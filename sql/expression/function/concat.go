@@ -54,7 +54,7 @@ func (c *Concat) Type(ctx *sql.Context) sql.Type { return types.LongText }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (c *Concat) CollationCoercibility(ctx *sql.Context) (sql.CollationID, byte) {
-	return sql.ResolveCoercibilityExpressions(ctx, c.args...)
+	return sql.ResolveCoercibilityExpressions(ctx, true, c.args...)
 }
 
 // IsNullable implements the Expression interface.

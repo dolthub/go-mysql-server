@@ -30,22 +30,18 @@ func (d dummyCoercibleExpr) CollationCoercibility(ctx *Context) (CollationID, by
 	return d.collation, d.coercibility
 }
 
-func (d dummyCoercibleExpr) Type(ctx *Context) Type {
-	return nil
-}
-
 func TestResolveCoercibility(t *testing.T) {
 	ctx := NewEmptyContext()
 
 	t.Run("empty expressions", func(t *testing.T) {
-		col, coer := ResolveCoercibilityExpressions(ctx)
+		col, coer := ResolveCoercibilityExpressions(ctx, false)
 		require.Equal(t, Collation_binary, col)
 		require.Equal(t, CoercibilityIgnorable, coer)
 	})
 
 	t.Run("single expression", func(t *testing.T) {
 		e := dummyCoercibleExpr{collation: Collation_latin1_swedish_ci, coercibility: CoercibilityCoercible}
-		col, coer := ResolveCoercibilityExpressions(ctx, e)
+		col, coer := ResolveCoercibilityExpressions(ctx, false, e)
 		require.Equal(t, Collation_latin1_swedish_ci, col)
 		require.Equal(t, CoercibilityCoercible, coer)
 	})
@@ -53,7 +49,7 @@ func TestResolveCoercibility(t *testing.T) {
 	t.Run("multiple expressions", func(t *testing.T) {
 		e1 := dummyCoercibleExpr{collation: Collation_latin1_swedish_ci, coercibility: CoercibilityCoercible}
 		e2 := dummyCoercibleExpr{collation: Collation_utf8mb4_0900_ai_ci, coercibility: CoercibilityNumeric}
-		col, coer := ResolveCoercibilityExpressions(ctx, e1, e2)
+		col, coer := ResolveCoercibilityExpressions(ctx, false, e1, e2)
 		require.Equal(t, Collation_latin1_swedish_ci, col)
 		require.Equal(t, CoercibilityCoercible, coer)
 	})

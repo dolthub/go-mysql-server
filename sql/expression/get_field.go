@@ -21,6 +21,7 @@ import (
 	errors "gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 // GetField is an expression to get the field of a table.
@@ -233,8 +234,14 @@ func (p *GetField) IsQuotedIdentifier() bool {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (p *GetField) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
+	if types.IsNullType(p.fieldType) {
+		return sql.Collation_binary, sql.CoercibilityIgnorable
+	}
+	if isNumericOrTemporalFieldType(p.fieldType) {
+		return sql.Collation_binary, sql.CoercibilityNumeric
+	}
 	collation, _ = p.fieldType.CollationCoercibility(ctx)
-	return collation, 2
+	return collation, sql.CoercibilityImplicit
 }
 
 // IsSameField checks if another *GetField refers to the same field
@@ -287,4 +294,13 @@ func ExtractGetField(ctx *sql.Context, e sql.Expression) *GetField {
 		return nil
 	}
 	return field
+}
+
+// isNumericOrTemporalFieldType reports whether |t| is a numeric or temporal
+// column type that carries numeric coercibility rather than implicit.
+func isNumericOrTemporalFieldType(t sql.Type) bool {
+	if sql.IsNumberType(t) || sql.IsDecimalType(t) {
+		return true
+	}
+	return types.IsYear(t) || types.IsTimespan(t) || types.IsTime(t)
 }

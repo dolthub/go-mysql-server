@@ -65,8 +65,12 @@ func (l *Locate) WithChildren(ctx *sql.Context, children ...sql.Expression) (sql
 func (l *Locate) Type(ctx *sql.Context) sql.Type { return types.Int32 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
-func (*Locate) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.Collation_binary, 5
+func (l *Locate) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
+	if len(l.ChildExpressions) < 2 {
+		return sql.Collation_binary, sql.CoercibilityNumeric
+	}
+	_, coercibility = sql.ResolveCoercibilityExpressions(ctx, true, l.ChildExpressions[1])
+	return sql.Collation_binary, coercibility
 }
 
 func (l *Locate) String() string {
