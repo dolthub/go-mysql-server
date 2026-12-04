@@ -343,6 +343,7 @@ func (b *BaseBuilder) buildRecursiveTable(ctx *sql.Context, n *plan.RecursiveTab
 	return &iters.RecursiveTableIter{Buf: n.Buf}, nil
 }
 
+// buildSet builds a row iterator for a [plan.Set] statement.
 func (b *BaseBuilder) buildSet(ctx *sql.Context, n *plan.Set, row sql.Row) (sql.RowIter, error) {
 	span, ctx := ctx.Span("plan.Set")
 	defer span.End()
@@ -385,7 +386,9 @@ func (b *BaseBuilder) buildSet(ctx *sql.Context, n *plan.Set, row sql.Row) (sql.
 	if len(updateExprs) > 0 {
 		newRow, err := applyUpdateExpressions(ctx, updateExprs, row)
 		if err != nil {
-			return nil, err
+			// A trigger SET statement evaluates a single row, so unwrap after
+			// attaching row 1 so an enclosing DML statement does not rewrite it.
+			return nil, sql.UnwrapError(withRowNumber(err, 1))
 		}
 		copy(resultRow, row)
 		resultRow = row.Append(newRow)

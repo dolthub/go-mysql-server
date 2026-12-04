@@ -60,10 +60,9 @@ const (
 
 var (
 	// ErrLengthTooLarge is thrown when a string's length is too large given the other parameters.
-	ErrLengthTooLarge    = errors.NewKind("length is %v but max allowed is %v")
-	ErrLengthBeyondLimit = sql.ErrLengthBeyondLimit
-	ErrBinaryCollation   = errors.NewKind("binary types must have the binary collation: %v")
-	ErrBadCharsetString  = errors.NewKind("Incorrect string value: '%v' for column '%s' at row %d")
+	ErrLengthTooLarge   = errors.NewKind("length is %v but max allowed is %v")
+	ErrBinaryCollation  = errors.NewKind("binary types must have the binary collation: %v")
+	ErrBadCharsetString = errors.NewKind("Incorrect string value: '%v' for column '%s' at row %d")
 
 	TinyText   = MustCreateStringWithDefaults(sqltypes.Text, TinyTextBlobMax)
 	Text       = MustCreateStringWithDefaults(sqltypes.Text, TextBlobMax)
@@ -498,7 +497,7 @@ func ConvertToBytes(ctx context.Context, v interface{}, t sql.StringType, dest [
 		}
 	}
 	if end != len(converted) {
-		return converted[:end], sql.Overflow, ErrLengthBeyondLimit.New(val, t.String())
+		return converted[:end], sql.Overflow, sql.ErrLengthBeyondLimit.New(val, t.String())
 	}
 
 	if t.Type() == sqltypes.Binary {

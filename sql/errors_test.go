@@ -13,6 +13,8 @@ import (
 func TestSQLErrorCast(t *testing.T) {
 	integerRangeErr := ErrIntegerOutOfRange.New("BIGINT UNSIGNED", "(value + 1)")
 	assert.Equal(t, "BIGINT UNSIGNED value is out of range in '(value + 1)'", integerRangeErr.Error())
+	dataTooLongErr := ErrDataTooLongForColumn.New("value", 1)
+	assert.Equal(t, "Data too long for column 'value' at row 1", dataTooLongErr.Error())
 
 	tests := []struct {
 		err      error
@@ -29,6 +31,10 @@ func TestSQLErrorCast(t *testing.T) {
 		{err: ErrUnsupportedPreparedStatement.New(), code: 1295, sqlState: "HY000"},
 		{ErrSyntaxError.New("syntax error"), mysql.ERParseError, mysql.SSClientError},
 		{ErrStarUnsupported.New(), mysql.ERParseError, mysql.SSClientError},
+		{err: ErrLengthBeyondLimit.New("long", "varchar(2)"), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
+		{err: dataTooLongErr, code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
+		{err: NewWrappedInsertError(Row{1, "long"}, dataTooLongErr), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
+		{err: NewWrappedTypeConversionError("long", 1, "value", dataTooLongErr), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
 	}
 
 	for _, test := range tests {
@@ -78,19 +84,5 @@ func TestWrappedInsertError(t *testing.T) {
 				assert.Contains(t, extendedOutput, expectedErrStr)
 			}
 		})
-	}
-}
-
-func TestLengthErrorCast(t *testing.T) {
-	lengthErr := ErrLengthBeyondLimit.New("long", "value")
-	for _, err := range []error{
-		lengthErr,
-		NewWrappedInsertError(Row{1, "long"}, lengthErr),
-		NewWrappedTypeConversionError("long", 1, lengthErr),
-	} {
-		cast := CastSQLError(err)
-		require.Equal(t, mysql.ERDataTooLong, cast.Number())
-		require.Equal(t, mysql.SSDataTooLong, cast.SQLState())
-		require.Equal(t, "string 'long' is too large for column 'value'", cast.Message)
 	}
 }

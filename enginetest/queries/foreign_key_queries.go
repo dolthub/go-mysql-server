@@ -2809,7 +2809,8 @@ var CreateForeignKeyTests = []ScriptTest{
 			},
 			{
 				Query:          "insert into child_char_1 values ('abc');",
-				ExpectedErrStr: "string 'abc' is too large for column 'c'",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
 			},
 			{
 				Query: "create table child_varchar_10 (vc varchar(10), foreign key (vc) references parent(c));",
@@ -2849,7 +2850,8 @@ var CreateForeignKeyTests = []ScriptTest{
 			},
 			{
 				Query:          "insert into child_binary_1 values ('abc');",
-				ExpectedErrStr: "string 'abc' is too large for column 'b'",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'b' at row 1",
 			},
 			{
 				Query: "create table child_varbinary_10 (vb varbinary(10), foreign key (vb) references parent(b));",
