@@ -1042,6 +1042,19 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Dialect: "mysql",
+		Name:    "SEC_TO_TIME warning for a non-numeric string",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                           "SELECT SEC_TO_TIME('abc')",
+				Expected:                        []sql.Row{{types.Timespan(0)}},
+				ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Truncated incorrect DECIMAL value: 'abc'",
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{
