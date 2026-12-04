@@ -967,6 +967,36 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Dialect: "mysql",
+		Name:    "SEC_TO_TIME clips values beyond the DECIMAL range",
+		SetUpScript: []string{
+			"CREATE TABLE sec_to_time_huge (id INT PRIMARY KEY, f DOUBLE)",
+			"INSERT INTO sec_to_time_huge VALUES (1, 1e300), (2, -1e300)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                           "SELECT SEC_TO_TIME(1e66)",
+				Expected:                        []sql.Row{{types.MaxTimespan}},
+				ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Truncated incorrect time value",
+			},
+			{
+				Query:                           "SELECT SEC_TO_TIME(-1e65)",
+				Expected:                        []sql.Row{{types.MinTimespan}},
+				ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Truncated incorrect time value",
+			},
+			{
+				Query:                           "SELECT SEC_TO_TIME(f) FROM sec_to_time_huge ORDER BY id",
+				Expected:                        []sql.Row{{types.MaxTimespan}, {types.MinTimespan}},
+				ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+				ExpectedWarningMessageSubstring: "Truncated incorrect time value",
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{
