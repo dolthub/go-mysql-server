@@ -989,9 +989,7 @@ func (b *BaseBuilder) buildRenameColumn(ctx *sql.Context, n *plan.RenameColumn, 
 		}
 	}
 
-	nc := *n.TargetSchema()[idx]
-	nc.Name = n.NewColumnName
-	col := &nc
+	col := n.TargetSchema()[idx].WithName(n.NewColumnName)
 
 	if err := updateDefaultsOnColumnRename(ctx, alterable, n.TargetSchema(), strings.ToLower(n.ColumnName), n.NewColumnName); err != nil {
 		return nil, err
@@ -1242,6 +1240,7 @@ func (b *BaseBuilder) buildCreateTable(ctx *sql.Context, n *plan.CreateTable, ro
 				setter := autoTbl.AutoIncrementSetter(ctx)
 				err = setter.SetAutoIncrementValue(ctx, aiVal)
 				if err != nil {
+					_ = setter.Close(ctx)
 					return sql.RowsToRowIter(), err
 				}
 				err = setter.Close(ctx)

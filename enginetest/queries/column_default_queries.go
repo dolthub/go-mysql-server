@@ -490,7 +490,7 @@ var ColumnDefaultTests = []ScriptTest{
 			{
 				Query: "desc t33",
 				Expected: []sql.Row{
-					{"pk", "varchar(100)", "NO", "PRI", "(replace(uuid(), '-', ''))", "DEFAULT_GENERATED"},
+					{"pk", "varchar(100)", "NO", "PRI", "replace(uuid(), '-', '')", "DEFAULT_GENERATED"},
 					{"v1_new", "timestamp(6)", "YES", "", "CURRENT_TIMESTAMP(6)", "DEFAULT_GENERATED"},
 					{"v2", "varchar(100)", "YES", "", nil, ""},
 					{"v3", "datetime(6)", "YES", "", "CURRENT_TIMESTAMP(6)", "DEFAULT_GENERATED"},
@@ -883,7 +883,7 @@ var ColumnDefaultTests = []ScriptTest{
 			{
 				Query: "describe t;",
 				Expected: []sql.Row{
-					{"f", "float", "YES", "", "('1.23000')", "DEFAULT_GENERATED"},
+					{"f", "float", "YES", "", "'1.23000'", "DEFAULT_GENERATED"},
 				},
 			},
 			{
@@ -916,7 +916,7 @@ var ColumnDefaultTests = []ScriptTest{
 			{
 				Query: "describe t;",
 				Expected: []sql.Row{
-					{"i", "int", "YES", "", "(1)", "DEFAULT_GENERATED"},
+					{"i", "int", "YES", "", "1", "DEFAULT_GENERATED"},
 				},
 			},
 			{
@@ -1361,6 +1361,124 @@ var ColumnDefaultTests = []ScriptTest{
 			{
 				Query:       "update t1 set i = default where i = 1;",
 				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12663
+		Name:    "SHOW COLUMNS and DESCRIBE default value formatting",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			`CREATE TABLE t (
+				status enum('active','disabled') NULL DEFAULT 'active',
+				dt datetime NULL DEFAULT '1980-01-01 19:00:00',
+				name varchar(32) NOT NULL DEFAULT 'abc',
+				f bit(3) NULL DEFAULT b'101',
+				n int NULL DEFAULT 5
+			)`,
+			`CREATE TABLE t_edge (
+				c_enum_q enum('active','a''b') NULL DEFAULT 'a''b',
+				c_set set('a','b','c') NULL DEFAULT 'a,b',
+				c_empty varchar(32) NOT NULL DEFAULT '',
+				c_quote varchar(32) NOT NULL DEFAULT 'it''s',
+				c_nullstr varchar(32) NOT NULL DEFAULT 'NULL',
+				c_parenstr varchar(32) NOT NULL DEFAULT '(1+2)',
+				c_dt6 datetime(6) NULL DEFAULT '1980-01-01 19:00:00.123456',
+				c_date date NULL DEFAULT '2020-01-02',
+				c_time time NULL DEFAULT '12:34:56',
+				c_ts timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+				c_dt_now datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+				c_bit0 bit(1) NULL DEFAULT b'0',
+				c_bit8 bit(8) NULL DEFAULT b'00001010',
+				c_bit_int bit(8) NULL DEFAULT 5,
+				c_neg int NULL DEFAULT -5,
+				c_dec decimal(10,2) NULL DEFAULT 1.50,
+				c_varbin varbinary(4) NULL DEFAULT 0x0102,
+				c_defnull int NULL DEFAULT NULL,
+				c_expr_null int NULL DEFAULT (NULL),
+				c_expr_int int NULL DEFAULT (1 + 2)
+			)`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SHOW FULL COLUMNS FROM t",
+				Expected: []sql.Row{
+					{"status", "enum('active','disabled')", "utf8mb4_0900_bin", "YES", "", "active", "", "", ""},
+					{"dt", "datetime", nil, "YES", "", "1980-01-01 19:00:00", "", "", ""},
+					{"name", "varchar(32)", "utf8mb4_0900_bin", "NO", "", "abc", "", "", ""},
+					{"f", "bit(3)", nil, "YES", "", "b'101'", "", "", ""},
+					{"n", "int", nil, "YES", "", "5", "", "", ""},
+				},
+			},
+			{
+				Query: "DESCRIBE t",
+				Expected: []sql.Row{
+					{"status", "enum('active','disabled')", "YES", "", "active", ""},
+					{"dt", "datetime", "YES", "", "1980-01-01 19:00:00", ""},
+					{"name", "varchar(32)", "NO", "", "abc", ""},
+					{"f", "bit(3)", "YES", "", "b'101'", ""},
+					{"n", "int", "YES", "", "5", ""},
+				},
+			},
+			{
+				Query: "SELECT column_name, column_default FROM information_schema.columns WHERE table_name = 't' ORDER BY ordinal_position",
+				Expected: []sql.Row{
+					{"status", "active"},
+					{"dt", "1980-01-01 19:00:00"},
+					{"name", "abc"},
+					{"f", "b'101'"},
+					{"n", "5"},
+				},
+			},
+			{
+				Query: "SHOW COLUMNS FROM t_edge",
+				Expected: []sql.Row{
+					{"c_enum_q", "enum('active','a''b')", "YES", "", "a'b", ""},
+					{"c_set", "set('a','b','c')", "YES", "", "a,b", ""},
+					{"c_empty", "varchar(32)", "NO", "", "", ""},
+					{"c_quote", "varchar(32)", "NO", "", "it's", ""},
+					{"c_nullstr", "varchar(32)", "NO", "", "NULL", ""},
+					{"c_parenstr", "varchar(32)", "NO", "", "(1+2)", ""},
+					{"c_dt6", "datetime(6)", "YES", "", "1980-01-01 19:00:00.123456", ""},
+					{"c_date", "date", "YES", "", "2020-01-02", ""},
+					{"c_time", "time", "YES", "", "12:34:56", ""},
+					{"c_ts", "timestamp", "YES", "", "CURRENT_TIMESTAMP", "DEFAULT_GENERATED"},
+					{"c_dt_now", "datetime", "YES", "", "CURRENT_TIMESTAMP", "DEFAULT_GENERATED on update CURRENT_TIMESTAMP"},
+					{"c_bit0", "bit(1)", "YES", "", "b'0'", ""},
+					{"c_bit8", "bit(8)", "YES", "", "b'1010'", ""},
+					{"c_bit_int", "bit(8)", "YES", "", "b'101'", ""},
+					{"c_neg", "int", "YES", "", "-5", ""},
+					{"c_dec", "decimal(10,2)", "YES", "", "1.50", ""},
+					{"c_varbin", "varbinary(4)", "YES", "", "0x0102", ""},
+					{"c_defnull", "int", "YES", "", nil, ""},
+					{"c_expr_null", "int", "YES", "", "NULL", "DEFAULT_GENERATED"},
+					{"c_expr_int", "int", "YES", "", "(1 + 2)", "DEFAULT_GENERATED"},
+				},
+			},
+			{
+				Query: "SELECT column_name, column_default FROM information_schema.columns WHERE table_name = 't_edge' ORDER BY ordinal_position",
+				Expected: []sql.Row{
+					{"c_enum_q", "a'b"},
+					{"c_set", "a,b"},
+					{"c_empty", ""},
+					{"c_quote", "it's"},
+					{"c_nullstr", "NULL"},
+					{"c_parenstr", "(1+2)"},
+					{"c_dt6", "1980-01-01 19:00:00.123456"},
+					{"c_date", "2020-01-02"},
+					{"c_time", "12:34:56"},
+					{"c_ts", "CURRENT_TIMESTAMP"},
+					{"c_dt_now", "CURRENT_TIMESTAMP"},
+					{"c_bit0", "b'0'"},
+					{"c_bit8", "b'1010'"},
+					{"c_bit_int", "b'101'"},
+					{"c_neg", "-5"},
+					{"c_dec", "1.50"},
+					{"c_varbin", "0x0102"},
+					{"c_defnull", nil},
+					{"c_expr_null", "NULL"},
+					{"c_expr_int", "(1 + 2)"},
+				},
 			},
 		},
 	},

@@ -75,7 +75,7 @@ func (j *JsonLength) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	doc, err := getJSONDocumentFromRow(ctx, row, j.JSON)
 	if err != nil {
-		return nil, getJsonFunctionError("json_length", 1, err)
+		return nil, expression.JsonFunctionError("json_length", 1, err)
 	}
 	if doc == nil {
 		return nil, nil
@@ -88,11 +88,9 @@ func (j *JsonLength) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if pathVal == nil {
 		return nil, nil
 	}
-	var path string
-	if p, _, strErr := types.LongText.Convert(ctx, pathVal); strErr == nil {
-		path = p.(string)
-	} else {
-		return nil, strErr
+	path, _, err := types.ConvertToString(ctx, pathVal, types.LongText, nil)
+	if err != nil {
+		return nil, err
 	}
 
 	res, err := types.LookupJSONValue(ctx, doc, path)

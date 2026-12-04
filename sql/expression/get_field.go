@@ -111,6 +111,20 @@ func (p *GetField) WithName(name string) *GetField {
 	return &p2
 }
 
+// WithType returns a copy of this expression with field type |typ|.
+func (p *GetField) WithType(typ sql.Type) *GetField {
+	p2 := *p
+	p2.fieldType = typ
+	return &p2
+}
+
+// WithNullable returns a copy of this expression with nullability |nullable|.
+func (p *GetField) WithNullable(nullable bool) *GetField {
+	p2 := *p
+	p2.nullable = nullable
+	return &p2
+}
+
 // Resolved implements the Expression interface.
 func (p *GetField) Resolved() bool {
 	return true
@@ -144,10 +158,10 @@ func (p *GetField) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 // EvalValue implements the ValueExpression interface.
 func (p *GetField) EvalValue(ctx *sql.Context, row sql.ValueRow) (sql.Value, error) {
-	if p.fieldIndex < 0 || p.fieldIndex >= len(row) {
+	if p.exprId < 0 || int(p.exprId) >= len(row) {
 		return sql.Value{}, ErrIndexOutOfBounds.New(p.fieldIndex, len(row))
 	}
-	return row[p.fieldIndex], nil
+	return row[p.exprId], nil
 }
 
 // IsValueRowIter implements the ValueExpression interface.

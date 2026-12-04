@@ -35,6 +35,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression/function"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
+	"github.com/dolthub/go-mysql-server/sql/procedures"
 	"github.com/dolthub/go-mysql-server/sql/rowexec"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -53,7 +54,7 @@ func init() {
 // Config for the Engine.
 type Config struct {
 	// EngineVariables supplies independent variable state for this engine.
-	// A nil value preserves the legacy package registries during migration.
+	// A nil value creates a fresh bundle for this engine.
 	EngineVariables *sql.EngineVariables
 	// VersionPostfix to display with the `VERSION()` UDF.
 	VersionPostfix string
@@ -79,7 +80,6 @@ type TemporaryUser struct {
 // Engine is a SQL engine.
 type Engine struct {
 	variables         *sql.EngineVariables
-	isolatedVariables bool
 	Parser            sql.Parser
 	ProcessList       sql.ProcessList
 	Analyzer          *analyzer.Analyzer
@@ -114,12 +114,9 @@ func New(a *analyzer.Analyzer, cfg *Config) *Engine {
 
 	ls := sql.NewLockSubsystem()
 
-	if cfg.EngineVariables == nil {
-		variables.InitStatusVariables()
-	}
 	engineVars := cfg.EngineVariables
 	if engineVars == nil {
-		engineVars = &sql.EngineVariables{System: sql.SystemVariables, Status: sql.StatusVariables}
+		engineVars = variables.NewEngineVariables()
 	}
 
 	emptyCtx := sql.NewContextWithVariables(context.Background(), engineVars)
@@ -133,13 +130,9 @@ func New(a *analyzer.Analyzer, cfg *Config) *Engine {
 
 	a.Catalog.RegisterFunction(emptyCtx, function.GetLockingFuncs(emptyCtx, ls)...)
 
-	processList := NewProcessList()
-	if cfg.EngineVariables != nil {
-		processList = NewProcessListWithVariables(engineVars)
-	}
+	processList := NewProcessListWithVariables(engineVars)
 	ret := &Engine{
 		variables:         engineVars,
-		isolatedVariables: cfg.EngineVariables != nil,
 		Analyzer:          a,
 		MemoryManager:     sql.NewMemoryManager(sql.ProcessMemory),
 		ProcessList:       processList,
@@ -159,9 +152,6 @@ func New(a *analyzer.Analyzer, cfg *Config) *Engine {
 // Variables returns the variable registries used by this engine.
 func (e *Engine) Variables() *sql.EngineVariables { return e.variables }
 
-// IsolatedVariables reports whether this engine was configured with its own bundle.
-func (e *Engine) IsolatedVariables() bool { return e.isolatedVariables }
-
 // NewContext creates a context and session from this engine's variable state.
 func (e *Engine) NewContext(ctx context.Context, opts ...sql.ContextOption) *sql.Context {
 	return sql.NewContextWithVariables(ctx, e.variables, opts...)
@@ -173,16 +163,12 @@ func (e *Engine) checkVariableOwnership(ctx *sql.Context) error {
 	if ctx == nil || ctx.Session == nil {
 		return fmt.Errorf("engine variable ownership: context and session are required")
 	}
-	owner, hasOwner := ctx.Session.(sql.EngineVariablesProvider)
-	if hasOwner && owner.EngineVariables() != nil && ctx.EngineVariables() != owner.EngineVariables() {
+	sessionVars := ctx.Session.EngineVariables()
+	if sessionVars != nil && ctx.EngineVariables() != sessionVars {
 		return fmt.Errorf("engine variable ownership: context and session belong to different engines")
 	}
-	if e.isolatedVariables {
-		if ctx.EngineVariables() != e.variables || !hasOwner || owner.EngineVariables() != e.variables {
-			return fmt.Errorf("engine variable ownership: context or session belongs to another engine")
-		}
-	} else if ctx.EngineVariables() != nil && ctx.EngineVariables() != e.variables {
-		return fmt.Errorf("engine variable ownership: context belongs to another engine")
+	if ctx.EngineVariables() != e.variables || sessionVars != e.variables {
+		return fmt.Errorf("engine variable ownership: context or session belongs to another engine")
 	}
 	return nil
 }
@@ -190,6 +176,12 @@ func (e *Engine) checkVariableOwnership(ctx *sql.Context) error {
 // NewDefault creates a new default Engine.
 func NewDefault(pro sql.DatabaseProvider) *Engine {
 	return New(analyzer.NewDefault(pro), nil)
+}
+
+func (e *Engine) newBinder(ctx *sql.Context) *planbuilder.Builder {
+	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
+	binder.SetSubqueryEvaluator(e.Analyzer.EvalSubquery)
+	return binder
 }
 
 // AnalyzeQuery analyzes a query and returns its sql.Node
@@ -200,7 +192,7 @@ func (e *Engine) AnalyzeQuery(
 	if err := e.checkVariableOwnership(ctx); err != nil {
 		return nil, err
 	}
-	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
+	binder := e.newBinder(ctx)
 	parsed, _, _, qFlags, err := binder.Parse(query, nil, false)
 	if err != nil {
 		return nil, err
@@ -237,13 +229,13 @@ func (e *Engine) PrepareParsedQuery(
 	// Make sure there is an active transaction if one hasn't been started yet
 	e.beginTransaction(ctx)
 
-	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
+	binder := e.newBinder(ctx)
 	node, _, err := binder.BindOnly(stmt, query, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	ctx.Session.PrepareQuery(statementKey, stmt)
+	ctx.Session.PrepareQuery(statementKey, query, stmt)
 
 	return node, nil
 }
@@ -517,7 +509,7 @@ func (e *Engine) BoundQueryPlan(ctx *sql.Context, query string, parsed sqlparser
 
 	query = sql.RemoveSpaceAndDelimiter(query, ';')
 
-	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
+	binder := e.newBinder(ctx)
 	binder.SetBindings(bindings)
 
 	// Begin a transaction if necessary (no-op if one is in flight)
@@ -546,7 +538,7 @@ func (e *Engine) BoundQueryPlan(ctx *sql.Context, query string, parsed sqlparser
 }
 
 func (e *Engine) preparedStatement(ctx *sql.Context, query string, parsed sqlparser.Statement, bindings map[string]sqlparser.Expr) (sqlparser.Statement, *planbuilder.Builder, error) {
-	preparedAst, preparedDataFound := ctx.Session.GetPreparedQuery(query)
+	preparedAst, _, preparedDataFound := ctx.Session.GetPreparedQuery(query)
 
 	// This means that we have bindings but no prepared statement cached, which occurs in tests and in the
 	// dolthub/driver package. We prepare the statement from the query string in this case
@@ -558,10 +550,10 @@ func (e *Engine) preparedStatement(ctx *sql.Context, query string, parsed sqlpar
 			return nil, nil, err
 		}
 
-		preparedAst, preparedDataFound = ctx.Session.GetPreparedQuery(query)
+		preparedAst, _, preparedDataFound = ctx.Session.GetPreparedQuery(query)
 	}
 
-	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
+	binder := e.newBinder(ctx)
 	if preparedDataFound {
 		parsed = preparedAst
 		binder.SetBindings(bindings)
@@ -575,27 +567,34 @@ func (e *Engine) analyzeNode(ctx *sql.Context, query string, bound sql.Node, qFl
 	case *plan.PrepareQuery:
 		sqlMode := sql.LoadSqlMode(ctx)
 		prepare := n.PrepStmt
-		cacheStmt, _, err := e.Parser.ParseOneWithOptions(ctx, prepare.Expr, sqlMode.ParserOptions())
-		if err != nil && strings.HasPrefix(prepare.Expr, "@") {
+		preparedQuery := prepare.Expr
+		if strings.HasPrefix(prepare.Expr, "@") {
 			val, err := expression.NewUserVar(strings.TrimPrefix(prepare.Expr, "@")).Eval(ctx, nil)
 			if err != nil {
 				return nil, err
 			}
-			valStr, ok := val.(string)
-			if !ok {
-				return nil, fmt.Errorf("expected string, found %T", val)
-			}
-			cacheStmt, _, err = e.Parser.ParseOneWithOptions(ctx, valStr, sqlMode.ParserOptions())
+
+			strVal, _, err := types.LongText.Convert(ctx, val)
 			if err != nil {
 				return nil, err
 			}
-		} else if err != nil {
+
+			if strVal == nil {
+				preparedQuery = "NULL"
+			} else {
+				preparedQuery = strVal.(string)
+			}
+		}
+
+		cacheStmt, parsedQuery, _, err := e.Parser.ParseWithOptions(ctx, preparedQuery, ';', false, sqlMode.ParserOptions())
+		if err != nil {
 			return nil, err
 		}
-		ctx.Session.PrepareQuery(n.Name, cacheStmt)
+
+		ctx.Session.PrepareQuery(n.Name, parsedQuery, cacheStmt)
 		return bound, nil
 	case *plan.DeallocateQuery:
-		if _, ok := ctx.Session.GetPreparedQuery(n.Name); !ok {
+		if _, _, ok := ctx.Session.GetPreparedQuery(n.Name); !ok {
 			return nil, sql.ErrUnknownPreparedStatement.New(n.Name)
 		}
 		ctx.Session.UnprepareQuery(n.Name)
@@ -626,19 +625,27 @@ func (e *Engine) bindQuery(ctx *sql.Context, query string, parsed sqlparser.Stat
 	// ExecuteQuery nodes have their own special var binding step
 	eq, ok := bound.(*plan.ExecuteQuery)
 	if ok {
-		ret, err := e.bindExecuteQueryNode(ctx, query, eq, bindings, binder)
-		return ret, qFlags, err
+		return e.bindExecuteQueryNode(ctx, query, eq, bindings, binder)
 	}
 
 	return bound, qFlags, nil
 }
 
-// bindExecuteQueryNode returns the
-func (e *Engine) bindExecuteQueryNode(ctx *sql.Context, query string, eq *plan.ExecuteQuery, bindings map[string]sqlparser.Expr, binder *planbuilder.Builder) (sql.Node, error) {
-	prep, ok := ctx.Session.GetPreparedQuery(eq.Name)
+// bindExecuteQueryNode binds a prepared statement referenced by EXECUTE, preserving the original prepared SQL text
+// and query flags.
+func (e *Engine) bindExecuteQueryNode(ctx *sql.Context, query string, eq *plan.ExecuteQuery, bindings map[string]sqlparser.Expr, binder *planbuilder.Builder) (sql.Node, *sql.QueryFlags, error) {
+	prep, prepQuery, ok := ctx.Session.GetPreparedQuery(eq.Name)
 	if !ok {
-		return nil, sql.ErrUnknownPreparedStatement.New(eq.Name)
+		return nil, nil, sql.ErrUnknownPreparedStatement.New(eq.Name)
 	}
+
+	// A procedure called from a trigger is checked when it's called, but the statements it prepares aren't known then.
+	if ctx.IsSubStatement() {
+		if err := procedures.SubStatementError(ctx, e.Analyzer.Catalog, prep); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	// todo validate expected and actual args -- not just count, by name
 	// if prep.ArgCount() < 1 {
 	//	return nil, nil, fmt.Errorf("invalid bind variable count: expected %d, found %d", prep.ArgCount(), len(bindings))
@@ -650,17 +657,20 @@ func (e *Engine) bindExecuteQueryNode(ctx *sql.Context, query string, eq *plan.E
 		if userVar, ok := binding.(*expression.UserVar); ok {
 			t, val, err := ctx.GetUserVariable(ctx, userVar.Name)
 			if err != nil {
-				return nil, nil
+				return nil, nil, err
 			}
+
 			if t == nil {
 				t = types.Null
 			}
+
 			if val != nil {
 				val, _, err = t.Promote().Convert(ctx, val)
 				if err != nil {
-					return nil, nil
+					return nil, nil, err
 				}
 			}
+
 			tempBindings[fmt.Sprintf("v%d", i+1)] = expression.NewLiteral(val, t)
 		} else {
 			tempBindings[fmt.Sprintf("v%d", i)] = binding
@@ -673,12 +683,16 @@ func (e *Engine) bindExecuteQueryNode(ctx *sql.Context, query string, eq *plan.E
 		binder.SetBindingsWithExpr(tempBindings)
 	}
 
-	bound, _, err := binder.BindOnly(prep, query, nil)
-	if err != nil {
-		return nil, err
+	if prepQuery == "" {
+		prepQuery = query
 	}
 
-	return bound, nil
+	bound, qFlags, err := binder.BindOnly(prep, prepQuery, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return bound, qFlags, nil
 }
 
 // clearAutocommitOnError clears an implicitly created autocommit transaction when `err` holds an error.
@@ -702,6 +716,13 @@ func clearAutocommitTransaction(ctx *sql.Context) error {
 	// TODO: This logic would probably read more clearly if we could just ask the session/ctx if the
 	//       current transaction is automatically created or explicitly created by the caller.
 	if ctx.GetIgnoreAutoCommit() {
+		return nil
+	}
+
+	// A query run from an interpreted function is part of the statement running the function, which owns the
+	// transaction. AddTransactionCommittingIter doesn't commit for such a query, so it doesn't end the transaction
+	// here either.
+	if ctx.IsInterpreted() {
 		return nil
 	}
 
@@ -787,18 +808,16 @@ func (e *Engine) EngineEventScheduler() sql.EventScheduler {
 // to check for events to execute. If |period| is less than 1, then it is ignored and the default period
 // (30s currently) is used. This function also initializes the EventScheduler of the analyzer of this engine.
 func (e *Engine) InitializeEventScheduler(ctxGetterFunc func() (*sql.Context, error), status eventscheduler.SchedulerStatus, period int) error {
-	if e.isolatedVariables {
-		getter := ctxGetterFunc
-		ctxGetterFunc = func() (*sql.Context, error) {
-			ctx, err := getter()
-			if err != nil {
-				return nil, err
-			}
-			if err := e.checkVariableOwnership(ctx); err != nil {
-				return nil, err
-			}
-			return ctx, nil
+	getter := ctxGetterFunc
+	ctxGetterFunc = func() (*sql.Context, error) {
+		ctx, err := getter()
+		if err != nil {
+			return nil, err
 		}
+		if err := e.checkVariableOwnership(ctx); err != nil {
+			return nil, err
+		}
+		return ctx, nil
 	}
 	var err error
 	e.EventScheduler, err = eventscheduler.InitEventScheduler(e.Analyzer, e.BackgroundThreads, ctxGetterFunc, status, e.executeEvent, period)

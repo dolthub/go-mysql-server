@@ -29,12 +29,14 @@ import (
 func (b *Builder) buildSelectStmt(inScope *scope, s ast.SelectStatement) (outScope *scope) {
 	// A nested SELECT has its own context, so the defer restores the
 	// outer query's aggregate and window settings when done.
-	defer func(inAgg, inWin bool) {
+	defer func(inAgg, inWin, inAggFilter bool) {
 		b.inAgg = inAgg
 		b.inWindow = inWin
-	}(b.inAgg, b.inWindow)
+		b.inAggFilter = inAggFilter
+	}(b.inAgg, b.inWindow, b.inAggFilter)
 	b.inAgg = false
 	b.inWindow = false
+	b.inAggFilter = false
 
 	switch s := s.(type) {
 	case *ast.Select:
@@ -267,6 +269,18 @@ func (b *Builder) currentDb() sql.Database {
 		b.currentDatabase = privilegedDatabase.Unwrap()
 	}
 	return b.currentDatabase
+}
+
+// tryCurrentDb is like currentDb, but returns nil instead of an error when the current database can't be resolved.
+func (b *Builder) tryCurrentDb() sql.Database {
+	if b.currentDatabase == nil {
+		database, err := b.cat.Database(b.ctx, b.ctx.GetCurrentDatabase())
+		if err != nil {
+			return nil
+		}
+		b.currentDatabase = database
+	}
+	return b.currentDb()
 }
 
 // isSchemaDb return true if the current database is sql.SchemaDatabase,

@@ -34,7 +34,12 @@ var FunctionQueryTests = []QueryTest{
 	},
 	{
 		Query:    `SELECT FIRST_VALUE(TIME_TO_SEC('25:00:00')) OVER ()`,
-		Expected: []sql.Row{{uint64(90000)}},
+		Expected: []sql.Row{{int64(90000)}},
+	},
+	// https://github.com/dolthub/dolt/issues/12609
+	{
+		Query:    `SELECT TIME_TO_SEC('-00:00:05'), TIME_TO_SEC(TIME'-838:59:59'), TIME_TO_SEC(-100), TIME_TO_SEC(-5.5), TIME_TO_SEC(-0.5)`,
+		Expected: []sql.Row{{int64(-5), int64(-3020399), int64(-60), int64(-5), int64(0)}},
 	},
 	// Truncate function https://github.com/dolthub/dolt/issues/9916
 	{
@@ -125,6 +130,31 @@ var FunctionQueryTests = []QueryTest{
 		Query: "SELECT TRUNCATE('abc',1)",
 		Expected: []sql.Row{
 			{0.0},
+		},
+	},
+	// https://github.com/dolthub/dolt/issues/12669
+	{
+		Query: "SELECT TRUNCATE(1.7976931348623157e308, 1.7976931348623157e308)",
+		Expected: []sql.Row{
+			{1.7976931348623157e308},
+		},
+	},
+	{
+		Query: "SELECT TRUNCATE(1e300, 1)",
+		Expected: []sql.Row{
+			{1e300},
+		},
+	},
+	{
+		Query: "SELECT TRUNCATE(-1.5e300, -300)",
+		Expected: []sql.Row{
+			{-1e300},
+		},
+	},
+	{
+		Query: "SELECT TRUNCATE('1e300', 2)",
+		Expected: []sql.Row{
+			{1e300},
 		},
 	},
 	{
@@ -851,6 +881,46 @@ var FunctionQueryTests = []QueryTest{
 			{"4th"},
 			{"7th"},
 		},
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT DATE_FORMAT('0000-00-00', '%x-%v')",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT DATE_FORMAT('0000-00-00', '%x')",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT DATE_FORMAT('0000-00-00', '%v')",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT DATE_FORMAT('0000-00-00', '%X-%V')",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT DATE_FORMAT('0000-00-00', '%Y-%m-%d')",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
 	},
 	{
 		Query: "select time_format(time_col, '%h%p') from datetime_table order by 1",
@@ -1875,8 +1945,51 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{{"10.56789"}},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12624
+		Query:    "SELECT CAST('abc' AS CHAR(2)), CONVERT('abc', CHAR(2)), CAST('abc' AS NCHAR(2));",
+		Expected: []sql.Row{{"ab", "ab", "ab"}},
+	},
+	{
+		Query:    "SELECT CAST('abc' AS CHAR(1)), CAST('abc' AS CHAR(0)), LENGTH(CAST('abc' AS CHAR(2)));",
+		Expected: []sql.Row{{"a", "", 2}},
+	},
+	{
+		Query:                           "SELECT CAST('abc' AS CHAR(2));",
+		Expected:                        []sql.Row{{"ab"}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect CHAR(2) value: 'abc'",
+	},
+	{
+		Query:    "SELECT CAST('2020-02-29' AS CHAR(4)), CAST(DATE '2020-02-29' AS CHAR(4));",
+		Expected: []sql.Row{{"2020", "2020"}},
+	},
+	{
+		Query:    "SELECT CAST('ñbc' AS CHAR(2)), LENGTH(CAST('ñbc' AS CHAR(2)));",
+		Expected: []sql.Row{{"ñb", 3}},
+	},
+	{
+		Query:    "SELECT CAST('ab' AS CHAR(5)), CAST(NULL AS CHAR(2)), CAST(12345 AS CHAR(0));",
+		Expected: []sql.Row{{"ab", nil, ""}},
+	},
+	{
+		Query:    "SELECT CAST('abc' AS CHAR(2)) = 'ab', CONCAT(CAST('abc' AS CHAR(2)), 'x');",
+		Expected: []sql.Row{{true, "abx"}},
+	},
+	{
 		Query:    "SELECT CAST('abcdef' as BINARY(10));",
 		Expected: []sql.Row{{[]byte("abcdef\x00\x00\x00\x00")}},
+	},
+	{
+		Query:    "SELECT CAST('abc' AS BINARY(2)), CAST('abc' AS BINARY(0)), HEX(CAST('ñbc' AS BINARY(2)));",
+		Expected: []sql.Row{{[]byte("ab"), []byte{}, "C3B1"}},
+	},
+	{
+		Query:                           "SELECT CAST('abc' AS BINARY(2));",
+		Expected:                        []sql.Row{{[]byte("ab")}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect BINARY(2) value: 'abc'",
 	},
 	{
 		Query:    `SELECT CONVERT(10.12345, DECIMAL(4,2))`,
@@ -3691,6 +3804,82 @@ var FunctionQueryTests = []QueryTest{
 		Query:    "SELECT FROM_BASE64('YmFy')",
 		Expected: []sql.Row{{[]byte("bar")}},
 	},
+	// https://github.com/dolthub/dolt/issues/12606
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('!!!!')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('YQ')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('YQ===')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('YQ==YQ==')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(' YQ==')",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(x'090a0b0c0d2059513d3d')",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('   ')",
+		Expected: []sql.Row{{[]byte{}}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(x'ff')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(x'0059513d3d')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(1234)",
+		Expected: []sql.Row{{[]byte{0xd7, 0x6d, 0xf8}}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(123)",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_latin7 x'a059513d3d')",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_utf8mb4 0xc2a059513d3d)",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_utf16 0x00a000590051003d003d)",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_utf32 0x000000a000000059000000510000003d0000003d)",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
 
 	// Comparison Function Tests
 	{
@@ -3746,9 +3935,7 @@ var FunctionQueryTests = []QueryTest{
 		},
 	},
 	{
-		// TODO: Invalid datetime increases the precision to MaxDatetimePrecision
-		// Tracking issue: https://github.com/dolthub/dolt/issues/11944
-		Skip:  true,
+		// https://github.com/dolthub/dolt/issues/11944
 		Query: "select greatest('invalid datetime', cast('2002-01-01' as datetime));",
 		Expected: []sql.Row{
 			{"2002-01-01 00:00:00.000000"},
@@ -3757,15 +3944,11 @@ var FunctionQueryTests = []QueryTest{
 		ExpectedWarning:       mysql.ERTruncatedWrongValue,
 	},
 	{
-		// TODO: MySQL is able to infer precision from string values
-		// Tracking issue: https://github.com/dolthub/dolt/issues/11944
-		Skip:  true,
+		// https://github.com/dolthub/dolt/issues/11944
 		Query: "select greatest('2001-01-01 12:34:56.123456', cast('2002-01-01' as datetime(2)));",
 		Expected: []sql.Row{
 			{"2002-01-01 00:00:00.000000"},
 		},
-		ExpectedWarningsCount: 1,
-		ExpectedWarning:       mysql.ERTruncatedWrongValue,
 	},
 	{
 		Query: "select greatest('2010.01.01.12.34.56', cast('2002-01-01' as datetime(2)));",
@@ -3828,8 +4011,10 @@ var FunctionQueryTests = []QueryTest{
 		},
 	},
 	{
-		Query:    `SELECT LEAST('abc', CAST('2021-01-01 00:00:00' AS DATETIME)), GREATEST(CAST('2021-01-01 00:00:00' AS DATETIME), 'abc')`,
-		Expected: []sql.Row{{"2021-01-01 00:00:00", "2021-01-01 00:00:00"}},
+		Query:                 `SELECT LEAST('abc', CAST('2021-01-01 00:00:00' AS DATETIME)), GREATEST(CAST('2021-01-01 00:00:00' AS DATETIME), 'abc')`,
+		Expected:              []sql.Row{{"2021-01-01 00:00:00", "2021-01-01 00:00:00.000000"}},
+		ExpectedWarning:       mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount: 2,
 	},
 	{
 		Query:    `SELECT LEAST('2020-01-01 00:00:00', CAST('2021-01-01 00:00:00' AS DATETIME), NULL)`,
@@ -4069,6 +4254,78 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query:    "SELECT instr(s, NULL) as l FROM mytable ORDER BY l",
 		Expected: []sql.Row{{nil}, {nil}, {nil}},
+	},
+	{
+		Query: `SELECT INSTR('xyza' COLLATE utf8mb4_0900_ai_ci, 'A'),
+			INSTR('XYZA' COLLATE utf8mb4_0900_ai_ci, 'a'),
+			INSTR('Hello World' COLLATE utf8mb4_0900_ai_ci, 'world'),
+			INSTR('abc' COLLATE utf8mb4_0900_ai_ci, 'Z')`,
+		Expected: []sql.Row{{4, 4, 7, 0}},
+	},
+	{
+		Query: `SELECT INSTR('xyza' COLLATE utf8mb4_0900_as_cs, 'A'),
+			INSTR('xyza' COLLATE utf8mb4_bin, 'A'),
+			INSTR('xyza' COLLATE utf8mb4_0900_as_ci, 'A')`,
+		Expected: []sql.Row{{0, 0, 4}},
+	},
+	{
+		Query: `SELECT INSTR('a' COLLATE utf8mb4_0900_ai_ci, 'A' COLLATE utf8mb4_bin),
+			INSTR('a' COLLATE utf8mb4_bin, 'A' COLLATE utf8mb4_0900_ai_ci)`,
+		Expected: []sql.Row{{1, 0}},
+	},
+	{
+		Query: `SELECT INSTR(BINARY 'éA', 'A'),
+			INSTR('éA', BINARY 'A'),
+			INSTR('xyza' COLLATE utf8mb4_0900_ai_ci, BINARY 'A'),
+			INSTR(BINARY 'xyza', 'A')`,
+		Expected: []sql.Row{{3, 2, 4, 0}},
+	},
+	{
+		Query: `SELECT INSTR('你好a', 'a'),
+			INSTR('áb', 'b'),
+			INSTR('éÉ' COLLATE utf8mb4_0900_ai_ci, 'É'),
+			INSTR('éÉ' COLLATE utf8mb4_bin, 'É')`,
+		Expected: []sql.Row{{3, 3, 1, 2}},
+	},
+	{
+		Query: `SELECT INSTR('é' COLLATE utf8mb4_0900_ai_ci, 'è'),
+			INSTR('é' COLLATE utf8mb4_0900_as_ci, 'è'),
+			INSTR('é', 'e'),
+			INSTR('é', 'é')`,
+		Expected: []sql.Row{{1, 0, 0, 0}},
+	},
+	{
+		Query: `SELECT INSTR(_latin1 X'E9' COLLATE latin1_swedish_ci, 'e'),
+			INSTR('é' COLLATE utf8mb4_general_ci, 'e')`,
+		Expected: []sql.Row{{1, 0}},
+	},
+	{
+		Query: `SELECT INSTR('', ''),
+			INSTR('abc' COLLATE utf8mb4_0900_ai_ci, ''),
+			INSTR('', 'a'),
+			INSTR(NULL, 'a'),
+			INSTR('a', NULL)`,
+		Expected: []sql.Row{{1, 1, 0, nil, nil}},
+	},
+	{
+		Query: `SELECT INSTR(12345, 34),
+			INSTR('a1b', 1),
+			INSTR('ababa', 'ba'),
+			INSTR('a', 'ab')`,
+		Expected: []sql.Row{{3, 2, 2, 0}},
+	},
+	{
+		Query: `SELECT INSTR('a' COLLATE utf8mb4_unicode_ci, 'a '),
+			INSTR('a ', ' '),
+			INSTR(' a', 'a')`,
+		Expected: []sql.Row{{0, 2, 2}},
+	},
+	{
+		Query: `SELECT INSTR(X'FF8041', X'80'),
+			INSTR(X'FF8041', 'A'),
+			INSTR(X'004100', X'00'),
+			INSTR('ab\0cd', '\0c')`,
+		Expected: []sql.Row{{2, 3, 1, 3}},
 	},
 	{
 		Query:    `select locate("o", s) from mytable order by i`,

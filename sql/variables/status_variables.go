@@ -19,28 +19,41 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
-// globalStatusVariables is the underlying type of sql.StatusVariables.
-type globalStatusVariables struct {
+// statusVariableRegistry is the concrete status variable registry.
+type statusVariableRegistry struct {
 	varVals map[string]sql.StatusVarValue
 }
 
-var _ sql.StatusVariableRegistry = (*globalStatusVariables)(nil)
+var _ sql.StatusVariableRegistry = (*statusVariableRegistry)(nil)
 
 // NewStatusVariableRegistry returns fresh status definitions and counters.
 func NewStatusVariableRegistry() sql.StatusVariableRegistry {
 	return newStatusVariableRegistry(newStatusVars())
 }
 
-func newStatusVariableRegistry(definitions map[string]sql.StatusVariable) *globalStatusVariables {
-	registry := &globalStatusVariables{varVals: make(map[string]sql.StatusVarValue, len(definitions))}
+func newStatusVariableRegistry(definitions map[string]sql.StatusVariable) *statusVariableRegistry {
+	registry := &statusVariableRegistry{varVals: make(map[string]sql.StatusVarValue, len(definitions))}
 	for _, variable := range definitions {
-		registry.varVals[variable.GetName()] = variable.NewValue()
+		registry.AddStatusVariables(variable)
 	}
 	return registry
 }
 
+// AddStatusVariables writes the registry map without locking. Call it during engine initialization
+// with exclusive access, before creating sessions or starting concurrent registry operations.
+func (g *statusVariableRegistry) AddStatusVariables(vars ...sql.StatusVariable) {
+	for _, def := range vars {
+		if computedStatusValue(def) != nil {
+			// Preserve the definition that supplies the getter even when NewValue is an embedded method.
+			g.varVals[def.GetName()] = &sql.ImmutableStatusVarValue{Var: def}
+		} else {
+			g.varVals[def.GetName()] = def.NewValue()
+		}
+	}
+}
+
 // NewSessionMap implements sql.StatusVariableRegistry
-func (g *globalStatusVariables) NewSessionMap() map[string]sql.StatusVarValue {
+func (g *statusVariableRegistry) NewSessionMap() map[string]sql.StatusVarValue {
 	sessionMap := make(map[string]sql.StatusVarValue, len(g.varVals))
 	for k, v := range g.varVals {
 		if v.Variable().GetScope() == sql.StatusVariableScope_Global {
@@ -52,31 +65,49 @@ func (g *globalStatusVariables) NewSessionMap() map[string]sql.StatusVarValue {
 }
 
 // NewGlobalMap implements sql.StatusVariableRegistry
-func (g *globalStatusVariables) NewGlobalMap() map[string]sql.StatusVarValue {
+func (g *statusVariableRegistry) NewGlobalMap() map[string]sql.StatusVarValue {
 	globalMap := make(map[string]sql.StatusVarValue, len(g.varVals))
 	for k, v := range g.varVals {
-		if v.Variable().GetScope() == sql.StatusVariableScope_Session {
+		def := v.Variable()
+		if def.GetScope() == sql.StatusVariableScope_Session {
 			continue
 		}
-		globalMap[k] = v.Copy()
+		if statusValue := computedStatusValue(def); statusValue != nil {
+			if value, ok := statusValue.Get(); ok {
+				globalMap[k] = &sql.ImmutableStatusVarValue{Var: def, Val: value}
+			}
+		} else {
+			globalMap[k] = v.Copy()
+		}
 	}
 	return globalMap
 }
 
 // GetGlobal implements sql.StatusVariableRegistry
-func (g *globalStatusVariables) GetGlobal(name string) (sql.StatusVariable, interface{}, bool) {
+func (g *statusVariableRegistry) GetGlobal(name string) (sql.StatusVariable, interface{}, bool) {
 	v, ok := g.varVals[name]
 	if !ok || v.Variable().GetScope() == sql.StatusVariableScope_Session {
 		return nil, nil, false
 	}
-	return v.Variable(), v.Value(), true
+	def := v.Variable()
+	if statusValue := computedStatusValue(def); statusValue != nil {
+		if value, ok := statusValue.Get(); ok {
+			return def, value, true
+		}
+		return nil, nil, false
+	}
+	return def, v.Value(), true
 }
 
 // SetGlobal implements sql.StatusVariableRegistry
-func (g *globalStatusVariables) SetGlobal(name string, val interface{}) error {
+func (g *statusVariableRegistry) SetGlobal(name string, val interface{}) error {
 	v, ok := g.varVals[name]
 	if !ok || v.Variable().GetScope() == sql.StatusVariableScope_Session {
 		return sql.ErrUnknownStatusVariable.New(name)
+	}
+
+	if computedStatusValue(v.Variable()) != nil {
+		return sql.ErrSystemVariableReadOnly.New(name)
 	}
 
 	// TODO: We're currently hardcoding a Uint64 conversion here, which prevents us from supporting
@@ -93,29 +124,21 @@ func (g *globalStatusVariables) SetGlobal(name string, val interface{}) error {
 }
 
 // IncrementGlobal implements sql.StatusVariableRegistry
-func (g *globalStatusVariables) IncrementGlobal(name string, val int) {
+func (g *statusVariableRegistry) IncrementGlobal(name string, val int) {
 	v, ok := g.varVals[name]
 	if !ok || v.Variable().GetScope() == sql.StatusVariableScope_Session {
 		return
 	}
-	g.varVals[name].Increment(uint64(val))
-	return
+	v.Increment(uint64(val))
 }
 
-// InitStatusVariables initializes the global status variables in sql.StatusVariables. If they have already
-// been initialized, this function will reset their values back to their defaults, which is useful for testing.
-func InitStatusVariables() {
-	if sql.StatusVariables == nil {
-		sql.StatusVariables = newStatusVariableRegistry(statusVars)
-		return
+// computedStatusValue returns the getter used for global reads, or nil to use the stored value.
+func computedStatusValue(v sql.StatusVariable) sql.ComputedStatusValue {
+	if def, ok := v.(sql.ComputedGlobalStatusVariable); ok {
+		return def.ComputedStatus()
 	}
-	for _, sysVar := range statusVars {
-		sql.StatusVariables.SetGlobal(sysVar.GetName(), sysVar.GetDefault())
-	}
+	return nil
 }
-
-// statusVars is a map of status variables that are available in the MySQL server.
-var statusVars = newStatusVars()
 
 func newStatusVars() map[string]sql.StatusVariable {
 	return map[string]sql.StatusVariable{

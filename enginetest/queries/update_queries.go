@@ -509,6 +509,61 @@ var UpdateScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "UPDATE with subquery in keyless tables with duplicate rows",
+		SetUpScript: []string{
+			"create table edges (src varchar(10), dst varchar(10))",
+			"insert into edges values ('a', 'b'), ('b', 'c')",
+			"create table target (src varchar(10), dst varchar(10))",
+			"insert into target values ('a', 'b'), ('b', 'c'), ('a', 'b'), ('b', 'c'), ('c', 'd')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "update target set dst = 'z' where src in (select src from edges)",
+				Expected: []sql.Row{
+					{types.OkResult{
+						RowsAffected: 4,
+						Info: plan.UpdateInfo{
+							Matched: 4,
+							Updated: 4,
+						},
+					}},
+				},
+			},
+			{
+				Query: "select * from target order by src, dst",
+				Expected: []sql.Row{
+					{"a", "z"},
+					{"a", "z"},
+					{"b", "z"},
+					{"b", "z"},
+					{"c", "d"},
+				},
+			},
+			{
+				Query: "update target set dst = 'y' where exists (select 1 from edges where edges.src = target.src)",
+				Expected: []sql.Row{
+					{types.OkResult{
+						RowsAffected: 4,
+						Info: plan.UpdateInfo{
+							Matched: 4,
+							Updated: 4,
+						},
+					}},
+				},
+			},
+			{
+				Query: "select * from target order by src, dst",
+				Expected: []sql.Row{
+					{"a", "y"},
+					{"a", "y"},
+					{"b", "y"},
+					{"b", "y"},
+					{"c", "d"},
+				},
+			},
+		},
+	},
+	{
 		// This is a script test here because every table in the harness setup data is in all lowercase
 		Name:    "case insensitive update with insubqueries and update joins",
 		Dialect: "mysql",
@@ -1046,11 +1101,102 @@ var UpdateIgnoreScripts = []ScriptTest{
 				Query:                 "UPDATE IGNORE checksTable SET pk = pk + 1 where pk = 4",
 				Expected:              []sql.Row{{NewUpdateResult(1, 0)}},
 				ExpectedWarningsCount: 1,
-				ExpectedWarning:       mysql.ERUnknownError,
+				ExpectedWarning:       3819,
 			},
 			{
 				Query:    "SELECT * from checksTable ORDER BY pk",
 				Expected: []sql.Row{{1}, {2}, {3}, {4}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12218
+		Name:    "UPDATE IGNORE truncates VARCHAR by character count for string, datetime, integer and binary values",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE v (b VARCHAR(4))",
+			"INSERT INTO v VALUES ('abcd')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                 "UPDATE IGNORE v SET b = 'éééééé'",
+				Expected:              []sql.Row{{NewUpdateResult(1, 1)}},
+				ExpectedWarning:       mysql.ERWarnDataTruncated,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "SELECT b, CHAR_LENGTH(b) FROM v",
+				Expected: []sql.Row{{"éééé", 4}},
+			},
+			{
+				Query:                 "UPDATE IGNORE v SET b = CAST('2020-01-01' AS DATETIME)",
+				Expected:              []sql.Row{{NewUpdateResult(1, 1)}},
+				ExpectedWarning:       mysql.ERWarnDataTruncated,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "SELECT b FROM v",
+				Expected: []sql.Row{{"2020"}},
+			},
+			{
+				Query:                 "UPDATE IGNORE v SET b = 123456",
+				Expected:              []sql.Row{{NewUpdateResult(1, 1)}},
+				ExpectedWarning:       mysql.ERWarnDataTruncated,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "SELECT b FROM v",
+				Expected: []sql.Row{{"1234"}},
+			},
+			{
+				Query:                 "UPDATE IGNORE v SET b = X'616263646566'",
+				Expected:              []sql.Row{{NewUpdateResult(1, 1)}},
+				ExpectedWarning:       mysql.ERWarnDataTruncated,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "SELECT b FROM v",
+				Expected: []sql.Row{{"abcd"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12218
+		Name:    "UPDATE IGNORE reports each truncated column",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE u (a VARCHAR(2), b VARCHAR(2))",
+			"INSERT INTO u VALUES ('x', 'y')",
+			"CREATE TABLE m (id INT PRIMARY KEY, b VARCHAR(2))",
+			"INSERT INTO m VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                 "UPDATE IGNORE u SET a = 'aaa', b = 'bbb'",
+				Expected:              []sql.Row{{NewUpdateResult(1, 1)}},
+				ExpectedWarning:       mysql.ERWarnDataTruncated,
+				ExpectedWarningsCount: 2,
+			},
+			{
+				Query:    "SELECT a, b FROM u",
+				Expected: []sql.Row{{"aa", "bb"}},
+			},
+			{
+				Query:                           "UPDATE IGNORE m SET b = 'xyz' WHERE id = 2",
+				Expected:                        []sql.Row{{NewUpdateResult(1, 1)}},
+				ExpectedWarning:                 mysql.ERWarnDataTruncated,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Data truncated for column 'b'",
+			},
+			{
+				Query:                 "UPDATE IGNORE m SET b = 'xyz'",
+				Expected:              []sql.Row{{NewUpdateResult(3, 2)}},
+				ExpectedWarning:       mysql.ERWarnDataTruncated,
+				ExpectedWarningsCount: 3,
+			},
+			{
+				Query:    "SELECT id, b FROM m ORDER BY id",
+				Expected: []sql.Row{{1, "xy"}, {2, "xy"}, {3, "xy"}},
 			},
 		},
 	},
@@ -1609,30 +1755,30 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"ts1", "timestamp", "YES", "", "NULL", "on update CURRENT_TIMESTAMP"},
-					{"ts2", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
-					{"ts3", "datetime(6)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(6)"},
-					{"ts4", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
+					{"ts1", "timestamp", "YES", "", nil, "on update CURRENT_TIMESTAMP"},
+					{"ts2", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
+					{"ts3", "datetime(6)", "YES", "", nil, "on update CURRENT_TIMESTAMP(6)"},
+					{"ts4", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
 				},
 			},
 			{
 				Query: "show columns from t;",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"ts1", "timestamp", "YES", "", "NULL", "on update CURRENT_TIMESTAMP"},
-					{"ts2", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
-					{"ts3", "datetime(6)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(6)"},
-					{"ts4", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
+					{"ts1", "timestamp", "YES", "", nil, "on update CURRENT_TIMESTAMP"},
+					{"ts2", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
+					{"ts3", "datetime(6)", "YES", "", nil, "on update CURRENT_TIMESTAMP(6)"},
+					{"ts4", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
 				},
 			},
 			{
 				Query: "show full columns from t;",
 				Expected: []sql.Row{
 					{"i", "int", nil, "NO", "PRI", nil, "", "", ""},
-					{"ts1", "timestamp", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP", "", ""},
-					{"ts2", "timestamp(3)", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)", "", ""},
-					{"ts3", "datetime(6)", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP(6)", "", ""},
-					{"ts4", "timestamp(3)", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)", "", ""},
+					{"ts1", "timestamp", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP", "", ""},
+					{"ts2", "timestamp(3)", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP(3)", "", ""},
+					{"ts3", "datetime(6)", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP(6)", "", ""},
+					{"ts4", "timestamp(3)", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP(3)", "", ""},
 				},
 			},
 			{
@@ -1693,7 +1839,7 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"id", "int", "NO", "PRI", nil, ""},
-					{"ts", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
+					{"ts", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
 				},
 			},
 			{
@@ -1713,7 +1859,7 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"id", "int", "NO", "PRI", nil, ""},
-					{"ts", "timestamp(3)", "YES", "", "'2020-01-01 00:00:00'", ""},
+					{"ts", "timestamp(3)", "YES", "", "2020-01-01 00:00:00.000", ""},
 				},
 			},
 			{
@@ -1723,7 +1869,7 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"id", "int", "NO", "PRI", nil, ""},
-					{"ts", "timestamp(3)", "YES", "", "NULL", ""},
+					{"ts", "timestamp(3)", "YES", "", nil, ""},
 				},
 			},
 		},

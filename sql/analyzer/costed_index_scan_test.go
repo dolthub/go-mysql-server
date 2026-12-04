@@ -27,6 +27,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/sets"
+	"github.com/dolthub/go-mysql-server/sql/stats"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -1067,6 +1068,51 @@ func and2(expressions ...sql.Expression) sql.Expression {
 		return and2(expressions[1:]...)
 	}
 	return expression.NewAnd(expressions[0], and2(expressions[1:]...))
+}
+
+// TestCostedIndexScanStatisticsDatabase checks that the resolved database supplies statistics for a filtered index.
+func TestCostedIndexScanStatisticsDatabase(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	storageDB := memory.NewDatabase("storage_db")
+	catalogDB := memory.NewDatabase("catalog_db")
+	sch := sql.NewPrimaryKeySchema(sql.Schema{{Name: "x", Source: "t", Type: types.Int64}})
+	table := memory.NewLocalTable(ctx, storageDB, "t", sch, nil)
+	// Distinct names let the test detect a lookup against storageDB.
+	// The coster must use catalogDB, because that is the resolved database.
+	resolved := plan.NewResolvedTable(table, catalogDB, nil)
+	field := expression.NewGetFieldWithTable(0, 0, types.Int64, catalogDB.Name(), "t", "x", false)
+	idx := &memory.Index{DB: storageDB.Name(), TableName: "t", Name: "by_x", Exprs: []sql.Expression{field}}
+	filter := expression.NewEquals(field, expression.NewLiteral(int64(2), types.Int64))
+	cat := NewCatalog(memory.NewDBProvider(storageDB, catalogDB), sql.EngineOverrides{})
+	provider := memory.NewStatsProv()
+	for db, count := range map[string]uint64{storageDB.Name(): 5, catalogDB.Name(): 1000} {
+		require.NoError(t, provider.SetStats(ctx, &stats.Statistic{
+			Qual: sql.NewStatQualifier(db, "", "t", ""), RowCnt: count,
+		}))
+	}
+
+	checkRows := func(t *testing.T, expected uint64) {
+		t.Helper()
+		_, stat, _, err := getCostedIndexScan(ctx, provider, cat, resolved, []sql.Index{idx},
+			[]sql.Expression{filter}, &sql.QueryFlags{}, func() bool { return false })
+		require.NoError(t, err)
+		require.NotNil(t, stat)
+		require.Equal(t, expected, stat.RowCount())
+	}
+	t.Run("missing histogram uses table row count", func(t *testing.T) {
+		checkRows(t, 1000)
+	})
+	t.Run("stored histogram estimates matching rows", func(t *testing.T) {
+		require.NoError(t, provider.SetStats(ctx, &stats.Statistic{
+			Qual:   sql.NewStatQualifier(catalogDB.Name(), "", "t", idx.ID()),
+			RowCnt: 1000, DistinctCnt: 2, Cols: []string{"x"}, Typs: []sql.Type{types.Int64},
+			Hist: sql.Histogram{
+				stats.NewHistogramBucket(993, 1, 0, 993, sql.Row{int64(1)}, nil, nil),
+				stats.NewHistogramBucket(7, 1, 0, 7, sql.Row{int64(2)}, nil, nil),
+			},
+		}))
+		checkRows(t, 7)
+	})
 }
 
 func TestIndexSearchable(t *testing.T) {

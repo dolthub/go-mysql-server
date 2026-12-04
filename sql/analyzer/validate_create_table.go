@@ -472,10 +472,18 @@ func ValidateModifyColumn(ctx *sql.Context, initialSch sql.Schema, schema sql.Sc
 	if !schema.Contains(oldColName, tableName) || !initialSch.Contains(oldColName, tableName) {
 		return nil, sql.ErrTableColumnNotFound.New(tableName, oldColName)
 	}
+	if sql.IsHiddenSystemColumn(oldColName) {
+		return nil, sql.ErrColumnNotFound.New(oldColName)
+	}
 
 	newCol := mc.NewColumn()
 	if err := ValidateIdentifier(newCol.Name); err != nil {
 		return nil, err
+	}
+
+	oldCol := schema[schema.IndexOf(oldColName, tableName)]
+	if oldCol.Virtual != newCol.Virtual {
+		return nil, sql.ErrUnsupportedOnGeneratedColumn.New("Changing the STORED status")
 	}
 
 	newSch := replaceInSchema(schema, newCol, tableName)

@@ -1333,6 +1333,33 @@ var CreateTableScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "CREATE TABLE with index AS SELECT preserves defaults",
+		// PostgreSQL does not support inline INDEX declarations in CREATE TABLE AS SELECT.
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE source_entries (id VARCHAR(512) DEFAULT NULL, label VARCHAR(20) DEFAULT 'abc')",
+			"INSERT INTO source_entries VALUES ('row', 'value')",
+			"CREATE TABLE mat_entries (INDEX mat_entries_id (id(255))) AS SELECT * FROM source_entries",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT * FROM mat_entries",
+				Expected: []sql.Row{{"row", "value"}},
+			},
+			{
+				Query: "INSERT INTO mat_entries VALUES (DEFAULT, DEFAULT)",
+			},
+			{
+				Query:    "SELECT * FROM mat_entries ORDER BY id",
+				Expected: []sql.Row{{nil, "abc"}, {"row", "value"}},
+			},
+			{
+				Query:    "SELECT * FROM source_entries",
+				Expected: []sql.Row{{"row", "value"}},
+			},
+		},
+	},
+	{
 		Name: "create table columns from aggregate functions",
 		SetUpScript: []string{
 			"create table t1 (i int)",
@@ -1346,11 +1373,41 @@ var CreateTableScriptTests = []ScriptTest{
 				Expected: []sql.Row{
 					{"t2", "CREATE TABLE `t2` (\n" +
 						"  `sum(i)` double NOT NULL,\n" +
-						"  `max(i)` int NOT NULL,\n" +
-						"  `min(i)` int NOT NULL,\n" +
+						"  `max(i)` int,\n" +
+						"  `min(i)` int,\n" +
 						"  `avg(i)` double\n" +
 						") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"},
 				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12385
+		Name: "CREATE TABLE AS SELECT with nullable MIN and MAX",
+		SetUpScript: []string{
+			"CREATE TABLE source_answers (id INT PRIMARY KEY, grp INT NOT NULL, title VARCHAR(100), answer VARCHAR(100))",
+			"INSERT INTO source_answers VALUES (1, 1, 'Business email address', 'a@test.com'), (2, 1, 'Other field', 'foo'), (3, 2, 'Other field', 'bar')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `CREATE TABLE grouped_answers AS
+					SELECT grp,
+						MIN(CASE WHEN title = 'Business email address' THEN answer END) AS min_answer,
+						MAX(CASE WHEN title = 'Business email address' THEN answer END) AS max_answer
+					FROM source_answers GROUP BY grp`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM grouped_answers ORDER BY grp",
+				Expected: []sql.Row{{1, "a@test.com", "a@test.com"}, {2, nil, nil}},
+			},
+			{
+				Query:    "CREATE TABLE empty_answers AS SELECT MIN(id) AS min_id, MAX(id) AS max_id FROM source_answers WHERE id < 0",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT * FROM empty_answers",
+				Expected: []sql.Row{{nil, nil}},
 			},
 		},
 	},
@@ -1388,13 +1445,14 @@ var CreateTableInSubroutineTests = []ScriptTest{
 	},
 	{
 		Name: "trigger contains CREATE TABLE AS",
-		//TODO: Verify that trigger executes correctly. (https://github.com/dolthub/dolt/issues/8053)
 		SetUpScript: []string{
 			"CREATE TABLE t (pk INT PRIMARY KEY);",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query: "CREATE TRIGGER foo AFTER UPDATE ON t FOR EACH ROW BEGIN CREATE TABLE bar AS SELECT 1; END;",
+				// As in MySQL, a trigger can't contain a statement that commits implicitly.
+				Query:       "CREATE TRIGGER foo AFTER UPDATE ON t FOR EACH ROW BEGIN CREATE TABLE bar AS SELECT 1; END;",
+				ExpectedErr: sql.ErrCommitNotAllowedInSubStatement,
 			},
 		},
 	},
@@ -1744,7 +1802,7 @@ var CreateTableScripts = []ScriptTest{
 				Query: "DESCRIBE t",
 				Expected: []sql.Row{
 					{"pk", "int", "NO", "PRI", nil, ""},
-					{"val", "int", "YES", "", "((`pk` * 2))", "DEFAULT_GENERATED"},
+					{"val", "int", "YES", "", "(`pk` * 2)", "DEFAULT_GENERATED"},
 				},
 			},
 		},

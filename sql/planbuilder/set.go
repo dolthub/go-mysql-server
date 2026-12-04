@@ -416,13 +416,20 @@ func (b *Builder) simplifySetExpr(name *ast.ColName, varScope ast.SetScope, val 
 		}
 
 		switch varScope {
-		case ast.SetScope_None, ast.SetScope_Session, ast.SetScope_Global:
+		case ast.SetScope_None, ast.SetScope_Session:
 			// The reset value may have been defined when this session started.
-			value, err := b.ctx.GetSessionVariableDefault(b.ctx, varName)
-			if err == nil {
-				return expression.NewLiteral(value, types.ApproximateTypeFromValue(value)), true
+			value, defaultErr := b.ctx.GetSessionVariableDefault(b.ctx, varName)
+			if defaultErr != nil {
+				b.handleErr(defaultErr)
 			}
-			err = sql.ErrUnknownSystemVariable.New(varName)
+			return expression.NewLiteral(value, types.ApproximateTypeFromValue(value)), true
+		case ast.SetScope_Global:
+			globalVar, _, ok := b.ctx.SystemVariables().GetGlobal(varName)
+			if !ok {
+				b.handleErr(sql.ErrUnknownSystemVariable.New(varName))
+			}
+			value := globalVar.GetDefault()
+			return expression.NewLiteral(value, types.ApproximateTypeFromValue(value)), true
 		case ast.SetScope_Persist, ast.SetScope_PersistOnly:
 			err = fmt.Errorf("%wsetting default for '%s'", sql.ErrUnsupportedFeature.New(), varScope)
 		case ast.SetScope_User:

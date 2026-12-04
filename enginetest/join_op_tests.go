@@ -112,6 +112,22 @@ var EngineOnlyJoinOpTests = []joinOpTest{
 				Query:    "select * from xy left join required_lookup_table('s', 2) on x = s",
 				Expected: []sql.Row{{0, 2, 0}, {1, 0, 1}, {2, 1, nil}, {3, 3, nil}},
 			},
+			{
+				Query:    "select * from required_lookup_table('s', 2) where s = (select y from xy where x = 5)",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "select * from required_lookup_table('s', 4) where (select y from xy where x = 5) = s",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "select * from required_lookup_table('s', 2) where s = (select y from xy where x = 1)",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "select t.* from required_lookup_table('s', 2) as t where t.s = (select y from xy where x = 1)",
+				Expected: []sql.Row{{0}},
+			},
 		},
 	},
 }
@@ -2330,6 +2346,95 @@ WHERE
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12309
+		name: "recursive CTE joins without indexes",
+		setup: [][]string{
+			{
+				"CREATE TABLE node (id VARCHAR(36))",
+				"CREATE TABLE edge (parent_id VARCHAR(36), child_id VARCHAR(36))",
+				"INSERT INTO node VALUES ('root'), ('child'), ('grandchild'), ('root2'), ('child2'), ('isolated1'), ('isolated2')",
+				"INSERT INTO edge VALUES ('root', 'child'), ('child', 'grandchild'), ('root2', 'child2')",
+			},
+		},
+		tests: []JoinOpTests{
+			{
+				Query: `WITH RECURSIVE chain AS (
+                    SELECT n.id AS node_id FROM node n WHERE n.id = 'child'
+                    UNION ALL
+                    SELECT p.id FROM chain c
+                    JOIN edge e ON e.child_id = c.node_id
+                    JOIN node p ON p.id = e.parent_id
+                ) SELECT node_id FROM chain LIMIT 12`,
+				Expected: []sql.Row{{"child"}, {"root"}},
+			},
+			{
+				Query: `WITH RECURSIVE chain AS (
+                    SELECT n.id AS node_id FROM node n WHERE n.id = 'grandchild'
+                    UNION ALL
+                    SELECT p.id FROM chain c
+                    JOIN edge e ON e.child_id = c.node_id
+                    JOIN node p ON p.id = e.parent_id
+                ) SELECT node_id FROM chain LIMIT 12`,
+				Expected: []sql.Row{{"grandchild"}, {"child"}, {"root"}},
+			},
+			{
+				Query: `WITH RECURSIVE chain AS (
+                    SELECT n.id AS node_id FROM node n WHERE n.id = 'isolated1'
+                    UNION ALL
+                    SELECT p.id FROM chain c
+                    JOIN edge e ON e.child_id = c.node_id
+                    JOIN node p ON p.id = e.parent_id
+                ) SELECT node_id FROM chain LIMIT 12`,
+				Expected: []sql.Row{{"isolated1"}},
+			},
+			{
+				Query: `WITH RECURSIVE chain AS (
+                    SELECT n.id AS node_id FROM node n WHERE n.id = 'missing'
+                    UNION ALL
+                    SELECT p.id FROM chain c
+                    JOIN edge e ON e.child_id = c.node_id
+                    JOIN node p ON p.id = e.parent_id
+                ) SELECT node_id FROM chain LIMIT 12`,
+				Expected: []sql.Row{},
+			},
+			{
+				Query: `WITH RECURSIVE chain AS (
+                    SELECT n.id AS node_id FROM node n WHERE n.id = 'grandchild'
+                    UNION ALL
+                    SELECT e.parent_id FROM chain c JOIN edge e ON e.child_id = c.node_id
+                ) SELECT node_id FROM chain`,
+				Expected: []sql.Row{{"grandchild"}, {"child"}, {"root"}},
+			},
+			{
+				Query: `WITH RECURSIVE chain AS (
+                    SELECT n.id AS node_id FROM node n WHERE n.id = 'grandchild'
+                    UNION ALL
+                    SELECT e.parent_id FROM chain JOIN edge e ON e.child_id = chain.node_id
+                ) SELECT node_id FROM chain`,
+				Expected: []sql.Row{{"grandchild"}, {"child"}, {"root"}},
+			},
+			{
+				Query: `WITH RECURSIVE chain(n) AS (
+                    SELECT 1
+                    UNION ALL
+                    SELECT /*+ JOIN_ORDER(d,c) */ c.n + 1 FROM chain c
+                    CROSS JOIN (SELECT MAX(id) AS id FROM node) d WHERE c.n < 3
+                ) SELECT n FROM chain LIMIT 12`,
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query: `WITH RECURSIVE chain AS (
+                    SELECT id AS node_id FROM node WHERE id = 'grandchild'
+                    UNION DISTINCT
+                    SELECT /*+ JOIN_ORDER(e,d) */ e.parent_id
+                    FROM edge e JOIN (SELECT DISTINCT c.node_id FROM chain c) d
+                    ON e.child_id = d.node_id
+                ) SELECT node_id FROM chain ORDER BY node_id`,
+				Expected: []sql.Row{{"child"}, {"grandchild"}, {"root"}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/9793
 		name: "outer join on false",
 		setup: [][]string{
@@ -2528,6 +2633,39 @@ WHERE
 					{"fr:app", "fr"},
 					{"nl:app", nil},
 				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/doltgresql/issues/3939
+		name: "left outer join with a single matching right row per key and non-merge filter",
+		setup: [][]string{
+			{
+				"create table r (id varchar(4) primary key, grp varchar(4) not null, key(grp))",
+				"create table l (id varchar(4) primary key, k varchar(4), m varchar(4) not null, st varchar(10) not null, key(k), key(m))",
+				"insert into r values ('0a','01'),('14','01'),('1e','02')",
+				"insert into l values ('a1','0a','02','active'),('a2','0a','01','active'),('b1','14','01','active'),('b2','1e','02','active'),('b3','1e','02','removed'),('b4',null,'02','active'),('b5','14','09','active'),('b6','1e','09','active')",
+			},
+		},
+		tests: []JoinOpTests{
+			{
+				Query: "select f.id, s.id from l f left join r s on s.id = f.k and s.grp = f.m where f.st = 'active' and f.k is not null order by 1",
+				Expected: []sql.Row{
+					{"a1", nil},
+					{"a2", "0a"},
+					{"b1", "14"},
+					{"b2", "1e"},
+					{"b5", nil},
+					{"b6", nil},
+				},
+			},
+			{
+				Query:    "select f.id from l f where f.st = 'active' and f.k is not null and not exists (select 1 from r s where s.id = f.k and s.grp = f.m) order by 1",
+				Expected: []sql.Row{{"a1"}, {"b5"}, {"b6"}},
+			},
+			{
+				Query:    "select f.id from l f where f.st = 'active' and f.k is not null and exists (select 1 from r s where s.id = f.k and s.grp = f.m) order by 1",
+				Expected: []sql.Row{{"a2"}, {"b1"}, {"b2"}},
 			},
 		},
 	},
