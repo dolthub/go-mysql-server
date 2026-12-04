@@ -184,7 +184,7 @@ func (s *Substring) Type(ctx *sql.Context) sql.Type { return types.LongTextForTy
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (s *Substring) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.GetCoercibility(ctx, s.Str)
+	return sql.ResolveCoercibilityExpressions(ctx, true, s.Str)
 }
 
 // WithChildren implements the Expression interface.
@@ -324,7 +324,7 @@ func (*SubstringIndex) Type(ctx *sql.Context) sql.Type { return types.LongText }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (s *SubstringIndex) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.GetCoercibility(ctx, s.str)
+	return sql.ResolveCoercibilityExpressions(ctx, true, s.str)
 }
 
 // WithChildren implements the Expression interface.
@@ -442,7 +442,7 @@ func (Left) Type(ctx *sql.Context) sql.Type { return types.LongText }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (l Left) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.GetCoercibility(ctx, l.str)
+	return sql.ResolveCoercibilityExpressions(ctx, true, l.str)
 }
 
 // WithChildren implements the Expression interface.
@@ -571,7 +571,7 @@ func (Right) Type(ctx *sql.Context) sql.Type { return types.LongText }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (r Right) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.GetCoercibility(ctx, r.str)
+	return sql.ResolveCoercibilityExpressions(ctx, true, r.str)
 }
 
 // WithChildren implements the Expression interface.
@@ -725,8 +725,9 @@ func (i Instr) Resolved() bool {
 func (Instr) Type(ctx *sql.Context) sql.Type { return types.Int64 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
-func (Instr) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.Collation_binary, 5
+func (i Instr) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
+	_, coercibility = sql.ResolveCoercibilityExpressions(ctx, true, i.str)
+	return sql.Collation_binary, coercibility
 }
 
 // WithChildren implements the Expression interface.

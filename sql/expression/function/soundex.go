@@ -146,6 +146,6 @@ func (s *Soundex) Type(ctx *sql.Context) sql.Type {
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
-func (*Soundex) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return ctx.GetCollation(), 4
+func (s *Soundex) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
+	return sql.ResolveCoercibilityExpressions(ctx, true, s.Child)
 }

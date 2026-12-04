@@ -177,23 +177,26 @@ func GetCoercibility(ctx *Context, nodeOrExpr interface{}) (collation CollationI
 }
 
 // ResolveCoercibilityExpressions returns the combined collation and
-// coercibility across a slice of expressions.
+// coercibility across a slice of expressions |exprs|.
 //
 // It evaluates each expression in order and reduces them using
 // ResolveCoercibility. Empty slices return Collation_binary with
-// CoercibilityIgnorable.
-func ResolveCoercibilityExpressions(ctx *Context, exprs ...Expression) (CollationID, byte) {
+// CoercibilityIgnorable. When |allowNumericConv| is true and the reduced
+// coercibility is CoercibilityNumeric, the result uses the connection
+// collation from |ctx| with CoercibilityCoercible.
+func ResolveCoercibilityExpressions(ctx *Context, allowNumericConv bool, exprs ...Expression) (CollationID, byte) {
 	if len(exprs) == 0 {
 		return Collation_binary, CoercibilityIgnorable
 	}
-	// TODO(#3829): Support MY_COLL_ALLOW_NUMERIC_CONV in string
-	// functions when all arguments are numeric.
 	collation, coercibility := GetCoercibility(ctx, exprs[0])
 	for i := 1; i < len(exprs); i++ {
 		nextCollation, nextCoercibility := GetCoercibility(ctx, exprs[i])
 		collation, coercibility = ResolveCoercibility(
 			collation, coercibility, nextCollation, nextCoercibility,
 		)
+	}
+	if allowNumericConv && coercibility == CoercibilityNumeric {
+		return ctx.GetCollation(), CoercibilityCoercible
 	}
 	return collation, coercibility
 }

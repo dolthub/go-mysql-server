@@ -83,16 +83,7 @@ func (m *MakeSet) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible
 func (m *MakeSet) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	// Start with highest coercibility (most coercible)
-	collation = sql.Collation_Default
-	coercibility = 5
-
-	for _, value := range m.values {
-		valueCollation, valueCoercibility := sql.GetCoercibility(ctx, value)
-		collation, coercibility = sql.ResolveCoercibility(collation, coercibility, valueCollation, valueCoercibility)
-	}
-
-	return collation, coercibility
+	return sql.ResolveCoercibilityExpressions(ctx, true, m.values...)
 }
 
 // String implements the Expression interface

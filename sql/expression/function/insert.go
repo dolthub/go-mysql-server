@@ -69,7 +69,7 @@ func (i *Insert) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible
 func (i *Insert) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.ResolveCoercibilityExpressions(ctx, i.str)
+	return sql.ResolveCoercibilityExpressions(ctx, true, i.str)
 }
 
 // String implements the Expression interface

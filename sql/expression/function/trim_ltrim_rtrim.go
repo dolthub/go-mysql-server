@@ -157,9 +157,7 @@ func (t *Trim) Type(ctx *sql.Context) sql.Type { return t.str.Type(ctx) }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (t *Trim) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	leftCollation, leftCoercibility := sql.GetCoercibility(ctx, t.str)
-	rightCollation, rightCoercibility := sql.GetCoercibility(ctx, t.pat)
-	return sql.ResolveCoercibility(leftCollation, leftCoercibility, rightCollation, rightCoercibility)
+	return sql.ResolveCoercibilityExpressions(ctx, true, t.str)
 }
 
 func (t *Trim) WithChildren(x *sql.Context, children ...sql.Expression) (sql.Expression, error) {
@@ -194,7 +192,7 @@ func (t *LeftTrim) Type(ctx *sql.Context) sql.Type { return t.Child.Type(ctx) }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (t *LeftTrim) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.GetCoercibility(ctx, t.Child)
+	return sql.ResolveCoercibilityExpressions(ctx, true, t.Child)
 }
 
 func (t *LeftTrim) String() string {
@@ -263,7 +261,7 @@ func (t *RightTrim) Type(ctx *sql.Context) sql.Type { return t.Child.Type(ctx) }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (t *RightTrim) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.GetCoercibility(ctx, t.Child)
+	return sql.ResolveCoercibilityExpressions(ctx, true, t.Child)
 }
 
 func (t *RightTrim) String() string {

@@ -657,6 +657,74 @@ var StringFunctionsScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/3829
+		Name:    "string functions with numeric, temporal, and NULL arguments resolve collation",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+			"CREATE TABLE numbers (n INT, d DECIMAL(10, 2), y YEAR, dt DATE, b BIT(4), s VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_swedish_ci)",
+			"INSERT INTO numbers VALUES (1, 2.50, 2024, '2024-01-01', b'1010', 'a')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT CONCAT(1, 2), COLLATION(CONCAT(1, 2)), COERCIBILITY(CONCAT(1, 2))",
+				Expected: []sql.Row{{"12", "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT CONCAT(n, d), COLLATION(CONCAT(n, d)), COERCIBILITY(CONCAT(n, d)), CONCAT(y, 1), COLLATION(CONCAT(y, 1)), COERCIBILITY(CONCAT(y, 1)), CONCAT(y, y), COLLATION(CONCAT(y, y)), COERCIBILITY(CONCAT(y, y)), COLLATION(CONCAT(y, NULL)), COERCIBILITY(CONCAT(y, NULL)), COLLATION(CONCAT(dt, 1)), COERCIBILITY(CONCAT(dt, 1)) FROM numbers",
+				Expected: []sql.Row{{"12.50", "utf8mb4_0900_ai_ci", uint64(4), "20241", "utf8mb4_0900_ai_ci", uint64(4), "20242024", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT COLLATION(CONCAT(1, NULL)), COERCIBILITY(CONCAT(1, NULL)), COLLATION(CONCAT(NULL, 1)), COERCIBILITY(CONCAT(NULL, 1)), COLLATION(CONCAT(NULL, NULL)), COERCIBILITY(CONCAT(NULL, NULL)), CHARSET(CONCAT(1, NULL)), CHARSET(CONCAT(NULL, NULL))",
+				Expected: []sql.Row{{"utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "binary", uint64(6), "utf8mb4", "binary"}},
+			},
+			{
+				Query:    "SELECT CONCAT_WS(0, 1, 2), COLLATION(CONCAT_WS(0, 1, 2)), COERCIBILITY(CONCAT_WS(0, 1, 2)), COLLATION(CONCAT_WS(1, NULL, 2)), COERCIBILITY(CONCAT_WS(1, NULL, 2)), COLLATION(CONCAT_WS(NULL, NULL)), COERCIBILITY(CONCAT_WS(NULL, NULL))",
+				Expected: []sql.Row{{"102", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "binary", uint64(6)}},
+			},
+			{
+				Query:    "SELECT ELT(1, 2, 3), COLLATION(ELT(1, 2, 3)), COERCIBILITY(ELT(1, 2, 3)), COLLATION(ELT(1, 2, NULL)), COERCIBILITY(ELT(1, 2, NULL)), COLLATION(ELT(1, NULL, NULL)), COERCIBILITY(ELT(1, NULL, NULL)), COLLATION(ELT(s, 1, 2)), COERCIBILITY(ELT(s, 1, 2)) FROM numbers",
+				Expected: []sql.Row{{"2", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "binary", uint64(6), "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT COLLATION(LPAD(1, 3, 0)), COERCIBILITY(LPAD(1, 3, 0)), COLLATION(RPAD(1, 3, 0)), COERCIBILITY(RPAD(1, 3, 0)), COLLATION(REPLACE(1, 1, s)), COERCIBILITY(REPLACE(1, 1, s)), COLLATION(INSERT(1, 1, 1, s)), COERCIBILITY(INSERT(1, 1, 1, s)) FROM numbers",
+				Expected: []sql.Row{{"utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT COLLATION(REVERSE(123)), COERCIBILITY(REVERSE(123)), COLLATION(REPEAT(123, s)), COERCIBILITY(REPEAT(123, s)), COLLATION(LOWER(123)), COERCIBILITY(LOWER(123)), COLLATION(UPPER(123)), COERCIBILITY(UPPER(123)), COLLATION(LEFT(123, 2)), COERCIBILITY(LEFT(123, 2)), COLLATION(RIGHT(123, 2)), COERCIBILITY(RIGHT(123, 2)), COLLATION(SUBSTR(123, 1, 2)), COERCIBILITY(SUBSTR(123, 1, 2)), COLLATION(SUBSTRING_INDEX(123, '2', 1)), COERCIBILITY(SUBSTRING_INDEX(123, '2', 1)) FROM numbers",
+				Expected: []sql.Row{{"utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT COLLATION(TRIM(123)), COERCIBILITY(TRIM(123)), COLLATION(LTRIM(123)), COERCIBILITY(LTRIM(123)), COLLATION(RTRIM(123)), COERCIBILITY(RTRIM(123)), COLLATION(TRIM(s FROM 123)), COERCIBILITY(TRIM(s FROM 123)), COLLATION(TRIM(123 FROM s)), COERCIBILITY(TRIM(123 FROM s)), COLLATION(SOUNDEX(123)), COERCIBILITY(SOUNDEX(123)), COLLATION(SOUNDEX(s)), COERCIBILITY(SOUNDEX(s)) FROM numbers",
+				Expected: []sql.Row{{"utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "latin1_swedish_ci", uint64(2), "utf8mb4_0900_ai_ci", uint64(4), "latin1_swedish_ci", uint64(2)}},
+			},
+			{
+				Query:    "SELECT COLLATION(MAKE_SET(1, 2, 3)), COERCIBILITY(MAKE_SET(1, 2, 3)), COLLATION(MAKE_SET(1, 2, NULL)), COERCIBILITY(MAKE_SET(1, 2, NULL)), COLLATION(MAKE_SET(1, NULL, NULL)), COERCIBILITY(MAKE_SET(1, NULL, NULL)), COLLATION(MAKE_SET(s, 2, 3)), COERCIBILITY(MAKE_SET(s, 2, 3)), COLLATION(EXPORT_SET(5, 1, 0)), COERCIBILITY(EXPORT_SET(5, 1, 0)), COLLATION(EXPORT_SET(5, 1, 0, 2)), COERCIBILITY(EXPORT_SET(5, 1, 0, 2)), COLLATION(EXPORT_SET(5, NULL, NULL)), COERCIBILITY(EXPORT_SET(5, NULL, NULL)) FROM numbers",
+				Expected: []sql.Row{{"utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "binary", uint64(6), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "binary", uint64(6)}},
+			},
+			{
+				Query:    "SELECT COLLATION(CONCAT(1, _latin1'a')), COERCIBILITY(CONCAT(1, _latin1'a')), COLLATION(CONCAT(n, _latin1'a')), COERCIBILITY(CONCAT(n, _latin1'a')), COLLATION(CONCAT(b, 1)), COERCIBILITY(CONCAT(b, 1)) FROM numbers",
+				Expected: []sql.Row{{"latin1_swedish_ci", uint64(4), "latin1_swedish_ci", uint64(4), "binary", uint64(2)}},
+			},
+			{
+				Query:    "SELECT COLLATION(FIELD(1, 1, 2)), COERCIBILITY(FIELD(1, 1, 2)), COLLATION(FIELD(y, 2024)), COERCIBILITY(FIELD(y, 2024)), COLLATION(FIELD(y, '2024')), COERCIBILITY(FIELD(y, '2024')), COLLATION(FIELD(b, 'a')), COERCIBILITY(FIELD(b, 'a')), COLLATION(FIELD('a', 1)), COERCIBILITY(FIELD('a', 1)), COLLATION(FIELD(dt, dt)), COERCIBILITY(FIELD(dt, dt)), COLLATION(FIELD('a', 'a', 'b')), COERCIBILITY(FIELD('a', 'a', 'b')), COLLATION(FIELD('a', s)), COERCIBILITY(FIELD('a', s)), COLLATION(FIELD(s, 'a', 'b')), COERCIBILITY(FIELD(s, 'a', 'b')), COLLATION(FIELD('a' COLLATE utf8mb4_bin, 'a')), COERCIBILITY(FIELD('a' COLLATE utf8mb4_bin, 'a')), COLLATION(FIELD(NULL, NULL)), COERCIBILITY(FIELD(NULL, NULL)), COLLATION(FIELD(NULL, 'a')), COERCIBILITY(FIELD(NULL, 'a')), COLLATION(FIELD(1, NULL)), COERCIBILITY(FIELD(1, NULL)) FROM numbers",
+				Expected: []sql.Row{{"binary", uint64(5), "binary", uint64(5), "binary", uint64(5), "binary", uint64(5), "binary", uint64(5), "binary", uint64(4), "binary", uint64(4), "binary", uint64(4), "binary", uint64(2), "binary", uint64(0), "binary", uint64(6), "binary", uint64(6), "binary", uint64(5)}},
+			},
+			{
+				Query:    "SELECT COLLATION(LOCATE(1, 2)), COERCIBILITY(LOCATE(1, 2)), COLLATION(LOCATE(s, 'b')), COERCIBILITY(LOCATE(s, 'b')), COLLATION(LOCATE('a', s)), COERCIBILITY(LOCATE('a', s)), COLLATION(LOCATE(NULL, NULL)), COERCIBILITY(LOCATE(NULL, NULL)), COLLATION(INSTR(1, 2)), COERCIBILITY(INSTR(1, 2)), COLLATION(INSTR(s, 'a')), COERCIBILITY(INSTR(s, 'a')), COLLATION(INSTR(NULL, NULL)), COERCIBILITY(INSTR(NULL, NULL)) FROM numbers",
+				Expected: []sql.Row{{"binary", uint64(4), "binary", uint64(4), "binary", uint64(2), "binary", uint64(6), "binary", uint64(4), "binary", uint64(2), "binary", uint64(6)}},
+			},
+			{
+				Query:    "SET NAMES latin1",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT COLLATION(CONCAT(1, 2)), COERCIBILITY(CONCAT(1, 2))",
+				Expected: []sql.Row{{"latin1_swedish_ci", uint64(4)}},
+			},
+		},
+	},
 }
 
 var BrokenRegexScriptTests = []ScriptTest{

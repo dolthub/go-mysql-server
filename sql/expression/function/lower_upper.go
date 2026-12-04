@@ -85,7 +85,7 @@ func (l *Lower) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (l *Lower) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.GetCoercibility(ctx, l.Child)
+	return sql.ResolveCoercibilityExpressions(ctx, true, l.Child)
 }
 
 // Upper is a function that returns the UPPERCASE of the text provided.
@@ -151,5 +151,5 @@ func (u *Upper) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (u *Upper) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.GetCoercibility(ctx, u.Child)
+	return sql.ResolveCoercibilityExpressions(ctx, true, u.Child)
 }
