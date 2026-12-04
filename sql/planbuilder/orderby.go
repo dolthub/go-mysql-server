@@ -28,6 +28,12 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
+// analyzeOrderBy resolves each term in |order| against |projScope| and
+// |fromScope| and returns the resulting sort scope.
+//
+// Ordinals resolve against |projScope| by 1-based position. Named aliases
+// reference the projected column while unnamed aliases evaluate their child
+// expression directly because they are not projected below the sort.
 func (b *Builder) analyzeOrderBy(fromScope, projScope *scope, order ast.OrderBy) (outScope *scope) {
 	// Order by resolves to
 	// 1) alias in projScope
@@ -110,19 +116,23 @@ func (b *Builder) analyzeOrderBy(fromScope, projScope *scope, order ast.OrderBy)
 				if scalar == nil {
 					scalar = target.scalarGf()
 				}
-				if a, ok := target.scalar.(*expression.Alias); ok && a.Unreferencable() && fromScope.groupBy != nil {
-					for _, c := range fromScope.groupBy.outScope.cols {
-						if target.id == c.id {
-							target = c
+				if a, ok := target.scalar.(*expression.Alias); ok {
+					if a.Unreferencable() {
+						if fromScope.groupBy != nil {
+							for _, c := range fromScope.groupBy.outScope.cols {
+								if target.id == c.id {
+									target = c
+								}
+							}
 						}
+						// Unnamed aliases are not projected below the sort, so
+						// order by the underlying expression.
+						scalar = a.Child
+					} else {
+						// Named aliases are projected below the sort, so
+						// reference the projected column.
+						scalar = nil
 					}
-				} else if ok && a.Unreferencable() {
-					// an alias that was not named in the query is not projected below the sort, so order by its
-					// expression, the same as ORDER BY <expression>
-					scalar = a.Child
-				} else if ok {
-					// take ref dependency on the projected expression, the same as ORDER BY <alias>
-					scalar = nil
 				}
 				outScope.addColumn(scopeColumn{
 					tableId:    target.tableId,

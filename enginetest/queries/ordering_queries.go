@@ -286,6 +286,10 @@ var OrderingScriptTests = []ScriptTest{
 			"INSERT INTO w VALUES (1, 0, 0), (2, 0, 1), (3, 0, 2);",
 			"CREATE TABLE n (id INT PRIMARY KEY, a INT, e DOUBLE);",
 			"INSERT INTO n VALUES (1, 1, 0.5), (2, 2, -1.5), (3, NULL, 2.25), (4, 3, NULL), (5, 1, 3.5), (6, 7, 0), (7, 2, 1e10), (8, 0, -0.25);",
+			"CREATE TABLE a (id INT PRIMARY KEY, value INT);",
+			"CREATE TABLE b (id INT PRIMARY KEY, a_id INT, value INT);",
+			"INSERT INTO a VALUES (1, 20), (2, 10);",
+			"INSERT INTO b VALUES (1, 1, 0), (2, 2, 0);",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
@@ -301,12 +305,24 @@ var OrderingScriptTests = []ScriptTest{
 				Expected: []sql.Row{{1, 1}, {1, 2}, {1, 4}},
 			},
 			{
-				Query:    "SELECT DISTINCT g, RANK() OVER (PARTITION BY g ORDER BY k ASC) FROM w ORDER BY g, 2;",
+				Query:    "SELECT DISTINCT g, DENSE_RANK() OVER (PARTITION BY g ORDER BY k DESC) FROM w ORDER BY g, 2 DESC;",
+				Expected: []sql.Row{{0, uint64(3)}, {0, uint64(2)}, {0, uint64(1)}},
+			},
+			{
+				Query:    "SELECT DISTINCT g, RANK() OVER (PARTITION BY g ORDER BY k ASC) AS r FROM w ORDER BY g, 2;",
 				Expected: []sql.Row{{0, uint64(1)}, {0, uint64(2)}, {0, uint64(3)}},
 			},
 			{
 				Query:    "SELECT DISTINCT CEIL(a) AS x FROM t ORDER BY 1 LIMIT 3;",
 				Expected: []sql.Row{{0}, {1}, {2}},
+			},
+			{
+				Query:    "SELECT DISTINCT -a AS a FROM t ORDER BY 1 LIMIT 3;",
+				Expected: []sql.Row{{-7}, {-4}, {-3}},
+			},
+			{
+				Query:    "SELECT DISTINCT a.id, COALESCE(a.value, b.value) AS relevant_date FROM a LEFT JOIN b ON b.a_id = a.id ORDER BY 2 DESC;",
+				Expected: []sql.Row{{1, 20}, {2, 10}},
 			},
 			{
 				// postgres sorts NULLs last
@@ -321,13 +337,59 @@ var OrderingScriptTests = []ScriptTest{
 			},
 			{
 				Dialect:  "mysql",
-				Query:    "SELECT DISTINCT SIGN(a), a FROM n ORDER BY 1 DESC, 2 LIMIT 3;",
-				Expected: []sql.Row{{1, 1}, {1, 2}, {1, 3}},
+				Query:    "SELECT DISTINCT SIGN(e), a FROM n ORDER BY 1 DESC, 2 LIMIT 4;",
+				Expected: []sql.Row{{1, nil}, {1, 1}, {1, 2}, {0, 7}},
 			},
 			{
 				Dialect:  "mysql",
 				Query:    "SELECT DISTINCT CEIL(a) AS x FROM n ORDER BY 1 LIMIT 3;",
 				Expected: []sql.Row{{nil}, {0}, {1}},
+			},
+			{
+				Dialect:  "mysql",
+				Query:    "SELECT DISTINCT (SELECT MAX(k) FROM w WHERE w.g = t.a) FROM t ORDER BY 1;",
+				Expected: []sql.Row{{nil}, {2}},
+			},
+			{
+				Dialect:  "mysql",
+				Query:    "SELECT DISTINCT (SELECT MAX(k) FROM w WHERE w.g = t.a) AS mk FROM t ORDER BY 1;",
+				Expected: []sql.Row{{nil}, {2}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(SUM(e)) FROM t GROUP BY a ORDER BY 1 LIMIT 4;",
+				Expected: []sql.Row{{-2}, {0}, {3}, {4}},
+			},
+			{
+				Query:    "SELECT DISTINCT a, SUM(e) AS s FROM t GROUP BY a ORDER BY 2 DESC LIMIT 4;",
+				Expected: []sql.Row{{2, 9999999998.5}, {1, 4.0}, {4, 2.25}, {7, 0.0}},
+			},
+			{
+				Query:    "SELECT DISTINCT a, MAX(e) - MIN(e) FROM t GROUP BY a ORDER BY 2 DESC, 1 LIMIT 4;",
+				Expected: []sql.Row{{2, 10000000001.5}, {1, 3.0}, {0, 0.0}, {3, 0.0}},
+			},
+			{
+				Query:    "SELECT DISTINCT a + 1, COUNT(*) FROM t GROUP BY a + 1 ORDER BY 1 DESC, 2 LIMIT 4;",
+				Expected: []sql.Row{{8, 1}, {5, 1}, {4, 1}, {3, 2}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(a) FROM t GROUP BY a HAVING SUM(e) > 0 ORDER BY 1;",
+				Expected: []sql.Row{{1}, {2}, {4}},
+			},
+			{
+				Query:    "SELECT CEIL(a) FROM t WHERE id <= 3 UNION SELECT CEIL(a) FROM t WHERE id >= 6 ORDER BY 1 DESC LIMIT 3;",
+				Expected: []sql.Row{{7}, {4}, {2}},
+			},
+			{
+				Query:    "SELECT ABS(id), e FROM t WHERE id <= 2 UNION ALL SELECT ABS(id), e FROM t WHERE id >= 7 ORDER BY 1 DESC, 2 LIMIT 3;",
+				Expected: []sql.Row{{8, -0.25}, {7, 1e10}, {2, -1.5}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(a) FROM t WHERE id <= 4 INTERSECT SELECT DISTINCT CEIL(a) FROM t WHERE id >= 3 ORDER BY 1 DESC;",
+				Expected: []sql.Row{{4}, {3}, {2}, {1}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(a) FROM t WHERE id <= 5 EXCEPT SELECT DISTINCT CEIL(a) FROM t WHERE id >= 5 ORDER BY 1 DESC;",
+				Expected: []sql.Row{{4}, {3}},
 			},
 		},
 	},
