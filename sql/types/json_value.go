@@ -265,9 +265,9 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 		return nil, nil
 	}
 
-	// The jsonpath library treats a member access against an array as a search
-	// of its elements, but MySQL treats it as no match and returns SQL NULL.
-	if memberAccessOnNonObject(j, path) {
+	// The jsonpath library has different behavior for key lookups on arrays and array indexes on non-arrays.
+	// jsonpath allows paths that MySQL doesn't. We must detect those here.
+	if pathCannotMatch(j, path) {
 		return nil, nil
 	}
 
@@ -297,15 +297,13 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 	return JSONDocument{Val: val}, nil
 }
 
-// memberAccessOnNonObject reports whether evaluating |path| against |document|
-// would apply a member access, .key or .*, to a value that is not an object.
-// MySQL matches a member access only against objects and returns SQL NULL
-// otherwise, while the jsonpath library would instead search the elements of an
-// array.
+// pathCannotMatch reports whether evaluating |path| against |document| certainly
+// matches nothing in MySQL. That is the case when the path applies a member
+// access to a non-object, or an nonzero index to a non-array.
 //
 // It walks only the legs whose result is a single value, namely member accesses,
 // the member wildcard, and non-negative array indices, and reports true only
-// when it is certain a member access lands on a non-object. Any other leg, such
+// when it is certain the path cannot match. Any other leg, such
 // as an array-cell wildcard, a range, or the ** ellipsis, stops the walk and
 // reports false so the caller falls back to the jsonpath library.
 //
@@ -314,7 +312,7 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 //
 // [Allocating on the Stack]: https://go.dev/blog/allocation-optimizations
 // [MySQL JSON path syntax]: https://dev.mysql.com/doc/refman/8.4/en/json.html#json-path-syntax
-func memberAccessOnNonObject(document interface{}, path string) bool {
+func pathCannotMatch(document interface{}, path string) bool {
 	if !strings.HasPrefix(path, "$") {
 		return false
 	}
@@ -344,7 +342,7 @@ func memberAccessOnNonObject(document interface{}, path string) bool {
 				// MySQL auto-wraps a non-array as a single-element array, so only
 				// index 0 selects the value and any other index misses.
 				if leg.index != 0 {
-					return false
+					return true
 				}
 				continue
 			}

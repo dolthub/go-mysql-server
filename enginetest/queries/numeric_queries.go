@@ -26,6 +26,43 @@ import (
 // NumericScriptTests contains self-contained numeric script tests.
 var NumericScriptTests = []ScriptTest{
 	{
+		Name: "comparisons between signed and unsigned integers are exact",
+		SetUpScript: []string{
+			"CREATE TABLE tsu (i BIGINT, u BIGINT UNSIGNED);",
+			"INSERT INTO tsu VALUES (9223372036854775807, 9223372036854775808), (-1, 18446744073709551615);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT 9223372036854775807 = 9223372036854775808",
+				Expected: []sql.Row{{false}},
+			},
+			{
+				Query:    "SELECT 9223372036854775807 < 9223372036854775808",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    "SELECT CAST('9223372036854775807' AS SIGNED) = 9223372036854775808",
+				Expected: []sql.Row{{false}},
+			},
+			{
+				Query:    "SELECT -1 = 18446744073709551615",
+				Expected: []sql.Row{{false}},
+			},
+			{
+				Query:    "SELECT -1 < 18446744073709551615",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    "SELECT i FROM tsu WHERE i = u ORDER BY i",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT 18446744073709551616 = 18446744073709551617",
+				Expected: []sql.Row{{false}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11906
 		Name:    "cast out-of-range bigint unsigned to signed",
 		Dialect: "mysql",

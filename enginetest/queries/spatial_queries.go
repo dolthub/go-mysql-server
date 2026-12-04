@@ -25,7 +25,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"p", "point", "YES", "", "(point(123.456,7.89))", "DEFAULT_GENERATED"},
+					{"p", "point", "YES", "", "point(123.456,7.89)", "DEFAULT_GENERATED"},
 				},
 			},
 		},
@@ -49,7 +49,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"l", "linestring", "YES", "", "(linestring(point(1,2),point(3,4)))", "DEFAULT_GENERATED"},
+					{"l", "linestring", "YES", "", "linestring(point(1,2),point(3,4))", "DEFAULT_GENERATED"},
 				},
 			},
 		},
@@ -73,7 +73,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"p", "polygon", "YES", "", "(polygon(linestring(point(0,0),point(1,1),point(2,2),point(0,0))))", "DEFAULT_GENERATED"},
+					{"p", "polygon", "YES", "", "polygon(linestring(point(0,0),point(1,1),point(2,2),point(0,0)))", "DEFAULT_GENERATED"},
 				},
 			},
 		},
@@ -97,7 +97,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"g", "geometry", "YES", "", "(point(123.456,7.89))", "DEFAULT_GENERATED"},
+					{"g", "geometry", "YES", "", "point(123.456,7.89)", "DEFAULT_GENERATED"},
 				},
 			},
 		},
@@ -121,7 +121,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"g", "geometry", "YES", "", "(linestring(point(1,2),point(3,4)))", "DEFAULT_GENERATED"},
+					{"g", "geometry", "YES", "", "linestring(point(1,2),point(3,4))", "DEFAULT_GENERATED"},
 				},
 			},
 		},
@@ -145,7 +145,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"g", "geometry", "YES", "", "(polygon(linestring(point(0,0),point(1,1),point(2,2),point(0,0))))", "DEFAULT_GENERATED"}},
+					{"g", "geometry", "YES", "", "polygon(linestring(point(0,0),point(1,1),point(2,2),point(0,0)))", "DEFAULT_GENERATED"}},
 			},
 		},
 	},

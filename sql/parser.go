@@ -76,6 +76,13 @@ type SchemaFormatter interface {
 	// FormatExpression returns the text shown for an expression that a table persists, such as a column default, a
 	// generated column, or a check constraint.
 	FormatExpression(ctx *Context, expr Expression) string
+	// FormatColumnDefault formats |def| as a metadata column default and reports
+	// whether a non-NULL default is present.
+	//
+	// Unlike FormatExpression, which preserves SQL quoting and outer parentheses
+	// for DDL statements, this returns the unquoted display value expected in
+	// catalog metadata views.
+	FormatColumnDefault(ctx *Context, def *ColumnDefaultValue) (string, bool)
 	// QuoteIdentifier returns the identifier given quoted according to this parser's dialect. This is used to
 	// standardize identifiers that cannot be parsed without quoting, because they break the normal identifier naming
 	// rules (such as containing spaces)
@@ -155,15 +162,22 @@ func RemoveSpaceAndDelimiter(query string, d rune) string {
 
 // EscapeSpecialCharactersInComment escapes special characters in a comment string.
 func EscapeSpecialCharactersInComment(comment string) string {
-	commentString := comment
-	commentString = strings.ReplaceAll(commentString, "'", "''")
-	commentString = strings.ReplaceAll(commentString, "\\", "\\\\")
-	commentString = strings.ReplaceAll(commentString, "\"", "\\\"")
-	commentString = strings.ReplaceAll(commentString, "\n", "\\n")
-	commentString = strings.ReplaceAll(commentString, "\r", "\\r")
-	commentString = strings.ReplaceAll(commentString, "\x00", "\\0")
-	return commentString
+	return strings.ReplaceAll(StringEscaper.Replace(comment), `"`, `\"`)
 }
+
+// StringEscaper escapes special characters in single-quoted [string literals].
+//
+// Formatted DDL statements and column definitions are persisted and re-parsed
+// as SQL text, so escaping preserves the original bytes when read back.
+//
+// [string literals]: https://dev.mysql.com/doc/refman/8.4/en/string-literals.html
+var StringEscaper = strings.NewReplacer(
+	`\`, `\\`,
+	`'`, `''`,
+	"\x00", `\0`,
+	"\n", `\n`,
+	"\r", `\r`,
+)
 
 type MySqlSchemaFormatter struct{}
 
@@ -297,6 +311,36 @@ func (m *MySqlSchemaFormatter) GenerateCreateTableCheckConstraintClause(checkNam
 // FormatExpression implements the SchemaFormatter interface.
 func (m *MySqlSchemaFormatter) FormatExpression(ctx *Context, expr Expression) string {
 	return expr.String()
+}
+
+// FormatColumnDefault implements SchemaFormatter.
+func (m *MySqlSchemaFormatter) FormatColumnDefault(ctx *Context, def *ColumnDefaultValue) (string, bool) {
+	if def == nil {
+		return "", false
+	}
+
+	if !def.IsLiteral() {
+		if def.IsParenthesized() {
+			return m.FormatExpression(ctx, def.Expr), true
+		}
+		return m.FormatExpression(ctx, def), true
+	}
+
+	v, err := def.Eval(ctx, nil)
+	if err != nil {
+		return "", true
+	}
+	if v == nil {
+		return "", false
+	}
+
+	if df, ok := def.Type(ctx).(ColumnDefaultFormatter); ok {
+		if s, formatted := df.FormatColumnDefault(v); formatted {
+			return s, true
+		}
+	}
+
+	return fmt.Sprint(v), true
 }
 
 // QuoteIdentifier wraps the specified identifier in backticks and escapes all occurrences of backticks in the

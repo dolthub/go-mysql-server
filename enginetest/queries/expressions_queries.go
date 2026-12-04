@@ -387,6 +387,73 @@ var ExpressionsScriptTests = []ScriptTest{
 				ExpectedWarningMessageSubstring: "Result of rpad() was larger than max_allowed_packet (1024) - truncated",
 			},
 			{
+				Query:                           "select length(cast('abc' as binary(1024))), length(cast('abc' as binary(1025)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of cast_as_binary() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(cast('abc' as binary(4294967295))), length(convert('abc', binary(4294967295)));",
+				Expected:                        []sql.Row{{nil, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           2,
+				ExpectedWarningMessageSubstring: "Result of cast_as_binary() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(cast('abc' as char(1024))), length(cast('abc' as char(1025)));",
+				Expected:                        []sql.Row{{3, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of cast_as_char() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(cast('abc' as char(1073741823))), length(cast('abc' as nchar(1431655765)));",
+				Expected:                        []sql.Row{{nil, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           2,
+				ExpectedWarningMessageSubstring: "Result of cast_as_char() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(cast('abc' as char(1073741824) character set latin1));",
+				Expected:                        []sql.Row{{nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of cast_as_char() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select cast(null as binary(1025)), cast(null as char(1025));",
+				Expected:                        []sql.Row{{nil, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           2,
+				ExpectedWarningMessageSubstring: "was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                 "select cast(v as binary(1025)) from max_packet_t;",
+				Expected:              []sql.Row{},
+				ExpectedWarningsCount: 0,
+			},
+			{
+				Query:       "select cast('abc' as binary(4294967296));",
+				ExpectedErr: sql.ErrTooBigDisplayWidth,
+			},
+			{
+				Query:       "select cast('abc' as binary(99999999999999999999));",
+				ExpectedErr: sql.ErrTooBigDisplayWidth,
+			},
+			{
+				Query:       "select cast('abc' as char(1073741824));",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+			{
+				Query:          "insert into max_packet_t values (1, cast('abc' as binary(1025)));",
+				ExpectedErrStr: "Result of cast_as_binary() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (1, cast('abc' as char(1025)));",
+				ExpectedErrStr: "Result of cast_as_char() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
 				Query:          "insert into max_packet_t values (1, space(1e308));",
 				ExpectedErrStr: "Result of space() was larger than max_allowed_packet (1024) - truncated",
 			},
@@ -410,6 +477,10 @@ var ExpressionsScriptTests = []ScriptTest{
 				ExpectedErrStr: "Result of space() was larger than max_allowed_packet (1024) - truncated",
 			},
 			{
+				Query:          "update max_packet_t set v = cast('abc' as binary(1025)) where pk = 1;",
+				ExpectedErrStr: "Result of cast_as_binary() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
 				Query:          "insert into max_packet_t values (1, 'ok') on duplicate key update v = space(1e308);",
 				ExpectedErrStr: "Result of space() was larger than max_allowed_packet (1024) - truncated",
 			},
@@ -419,6 +490,13 @@ var ExpressionsScriptTests = []ScriptTest{
 				ExpectedWarning:                 1301,
 				ExpectedWarningsCount:           1,
 				ExpectedWarningMessageSubstring: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "update ignore max_packet_t set v = cast('abc' as binary(1025)) where pk = 1;",
+				Expected:                        []sql.Row{{types.OkResult{Info: plan.UpdateInfo{Matched: 1}}}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of cast_as_binary() was larger than max_allowed_packet (1024) - truncated",
 			},
 			{
 				Query:    "set session sql_mode = '';",

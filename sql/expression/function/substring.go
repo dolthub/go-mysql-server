@@ -155,7 +155,7 @@ func (s *Substring) Eval(
 		return "", nil
 	}
 
-	if startIdx+length > runeCount {
+	if length > runeCount-startIdx {
 		length = int64(runeCount) - startIdx
 	}
 
@@ -180,7 +180,7 @@ func (s *Substring) Resolved() bool {
 }
 
 // Type implements the Expression interface.
-func (s *Substring) Type(ctx *sql.Context) sql.Type { return s.Str.Type(ctx) }
+func (s *Substring) Type(ctx *sql.Context) sql.Type { return types.LongTextForType(s.Str.Type(ctx)) }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (s *Substring) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
