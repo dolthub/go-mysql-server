@@ -42,6 +42,21 @@ const (
 	CoercibilityUnknown byte = 7
 )
 
+// CollationFlags is a bitmask of conversion rules applied after resolving
+// coercibility precedence across expressions. Combine flags with bitwise OR,
+// or pass CollationFlagsNone for no conversion rules.
+type CollationFlags uint8
+
+const (
+	// CollationAllowNumericConv promotes a combined CoercibilityNumeric result
+	// to the session's connection collation with CoercibilityCoercible instead
+	// of returning binary.
+	CollationAllowNumericConv CollationFlags = 1 << iota
+	// CollationFlagsNone applies no conversion rules, leaving a combined
+	// CoercibilityNumeric result unchanged.
+	CollationFlagsNone CollationFlags = 0
+)
+
 // CollationCoercible represents the coercibility of an expression or node. Although the resulting value from the node
 // or expression may be NULL, this interface returns the coercibility as though a NULL would not be returned.
 type CollationCoercible interface {
@@ -177,32 +192,24 @@ func GetCoercibility(ctx *Context, nodeOrExpr interface{}) (collation CollationI
 }
 
 // ResolveCoercibilityExpressions returns the combined collation and
-// coercibility across a slice of expressions.
+// coercibility across a slice of expressions |exprs|.
 //
 // It evaluates each expression in order and reduces them using
-// ResolveCoercibility. Empty slices return Collation_binary with
-// CoercibilityIgnorable. When all expressions are numeric, the result uses
-// the connection collation with CoercibilityCoercible
-// (MY_COLL_ALLOW_NUMERIC_CONV).
-func ResolveCoercibilityExpressions(ctx *Context, exprs ...Expression) (CollationID, byte) {
+// ResolveCoercibility, then applies any CollationFlags in |flags| using
+// |ctx| for the session connection collation. Empty slices return
+// Collation_binary with CoercibilityIgnorable.
+func ResolveCoercibilityExpressions(ctx *Context, flags CollationFlags, exprs ...Expression) (CollationID, byte) {
 	if len(exprs) == 0 {
 		return Collation_binary, CoercibilityIgnorable
 	}
-	allNumeric := true
-	collation, coercibility := Collation_Unspecified, CoercibilityUnknown
-	for _, e := range exprs {
-
-		if t := e.Type(ctx); !IsNumberType(t) && !IsDecimalType(t) {
-			allNumeric = false
-		}
-
-		nextCollation, nextCoercibility := GetCoercibility(ctx, e)
+	collation, coercibility := GetCoercibility(ctx, exprs[0])
+	for i := 1; i < len(exprs); i++ {
+		nextCollation, nextCoercibility := GetCoercibility(ctx, exprs[i])
 		collation, coercibility = ResolveCoercibility(
 			collation, coercibility, nextCollation, nextCoercibility,
 		)
 	}
-
-	if allNumeric {
+	if flags&CollationAllowNumericConv != 0 && coercibility == CoercibilityNumeric {
 		return ctx.GetCollation(), CoercibilityCoercible
 	}
 	return collation, coercibility

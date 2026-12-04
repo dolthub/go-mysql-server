@@ -56,7 +56,16 @@ func (f *Field) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (f *Field) CollationCoercibility(ctx *sql.Context) (sql.CollationID, byte) {
-	return sql.Collation_binary, sql.CoercibilityNumeric
+	if len(f.args) == 0 {
+		return sql.Collation_binary, sql.CoercibilityNumeric
+	}
+	for _, arg := range f.args {
+		if types.IsNumber(arg.Type(ctx)) {
+			return sql.Collation_binary, sql.CoercibilityNumeric
+		}
+	}
+	_, coercibility := sql.ResolveCoercibilityExpressions(ctx, sql.CollationAllowNumericConv, f.args[0])
+	return sql.Collation_binary, coercibility
 }
 
 // IsNullable implements the Expression interface.
