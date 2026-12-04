@@ -52,15 +52,15 @@ var ExpressionsScriptTests = []ScriptTest{
 		Assertions: []ScriptTestAssertion{
 			{
 				Query:       "select hex(*) from t;",
-				ExpectedErr: sql.ErrStarUnsupported,
+				ExpectedErr: sql.ErrSyntaxError,
 			},
 			{
 				Query:       "select HEX(*) from t;",
-				ExpectedErr: sql.ErrStarUnsupported,
+				ExpectedErr: sql.ErrSyntaxError,
 			},
 			{
 				Query:       "select HeX(*) from t;",
-				ExpectedErr: sql.ErrStarUnsupported,
+				ExpectedErr: sql.ErrSyntaxError,
 			},
 		},
 	},
@@ -519,6 +519,41 @@ var ExpressionsScriptTests = []ScriptTest{
 			{
 				Query:    "select pk, v is null from max_packet_t order by pk;",
 				Expected: []sql.Row{{1, true}, {2, true}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12684
+		Name:    "star arguments in scalar function calls",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int primary key);",
+			"insert into t values (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT ABS(*)",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT LEFT(*, 1)",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT COALESCE(*)",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT ST_GEOHASH(*, 0, 0)",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT ABS(*) FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT ABS(t.*) FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
 			},
 		},
 	},

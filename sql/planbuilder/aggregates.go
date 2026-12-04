@@ -405,13 +405,17 @@ func (b *Builder) buildAggregateFunc(inScope *scope, name string, e *ast.FuncExp
 		b.handleErr(sql.ErrInvalidGroupFuncUse.New())
 	}
 
+	var star *ast.StarExpr
 	countStar := false
 	if strings.EqualFold(name, "count") {
-		_, countStar = e.Exprs[0].(*ast.StarExpr)
+		star, countStar = e.Exprs[0].(*ast.StarExpr)
+	}
+	if countStar && (e.Distinct || !star.TableName.IsEmpty()) {
+		b.handleErr(sql.ErrStarUnsupported.New())
 	}
 	if countStar && e.Filter == nil {
 		inScope.initGroupBy()
-		return b.buildCountStarAggregate(e, inScope.groupBy)
+		return b.buildCountStarAggregate(inScope.groupBy)
 	}
 
 	if strings.EqualFold(name, "jsonarray") {
@@ -442,7 +446,7 @@ func (b *Builder) buildAggregateFunc(inScope *scope, name string, e *ast.FuncExp
 
 	var agg sql.Aggregation
 	if countStar {
-		agg = b.newCountStarAggregation(e)
+		agg = newCountStarAggregation()
 	} else {
 		agg = b.newAggregation(e, name, args)
 	}
@@ -602,18 +606,10 @@ func (b *Builder) buildJsonArrayStarAggregate(gb *groupBy) sql.Expression {
 }
 
 // buildCountStarAggregate builds a COUNT(*) aggregate function
-func (b *Builder) buildCountStarAggregate(e *ast.FuncExpr, gb *groupBy) sql.Expression {
-	agg := b.newCountStarAggregation(e)
+func (b *Builder) buildCountStarAggregate(gb *groupBy) sql.Expression {
+	agg := newCountStarAggregation()
 	b.qFlags.Set(sql.QFlagCountStar)
 	return gb.registerAggregate(b.ctx, agg.String(), agg)
-}
-
-// newCountStarAggregation creates a new COUNT(*) aggregation function instance
-func (b *Builder) newCountStarAggregation(e *ast.FuncExpr) sql.Aggregation {
-	if e.Distinct {
-		return aggregation.NewCountDistinct(expression.NewLiteral(1, types.Int64))
-	}
-	return aggregation.NewCount(expression.NewLiteral(1, types.Int64))
 }
 
 // buildAggregateFilter builds the condition of an aggregate's FILTER clause, resolving column references the same way
@@ -690,7 +686,11 @@ func (b *Builder) buildGroupConcatArgs(inScope *scope, e *ast.GroupConcatExpr) (
 
 	args := make([]sql.Expression, len(e.Exprs))
 	for i, arg := range e.Exprs {
-		args[i] = b.selectExprToExpression(inScope, arg)
+		expr := b.selectExprToExpression(inScope, arg)
+		if _, ok := expr.(*expression.Star); ok {
+			b.handleErr(sql.ErrStarUnsupported.New())
+		}
+		args[i] = expr
 	}
 
 	orderByScope := b.analyzeOrderBy(inScope, inScope, e.OrderBy)
@@ -742,15 +742,20 @@ func (b *Builder) buildWindowFunc(inScope *scope, name string, e *ast.FuncExpr, 
 
 	var win sql.WindowAdaptableExpression
 	if name == "count" {
-		if _, ok := e.Exprs[0].(*ast.StarExpr); ok {
+		if star, ok := e.Exprs[0].(*ast.StarExpr); ok && star.TableName.IsEmpty() {
 			if e.Distinct {
 				b.handleErr(errMySQLDistinctStarWindow)
 			}
-			win = aggregation.NewCount(expression.NewLiteral(1, types.Int64))
+			win = newCountStarAggregation()
 			b.qFlags.Set(sql.QFlagCountStar)
 		}
 	}
 	if win == nil {
+		for _, arg := range args {
+			if _, ok := arg.(*expression.Star); ok {
+				b.handleErr(sql.ErrStarUnsupported.New())
+			}
+		}
 		f, ok := b.cat.Function(b.ctx, e.Qualifier.String(), name)
 		if !ok {
 			// todo(max): similar names in registry?
@@ -796,6 +801,14 @@ func (b *Builder) buildWindowFunc(inScope *scope, name string, e *ast.FuncExpr, 
 	col.scalar = win
 	inScope.windowFuncs = append(inScope.windowFuncs, col)
 	return col.scalarGf()
+}
+
+// newCountStarAggregation returns an [aggregation.Count] over the constant 1.
+//
+// An [expression.Star] is an unevaluable placeholder, so replacing it with a
+// constant that is never NULL lets [aggregation.Count] count every row.
+func newCountStarAggregation() *aggregation.Count {
+	return aggregation.NewCount(expression.NewLiteral(1, types.Int64))
 }
 
 // validateDistinctWindow lets resolved function implementations reject unsupported DISTINCT window calls.
