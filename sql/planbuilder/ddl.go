@@ -248,16 +248,31 @@ func (b *Builder) buildDropTable(inScope *scope, c *ast.DDL) (outScope *scope) {
 		}
 		tableName := strings.ToLower(t.Name.String())
 		if c.IfExists {
-			_, _, err := b.cat.Table(b.ctx, dbName, tableName)
-			if sql.ErrTableNotFound.Is(err) && b.ctx != nil && b.ctx.Session != nil {
-				b.ctx.Session.Warn(&sql.Warning{
-					Level:   "Note",
-					Code:    mysql.ERBadTable,
-					Message: fmt.Sprintf("Unknown table '%s'", tableName),
-				})
+			db, ok := b.resolveDbForTable(t)
+			if !ok {
+				if b.ctx != nil && b.ctx.Session != nil {
+					b.ctx.Session.Warn(&sql.Warning{
+						Level:   "Note",
+						Code:    mysql.ERBadTable,
+						Message: fmt.Sprintf("Unknown table '%s'", tableName),
+					})
+				}
 				continue
-			} else if err != nil {
+			}
+
+			_, found, err := db.GetTableInsensitive(b.ctx, tableName)
+			if err != nil {
 				b.handleErr(err)
+			}
+			if !found {
+				if b.ctx != nil && b.ctx.Session != nil {
+					b.ctx.Session.Warn(&sql.Warning{
+						Level:   "Note",
+						Code:    mysql.ERBadTable,
+						Message: fmt.Sprintf("Unknown table '%s'", tableName),
+					})
+				}
+				continue
 			}
 		}
 
@@ -577,7 +592,16 @@ func (b *Builder) buildRenameTable(inScope *scope, ddl *ast.DDL) (outScope *scop
 		toTables = append(toTables, table.Name.String())
 	}
 
-	outScope.node = plan.NewRenameTable(b.currentDb(), fromTables, toTables, b.multiDDL)
+	db := b.currentDb()
+	if len(ddl.FromTables) > 0 && (!ddl.FromTables[0].DbQualifier.IsEmpty() || !ddl.FromTables[0].SchemaQualifier.IsEmpty()) {
+		var ok bool
+		db, ok = b.resolveDbForTable(ddl.FromTables[0])
+		if !ok {
+			b.handleErr(sql.ErrDatabaseSchemaNotFound.New(ddl.FromTables[0].SchemaQualifier.String()))
+		}
+	}
+
+	outScope.node = plan.NewRenameTable(db, fromTables, toTables, b.multiDDL)
 	return
 }
 
@@ -608,11 +632,23 @@ func (b *Builder) buildAlterTableClause(inScope *scope, ddl *ast.DDL) []*scope {
 			defer b.disableVirtualColumnScans()()
 		}
 
-		// PostgreSQL-style DROP INDEX idx_name omits the table name. Search all tables in the current
-		// database to find which one owns the index, then use that name when resolving below.
+		// PostgreSQL-style DROP INDEX idx_name omits the table name. Search all tables in the target
+		// database/schema to find which one owns the index, then use that name when resolving below.
 		tableName := ddl.Table
 		if tableName.Name.IsEmpty() && ddl.IndexSpec != nil && strings.ToLower(ddl.IndexSpec.Action) == ast.DropStr {
-			found, err := b.findTableForIndex(ddl.IndexSpec.ToName.String())
+			targetDb := b.currentDb()
+			if !tableName.DbQualifier.IsEmpty() || !tableName.SchemaQualifier.IsEmpty() {
+				var ok bool
+				targetDb, ok = b.resolveDbForTable(tableName)
+				if !ok {
+					if ddl.IfExists {
+						return nil
+					}
+					b.handleErr(sql.ErrDatabaseSchemaNotFound.New(tableName.SchemaQualifier.String()))
+				}
+			}
+
+			found, foundSchema, err := b.findTableForIndex(targetDb, ddl.IndexSpec.ToName.String())
 			if err != nil {
 				b.handleErr(err)
 			}
@@ -620,9 +656,13 @@ func (b *Builder) buildAlterTableClause(inScope *scope, ddl *ast.DDL) []*scope {
 				if ddl.IfExists {
 					return nil
 				}
-				b.handleErr(plan.ErrIndexNotFound.New(ddl.IndexSpec.ToName.String(), "", b.currentDb().Name()))
+				b.handleErr(plan.ErrIndexNotFound.New(ddl.IndexSpec.ToName.String(), "", targetDb.Name()))
 			}
-			tableName = ast.TableName{Name: ast.NewTableIdent(found)}
+
+			tableName.Name = ast.NewTableIdent(found)
+			if tableName.SchemaQualifier.IsEmpty() && foundSchema != "" {
+				tableName.SchemaQualifier = ast.NewTableIdent(foundSchema)
+			}
 		}
 
 		tableScope, ok := b.buildResolvedTableForTablename(inScope, tableName, nil)
@@ -1041,10 +1081,10 @@ func (b *Builder) convertConstraintDefinition(inScope *scope, cd *ast.Constraint
 
 // findTableForIndex searches all tables in the current database for one that owns an index with the
 // given name (case-insensitive). Returns the table name, or an empty string if not found.
-func (b *Builder) findTableForIndex(indexName string) (string, error) {
+func (b *Builder) findTableForIndex(db sql.Database, indexName string) (string, string, error) {
 	indexName = strings.ToLower(indexName)
-	var found string
-	err := sql.DBTableIter(b.ctx, b.currentDb(), func(tbl sql.Table) (bool, error) {
+	var found, foundSchema string
+	err := sql.DBTableIter(b.ctx, db, func(tbl sql.Table) (bool, error) {
 		idxTbl, isIdxTbl := tbl.(sql.IndexAddressable)
 		if !isIdxTbl {
 			return true, nil
@@ -1056,12 +1096,15 @@ func (b *Builder) findTableForIndex(indexName string) (string, error) {
 		for _, idx := range idxs {
 			if strings.ToLower(idx.ID()) == indexName {
 				found = tbl.Name()
+				if dst, ok := tbl.(sql.DatabaseSchemaTable); ok {
+					foundSchema = dst.DatabaseSchema().SchemaName()
+				}
 				return false, nil
 			}
 		}
 		return true, nil
 	})
-	return found, err
+	return found, foundSchema, err
 }
 
 func (b *Builder) buildReferentialAction(action ast.ReferenceAction) sql.ForeignKeyReferentialAction {

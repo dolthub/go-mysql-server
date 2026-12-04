@@ -39,11 +39,15 @@ type DropIndex struct {
 	Table           sql.Node
 	Catalog         sql.Catalog
 	CurrentDatabase string
+	SchemaName      string
 }
 
 // NewDropIndex creates a new DropIndex node.
 func NewDropIndex(name string, table sql.Node) *DropIndex {
-	return &DropIndex{name, table, nil, ""}
+	return &DropIndex{
+		Name:  name,
+		Table: table,
+	}
 }
 
 var _ sql.Node = (*DropIndex)(nil)
