@@ -1022,6 +1022,26 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Dialect: "mysql",
+		Name:    "SEC_TO_TIME reads hex literals as numbers",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT SEC_TO_TIME(x'31'), SEC_TO_TIME(0x31), SEC_TO_TIME(x'0E10')",
+				Expected: []sql.Row{{types.Timespan(49_000000), types.Timespan(49_000000), types.Timespan(3600_000000)}},
+			},
+			{
+				Query:    "CREATE TABLE sec_to_time_hex AS SELECT SEC_TO_TIME(x'31') AS h",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query: "SHOW CREATE TABLE sec_to_time_hex",
+				Expected: []sql.Row{{"sec_to_time_hex", "CREATE TABLE `sec_to_time_hex` (\n" +
+					"  `h` time\n" +
+					") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{
