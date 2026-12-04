@@ -997,6 +997,31 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Dialect: "mysql",
+		Name:    "SEC_TO_TIME result precision for NULL and YEAR arguments",
+		SetUpScript: []string{
+			"CREATE TABLE sec_to_time_year (id INT PRIMARY KEY, y YEAR)",
+			"INSERT INTO sec_to_time_year VALUES (1, 2000)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT SEC_TO_TIME(NULL), SEC_TO_TIME(y) FROM sec_to_time_year",
+				Expected: []sql.Row{{nil, types.Timespan(2000_000000)}},
+			},
+			{
+				Query:    "CREATE TABLE sec_to_time_prec AS SELECT SEC_TO_TIME(NULL) AS n, SEC_TO_TIME(y) AS y FROM sec_to_time_year",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query: "SHOW CREATE TABLE sec_to_time_prec",
+				Expected: []sql.Row{{"sec_to_time_prec", "CREATE TABLE `sec_to_time_prec` (\n" +
+					"  `n` time,\n" +
+					"  `y` time\n" +
+					") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{
