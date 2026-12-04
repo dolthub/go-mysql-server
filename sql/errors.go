@@ -568,6 +568,10 @@ var (
 	// ErrInvalidArgumentDetails is returned when the argument is invalid with details of a specific function
 	ErrInvalidArgumentDetails = errors.NewKind("Invalid argument to %s: %s")
 
+	// ErrWrongValueForFunction is returned when a function argument has a value outside the range the function accepts,
+	// such as an out of range options argument to ST_ASGEOJSON. Matches MySQL's ER_WRONG_VALUE_FOR_TYPE.
+	ErrWrongValueForFunction = newMySQLKind("Incorrect %s value: '%v' for function %s", mysql.ErrWrongValueForType, mysql.SSUnknownSQLState)
+
 	// ErrSavepointDoesNotExist is returned when a RELEASE SAVEPOINT or ROLLBACK TO SAVEPOINT statement references a
 	// non-existent savepoint identifier
 	ErrSavepointDoesNotExist = errors.NewKind("SAVEPOINT %s does not exist")
