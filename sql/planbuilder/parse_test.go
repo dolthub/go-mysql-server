@@ -1004,7 +1004,7 @@ Project
 			ExpectedPlan: `
 Project
  ├─ columns: [xy.x:1!null, sum(xy.x):4!null->sum(x)]
- └─ Sort(sum(xy.x):4!null->sum(x) ASC nullsFirst)
+ └─ Sort(sum(xy.x):4!null ASC nullsFirst)
      └─ Having
          ├─ GreaterThan
          │   ├─ avg(xy.x):6
