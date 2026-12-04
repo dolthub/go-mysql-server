@@ -65,6 +65,17 @@ var FunctionQueryTests = []QueryTest{
 		ExpectedWarningsCount:           1,
 		ExpectedWarningMessageSubstring: "Truncated incorrect time value: '3020400'",
 	},
+	{
+		Query:    `SELECT MAKETIME(1, 2, 3), MAKETIME(-25, 0, 59.5), MAKETIME(1, 2, 59.9999999), MAKETIME(1, 60, 0), MAKETIME(1, 2, 60), MAKETIME(NULL, 2, 3)`,
+		Expected: []sql.Row{{types.Timespan(3723_000000), types.Timespan(-90059_500000), types.Timespan(3780_000000), nil, nil, nil}},
+	},
+	{
+		Query:                           `SELECT MAKETIME(-839, 0, 0)`,
+		Expected:                        []sql.Row{{types.MinTimespan}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect time value: '-839:00:00'",
+	},
 	// Truncate function https://github.com/dolthub/dolt/issues/9916
 	{
 		Query: "SELECT TRUNCATE(1.223,1)",
