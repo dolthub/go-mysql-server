@@ -294,8 +294,8 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 				} else {
 					// Fill in error with information
 					switch {
-					case types.ErrLengthBeyondLimit.Is(cErr):
-						cErr = types.ErrLengthBeyondLimit.New(row[idx], col.Name)
+					case sql.ErrLengthBeyondLimit.Is(cErr):
+						cErr = sql.ErrDataTooLongForColumn.New(col.Name, i.rowNumber)
 					case sql.ErrNotMatchingSRID.Is(cErr):
 						cErr = sql.ErrNotMatchingSRIDWithColName.New(col.Name, cErr)
 					case types.ErrConvertingToEnum.Is(cErr), sql.ErrInvalidSetValue.Is(cErr), sql.ErrConvertingToSet.Is(cErr):
@@ -434,7 +434,7 @@ func (h *directDuplicateKeyHandler) update(ctx *sql.Context, oldRow, newRow sql.
 	i := h.insertIter
 	updateAcc, err := applyInsertUpdates(ctx, i.schema, i.ignore, i.onDup.UpdateExprs.ExplicitUpdateExprs(), append(oldRow, newRow...))
 	if err != nil {
-		return nil, err
+		return nil, withRowNumber(err, i.rowNumber)
 	}
 
 	evalRow := updateAcc[:len(oldRow)]
@@ -444,7 +444,7 @@ func (h *directDuplicateKeyHandler) update(ctx *sql.Context, oldRow, newRow sql.
 		} else if !same {
 			updateAcc, err = applyInsertUpdates(ctx, i.schema, i.ignore, i.onDup.UpdateExprs.DerivedUpdateExprs(), updateAcc)
 			if err != nil {
-				return nil, err
+				return nil, withRowNumber(err, i.rowNumber)
 			}
 			evalRow = updateAcc[:len(oldRow)]
 		}
@@ -472,10 +472,13 @@ func (h *directDuplicateKeyHandler) update(ctx *sql.Context, oldRow, newRow sql.
 func (h *updateTriggerDuplicateKeyHandler) update(ctx *sql.Context, oldRow, proposedRow sql.Row) (sql.Row, error) {
 	h.source.row = oldRow.Append(proposedRow)
 	result, err := h.updateIter.Next(ctx)
-	if err == nil && len(h.insertIter.returnExprs) > 0 && !h.insertIter.hasAfterTrigger {
+	if err != nil {
+		return nil, withRowNumber(err, h.insertIter.rowNumber)
+	}
+	if len(h.insertIter.returnExprs) > 0 && !h.insertIter.hasAfterTrigger {
 		return h.insertIter.getReturningRow(ctx, result[len(oldRow):])
 	}
-	return result, err
+	return result, nil
 }
 
 // Close implements sql.Closer. The update path is shared by all duplicate rows
@@ -651,7 +654,7 @@ func (i *insertIter) rowsMatchTarget(ctx *sql.Context, row, existing sql.Row) bo
 func convertDataAndWarn(ctx *sql.Context, tableSchema sql.Schema, row sql.Row, columnIdx int, converted any, err error) sql.Row {
 	row[columnIdx] = converted
 	switch {
-	case types.ErrLengthBeyondLimit.Is(err):
+	case sql.ErrLengthBeyondLimit.Is(err):
 		ctx.Warn(mysql.ERWarnDataTruncated, "Data truncated for column '%s'", tableSchema[columnIdx].Name)
 	case types.ErrBadCharsetString.Is(err):
 		ctx.Warn(mysql.ERTruncatedWrongValueForField, "%s", err.Error())

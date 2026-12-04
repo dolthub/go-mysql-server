@@ -1125,6 +1125,13 @@ var (
 	// ErrTooBigDisplayWidth is returned when a CAST/CONVERT display width exceeds the maximum allowed value.
 	ErrTooBigDisplayWidth = newMySQLKind("Display width out of range for column '%s' (max = %d)", 1439, mysql.SSClientError)
 
+	// ErrLengthBeyondLimit is returned when a string exceeds its type length limit.
+	ErrLengthBeyondLimit = newMySQLKind("string '%v' is too large for column '%v'", mysql.ERDataTooLong, mysql.SSDataTooLong)
+
+	// ErrDataTooLongForColumn is returned when a value exceeds a column's length
+	// limit during a row-modifying statement.
+	ErrDataTooLongForColumn = newMySQLKind("Data too long for column '%s' at row %d", mysql.ERDataTooLong, mysql.SSDataTooLong)
+
 	// ErrDeprecatedDelimiter is returned when a type receives a precision that is too large.
 	// TODO: this error should include position and row number
 	ErrDeprecatedDelimiter = newMySQLKind("Delimiter '%c' in %s value '%s' is superfluous and deprecated. Prefer the standard '-'.", 4095, mysql.SSClientError)
@@ -1344,11 +1351,13 @@ func (e IgnorableError) Error() string {
 type WrappedTypeConversionError struct {
 	OffendingVal interface{}
 	Err          error
+	ColumnName   string
 	OffendingIdx int
 }
 
-func NewWrappedTypeConversionError(offendingVal interface{}, idx int, err error) WrappedTypeConversionError {
-	return WrappedTypeConversionError{OffendingVal: offendingVal, OffendingIdx: idx, Err: err}
+// NewWrappedTypeConversionError wraps a conversion error with column metadata.
+func NewWrappedTypeConversionError(offendingVal interface{}, idx int, columnName string, err error) WrappedTypeConversionError {
+	return WrappedTypeConversionError{OffendingVal: offendingVal, OffendingIdx: idx, ColumnName: columnName, Err: err}
 }
 
 func (w WrappedTypeConversionError) Error() string {

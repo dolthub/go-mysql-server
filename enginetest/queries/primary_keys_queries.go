@@ -90,7 +90,8 @@ var PrimaryKeysScriptTests = []ScriptTest{
 		Assertions: []ScriptTestAssertion{
 			{
 				Query:          "insert into t1 (a, b) values ('1234567890', '12345')",
-				ExpectedErrStr: "string '1234567890' is too large for column 'a'",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'a' at row 1",
 			},
 			{
 				Query: "insert into t1 (b, a) values ('1234567890', '12345')",
@@ -106,7 +107,8 @@ var PrimaryKeysScriptTests = []ScriptTest{
 			},
 			{
 				Query:          "insert into t2 (a, b) values ('1234567890', '12345')",
-				ExpectedErrStr: "string '1234567890' is too large for column 'a'",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'a' at row 1",
 			},
 			{
 				Query: "insert into t2 (b, a) values ('1234567890', '12345')",

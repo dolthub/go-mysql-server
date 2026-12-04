@@ -17,6 +17,7 @@ package queries
 import (
 	"fmt"
 
+	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/analyzer/analyzererrors"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -75,7 +76,7 @@ CREATE TABLE one_ref (
 			},
 			{
 				Query:       fmt.Sprintf("insert into t values (1, '%s', 'a', 'a')", longChar),
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				Query:       "create table t1 (c1 VARCHAR(16883) NOT NULL)",
