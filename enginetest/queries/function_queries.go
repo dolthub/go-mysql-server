@@ -82,6 +82,14 @@ var FunctionQueryTests = []QueryTest{
 		ExpectedWarningsCount:           1,
 		ExpectedWarningMessageSubstring: "Truncated incorrect DECIMAL value: '1000000000000000000000000000000'",
 	},
+	{
+		Query:    `SELECT MAKETIME(1, 2, -0.5)`,
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Query:    `SELECT MAKETIME(1, 2, -0.0000001)`,
+		Expected: []sql.Row{{nil}},
+	},
 	// Truncate function https://github.com/dolthub/dolt/issues/9916
 	{
 		Query: "SELECT TRUNCATE(1.223,1)",
