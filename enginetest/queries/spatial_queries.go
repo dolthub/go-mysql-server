@@ -1051,6 +1051,28 @@ var SpatialScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12681
+		Name: "st_asgeojson and st_geomfromgeojson with out of range options",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "select st_asgeojson(st_geomfromtext('POINT(10 11)'), 100, -1)",
+				ExpectedErrStr: "Incorrect options value: '-1' for function st_asgeojson",
+			},
+			{
+				Query:          "select st_asgeojson(st_geomfromtext('POINT(10 11)'), 100, 8)",
+				ExpectedErrStr: "Incorrect options value: '8' for function st_asgeojson",
+			},
+			{
+				Query:          "select st_geomfromgeojson('{\"type\":\"Point\",\"coordinates\":[1,2]}', 0)",
+				ExpectedErrStr: "Incorrect option value: '0' for function st_geomfromgeojson",
+			},
+			{
+				Query:          "select st_geomfromgeojson('{\"type\":\"Point\",\"coordinates\":[1,2]}', 5)",
+				ExpectedErrStr: "Incorrect option value: '5' for function st_geomfromgeojson",
+			},
+		},
+	},
 }
 
 var SpatialIndexScriptTests = []ScriptTest{

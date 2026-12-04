@@ -313,6 +313,19 @@ func TestHandlerErrors(t *testing.T) {
 			expectedErrorCode: mysql.ERInvalidDefault,
 			expectedSQLState:  mysql.SSClientError,
 		},
+		// https://github.com/dolthub/dolt/issues/12681
+		{
+			name:              "st_asgeojson with out of range options",
+			query:             "SELECT ST_AsGeoJSON(ST_GeomFromText('POINT(10 11)'), 100, -1)",
+			expectedErrorCode: mysql.ErrWrongValueForType,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
+		{
+			name:              "st_geomfromgeojson with out of range option",
+			query:             `SELECT ST_GeomFromGeoJSON('{"type":"Point","coordinates":[1,2]}', 5)`,
+			expectedErrorCode: mysql.ErrWrongValueForType,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
 	}
 
 	handler.ComInitDB(dummyConn, "test")

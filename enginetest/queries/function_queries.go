@@ -1097,6 +1097,50 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{{nil}},
 	},
 	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(SECOND, 1, 1)",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "1").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(microsecond, \"2020-12-12\", 1)",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "1").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(SECOND, 1, \"2020-12-12\")",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "1").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(microsecond, \"2020-12-12\", \"hi\")",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "hi").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(SECOND, 'hi', 1)",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "hi").Error(),
+	},
+	{
+		Query:    "SELECT TIMESTAMPDIFF(DAY, 20201212, 20201215)",
+		Expected: []sql.Row{{3}},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11944
 		Query: "select cast(time(123456) as char);",
 		Expected: []sql.Row{
@@ -1488,6 +1532,15 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query:    `SELECT INET_ATON("10.0.5.10")`,
 		Expected: []sql.Row{{uint64(167773450)}},
+	},
+	// https://github.com/dolthub/dolt/issues/12605
+	{
+		Query:    `SELECT INET_ATON(x'312e322e332e34'), INET_ATON(x'ff'), INET_ATON(x'312e322e332e34ff')`,
+		Expected: []sql.Row{{uint64(16909060), nil, nil}},
+	},
+	{
+		Query:    `SELECT INET_ATON(CAST(x'ff' AS BINARY(1))), INET_ATON(CONVERT(x'ff' USING binary))`,
+		Expected: []sql.Row{{nil, nil}},
 	},
 	{
 		Query:    `SELECT INET_NTOA(167773450)`,
