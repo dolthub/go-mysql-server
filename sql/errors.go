@@ -706,7 +706,7 @@ var (
 	ErrInvalidKeyPair = errors.NewKind("the string '%v' is not a valid key paid for function %s")
 
 	// ErrIllegalGISValue is thrown when a spatial type constructor receives a non-geometric when one should be provided
-	ErrIllegalGISValue = errors.NewKind("illegal non geometric '%v' value found during parsing")
+	ErrIllegalGISValue = newMySQLKind("illegal non geometric '%v' value found during parsing", mysql.ERIllegalValueForType, "22007")
 
 	// ErrDiffSRIDs is thrown when comparing two spatial types that have different SRIDs when they should be the same
 	ErrDiffSRIDs = errors.NewKind("binary geometry function %s given two geometries of different srids: %v and %v, which should have been identical")
