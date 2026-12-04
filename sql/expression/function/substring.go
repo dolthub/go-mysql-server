@@ -335,6 +335,35 @@ func (s *SubstringIndex) WithChildren(ctx *sql.Context, children ...sql.Expressi
 	return NewSubstringIndex(ctx, children[0], children[1], children[2]), nil
 }
 
+// leftRightText returns the characters of the string argument of LEFT or RIGHT. Values that are not strings, such as
+// numbers, dates and enums, are converted to text first, as MySQL does.
+func leftRightText(ctx *sql.Context, str interface{}, typ sql.Type) ([]rune, error) {
+	switch str := str.(type) {
+	case string:
+		return []rune(str), nil
+	case sql.StringWrapper:
+		s, err := str.Unwrap(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return []rune(s), nil
+	case []byte:
+		return []rune(string(str)), nil
+	case sql.BytesWrapper:
+		b, err := str.Unwrap(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return []rune(string(b)), nil
+	}
+
+	text, _, err := types.ConvertToCollatedString(ctx, str, typ)
+	if err != nil {
+		return nil, err
+	}
+	return []rune(text), nil
+}
+
 // Left is a function that returns the first N characters of a string expression.
 type Left struct {
 	str sql.Expression
@@ -371,28 +400,12 @@ func (l Left) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	var text []rune
-	switch str := str.(type) {
-	case string:
-		text = []rune(str)
-	case sql.StringWrapper:
-		s, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(s)
-	case []byte:
-		text = []rune(string(str))
-	case sql.BytesWrapper:
-		b, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(string(b))
-	case nil:
+	if str == nil {
 		return nil, nil
-	default:
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(str).String())
+	}
+	text, err := leftRightText(ctx, str, l.str.Type(ctx))
+	if err != nil {
+		return nil, err
 	}
 
 	var length int64
@@ -489,28 +502,12 @@ func (r Right) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	var text []rune
-	switch str := str.(type) {
-	case string:
-		text = []rune(str)
-	case sql.StringWrapper:
-		s, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(s)
-	case []byte:
-		text = []rune(string(str))
-	case sql.BytesWrapper:
-		b, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(string(b))
-	case nil:
+	if str == nil {
 		return nil, nil
-	default:
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(str).String())
+	}
+	text, err := leftRightText(ctx, str, r.str.Type(ctx))
+	if err != nil {
+		return nil, err
 	}
 
 	var length int64

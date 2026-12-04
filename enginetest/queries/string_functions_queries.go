@@ -220,6 +220,41 @@ var StringFunctionsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12611
+		Name:    "LEFT and RIGHT convert non-string arguments to strings",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table r (id int primary key, t tinyint, i int, b bigint, v varchar(20), e enum('a', 'bb'));",
+			"insert into r values (1, 127, 2147483647, 9223372036854775807, '127', 'bb'), (2, 105, 105, 105, '105', 'a'), (3, -5, -5, -5, '-5', 'bb'), (4, 100, 100, 100, '100', 'a');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select left(105, 2), right(105, 2);",
+				Expected: []sql.Row{{"10", "05"}},
+			},
+			{
+				Query:    "select id, left(t, 2), right(t, 2) from r order by id;",
+				Expected: []sql.Row{{1, "12", "27"}, {2, "10", "05"}, {3, "-5", "-5"}, {4, "10", "00"}},
+			},
+			{
+				Query:    "select id, left(i, 2), right(i, 2) from r order by id;",
+				Expected: []sql.Row{{1, "21", "47"}, {2, "10", "05"}, {3, "-5", "-5"}, {4, "10", "00"}},
+			},
+			{
+				Query:    "select id, left(b, 2), right(b, 2) from r order by id;",
+				Expected: []sql.Row{{1, "92", "07"}, {2, "10", "05"}, {3, "-5", "-5"}, {4, "10", "00"}},
+			},
+			{
+				Query:    "select id, left(v, 2), right(v, 2), left(cast(t as char), 2) from r order by id;",
+				Expected: []sql.Row{{1, "12", "27", "12"}, {2, "10", "05", "10"}, {3, "-5", "-5", "-5"}, {4, "10", "00", "10"}},
+			},
+			{
+				Query:    "select id, left(e, 1), right(e, 1) from r order by id;",
+				Expected: []sql.Row{{1, "b", "b"}, {2, "a", "a"}, {3, "b", "b"}, {4, "a", "a"}},
+			},
+		},
+	},
+	{
 		Name:    "INSTR with text columns and collations",
 		Dialect: "mysql",
 		SetUpScript: []string{
