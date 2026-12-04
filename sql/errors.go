@@ -1044,7 +1044,7 @@ var (
 	ErrVirtualColumnPrimaryKey = errors.NewKind("Defining a virtual generated column as primary key is not supported")
 
 	// ErrGeneratedColumnWithDefault is returned when a column specifies both a default and a generated value
-	ErrGeneratedColumnWithDefault = errors.NewKind("Incorrect usage of DEFAULT and generated column")
+	ErrGeneratedColumnWithDefault = newMySQLKind("Incorrect usage of DEFAULT and generated column", 1221, mysql.SSUnknownSQLState)
 
 	// ErrJSONIndex is returned when attempting to create an index over a JSON column directly
 	ErrJSONIndex = errors.NewKind("JSON column '%s' supports indexing only via generated columns on a specified JSON path")
