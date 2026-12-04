@@ -264,6 +264,18 @@ type TypeReencoder interface {
 	NewReencoder(dstType Type) (Reencoder, bool)
 }
 
+// ColumnDefaultFormatter formats an evaluated literal column default into its
+// unquoted display representation.
+//
+// Types implement this interface when their Go value representation cannot be
+// formatted directly with [fmt.Sprint] (for example, enum indexes, bit fields,
+// etc.).
+type ColumnDefaultFormatter interface {
+	// FormatColumnDefault formats an evaluated literal value |val| for display
+	// and reports whether |val| matches this type's representation.
+	FormatColumnDefault(val interface{}) (string, bool)
+}
+
 // SetType represents the SET type.
 // https://dev.mysql.com/doc/refman/8.0/en/set.html
 // The type of the returned value is uint64.

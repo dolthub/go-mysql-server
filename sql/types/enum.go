@@ -338,6 +338,14 @@ func (t EnumType) At(idx int) (string, bool) {
 	return t.idxToVal[idx-1], true
 }
 
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (t EnumType) FormatColumnDefault(val interface{}) (string, bool) {
+	if idx, ok := val.(uint16); ok {
+		return t.At(int(idx))
+	}
+	return "", false
+}
+
 // CharacterSet implements EnumType interface.
 func (t EnumType) CharacterSet() sql.CharacterSetID {
 	return t.collation.CharacterSet()
@@ -448,16 +456,22 @@ func (t EnumType) WithNewCollation(collation sql.CollationID) (sql.Type, error) 
 
 // StringWithTableCollation implements sql.TypeWithCollation interface.
 func (t EnumType) StringWithTableCollation(tableCollation sql.CollationID) string {
-	escapedValues := make([]string, len(t.idxToVal))
+	var b strings.Builder
+	b.WriteString("enum('")
 	for i, value := range t.idxToVal {
-		escapedValues[i] = strings.ReplaceAll(value, "'", "''")
+		if i > 0 {
+			b.WriteString("','")
+		}
+		b.WriteString(sql.StringEscaper.Replace(value))
 	}
-	s := fmt.Sprintf("enum('%s')", strings.Join(escapedValues, `','`))
+	b.WriteString("')")
 	if t.CharacterSet() != tableCollation.CharacterSet() {
-		s += " CHARACTER SET " + t.CharacterSet().String()
+		b.WriteString(" CHARACTER SET ")
+		b.WriteString(t.CharacterSet().String())
 	}
 	if t.collation != tableCollation {
-		s += " COLLATE " + t.collation.String()
+		b.WriteString(" COLLATE ")
+		b.WriteString(t.collation.String())
 	}
-	return s
+	return b.String()
 }
