@@ -216,6 +216,9 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 			state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(subject, sql.PrivilegeType_Execute))
 	case ast.AuthType_SUPER:
 		privilegeTypes = []sql.PrivilegeType{sql.PrivilegeType_Super}
+	case authTypeSystemVariablesAdmin:
+		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{}, sql.PrivilegeType_Super)) ||
+			state.db.UserHasPrivileges(ctx, sql.NewDynamicPrivilegedOperation(plan.DynamicPrivilege_SystemVariablesAdmin))
 	case ast.AuthType_TRIGGER:
 		privilegeTypes = []sql.PrivilegeType{sql.PrivilegeType_Trigger}
 	case ast.AuthType_UPDATE:

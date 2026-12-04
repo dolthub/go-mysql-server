@@ -68,11 +68,13 @@ func (b *Builder) buildSet(inScope *scope, n *ast.Set) (outScope *scope) {
 	return outScope
 }
 
-// checkSetScopePrivilege verifies a session has [sql.PrivilegeType_Super] if
-// |scope| modifies server-wide state, returning an error if authorization
-// fails.
-//
-// TODO(#4071): Accept SYSTEM_VARIABLES_ADMIN once supported.
+// authTypeSystemVariablesAdmin is an AuthType for operations requiring SUPER
+// or the SYSTEM_VARIABLES_ADMIN dynamic privilege.
+const authTypeSystemVariablesAdmin = "SYSTEM_VARIABLES_ADMIN"
+
+// checkSetScopePrivilege verifies a session has [sql.PrivilegeType_Super] or
+// [plan.DynamicPrivilege_SystemVariablesAdmin] if |scope| modifies server-wide
+// state, returning an error if authorization fails.
 func checkSetScopePrivilege(ctx *sql.Context, handler sql.AuthorizationHandler, state sql.AuthorizationQueryState, scope ast.SetScope) error {
 	switch scope {
 	// Require whitelist to prevent permission creep for any future scope.
@@ -80,13 +82,12 @@ func checkSetScopePrivilege(ctx *sql.Context, handler sql.AuthorizationHandler, 
 		return nil
 	}
 	auth := ast.AuthInformation{
-		AuthType:   ast.AuthType_SUPER,
+		AuthType:   authTypeSystemVariablesAdmin,
 		TargetType: ast.AuthTargetType_Global,
 	}
 	err := handler.HandleAuth(ctx, state, auth)
 	if err != nil && sql.ErrPrivilegeCheckFailed.Is(err) {
-		// TODO(#4071): Add SYSTEM_VARIABLES_ADMIN to error message.
-		return sql.ErrSpecificAccessDenied.New(sql.PrivilegeType_Super.String())
+		return sql.ErrSpecificAccessDenied.New(fmt.Sprintf("%s or %s", sql.PrivilegeType_Super.String(), strings.ToUpper(plan.DynamicPrivilege_SystemVariablesAdmin)))
 	}
 	return err
 }
