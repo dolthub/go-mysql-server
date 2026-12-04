@@ -936,6 +936,37 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Dialect: "mysql",
+		Name:    "SEC_TO_TIME with TIME arguments",
+		SetUpScript: []string{
+			"CREATE TABLE sec_to_time_args (id INT PRIMARY KEY, t TIME, t3 TIME(3))",
+			"INSERT INTO sec_to_time_args VALUES (1, '01:00:00', '00:00:01.5'), (2, '-00:01:00', '-838:59:59')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// MySQL reads a TIME argument as the number hhmmss[.fraction], so 01:00:00 is 10000 seconds.
+				Query:    "SELECT SEC_TO_TIME(t) AS s FROM sec_to_time_args WHERE id = 1",
+				Expected: []sql.Row{{types.Timespan(10000_000000)}},
+			},
+			{
+				Query:    "SELECT SEC_TO_TIME(t3) AS s FROM sec_to_time_args WHERE id = 1",
+				Expected: []sql.Row{{types.Timespan(1_500000)}},
+			},
+			{
+				Query:    "SELECT SEC_TO_TIME(t) AS s FROM sec_to_time_args WHERE id = 2",
+				Expected: []sql.Row{{types.Timespan(-100_000000)}},
+			},
+			{
+				// -838:59:59 is read as -8385959 seconds, which is outside the TIME range.
+				Query:                           "SELECT SEC_TO_TIME(t3) AS s FROM sec_to_time_args WHERE id = 2",
+				Expected:                        []sql.Row{{types.MinTimespan}},
+				ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Truncated incorrect time value: '-8385959'",
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{
