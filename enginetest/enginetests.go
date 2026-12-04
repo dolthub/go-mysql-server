@@ -1918,12 +1918,110 @@ func TestGeneratedColumns(t *testing.T, harness Harness) {
 	for _, script := range queries.GeneratedColumnTests {
 		TestScript(t, harness, script)
 	}
+	testAlterTableWithExistingNonPriorGeneratedColumn(t, harness)
 	for _, script := range queries.BrokenGeneratedColumnTests {
 		t.Run(script.Name, func(t *testing.T) {
 			t.Skip(script.Name)
 			TestScript(t, harness, script)
 		})
 	}
+}
+
+// testAlterTableWithExistingNonPriorGeneratedColumn verifies that a table which already holds a generated column
+// reading a later one, as tables created by earlier versions can, may still be altered and repaired.
+func testAlterTableWithExistingNonPriorGeneratedColumn(t *testing.T, harness Harness) {
+	script := queries.ScriptTest{
+		Name:    "alter table with existing non-prior generated column",
+		Dialect: "mysql",
+		Assertions: []queries.ScriptTestAssertion{
+			{
+				Query:    "alter table legacy_gen add column d int",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "alter table legacy_gen rename column b to B2",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "alter table legacy_gen add column z int as (b2 + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table legacy_gen drop column B2, add column B2 int as (c + 1) after a",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:    "alter table legacy_gen modify column B2 int as (a + 1)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "alter table legacy_gen modify column B2 int as (c + 1)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+		},
+	}
+
+	if skipScript(harness, script, false) {
+		t.Run(script.Name, func(t *testing.T) {
+			t.Skip()
+		})
+		return
+	}
+
+	e := MustNewEngine(t, harness)
+	defer e.Close()
+
+	if e.EngineAnalyzer() == nil {
+		t.Run(script.Name, func(t *testing.T) {
+			t.Skip("engine does not expose analyzer")
+		})
+		return
+	}
+
+	ctx := NewContext(harness)
+	ctx.SetCurrentDatabase("mydb")
+
+	db, err := e.EngineAnalyzer().Catalog.Database(ctx, "mydb")
+	require.NoError(t, err)
+
+	tc, ok := db.(sql.TableCreator)
+	if !ok {
+		t.Run(script.Name, func(t *testing.T) {
+			t.Skip("database does not implement sql.TableCreator")
+		})
+		return
+	}
+
+	generated := func(name, expr string) *sql.Column {
+		return &sql.Column{
+			Name:      name,
+			Source:    "legacy_gen",
+			Type:      types.Int32,
+			Nullable:  true,
+			Virtual:   true,
+			Generated: sql.NewUnresolvedColumnDefaultValue(expr),
+		}
+	}
+
+	if ts, ok := ctx.Session.(sql.TransactionSession); ok {
+		tx, err := ts.StartTransaction(ctx, sql.ReadWrite)
+		require.NoError(t, err)
+		ctx.SetTransaction(tx)
+	}
+
+	err = tc.CreateTable(ctx, "legacy_gen", sql.NewPrimaryKeySchema(sql.Schema{
+		{Name: "a", Source: "legacy_gen", Type: types.Int32, Nullable: true},
+		generated("b", "(c + 1)"),
+		generated("c", "(a + 1)"),
+	}), sql.Collation_Default, "")
+	require.NoError(t, err)
+
+	if ts, ok := ctx.Session.(sql.TransactionSession); ok {
+		require.NoError(t, ts.CommitTransaction(ctx, ctx.GetTransaction()))
+		ctx.SetTransaction(nil)
+	}
+
+	TestScriptWithEngine(t, e, harness, script)
 }
 
 func TestGeneratedColumnPlans(t *testing.T, harness Harness) {

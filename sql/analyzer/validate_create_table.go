@@ -250,10 +250,16 @@ func resolveAlterColumn(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 	// It doesn't look it, but this is actually an iterative loop over all the independent clauses in an ALTER statement
 	n, same, err := transform.Node(ctx, n, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
 		columns = applyColumnClause(ctx, columns, n)
-		if rename, ok := n.(*plan.RenameColumn); ok {
+		switch nn := n.(type) {
+		case *plan.RenameColumn:
 			// renaming a column adds no references
-			oldRefs = renameGeneratedColumnRefs(oldRefs, rename.ColumnName, rename.NewColumnName)
+			oldRefs = renameGeneratedColumnRefs(oldRefs, nn.ColumnName, nn.NewColumnName)
+		case *plan.DropColumn:
+			dropGeneratedColumnRefs(oldRefs, nn.Column)
+		case *plan.AlterDefaultDrop:
+			dropGeneratedColumnReadRefs(oldRefs, nn.ColumnName)
 		}
+
 		switch nn := n.(type) {
 		case *plan.ModifyColumn:
 			n, err := nn.WithTargetSchema(sch.Copy())

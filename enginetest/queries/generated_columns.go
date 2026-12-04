@@ -2835,6 +2835,16 @@ var GeneratedColumnTests = []ScriptTest{
 				Query:    "alter table f modify column a int default (1) after z",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
+			{
+				// adding a generated column before an already-stored expression default column is rejected
+				Query:       "alter table f add column bad int as (a + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// moving a generated column before an existing generated column that reads it is allowed
+				Query:    "alter table u modify column c int as (a2 + 1) stored first",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
 		},
 	},
 }

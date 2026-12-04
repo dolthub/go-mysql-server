@@ -36,19 +36,30 @@ func nonPriorGeneratedColumnRefs(ctx *sql.Context, sch sql.Schema) map[generated
 	refs := make(map[generatedColumnRef]struct{})
 	for i, col := range sch {
 		// Hidden columns back functional indexes, and users can't order them.
-		if col.Generated == nil || sql.IsHiddenSystemColumn(col.Name) {
+		if col.Generated == nil || col.Generated.Expr == nil || col.HiddenSystem || sql.IsHiddenSystemColumn(col.Name) {
 			continue
 		}
+
 		sql.Inspect(ctx, col.Generated.Expr, func(ctx *sql.Context, e sql.Expression) bool {
-			if field, ok := e.(*expression.GetField); ok {
-				j := sch.IndexOfColName(field.Name())
-				if j >= i && (sch[j].Generated != nil || (sch[j].Default != nil && sch[j].Default.IsParenthesized())) {
-					refs[generatedColumnRef{reader: strings.ToLower(col.Name), read: strings.ToLower(field.Name())}] = struct{}{}
-				}
+			var name string
+			switch field := e.(type) {
+			case *expression.GetField:
+				name = field.Name()
+			case *expression.UnresolvedColumn:
+				name = field.Name()
+			default:
+				return true
 			}
+
+			j := sch.IndexOfColName(name)
+			if j >= i && (sch[j].Generated != nil || (sch[j].Default != nil && sch[j].Default.IsParenthesized())) {
+				refs[generatedColumnRef{reader: strings.ToLower(col.Name), read: strings.ToLower(name)}] = struct{}{}
+			}
+
 			return true
 		})
 	}
+
 	return refs
 }
 
@@ -60,6 +71,7 @@ func columnRename(n sql.Node) (from, to string, ok bool) {
 	case *plan.ModifyColumn:
 		return n.Column(), n.NewColumn().Name, !strings.EqualFold(n.Column(), n.NewColumn().Name)
 	}
+
 	return "", "", false
 }
 
@@ -69,13 +81,34 @@ func renameGeneratedColumnRefs(refs map[generatedColumnRef]struct{}, from, to st
 		if strings.EqualFold(name, from) {
 			return strings.ToLower(to)
 		}
+
 		return name
 	}
+
 	renamed := make(map[generatedColumnRef]struct{}, len(refs))
 	for ref := range refs {
 		renamed[generatedColumnRef{reader: rename(ref.reader), read: rename(ref.read)}] = struct{}{}
 	}
+
 	return renamed
+}
+
+// dropGeneratedColumnRefs removes any references in |refs| where |colName| is either the reader or the read column.
+func dropGeneratedColumnRefs(refs map[generatedColumnRef]struct{}, colName string) {
+	for ref := range refs {
+		if strings.EqualFold(ref.reader, colName) || strings.EqualFold(ref.read, colName) {
+			delete(refs, ref)
+		}
+	}
+}
+
+// dropGeneratedColumnReadRefs removes any references in |refs| where |colName| is the read column.
+func dropGeneratedColumnReadRefs(refs map[generatedColumnRef]struct{}, colName string) {
+	for ref := range refs {
+		if strings.EqualFold(ref.read, colName) {
+			delete(refs, ref)
+		}
+	}
 }
 
 // applyColumnClause returns the columns of a table after the ALTER TABLE clause |n|, in their new order. It leaves
@@ -86,6 +119,7 @@ func applyColumnClause(ctx *sql.Context, sch sql.Schema, n sql.Node) sql.Schema 
 		// generated columns that read the renamed column go on to read it by its new name
 		sch = renameColumnReads(ctx, sch, from, to)
 	}
+
 	return sch
 }
 
@@ -105,15 +139,18 @@ func applyColumnPosition(ctx *sql.Context, sch sql.Schema, n sql.Node) sql.Schem
 		}
 	case *plan.RenameColumn:
 		if i := sch.IndexOfColName(n.ColumnName); i >= 0 {
-			col := *sch[i]
+			out := slices.Clone(sch)
+			col := *out[i]
 			col.Name = n.NewColumnName
-			return placeColumn(slices.Delete(slices.Clone(sch), i, i+1), i, &col, nil)
+			out[i] = &col
+			return out
 		}
 	case *plan.AlterDefaultSet:
 		return setColumnDefault(sch, n.ColumnName, n.Default)
 	case *plan.AlterDefaultDrop:
 		return setColumnDefault(sch, n.ColumnName, nil)
 	}
+
 	return sch
 }
 
@@ -121,24 +158,28 @@ func applyColumnPosition(ctx *sql.Context, sch sql.Schema, n sql.Node) sql.Schem
 func renameColumnReads(ctx *sql.Context, sch sql.Schema, from, to string) sql.Schema {
 	renamed := slices.Clone(sch)
 	for i, col := range sch {
-		if col.Generated == nil {
+		if col.Generated == nil || col.Generated.Expr == nil {
 			continue
 		}
+
 		expr, same, _ := transform.Expr(ctx, col.Generated.Expr, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
 			if field, ok := e.(*expression.GetField); ok && strings.EqualFold(field.Name(), from) {
 				return field.WithName(to), transform.NewTree, nil
 			}
+
 			return e, transform.SameTree, nil
 		})
 		if same {
 			continue
 		}
+
 		generated := *col.Generated
 		generated.Expr = expr
 		newCol := *col
 		newCol.Generated = &generated
 		renamed[i] = &newCol
 	}
+
 	return renamed
 }
 
@@ -148,9 +189,12 @@ func setColumnDefault(sch sql.Schema, name string, def *sql.ColumnDefaultValue) 
 	if i < 0 {
 		return sch
 	}
-	col := *sch[i]
+
+	out := slices.Clone(sch)
+	col := *out[i]
 	col.Default = def
-	return placeColumn(slices.Delete(slices.Clone(sch), i, i+1), i, &col, nil)
+	out[i] = &col
+	return out
 }
 
 // placeColumn returns a copy of |sch| with |col| inserted where |order| says, or at |defaultPos| if |order| doesn't
@@ -164,5 +208,6 @@ func placeColumn(sch sql.Schema, defaultPos int, col *sql.Column, order *sql.Col
 			pos = i + 1
 		}
 	}
+
 	return slices.Insert(slices.Clone(sch), pos, col)
 }
