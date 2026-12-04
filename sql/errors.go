@@ -37,7 +37,7 @@ func (err ErrInvalidJson) Error() string {
 
 var (
 	// ErrSyntaxError is returned when a syntax error in vitess is encountered.
-	ErrSyntaxError = errors.NewKind("%s")
+	ErrSyntaxError = newMySQLKind("%s", mysql.ERParseError, mysql.SSClientError)
 
 	// ErrUnsupportedFeature is thrown when a feature is not already supported
 	ErrUnsupportedFeature = errors.NewKind("unsupported feature: %s")
@@ -985,9 +985,7 @@ var (
 	ErrInvalidIndexName = errors.NewKind("invalid index name '%s'")
 
 	// ErrStarUnsupported is called for * expressions seen outside: raw projections, count(*), and arrayagg(*)
-	ErrStarUnsupported = errors.NewKind(
-		"a '*' is in a context where it is not allowed.",
-	)
+	ErrStarUnsupported = newMySQLKind("a '*' is in a context where it is not allowed.", mysql.ERParseError, mysql.SSClientError)
 
 	// ErrAggregationUnsupported is returned when the analyzer has failed
 	// to push down an Aggregation in an expression to a GroupBy node.

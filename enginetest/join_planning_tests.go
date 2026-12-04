@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/enginetest/setup"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -40,8 +41,9 @@ type JoinPlanTest struct {
 	// order is a list of acceptable join plan orders.
 	// used for statistics test plans that are unlikely but otherwise
 	// cause flakes in CI for lack of seed control.
-	order [][]string
-	skip  bool
+	order       [][]string
+	expectedErr *errors.Kind
+	skip        bool
 }
 
 type joinPlanScript struct {
@@ -118,7 +120,11 @@ var JoinPlanningTests = []joinPlanScript{
 		},
 		tests: []JoinPlanTest{
 			{
-				q:     "select count(t.*) from information_schema.columns c join information_schema.tables t on `t`.`TABLE_NAME` = `c`.`TABLE_NAME`",
+				q:           "select count(t.*) from information_schema.columns c join information_schema.tables t on `t`.`TABLE_NAME` = `c`.`TABLE_NAME`",
+				expectedErr: sql.ErrSyntaxError,
+			},
+			{
+				q:     "select count(*) from information_schema.columns c join information_schema.tables t on `t`.`TABLE_NAME` = `c`.`TABLE_NAME`",
 				types: []plan.JoinType{plan.JoinTypeHash},
 				exp:   []sql.Row{{734}},
 			},
@@ -1870,6 +1876,8 @@ func TestJoinPlanning(t *testing.T, harness Harness) {
 	runJoinPlanningTests(t, harness, JoinPlanningTests)
 }
 
+// runJoinPlanningTests runs each join planning script in |tests| against
+// |harness| and verifies its expected plan, results, or error.
 func runJoinPlanningTests(t *testing.T, harness Harness, tests []joinPlanScript) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1882,6 +1890,10 @@ func runJoinPlanningTests(t *testing.T, harness Harness, tests []joinPlanScript)
 			e := MustNewEngine(t, harness)
 			defer e.Close()
 			for _, tt := range tt.tests {
+				if tt.expectedErr != nil {
+					AssertErr(t, e, harness, tt.q, nil, tt.expectedErr)
+					continue
+				}
 				if tt.types != nil {
 					evalJoinTypeTest(t, harness, e, tt.q, tt.types, tt.skip)
 				}

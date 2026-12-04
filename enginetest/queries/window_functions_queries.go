@@ -1189,8 +1189,8 @@ ORDER BY id;`,
 		Dialect: "mysql",
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:          "SELECT COUNT(DISTINCT *) OVER () FROM (SELECT 1 AS v) t",
-				ExpectedErrStr: "You have an error in your SQL syntax (errno 1064) (sqlstate 42000)",
+				Query:       "SELECT COUNT(DISTINCT *) OVER () FROM (SELECT 1 AS v) t",
+				ExpectedErr: sql.ErrSyntaxError,
 			},
 			{
 				Query:          "SELECT COUNT(DISTINCT v) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM (SELECT 1 AS id, 1 AS v UNION ALL SELECT 2, 1 UNION ALL SELECT 3, 2) t",
@@ -2403,6 +2403,33 @@ WHERE total <> fourcount + twosum;`,
 					{1, 20240101, "20240101123456.123"},
 					{2, 20240101, "20240101123456.123"},
 				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12684
+		Name:    "star arguments in window functions",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int primary key);",
+			"insert into t values (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT MAX(*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT ROW_NUMBER(*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT COUNT(t.*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:    "SELECT COUNT(*) OVER () FROM t",
+				Expected: []sql.Row{{1}},
 			},
 		},
 	},

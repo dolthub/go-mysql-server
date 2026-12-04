@@ -1410,7 +1410,7 @@ func (b *Builder) buildFunctionArgs(inScope *scope, v *ast.FuncExpr) []sql.Expre
 				}
 				args[i] = tableExpr
 			} else {
-				err := sql.ErrStarUnsupported.New(v)
+				err := sql.ErrStarUnsupported.New()
 				b.handleErr(err)
 			}
 		} else {
