@@ -26,6 +26,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
+// buildSelectStmt builds the plan scope for |s| within |inScope|.
 func (b *Builder) buildSelectStmt(inScope *scope, s ast.SelectStatement) (outScope *scope) {
 	// A nested SELECT has its own context, so the defer restores the
 	// outer query's aggregate and window settings when done.
@@ -48,9 +49,9 @@ func (b *Builder) buildSelectStmt(inScope *scope, s ast.SelectStatement) (outSco
 	case *ast.SetOp:
 		if s.With != nil {
 			cteScope := b.buildWith(inScope, s.With)
-			return b.buildSetOp(cteScope, s)
+			return b.buildSetOp(cteScope, s, true)
 		}
-		return b.buildSetOp(inScope, s)
+		return b.buildSetOp(inScope, s, true)
 	case *ast.ParenSelect:
 		outScope = b.buildSelectStmt(inScope, s.Select)
 		// Apply any trailing ORDER BY or LIMIT clauses attached outside the parentheses.

@@ -38,9 +38,20 @@ func hasRecursiveCte(ctx *sql.Context, node sql.Node) bool {
 	return hasRCTE
 }
 
-func (b *Builder) buildSetOp(inScope *scope, u *ast.SetOp) (outScope *scope) {
-	leftScope := b.buildSelectStmt(inScope, u.Left)
-	rightScope := b.buildSelectStmt(inScope, u.Right)
+// buildSetOp builds the [plan.SetOp] tree for |u| and, when |mergeSchemas| is
+// true, converts mismatched column types once across all leaves.
+func (b *Builder) buildSetOp(inScope *scope, u *ast.SetOp, mergeSchemas bool) (outScope *scope) {
+	var leftScope, rightScope *scope
+	if inner := unwrapSetOpBranch(u.Left); inner != nil {
+		leftScope = b.buildSetOp(inScope, inner, false)
+	} else {
+		leftScope = b.buildSelectStmt(inScope, u.Left)
+	}
+	if inner := unwrapSetOpBranch(u.Right); inner != nil {
+		rightScope = b.buildSetOp(inScope, inner, false)
+	} else {
+		rightScope = b.buildSelectStmt(inScope, u.Right)
+	}
 
 	var setOpType int
 	switch u.Type {
@@ -126,9 +137,31 @@ func (b *Builder) buildSetOp(inScope *scope, u *ast.SetOp) (outScope *scope) {
 
 	ret := plan.NewSetOp(setOpType, leftScope.node, rightScope.node, distinct, limit, offset, sortConditions).WithId(tabId).WithColumns(colSet)
 	outScope = leftScope
-	outScope.node = b.mergeSetOpSchemas(ret.(*plan.SetOp))
+	if mergeSchemas {
+		outScope.node = b.mergeSetOpSchemas(ret.(*plan.SetOp))
+	} else {
+		outScope.node = ret
+	}
 	outScope.cols = mergedCols
 	return
+}
+
+// unwrapSetOpBranch returns the inner [ast.SetOp] when |branch| is a nested
+// set operation without outer clauses, or nil otherwise.
+func unwrapSetOpBranch(branch ast.SelectStatement) *ast.SetOp {
+	switch s := branch.(type) {
+	case *ast.SetOp:
+		if s.With == nil {
+			return s
+		}
+	case *ast.ParenSelect:
+		if len(s.OrderBy) == 0 && s.Limit == nil {
+			if inner, ok := s.Select.(*ast.SetOp); ok && inner.With == nil {
+				return inner
+			}
+		}
+	}
+	return nil
 }
 
 // validateSetOpOrderBy checks the ORDER BY clause in a set op for any possible errors
@@ -187,51 +220,125 @@ func (b *Builder) mergeSetOpScopeColumns(left, right []scopeColumn, tabId sql.Ta
 	return merged
 }
 
+// mergeSetOpSchemas wraps every leaf of |u| in a projection converting
+// mismatched column types to one common type across the full tree.
 func (b *Builder) mergeSetOpSchemas(u *plan.SetOp) sql.Node {
-	ls, rs := u.Left().Schema(b.ctx), u.Right().Schema(b.ctx)
-	if len(ls) != len(rs) {
-		err := ErrSelectsDifferentLength.New(len(ls), len(rs))
-		b.handleErr(err)
+	leaves := collectSetOpLeaves(u)
+	numCols := len(leaves[0].Schema(b.ctx))
+	for _, leaf := range leaves[1:] {
+		if n := len(leaf.Schema(b.ctx)); n != numCols {
+			b.handleErr(ErrSelectsDifferentLength.New(numCols, n))
+		}
 	}
 
-	leftIds := colIdsForRel(b.ctx, u.Left())
-	rightIds := colIdsForRel(b.ctx, u.Right())
+	targets, hasDiff := b.computeSetOpTargets(leaves, numCols)
+	if !hasDiff {
+		return u
+	}
+	return b.applySetOpTargets(u, targets)
+}
 
-	les, res := make([]sql.Expression, len(ls)), make([]sql.Expression, len(rs))
-	hasdiff := false
-	var err error
-	for i := range ls {
-		// todo: proj col ids should align with input column ids
-		les[i] = expression.NewGetFieldWithTable(int(leftIds[i]), 0, ls[i].Type, ls[i].DatabaseSource, ls[i].Source, ls[i].Name, ls[i].Nullable)
-		res[i] = expression.NewGetFieldWithTable(int(rightIds[i]), 0, rs[i].Type, rs[i].DatabaseSource, rs[i].Source, rs[i].Name, rs[i].Nullable)
-		if ls[i].Type.Equals(rs[i].Type) {
+// setOpColTarget holds the merged conversion target for one set operation
+// column across all branches.
+type setOpColTarget struct {
+	// typ is the accumulated column type across visited branches.
+	typ sql.Type
+	// convertTo is the target conversion kind passed to buildConvert.
+	convertTo string
+	// length is the DECIMAL precision for the target conversion.
+	length int
+	// scale is the DECIMAL scale for the target conversion.
+	scale int
+	// hasDiff reports whether branches disagree on this column's type.
+	hasDiff bool
+}
+
+// collectSetOpLeaves returns all non-[plan.SetOp] leaf nodes of |root| in
+// left-to-right order without recursing on deep chains.
+func collectSetOpLeaves(root *plan.SetOp) []sql.Node {
+	var leaves []sql.Node
+	stack := []sql.Node{root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if so, ok := n.(*plan.SetOp); ok {
+			stack = append(stack, so.Right(), so.Left())
 			continue
 		}
-		hasdiff = true
-
-		// try to get optimal type to convert both into
-		convertTo := expression.GetConvertToType(ls[i].Type, rs[i].Type)
-
-		// TODO: Principled type coercion...
-		les[i], err = b.f.buildConvert(b.ctx, les[i], convertTo, "", 0, 0, false, false)
-		res[i], err = b.f.buildConvert(b.ctx, res[i], convertTo, "", 0, 0, false, false)
-
-		// Preserve schema names across the conversion.
-		les[i] = expression.NewAlias(b.ctx, ls[i].Name, les[i])
-		res[i] = expression.NewAlias(b.ctx, rs[i].Name, res[i])
+		leaves = append(leaves, n)
 	}
-	var ret sql.Node = u
-	if hasdiff {
-		ret, err = u.WithChildren(
-			b.ctx,
-			plan.NewProject(b.ctx, les, u.Left()),
-			plan.NewProject(b.ctx, res, u.Right()),
-		)
+	return leaves
+}
+
+// computeSetOpTargets determines the common conversion target for each column
+// across |leaves| and reports whether any column needs conversion.
+func (b *Builder) computeSetOpTargets(leaves []sql.Node, numCols int) ([]setOpColTarget, bool) {
+	firstSchema := leaves[0].Schema(b.ctx)
+	targets := make([]setOpColTarget, numCols)
+	for i := range numCols {
+		targets[i].typ = firstSchema[i].Type
+	}
+
+	hasDiff := false
+	for _, leaf := range leaves[1:] {
+		s := leaf.Schema(b.ctx)
+		for i := range numCols {
+			colType := s[i].Type
+			if targets[i].typ.Equals(colType) {
+				continue
+			}
+			targets[i].hasDiff = true
+			hasDiff = true
+
+			switch {
+			case types.IsNullType(colType):
+				if targets[i].convertTo == "" {
+					targets[i].convertTo, targets[i].length, targets[i].scale = setOpConvertType(b.ctx, targets[i].typ, colType)
+				}
+			case types.IsNullType(targets[i].typ):
+				targets[i].typ = colType
+				targets[i].convertTo, targets[i].length, targets[i].scale = setOpConvertType(b.ctx, colType, types.Null)
+			default:
+				targets[i].convertTo, targets[i].length, targets[i].scale = setOpConvertType(b.ctx, targets[i].typ, colType)
+				convType, err := expression.CreateConvertType(targets[i].convertTo, targets[i].length, targets[i].scale)
+				if err != nil {
+					b.handleErr(err)
+				}
+				targets[i].typ = convType
+			}
+		}
+	}
+	return targets, hasDiff
+}
+
+// applySetOpTargets wraps each leaf of |n| in a projection applying |targets|
+// to columns whose types differed across branches.
+func (b *Builder) applySetOpTargets(n sql.Node, targets []setOpColTarget) sql.Node {
+	if so, ok := n.(*plan.SetOp); ok {
+		left := b.applySetOpTargets(so.Left(), targets)
+		right := b.applySetOpTargets(so.Right(), targets)
+		ret, err := so.WithChildren(b.ctx, left, right)
 		if err != nil {
 			b.handleErr(err)
 		}
+		return ret
 	}
-	return ret
+
+	s := n.Schema(b.ctx)
+	ids := colIdsForRel(b.ctx, n)
+	exprs := make([]sql.Expression, len(s))
+	for i := range s {
+		exprs[i] = expression.NewGetFieldWithTable(int(ids[i]), 0, s[i].Type, s[i].DatabaseSource, s[i].Source, s[i].Name, s[i].Nullable)
+		if !targets[i].hasDiff {
+			continue
+		}
+		conv, err := b.f.buildConvert(b.ctx, exprs[i], targets[i].convertTo, "", targets[i].length, targets[i].scale, false, false)
+		if err != nil {
+			b.handleErr(err)
+		}
+		exprs[i] = expression.NewAlias(b.ctx, s[i].Name, conv)
+	}
+	return plan.NewProject(b.ctx, exprs, n)
 }
 
 // colIdsForRel returns the padded column set returned by a node,
@@ -256,4 +363,56 @@ func colIdsForRel(ctx *sql.Context, n sql.Node) []sql.ColumnId {
 	default:
 		return colIdsForRel(ctx, n.Children()[0])
 	}
+}
+
+// setOpConvertType returns the conversion target, length, and scale for a set
+// operation column combining |l| and |r|.
+func setOpConvertType(ctx *sql.Context, l, r sql.Type) (string, int, int) {
+	convertTo := expression.GetConvertToType(l, r)
+	lNumOrNull := types.IsNumber(l) || types.IsNullType(l)
+	rNumOrNull := types.IsNumber(r) || types.IsNullType(r)
+	hasFloat := types.IsFloat(l) || types.IsFloat(r)
+
+	if convertTo == expression.ConvertToChar && lNumOrNull && rNumOrNull && hasFloat {
+		// Combine floats with other numbers or NULL as DOUBLE instead of strings.
+		// DECIMAL and float stay DECIMAL because SUM of integers returns float.
+		return expression.ConvertToDouble, 0, 0
+	}
+	if convertTo == expression.ConvertToDecimal && !hasFloat {
+		// Align both sides to one scale so equal values like 5 and 5.00 match.
+		precision, scale := setOpDecimalPrecisionAndScale(ctx, l, r)
+		return convertTo, precision, scale
+	}
+	return convertTo, 0, 0
+}
+
+// setOpDecimalPrecisionAndScale returns the DECIMAL precision and scale for a
+// set operation column combining |l| and |r|. The result fits the integer
+// digits of either side and the larger scale, capped at the DECIMAL limits.
+func setOpDecimalPrecisionAndScale(ctx *sql.Context, l, r sql.Type) (int, int) {
+	lWhole, lScale := decimalWholeDigitsAndScale(ctx, l)
+	rWhole, rScale := decimalWholeDigitsAndScale(ctx, r)
+	scale := min(max(lScale, rScale), types.DecimalTypeMaxScale)
+	precision := min(max(lWhole, rWhole)+scale, types.DecimalTypeMaxPrecision)
+	return precision, scale
+}
+
+// decimalWholeDigitsAndScale returns the integer digit count and scale needed
+// to hold any value of |t| in a DECIMAL column.
+func decimalWholeDigitsAndScale(ctx *sql.Context, t sql.Type) (int, int) {
+	if svt, ok := t.(sql.SystemVariableType); ok {
+		t = svt.UnderlyingType()
+	}
+	if types.IsNullType(t) {
+		return 0, 0
+	}
+	if dt, ok := t.(sql.DecimalType); ok {
+		return int(dt.Precision() - dt.Scale()), int(dt.Scale())
+	}
+	digits := int(t.MaxTextResponseByteLength(ctx))
+	if types.IsSigned(t) && digits > 0 {
+		// Subtract one byte for the sign character.
+		digits--
+	}
+	return digits, 0
 }
