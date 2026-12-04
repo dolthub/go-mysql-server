@@ -280,6 +280,77 @@ func (t *nonIndexableTable) IgnoreSessionData() bool {
 	return true
 }
 
+// TestExplicitDefaultWithoutColumnDefaultByInsertMode verifies that only MySQL mode rejects an explicit DEFAULT for a
+// NOT NULL column without a default value. Other modes insert NULL, which a trigger may replace.
+func TestExplicitDefaultWithoutColumnDefaultByInsertMode(t *testing.T) {
+	tests := []struct {
+		name       string
+		mode       sql.InsertIgnoreMode
+		err        *errors.Kind
+		triggerErr *errors.Kind
+	}{
+		{
+			name:       "mysql",
+			mode:       sql.InsertIgnoreModeMySQL,
+			err:        sql.ErrFieldNoDefaultValue,
+			triggerErr: sql.ErrFieldNoDefaultValue,
+		},
+		{
+			name: "duplicate keys only",
+			mode: sql.InsertIgnoreModeDuplicateKeysOnly,
+			err:  sql.ErrInsertIntoNonNullableProvidedNull,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require := require.New(t)
+			pro := memory.NewDBProvider(memory.NewDatabase("db"))
+			overrides := sql.EngineOverrides{Builder: sql.BuilderOverrides{InsertIgnoreMode: test.mode}}
+			e := sqle.New(analyzer.NewBuilder(pro).AddOverrides(overrides).Build(), nil)
+			client := sql.Client{Address: "localhost", User: "root"}
+			session := sql.NewBaseSessionWithClientServerWithVariables("address", client, 1, e.Variables())
+			ctx := e.NewContext(context.Background(), sql.WithSession(memory.NewSession(session, pro)))
+			ctx.SetCurrentDatabase("db")
+			query := func(q string) ([]sql.Row, error) {
+				_, iter, _, err := e.Query(ctx, q)
+				if err != nil {
+					return nil, err
+				}
+				return sql.RowIterToRows(ctx, iter)
+			}
+			assertErr := func(q string, kind *errors.Kind) {
+				_, err := query(q)
+				if wrapped, ok := err.(sql.WrappedInsertError); ok {
+					err = wrapped.Cause
+				}
+				require.Truef(kind.Is(err), "%s: expected %q, got %v", q, kind.Message, err)
+			}
+
+			for _, q := range []string{
+				"create table t (pk int primary key, v int not null)",
+				"create table tg (pk int primary key, v int not null)",
+				"create trigger trg before insert on tg for each row set new.v = coalesce(new.v, 42)",
+			} {
+				_, err := query(q)
+				require.NoError(err)
+			}
+
+			assertErr("insert into t values (1, default)", test.err)
+
+			if test.triggerErr != nil {
+				assertErr("insert into tg values (1, default)", test.triggerErr)
+				return
+			}
+			_, err := query("insert into tg values (1, default)")
+			require.NoError(err)
+			rows, err := query("select * from tg")
+			require.NoError(err)
+			require.Equal([]sql.Row{{int32(1), int32(42)}}, rows)
+		})
+	}
+}
+
 func TestLockTables(t *testing.T) {
 	require := require.New(t)
 	db := memory.NewDatabase("db")
