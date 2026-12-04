@@ -355,6 +355,15 @@ func (t SetType) NewReencoder(dstType sql.Type) (sql.Reencoder, bool) {
 	return r, true
 }
 
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (t SetType) FormatColumnDefault(val interface{}) (string, bool) {
+	if bits, ok := val.(uint64); ok {
+		s, err := t.BitsToString(bits)
+		return s, err == nil
+	}
+	return "", false
+}
+
 type setReencoder struct {
 	src         SetType
 	validMask   uint64
@@ -448,19 +457,24 @@ func (t SetType) WithNewCollation(collation sql.CollationID) (sql.Type, error) {
 
 // StringWithTableCollation implements sql.TypeWithCollation interface.
 func (t SetType) StringWithTableCollation(tableCollation sql.CollationID) string {
-	values := t.Values()
-	escapedValues := make([]string, len(values))
-	for i, value := range values {
-		escapedValues[i] = strings.ReplaceAll(value, "'", "''")
+	var b strings.Builder
+	b.WriteString("set('")
+	for i, value := range t.members {
+		if i > 0 {
+			b.WriteString("','")
+		}
+		b.WriteString(sql.StringEscaper.Replace(value))
 	}
-	s := fmt.Sprintf("set('%s')", strings.Join(escapedValues, `','`))
+	b.WriteString("')")
 	if t.CharacterSet() != tableCollation.CharacterSet() {
-		s += " CHARACTER SET " + t.CharacterSet().String()
+		b.WriteString(" CHARACTER SET ")
+		b.WriteString(t.CharacterSet().String())
 	}
 	if t.collation != tableCollation {
-		s += " COLLATE " + t.collation.String()
+		b.WriteString(" COLLATE ")
+		b.WriteString(t.collation.String())
 	}
-	return s
+	return b.String()
 }
 
 // allValuesBitField returns a bit field that references every value that the set contains.

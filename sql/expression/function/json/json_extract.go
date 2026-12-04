@@ -95,20 +95,16 @@ func (j *JSONExtract) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	var results = make([]sql.JSONWrapper, len(j.Paths))
 	for i, p := range j.Paths {
 		path, err := p.Eval(ctx, row)
+		if err != nil || path == nil {
+			return nil, err
+		}
+
+		pathStr, _, err := types.ConvertToString(ctx, path, types.LongText, nil)
 		if err != nil {
 			return nil, err
 		}
 
-		path, _, err = types.LongText.Convert(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-
-		if path == nil {
-			return nil, nil
-		}
-
-		results[i], err = types.LookupJSONValue(ctx, searchable, path.(string))
+		results[i], err = types.LookupJSONValue(ctx, searchable, pathStr)
 		if err != nil {
 			return nil, fmt.Errorf("failed to extract from expression '%s'; %s", j.JSON.String(), err.Error())
 		}

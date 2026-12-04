@@ -498,6 +498,16 @@ func (a *Analyzer) Analyze(ctx *sql.Context, node sql.Node, scope *plan.Scope, q
 	return node, err
 }
 
+// EvalSubquery analyzes and evaluates a standalone scalar subquery.
+func (a *Analyzer) EvalSubquery(ctx *sql.Context, sq *plan.Subquery, qFlags *sql.QueryFlags) (interface{}, error) {
+	analyzed, err := a.Analyze(ctx, sq.Query, nil, qFlags)
+	if err != nil {
+		return nil, err
+	}
+
+	return sq.WithQuery(analyzed).WithExecBuilder(a.ExecBuilder).Eval(ctx, nil)
+}
+
 func (a *Analyzer) analyzeThroughBatch(ctx *sql.Context, n sql.Node, scope *plan.Scope, until string, sel RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
 	stop := false
 	return a.analyzeWithSelector(ctx, n, scope, func(desc string) bool {

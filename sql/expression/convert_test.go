@@ -24,6 +24,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/sql/variables"
 )
 
 func TestConvert(t *testing.T) {
@@ -283,8 +284,9 @@ func TestConvert(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			require := require.New(t)
+			ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
 			convert := NewConvertWithLengthAndScale(test.expression, nil, test.castTo, test.typeLength, test.typeScale)
-			val, err := convert.Eval(sql.NewEmptyContext(), test.row)
+			val, err := convert.Eval(ctx, test.row)
 			if test.expectedErr {
 				require.Error(err)
 			} else {

@@ -176,6 +176,9 @@ var (
 	// ErrColumnDefaultDatetimeOnlyFunc is returned when a non datetime/timestamp column attempts to declare now/current_timestamp as a default value literal.
 	ErrColumnDefaultDatetimeOnlyFunc = errors.NewKind("only datetime/timestamp may declare default values of now()/current_timestamp() without surrounding parentheses")
 
+	// ErrDatetimeFieldOverflow is returned when a datetime field exceeds the max datetime value.
+	ErrDatetimeFieldOverflow = errors.NewKind("datetime field overflow")
+
 	// ErrColumnDefaultSubquery is returned when a default value contains a subquery.
 	ErrColumnDefaultSubquery = errors.NewKind("default value on column `%s` may not contain subqueries")
 
@@ -628,6 +631,9 @@ var (
 	// such as the argument of an aggregate function.
 	ErrWindowInvalidWindowFuncUse = newMySQLKind("You cannot use the window function '%s' in this context.'", 3593, "HY000")
 
+	// ErrWindowAliasInHaving is returned when HAVING references the alias of an expression containing a window function.
+	ErrWindowAliasInHaving = newMySQLKind("You cannot use the alias '%s' of an expression containing a window function in this context.'", 3594, "HY000")
+
 	// ErrInvalidArgumentNumber is returned when the number of arguments to call a
 	// function is different from the function arity.
 	ErrInvalidArgumentNumber = errors.NewKind("function '%s' expected %v arguments, %v received")
@@ -814,7 +820,7 @@ var (
 	ErrRecursiveCTENotUnion = errors.NewKind("Recursive table reference in EXCEPT or INTERSECT operand is not allowed")
 
 	// ErrCteRecursionLimitExceeded is returned when a recursive CTE's execution stack depth exceeds the static limit.
-	ErrCteRecursionLimitExceeded = errors.NewKind("WITH RECURSIVE iteration limit exceeded")
+	ErrCteRecursionLimitExceeded = newMySQLKind("Recursive query aborted after %d iterations", mysql.ERCTEMaxRecursionDepth)
 
 	// ErrGrantRevokeIllegalPrivilege is returned when a GRANT or REVOKE statement is malformed, or attempts to use privilege incorrectly.
 	ErrGrantRevokeIllegalPrivilege = errors.NewKind("Illegal GRANT/REVOKE command")
@@ -1117,6 +1123,9 @@ var (
 
 	// ErrTooBigPrecision is returned when a type receives a precision that is too large.
 	ErrTooBigPrecision = newMySQLKind("Too big precision %v specified. Maximum is %v.", 1426, mysql.SSClientError)
+
+	// ErrTooBigDisplayWidth is returned when a CAST/CONVERT display width exceeds the maximum allowed value.
+	ErrTooBigDisplayWidth = newMySQLKind("Display width out of range for column '%s' (max = %d)", 1439, mysql.SSClientError)
 
 	// ErrDeprecatedDelimiter is returned when a type receives a precision that is too large.
 	// TODO: this error should include position and row number

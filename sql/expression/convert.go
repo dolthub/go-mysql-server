@@ -287,6 +287,19 @@ func (c *Convert) WithChildren(ctx *sql.Context, children ...sql.Expression) (sq
 
 // Eval implements the Expression interface.
 func (c *Convert) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
+	if c.hasTypeLength && c.typeLength > 0 {
+		switch c.castToType {
+		case ConvertToBinary:
+			if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, "cast_as_binary", int64(c.typeLength), 0, 1); err != nil || exceeded {
+				return nil, err
+			}
+		case ConvertToChar, ConvertToNChar:
+			if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, "cast_as_char", int64(c.typeLength), 0, 1); err != nil || exceeded {
+				return nil, err
+			}
+		}
+	}
+
 	val, err := c.Child.Eval(ctx, row)
 	if err != nil {
 		return nil, err

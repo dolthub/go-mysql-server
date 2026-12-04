@@ -67,7 +67,7 @@ var (
 
 var (
 	// datetimeTypeMaxDatetime is the maximum representable Datetime/Date value. MYSQL: 9999-12-31 23:59:59.499999 (microseconds)
-	datetimeTypeMaxDatetime = time.Date(9999, 12, 31, 23, 59, 59, 499999000, time.UTC)
+	datetimeTypeMaxDatetime = time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
 
 	// datetimeTypeMinDatetime is the minimum representable Datetime/Date value. MYSQL: 1000-01-01 00:00:00.000000 (microseconds)
 	datetimeTypeMinDatetime = time.Date(1000, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -415,6 +415,15 @@ func (t datetimeType) ToString(val time.Time) (string, error) {
 		return "", sql.ErrInvalidBaseType.New(t.baseType.String(), "datetime")
 	}
 	return encodings.BytesToString(buf), nil
+}
+
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (t datetimeType) FormatColumnDefault(val interface{}) (string, bool) {
+	if tm, ok := val.(time.Time); ok {
+		s, err := t.ToString(tm)
+		return s, err == nil
+	}
+	return "", false
 }
 
 // precisionConversion is a conversion ratio to divide time.Second by to truncate the appropriate amount for the
