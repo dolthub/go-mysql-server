@@ -21,6 +21,9 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
+// DynamicPrivilege_SystemVariablesAdmin is the dynamic privilege required to modify global and persisted system variables.
+const DynamicPrivilege_SystemVariablesAdmin = "system_variables_admin"
+
 // Set represents a set statement. This can be variables, but in some instances can also refer to row values.
 type Set struct {
 	Exprs []sql.Expression

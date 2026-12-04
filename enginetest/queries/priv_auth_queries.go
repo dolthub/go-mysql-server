@@ -2804,6 +2804,126 @@ FROM ((SELECT 1 as found FROM information_schema.tables WHERE table_schema = 'te
 		},
 	},
 	{
+		// https://github.com/dolthub/go-mysql-server/issues/4071
+		Name: "SET GLOBAL and SET PERSIST allow SYSTEM_VARIABLES_ADMIN",
+		SetUpScript: []string{
+			"CREATE USER tester@localhost;",
+			"GRANT SELECT ON mydb.* TO tester@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:           "tester",
+				Host:           "localhost",
+				Query:          "SET GLOBAL max_connections=7;",
+				ExpectedErr:    sql.ErrSpecificAccessDenied,
+				ExpectedErrStr: "Access denied; you need (at least one of) the SUPER or SYSTEM_VARIABLES_ADMIN privilege(s) for this operation",
+			},
+			{
+				User:           "tester",
+				Host:           "localhost",
+				Query:          "SET PERSIST max_connections=9;",
+				ExpectedErr:    sql.ErrSpecificAccessDenied,
+				ExpectedErrStr: "Access denied; you need (at least one of) the SUPER or SYSTEM_VARIABLES_ADMIN privilege(s) for this operation",
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "GRANT SYSTEM_VARIABLES_ADMIN ON *.* TO tester@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:  "root",
+				Host:  "localhost",
+				Query: "SHOW GRANTS FOR tester@localhost;",
+				Expected: []sql.Row{
+					{"GRANT USAGE ON *.* TO `tester`@`localhost`"},
+					{"GRANT SYSTEM_VARIABLES_ADMIN ON *.* TO `tester`@`localhost`"},
+					{"GRANT SELECT ON `mydb`.* TO `tester`@`localhost`"},
+				},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "SET GLOBAL max_connections=7;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT @@global.max_connections;",
+				Expected: []sql.Row{{7}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "SET @@GLOBAL.max_connections=8;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT @@global.max_connections;",
+				Expected: []sql.Row{{8}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "SET PERSIST max_connections=9;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT @@global.max_connections;",
+				Expected: []sql.Row{{9}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "SET @@PERSIST.max_connections=10;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT @@global.max_connections;",
+				Expected: []sql.Row{{10}},
+			},
+			{
+				// SYSTEM_VARIABLES_ADMIN does not grant SUPER for unrelated operations.
+				User:     "root",
+				Host:     "localhost",
+				Query:    "GRANT EVENT ON mydb.* TO tester@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:           "tester",
+				Host:           "localhost",
+				Query:          "CREATE DEFINER = root@localhost EVENT mydb.e_root ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1;",
+				ExpectedErr:    sql.ErrSpecificAccessDenied,
+				ExpectedErrStr: "Access denied; you need (at least one of) the SUPER privilege(s) for this operation",
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "REVOKE SYSTEM_VARIABLES_ADMIN ON *.* FROM tester@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "SET GLOBAL max_connections=11;",
+				ExpectedErr: sql.ErrSpecificAccessDenied,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "SET PERSIST max_connections=11;",
+				ExpectedErr: sql.ErrSpecificAccessDenied,
+			},
+		},
+	},
+	{
 		Name: "CREATE and ALTER EVENT require SUPER to name another account as DEFINER",
 		SetUpScript: []string{
 			"CREATE USER tester@localhost;",
