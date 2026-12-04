@@ -1040,6 +1040,10 @@ var (
 	// ErrUnsupportedOnGeneratedColumn is returned for actions not supported on generated columns
 	ErrUnsupportedOnGeneratedColumn = newMySQLKind("'%s' is not supported for generated columns.", 3106, mysql.SSUnknownSQLState)
 
+	// ErrGeneratedColumnNonPrior is returned when a generated column reads itself, or a generated column or a column
+	// with an expression default that is not defined before it
+	ErrGeneratedColumnNonPrior = newMySQLKind("Generated column can refer only to generated columns defined prior to it.", 3107, mysql.SSUnknownSQLState)
+
 	// ErrVirtualColumnPrimaryKey is returned when a virtual column is defined as a primary key
 	ErrVirtualColumnPrimaryKey = errors.NewKind("Defining a virtual generated column as primary key is not supported")
 
