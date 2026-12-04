@@ -15,14 +15,14 @@
 package planbuilder
 
 import (
+	"math"
 	"strings"
-
-	"github.com/dolthub/go-mysql-server/sql/types"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 // factory functions should apply all optimizations to an expression
@@ -111,26 +111,58 @@ func aliasTrackAndReplace(ctx *sql.Context, adj map[sql.ColumnId]sql.Expression,
 	return newE, nil
 }
 
-func (f *factory) buildConvert(ctx *sql.Context, expr sql.Expression, castToType string, typeLength, typeScale int, hasTypeLength, explicit bool) (sql.Expression, error) {
+func isStringCastType(castToType string) bool {
+	switch strings.ToLower(castToType) {
+	case expression.ConvertToChar, expression.ConvertToNChar, expression.ConvertToBinary:
+		return true
+	default:
+		return false
+	}
+}
+
+func charCastMaxBytesPerChar(ctx *sql.Context, castToType, charset string) int64 {
+	if charset != "" {
+		if cs, err := sql.ParseCharacterSet(charset); err == nil && cs.MaxLength() > 0 {
+			return cs.MaxLength()
+		}
+	}
+
+	if strings.ToLower(castToType) == expression.ConvertToNChar {
+		return sql.CharacterSet_utf8mb3.MaxLength()
+	}
+
+	if ctx != nil && ctx.Session != nil {
+		if maxLen := ctx.GetCharacterSet().MaxLength(); maxLen > 0 {
+			return maxLen
+		}
+	}
+
+	return sql.Collation_Default.CharacterSet().MaxLength()
+}
+
+func (f *factory) buildConvert(ctx *sql.Context, expr sql.Expression, castToType, charset string, typeLength, typeScale int, hasTypeLength, explicit bool) (sql.Expression, error) {
 	convType, err := expression.CreateConvertType(castToType, typeLength, typeScale)
 	if err != nil {
 		return nil, err
 	}
 
 	var n *expression.Convert
-	truncates := false
-	switch strings.ToLower(castToType) {
-	case expression.ConvertToChar, expression.ConvertToNChar, expression.ConvertToBinary:
-		truncates = hasTypeLength
-	}
+	truncates := hasTypeLength && isStringCastType(castToType)
 
 	// MySQL rejects display widths above 4294967295 for CHAR/NCHAR/BINARY conversions with error 1439,
-	// instead of attempting a huge allocation that panics (see dolthub/dolt#12676).
-	if truncates && typeLength > 4294967295 {
-		return nil, sql.ErrTooBigDisplayWidth.New("cast as char", 4294967295)
-	}
-
+	// and CHAR/NCHAR widths whose max byte length overflows uint32 with error 1690.
 	if truncates {
+		if int64(typeLength) > math.MaxUint32 {
+			return nil, sql.ErrTooBigDisplayWidth.New("cast as char", math.MaxUint32)
+		}
+
+		if strings.ToLower(castToType) != expression.ConvertToBinary {
+			maxCharBytes := charCastMaxBytesPerChar(ctx, castToType, charset)
+			if int64(typeLength) > math.MaxUint32/maxCharBytes {
+				return nil, sql.ErrIntegerOutOfRange.New("char(n)", "cast_as_char")
+			}
+		}
+
 		n = expression.NewConvertWithExplicitLength(expr, convType, castToType, typeLength, typeScale)
 	} else {
 		n = expression.NewConvertWithLengthAndScale(expr, convType, castToType, typeLength, typeScale)

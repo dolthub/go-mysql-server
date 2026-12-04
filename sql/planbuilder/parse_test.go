@@ -3033,7 +3033,19 @@ func TestPlanBuilderErr(t *testing.T) {
 		},
 		// Test display width out of range (MySQL error 1439, dolthub/dolt#12676)
 		{
+			Query: "SELECT CAST('abc' AS BINARY(4294967296))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
 			Query: "SELECT CAST('abc' AS BINARY(9223372036854775807))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS BINARY(99999999999999999999))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS CHAR(4294967296))",
 			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
 		},
 		{
@@ -3041,8 +3053,24 @@ func TestPlanBuilderErr(t *testing.T) {
 			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
 		},
 		{
+			Query: "SELECT CAST('abc' AS CHAR(99999999999999999999))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS NCHAR(4294967296))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
 			Query: "SELECT CONVERT('abc', BINARY(9223372036854775807))",
 			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS CHAR(1073741824))",
+			Err:   "char(n) value is out of range in 'cast_as_char'",
+		},
+		{
+			Query: "SELECT CAST('abc' AS NCHAR(1431655766))",
+			Err:   "char(n) value is out of range in 'cast_as_char'",
 		},
 	}
 
