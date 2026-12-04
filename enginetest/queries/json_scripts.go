@@ -170,6 +170,21 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12649
+		Name: "an array index other than 0 on JSON null matches nothing",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT JSON_EXTRACT('{"a": null}', '$.a[0]'), JSON_EXTRACT('{"a": null}', '$.a[1]'),
+       JSON_EXTRACT('{"a": null}', '$.a[1]') IS NULL, JSON_EXTRACT('{"a": 5}', '$.a[1]')`,
+				Expected: []sql.Row{{types.MustJSON("null"), nil, true, nil}},
+			},
+			{
+				Query:    `SELECT JSON_CONTAINS_PATH('{"a": null}', 'one', '$.a[1]'), JSON_CONTAINS_PATH('{"a": null}', 'one', '$.a[0]')`,
+				Expected: []sql.Row{{false, true}},
+			},
+		},
+	},
+	{
 		Name: "json_object works on text values from tables",
 		Assertions: []ScriptTestAssertion{
 			{
