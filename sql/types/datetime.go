@@ -575,7 +575,7 @@ func parseMicros(microStr string) (micros int, ok bool) {
 	if err != nil {
 		return 0, false
 	}
-	micros = int(math.Round(microsf64 * float64(microsPerSec)))
+	micros = int(math.Round(microsf64 * float64(MicrosPerSec)))
 	return micros, true
 }
 
