@@ -19,6 +19,7 @@ import (
 	"log"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/dolthub/sqllogictest/go/logictest"
 	"github.com/stretchr/testify/require"
@@ -821,6 +822,33 @@ func TestStoredProcedures(t *testing.T) {
 
 func TestEvents(t *testing.T) {
 	enginetest.TestEvents(t, enginetest.NewDefaultMemoryHarness())
+}
+
+func TestRecurringEventRetainsScheduleAfterMissedRuns(t *testing.T) {
+	harness := enginetest.NewDefaultMemoryHarness()
+	harness.Setup(setup.MydbData)
+	e := enginetest.MustNewEngine(t, harness)
+	defer e.Close()
+	ctx := enginetest.NewContext(harness)
+	enginetest.RunQueryWithContext(t, e, harness, ctx, "USE mydb")
+	enginetest.RunQueryWithContext(t, e, harness, ctx, "SET time_zone = '+00:00'")
+	enginetest.RunQueryWithContext(t, e, harness, ctx,
+		"CREATE EVENT hourly ON SCHEDULE EVERY 1 HOUR STARTS '2037-12-01 00:00:00' DISABLE DO SELECT 1")
+
+	db, err := harness.Provider().Database(ctx, "mydb")
+	require.NoError(t, err)
+	event, found, err := db.(sql.EventDatabase).GetEvent(ctx, "hourly")
+	require.NoError(t, err)
+	require.True(t, found)
+
+	// The stored timestamps use the engine's time zone conversion.
+	require.False(t, event.Starts.IsZero())
+	event.LastExecuted = event.Starts.Add(3 * time.Hour)
+	next, ended, overflow, err := event.NextExecutionTime(event.Starts.Add(5*time.Hour + 30*time.Minute))
+	require.NoError(t, err)
+	require.False(t, ended)
+	require.False(t, overflow)
+	require.Equal(t, 6*time.Hour, next.Sub(event.Starts))
 }
 
 func TestTriggersErrors(t *testing.T) {

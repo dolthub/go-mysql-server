@@ -132,18 +132,20 @@ func (e *EventDefinition) NextExecutionTime(curTime time.Time) (
 		return e.ExecuteAt, e.ExecuteAt.Before(curTime), false, nil
 	}
 
-	duration, overflow, err := convIntervalToDuration(e.ExecuteEvery)
+	duration, calendarInterval, overflow, err := convIntervalToDuration(e.ExecuteEvery)
 	if err != nil {
 		return time.Time{}, true, false, err
 	}
 	if overflow || duration > maxDatetime.Sub(curTime) {
 		return time.Time{}, false, true, nil
 	}
+	if duration <= 0 {
+		return time.Time{}, true, false, ErrEventInvalidInterval.New()
+	}
 
-	// check for last executed, if not set, get the next time by incrementing the start time by interval
-	// use 'last executed' time if the event was executed before; otherwise, use 'starts' time
+	// Fixed intervals recur from STARTS; calendar intervals retain their existing reference time.
 	startTime := e.Starts
-	if !e.LastExecuted.IsZero() && e.LastExecuted.After(e.Starts) {
+	if calendarInterval && !e.LastExecuted.IsZero() && e.LastExecuted.After(e.Starts) {
 		startTime = e.LastExecuted
 	}
 
@@ -157,10 +159,29 @@ func (e *EventDefinition) NextExecutionTime(curTime time.Time) (
 		return time.Time{}, true, false, nil
 	}
 
-	// if the event is overdue for a first execution, execute after duration
-	nextTime := startTime.Add(duration)
-	if nextTime.Before(curTime) {
-		nextTime = curTime.Add(duration)
+	var nextTime time.Time
+	if calendarInterval {
+		// Keep the existing scheduling behavior for approximated MONTH and YEAR intervals.
+		nextTime = startTime.Add(duration)
+		if nextTime.Before(curTime) {
+			nextTime = curTime.Add(duration)
+		}
+	} else {
+		// Skip missed runs without moving the cadence away from STARTS. Use seconds
+		// before taking the remainder so a long gap cannot saturate time.Duration.
+		after := curTime
+		if e.LastExecuted.After(after) {
+			after = e.LastExecuted
+		}
+		elapsedSeconds := (after.Unix() - e.Starts.Unix()) % int64(duration/time.Second)
+		elapsed := time.Duration(elapsedSeconds)*time.Second + time.Duration(after.Nanosecond()-e.Starts.Nanosecond())
+		if elapsed < 0 {
+			elapsed += duration
+		}
+		nextTime = after.Add(duration - elapsed)
+		if nextTime.After(maxDatetime) {
+			return time.Time{}, false, true, nil
+		}
 	}
 
 	// if the next execution time is past the endTime, then the event is expired.
@@ -214,11 +235,12 @@ var (
 )
 
 // convIntervalToDuration converts the given |every| interval to a time.Duration
-func convIntervalToDuration(every string) (resDuration time.Duration, overflow bool, err error) {
+func convIntervalToDuration(every string) (duration time.Duration, calendarInterval, overflow bool, err error) {
 	everyInterval, err := EventOnScheduleEveryIntervalFromString(every)
 	if err != nil {
-		return 0, false, err
+		return 0, false, false, err
 	}
+	calendarInterval = everyInterval.Years != 0 || everyInterval.Months != 0
 
 	// time.Duration is an int64 representation of nanoseconds, but we use big.Int to detect overflows
 	nanos, interval := big.NewInt(0), big.NewInt(0)
@@ -236,9 +258,9 @@ func convIntervalToDuration(every string) (resDuration time.Duration, overflow b
 	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerSecond))
 
 	if nanos.Cmp(big.NewInt(math.MaxInt64)) == 1 {
-		return 0, true, nil
+		return 0, calendarInterval, true, nil
 	}
-	return time.Duration(nanos.Int64()), false, nil
+	return time.Duration(nanos.Int64()), calendarInterval, false, nil
 }
 
 // EventStatus represents an event status that is defined for an event.
