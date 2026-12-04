@@ -16,8 +16,6 @@ package function
 
 import (
 	"fmt"
-	"time"
-
 	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/mysql"
 
@@ -25,20 +23,24 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
-// MakeTime constructs a time value from hour, minute, and second arguments.
+// MakeTime constructs a time value from hours, mins, and secs arguments.
 type MakeTime struct {
-	hour   sql.Expression
-	minute sql.Expression
-	second sql.Expression
+	hours sql.Expression
+	mins  sql.Expression
+	secs  sql.Expression
 }
 
 var _ sql.FunctionExpression = (*MakeTime)(nil)
 var _ sql.CollationCoercible = (*MakeTime)(nil)
 
-// NewMakeTime returns a new MakeTime expression from |hour|, |minute| and |second| arguments, producing a
+// NewMakeTime returns a new MakeTime expression from |hours|, |mins|, and |secs| arguments, producing a
 // [types.Timespan] result.
 func NewMakeTime(ctx *sql.Context, hour, minute, second sql.Expression) sql.Expression {
-	return &MakeTime{hour: hour, minute: minute, second: second}
+	return &MakeTime{
+		hours: hour,
+		mins:  minute,
+		secs:  second,
+	}
 }
 
 // FunctionName implements [sql.FunctionExpression].
@@ -46,12 +48,12 @@ func (m *MakeTime) FunctionName() string { return "maketime" }
 
 // Description implements [sql.FunctionExpression].
 func (m *MakeTime) Description() string {
-	return "creates a time from the hour, minute, and second arguments."
+	return "creates a time from the hours, mins, and secs arguments."
 }
 
 // Type implements [sql.Expression].
 func (m *MakeTime) Type(ctx *sql.Context) sql.Type {
-	prec, ok := timeFuncPrecFromType(m.second.Type(ctx))
+	prec, ok := timeFuncPrecFromType(m.secs.Type(ctx))
 	if !ok {
 		return types.TimeMaxPrecision
 	}
@@ -68,17 +70,17 @@ func (m *MakeTime) IsNullable(ctx *sql.Context) bool { return true }
 
 // Resolved implements [sql.Expression].
 func (m *MakeTime) Resolved() bool {
-	return m.hour.Resolved() && m.minute.Resolved() && m.second.Resolved()
+	return m.hours.Resolved() && m.mins.Resolved() && m.secs.Resolved()
 }
 
 // Children implements [sql.Expression].
 func (m *MakeTime) Children() []sql.Expression {
-	return []sql.Expression{m.hour, m.minute, m.second}
+	return []sql.Expression{m.hours, m.mins, m.secs}
 }
 
 // String implements [fmt.Stringer].
 func (m *MakeTime) String() string {
-	return fmt.Sprintf("MAKETIME(%s, %s, %s)", m.hour, m.minute, m.second)
+	return fmt.Sprintf("MAKETIME(%s, %s, %s)", m.hours, m.mins, m.secs)
 }
 
 // WithChildren implements [sql.Expression].
@@ -89,54 +91,73 @@ func (m *MakeTime) WithChildren(ctx *sql.Context, children ...sql.Expression) (s
 	return NewMakeTime(ctx, children[0], children[1], children[2]), nil
 }
 
-var (
-	tenSeconds     = apd.New(10, 0)
-	maxTimeSecsDec = apd.New(types.MaxSecond, 0)
-)
+func splitSecsDec(secsMicrosDec *apd.Decimal) (secs, micros int64, overflow bool) {
+	// secsDec was previously validated to be less than maxTimeSecsDec, so it can't overflow Int64
+	secsDec, microsDec := new(apd.Decimal), new(apd.Decimal)
+	secsMicrosDec.Modf(secsDec, microsDec)
+	microsDec.Exponent += types.MaxDatetimePrecision
+	microsDec, _ = sql.DecimalRound(microsDec, 0)
+	secs, _ = secsDec.Int64()
+	micros, _ = microsDec.Int64()
+	return secs, micros, false
+}
+
+func (m *MakeTime) warning(ctx *sql.Context, hours, mins, secs int64, secsDec *apd.Decimal) {
+	secsStr := secsDec.Text('f')
+	if secs < 10 {
+		secsStr = "0" + secsStr
+	}
+	warnStr := fmt.Sprintf("%02d:%02d:%s", hours, mins, secsStr)
+	ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", warnStr).Error())
+}
 
 // Eval implements [sql.Expression].
 func (m *MakeTime) Eval(ctx *sql.Context, row sql.Row) (any, error) {
-	hours, ok, err := evalInt64(ctx, m.hour, row)
+	hours, ok, err := evalInt64(ctx, m.hours, row)
 	if err != nil || !ok {
 		return nil, err
 	}
-	mins, ok, err := evalInt64(ctx, m.minute, row)
+	mins, ok, err := evalInt64(ctx, m.mins, row)
 	if err != nil || !ok {
 		return nil, err
 	}
-	secs, ok, err := evalDecimal(ctx, m.second, row)
-	if err != nil || !ok {
-		return nil, err
-	}
-	if mins < 0 || mins > types.MaxMinute || secs.Sign() < 0 || secs.Cmp(maxTimeSecsDec) > 0 {
+	if mins < 0 || mins > types.MaxMinute {
 		return nil, nil
 	}
+	secsDec, ok, err := evalDecimal(ctx, m.secs, row)
+	if err != nil || !ok {
+		return nil, err
+	}
+	secs, micros, overflow := splitSecsDec(secsDec)
+	if overflow || secs < 0 || secs > types.MaxSecond {
+		return nil, nil
+	}
+	if hours < -types.MaxTimeHour {
+		m.warning(ctx, hours, mins, secs, secsDec)
+		return types.MinTimespan, nil
+	}
+	if hours > types.MaxTimeHour {
+		m.warning(ctx, hours, mins, secs, secsDec)
+		return types.MaxTimespan, nil
+	}
 
-	clipped := hour > types.MaxTimeHour || hour < -types.MaxTimeHour
-	var res types.Timespan
-	if !clipped {
-		// The seconds are below 60, so they are never clipped, but rounding them may carry into the next minute.
-		secondMicros, _ := secondsToTimespan(second)
-		res = types.Timespan((max(hour, -hour)*3600+minute*60)*int64(time.Second/time.Microsecond)) + secondMicros
-		clipped = res > types.MaxTimespan
+	// TODO: some repeated logic from types package
+	var neg int64 = 1
+	if hours < 0 {
+		neg = -1
+		hours = -hours
 	}
-	if clipped {
-		res = types.MaxTimespan
-		// MySQL shows decimal seconds as given, and other seconds with the precision of the result.
-		if !sql.IsDecimalType(m.second.Type(ctx)) {
-			if second, err = sql.DecimalRound(second, int32(secondsPrecision(ctx, m.second))); err != nil {
-				return nil, err
-			}
-		}
-		secondStr := second.Text('f')
-		if second.Cmp(tenSeconds) < 0 {
-			secondStr = "0" + secondStr
-		}
-		value := fmt.Sprintf("%d:%02d:%s", hour, minute, secondStr)
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", value).Error())
+	res := types.Timespan(neg * (types.MicrosPerSec*secs +
+		types.MicrosPerMin*mins +
+		types.MicrosPerHour*hours +
+		micros))
+	if res < types.MinTimespan {
+		m.warning(ctx, hours, mins, secs, secsDec)
+		return types.MinTimespan, nil
 	}
-	if hour < 0 {
-		return -res, nil
+	if res > types.MaxTimespan {
+		m.warning(ctx, hours, mins, secs, secsDec)
+		return types.MaxTimespan, nil
 	}
 	return res, nil
 }
