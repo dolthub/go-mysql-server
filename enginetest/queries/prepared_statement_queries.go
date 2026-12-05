@@ -1395,4 +1395,40 @@ end`,
 			},
 		},
 	},
+	// https://github.com/dolthub/dolt/issues/12794
+	{
+		Name: "prepare SHOW INDEX with WHERE parameter",
+		SetUpScript: []string{
+			"CREATE TABLE k (id INT PRIMARY KEY, a INT, KEY ka (a));",
+			"SET @name = 'ka';",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "PREPARE stmt FROM 'SHOW INDEX FROM k WHERE Key_name = ?';",
+				Expected: []sql.Row{{types.OkResult{Info: plan.PrepareInfo{}}}},
+			},
+			{
+				Query: "EXECUTE stmt USING @name;",
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE key_name = ?",
+				Bindings: map[string]sqlparser.Expr{
+					"v1": sqlparser.NewStrVal([]byte("PRIMARY")),
+				},
+				Expected: []sql.Row{
+					{"k", 0, "PRIMARY", 1, "id", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE key_name = ?",
+				Bindings: map[string]sqlparser.Expr{
+					"v1": sqlparser.NewStrVal([]byte("no_such_index")),
+				},
+				Expected: []sql.Row{},
+			},
+		},
+	},
 }
