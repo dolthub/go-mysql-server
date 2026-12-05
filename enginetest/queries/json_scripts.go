@@ -534,6 +534,19 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		Name: "json_array_insert with a member path on a non-object document",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `select json_array_insert('{"a": 1}', '$.b[0]', -1), json_array_insert('[1]', '$.b[0]', -1), json_array_insert('1', '$.b[0]', -1)`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": 1}`), types.MustJSON(`[1]`), types.MustJSON(`1`)}},
+			},
+			{
+				Query:          `select json_array_insert('[1]', '$.b', -1)`,
+				ExpectedErrStr: "A path expression is not a path to a cell in an array at character 2 of $.b",
+			},
+		},
+	},
+	{
 		Name: "json_length",
 		SetUpScript: []string{
 			"CREATE TABLE xy (x bigint primary key, y JSON)",

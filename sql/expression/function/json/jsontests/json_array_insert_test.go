@@ -55,6 +55,13 @@ func TestArrayInsert(t *testing.T) {
 		{f1, sql.Row{jsonInput, "$.b[5]", 4.1}, `{"a": 1, "b": [2, 3, 4.1], "c": {"d": "foo"}}`, nil},
 		{f1, sql.Row{jsonInput, "$.b.c", 4}, nil, fmt.Errorf("A path expression is not a path to a cell in an array at character 4 of $.b.c")},
 		{f1, sql.Row{jsonInput, "$.a[0]", 4.1}, jsonInput, nil},
+		// A member leg that can't match a non-object is a no-op when the path still ends in an array cell.
+		{f1, sql.Row{`[1]`, "$.b[0]", -1}, `[1]`, nil},
+		{f1, sql.Row{`1`, "$.b[0]", -1}, `1`, nil},
+		{f1, sql.Row{`{"a": 1}`, "$.b[0]", -1}, `{"a": 1}`, nil},
+		{f1, sql.Row{`[{"a": 1}]`, "$[0].b.c[0]", -1}, `[{"a": 1}]`, nil},
+		{f1, sql.Row{`[1]`, "$.b", -1}, nil, fmt.Errorf("A path expression is not a path to a cell in an array at character 2 of $.b")},
+		{f1, sql.Row{`[1]`, "$.b[0].c", -1}, nil, fmt.Errorf("A path expression is not a path to a cell in an array at character 2 of $.b[0].c")},
 		{f1, sql.Row{jsonInput, "$[0]", 4.1}, jsonInput, nil},
 		{f1, sql.Row{jsonInput, "$.[0]", 4.1}, nil, fmt.Errorf("Invalid JSON path expression. Expected field name after '.' at character 2 of $.[0]")},
 		{f1, sql.Row{jsonInput, "foo", "test"}, nil, fmt.Errorf("Invalid JSON path expression. Path must start with '$'")},
