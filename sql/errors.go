@@ -572,6 +572,10 @@ var (
 	// such as an out of range options argument to ST_ASGEOJSON. Matches MySQL's ER_WRONG_VALUE_FOR_TYPE.
 	ErrWrongValueForFunction = newMySQLKind("Incorrect %s value: '%v' for function %s", mysql.ErrWrongValueForType, mysql.SSUnknownSQLState)
 
+	// ErrWrongArguments is returned when a function receives arguments it cannot work with, such as an invalid period
+	// passed to PERIOD_ADD. Matches MySQL's ER_WRONG_ARGUMENTS.
+	ErrWrongArguments = newMySQLKind("Incorrect arguments to %s", mysql.ERWrongArguments, mysql.SSUnknownSQLState)
+
 	// ErrSavepointDoesNotExist is returned when a RELEASE SAVEPOINT or ROLLBACK TO SAVEPOINT statement references a
 	// non-existent savepoint identifier
 	ErrSavepointDoesNotExist = errors.NewKind("SAVEPOINT %s does not exist")

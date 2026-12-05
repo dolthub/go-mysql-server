@@ -5733,6 +5733,29 @@ var FunctionQueryTests = []QueryTest{
 		Query:    "SELECT DATE_SUB(MAKEDATE(YEAR(event.start_date), 1), INTERVAL 1 DAY) FROM (SELECT DATE('2024-05-10') AS start_date) event",
 		Expected: []sql.Row{{time.Date(2023, time.December, 31, 0, 0, 0, 0, time.UTC)}},
 	},
+	// https://github.com/dolthub/dolt/issues/12792
+	{
+		Query:    "SELECT PERIOD_ADD(202601, 3), PERIOD_ADD(201312, 1), PERIOD_ADD(202601, -1), PERIOD_ADD(6912, 1), PERIOD_ADD(0, 5), PERIOD_ADD(NULL, 1)",
+		Expected: []sql.Row{{int64(202604), int64(201401), int64(202512), int64(207001), int64(0), nil}},
+	},
+	{
+		Query:    "SELECT PERIOD_DIFF(202612, 202601), PERIOD_DIFF(200802, 200703), PERIOD_DIFF(202601, 202612), PERIOD_DIFF(2601, 202601), PERIOD_DIFF(202601, NULL)",
+		Expected: []sql.Row{{int64(11), int64(11), int64(-11), int64(0), nil}},
+	},
+	{
+		Query:    "SELECT PERIOD_DIFF(DATE_FORMAT(o.created_at, '%Y%m'), DATE_FORMAT(c.first_order, '%Y%m')) FROM (SELECT DATE('2026-12-15') AS created_at) o, (SELECT DATE('2026-01-03') AS first_order) c",
+		Expected: []sql.Row{{int64(11)}},
+	},
+	{
+		Query:          "SELECT PERIOD_ADD(202613, 1)",
+		ExpectedErr:    sql.ErrWrongArguments,
+		ExpectedErrStr: "Incorrect arguments to period_add",
+	},
+	{
+		Query:          "SELECT PERIOD_DIFF(202601, 202600)",
+		ExpectedErr:    sql.ErrWrongArguments,
+		ExpectedErrStr: "Incorrect arguments to period_diff",
+	},
 	// https://github.com/dolthub/dolt/issues/11380
 	{
 		Query:    `SELECT HEX(RPAD('é', 1, 'x'))`,
