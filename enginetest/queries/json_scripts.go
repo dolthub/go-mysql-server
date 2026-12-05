@@ -534,6 +534,31 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		Name: "json_value returns unquoted strings and SQL NULL for JSON null",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `select json_value('{"a":"x","n":2,"z":null}', '$.a'),
+					json_value('{"a":"x","n":2,"z":null}', '$.n'),
+					json_value('{"a":"x","n":2,"z":null}', '$.z'),
+					json_value('{"a":"x","n":2,"z":null}', '$.z') is null`,
+				Expected: []sql.Row{{"x", "2", nil, true}},
+			},
+			{
+				Query:    `select json_value('{"a":"x"}', '$.a', 'char')`,
+				Expected: []sql.Row{{"x"}},
+			},
+			{
+				Query:    `select json_value('{"z":null}', '$.z', 'json')`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				// A JSON result keeps its quotes, since it is still a JSON string.
+				Query:    `select cast(json_value('{"a":"x"}', '$.a', 'json') as char)`,
+				Expected: []sql.Row{{`"x"`}},
+			},
+		},
+	},
+	{
 		Name: "json_length",
 		SetUpScript: []string{
 			"CREATE TABLE xy (x bigint primary key, y JSON)",

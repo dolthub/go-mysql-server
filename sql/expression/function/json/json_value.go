@@ -132,6 +132,22 @@ func (j *JsonValue) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
+	// A JSON null member is SQL NULL, and a JSON string is returned as unquoted text unless the
+	// caller asked for a JSON result.
+	if wrapper, ok := res.(sql.JSONWrapper); ok {
+		scalar, err := wrapper.ToInterface(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if scalar == nil {
+			return nil, nil
+		}
+		if str, ok := scalar.(string); ok && j.Typ != nil && !types.IsJSON(j.Typ) {
+			converted, _, err := j.Typ.Convert(ctx, str)
+			return converted, err
+		}
+	}
+
 	if j.Typ != nil {
 		res, _, err = j.Typ.Convert(ctx, res)
 		if err != nil {

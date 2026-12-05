@@ -1265,7 +1265,7 @@ ORDER BY id;`,
 		Query: `SELECT
 			FIRST_VALUE(JSON_VALUE('{"a":"12"}', '$.a', 'signed')) OVER (),
 			FIRST_VALUE(JSON_VALUE('{"a":"12"}', '$.a', 'char')) OVER ()`,
-		Expected: []sql.Row{{int64(12), `"12"`}},
+		Expected: []sql.Row{{int64(12), "12"}},
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/11498
