@@ -1041,9 +1041,10 @@ func walkPathAndUpdate(path string, doc interface{}, val interface{}, mode int, 
 		*cursor = *cursor + 1
 		strMap, ok := doc.(JsonObject)
 		if !ok {
-			// json_array_insert is the only function that produces an error when the path is to an object which
-			// lookup fails in this way. All other functions return the document unchanged. Go figure.
-			if mode == ARRAY_INSERT {
+			// json_array_insert produces an error when the path does not end in an array cell, whatever the
+			// document holds. A path that does end in an array cell, such as $.b[0], matches nothing in a
+			// document that is not an object, and the document is returned unchanged like every other function.
+			if mode == ARRAY_INSERT && !strings.HasSuffix(path, "]") {
 				return nil, false, &parseErr{msg: "A path expression is not a path to a cell in an array", character: *cursor}
 			}
 			// not a map, can't do anything. NoOp
