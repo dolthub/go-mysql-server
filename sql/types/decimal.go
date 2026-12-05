@@ -639,6 +639,9 @@ func (DecimalType_) FormatColumnDefault(val interface{}) (string, bool) {
 }
 
 func DateToNumber(t time.Time) (res int) {
+	if t.Equal(ZeroTime) {
+		return 0
+	}
 	y, m, d := t.Date()
 	res += y * 100 * 100
 	res += int(m) * 100
