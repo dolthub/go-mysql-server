@@ -396,6 +396,28 @@ var InfoSchemaQueries = []QueryTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12794
+		Query: `SHOW INDEX FROM mytable WHERE Key_name = 'idx_si'`,
+		Expected: []sql.Row{
+			{"mytable", 1, "idx_si", 1, "s", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+			{"mytable", 1, "idx_si", 2, "i", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+		},
+	},
+	{
+		Query:    `SHOW INDEXES FROM mytable WHERE key_name = 'no_such_index'`,
+		Expected: []sql.Row{},
+	},
+	{
+		Query: `SHOW KEYS FROM mytable WHERE Non_unique = 0 AND Column_name = 's'`,
+		Expected: []sql.Row{
+			{"mytable", 0, "mytable_s", 1, "s", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+		},
+	},
+	{
+		Query:    `SHOW KEYS FROM foo.othertable WHERE Key_name <> 'PRIMARY'`,
+		Expected: []sql.Row{},
+	},
+	{
 		Query: `SHOW CREATE TABLE mytaBLE`,
 		Expected: []sql.Row{
 			{"mytable", "CREATE TABLE `mytable` (\n" +
