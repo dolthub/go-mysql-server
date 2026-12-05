@@ -392,7 +392,12 @@ func (l Left) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	case nil:
 		return nil, nil
 	default:
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(str).String())
+		// Numbers, JSON, dates and the like are converted to text first, as MySQL does.
+		s, _, err := types.ConvertToString(ctx, str, types.LongText, nil)
+		if err != nil {
+			return nil, err
+		}
+		text = []rune(s)
 	}
 
 	var length int64
@@ -510,7 +515,12 @@ func (r Right) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	case nil:
 		return nil, nil
 	default:
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(str).String())
+		// Numbers, JSON, dates and the like are converted to text first, as MySQL does.
+		s, _, err := types.ConvertToString(ctx, str, types.LongText, nil)
+		if err != nil {
+			return nil, err
+		}
+		text = []rune(s)
 	}
 
 	var length int64
