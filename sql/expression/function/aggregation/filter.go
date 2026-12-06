@@ -227,9 +227,19 @@ func (w *filterWindowFunction) DefaultFramer() sql.WindowFramer {
 
 // Compute implements the sql.WindowFunction interface.
 func (w *filterWindowFunction) Compute(ctx *sql.Context, interval sql.WindowInterval, _ sql.WindowBuffer) (interface{}, error) {
+	var exclusions [2]sql.WindowExclusion
+	for i, ex := range interval.Exclusions {
+		if ex.Start < ex.End {
+			exclusions[i] = sql.WindowExclusion{
+				Start: w.matchedIndex(ex.Start),
+				End:   w.matchedIndex(ex.End),
+			}
+		}
+	}
 	return w.fn.Compute(ctx, sql.WindowInterval{
-		Start: w.matchedIndex(interval.Start),
-		End:   w.matchedIndex(interval.End),
+		Start:      w.matchedIndex(interval.Start),
+		End:        w.matchedIndex(interval.End),
+		Exclusions: exclusions,
 	}, w.matched)
 }
 

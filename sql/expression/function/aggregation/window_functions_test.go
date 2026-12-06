@@ -24,6 +24,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/testutils"
 )
 
 // windowCountingExpr counts evaluations while returning the selected row value.
@@ -733,4 +734,58 @@ func TestAvgAgg_NonNumericVarchar(t *testing.T) {
 	res, err = avg.Compute(ctx, sql.WindowInterval{Start: 0, End: 3}, buf)
 	require.NoError(t, err)
 	require.Equal(t, float64(5), res)
+}
+
+func TestWindowedJSONObjectAgg_FramesExclusionsAndWrappers(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	keyExpr := expression.NewGetField(0, types.LongText, "k", true)
+	valExpr := expression.NewGetField(1, types.Int64, "v", true)
+
+	agg := NewWindowedJSONObjectAgg(NewJSONObjectAgg(ctx, keyExpr, valExpr).(*JSONObjectAgg))
+
+	// Includes an out-of-band StringWrapper key and a row with a NULL key at index 3.
+	buf := sql.WindowBuffer{
+		{"a", int64(10)},
+		{testutils.NewMockStringWrapper("b"), int64(20)},
+		{"c", nil},
+		{nil, int64(40)},
+	}
+	partition := sql.WindowInterval{Start: 0, End: len(buf)}
+	require.NoError(t, agg.StartPartition(ctx, partition, buf))
+
+	// Single-row frames evaluate only the requested interval and unwrap StringWrapper keys.
+	res, err := agg.Compute(ctx, sql.WindowInterval{Start: 0, End: 1}, buf)
+	require.NoError(t, err)
+	require.Equal(t, types.JSONDocument{Val: map[string]interface{}{"a": int64(10)}}, res)
+
+	res, err = agg.Compute(ctx, sql.WindowInterval{Start: 1, End: 2}, buf)
+	require.NoError(t, err)
+	require.Equal(t, types.JSONDocument{Val: map[string]interface{}{"b": int64(20)}}, res)
+
+	// Multi-row frame with an exclusion skips the excluded row (including a NULL key row).
+	res, err = agg.Compute(ctx, sql.WindowInterval{
+		Start:      0,
+		End:        4,
+		Exclusions: [2]sql.WindowExclusion{{Start: 1, End: 2}, {Start: 3, End: 4}},
+	}, buf)
+	require.NoError(t, err)
+	require.Equal(t, types.JSONDocument{Val: map[string]interface{}{"a": int64(10), "c": nil}}, res)
+
+	// Empty frame (or frame where all rows are excluded) returns SQL NULL.
+	res, err = agg.Compute(ctx, sql.WindowInterval{Start: 2, End: 2}, buf)
+	require.NoError(t, err)
+	require.Nil(t, res)
+
+	res, err = agg.Compute(ctx, sql.WindowInterval{
+		Start:      0,
+		End:        1,
+		Exclusions: [2]sql.WindowExclusion{{Start: 0, End: 1}},
+	}, buf)
+	require.NoError(t, err)
+	require.Nil(t, res)
+
+	// Frame containing a NULL key returns ErrJSONObjectAggNullKey.
+	_, err = agg.Compute(ctx, sql.WindowInterval{Start: 2, End: 4}, buf)
+	require.Error(t, err)
+	require.True(t, sql.ErrJSONObjectAggNullKey.Is(err))
 }

@@ -78,3 +78,83 @@ func TestJsonArrayAgg_JSON(t *testing.T) {
 	assert.NoError(err)
 	assert.Equal(types.MustJSON(`[{"key1": "value1", "key2": "value2"}]`), v)
 }
+
+func TestJSONObjectAgg_WindowMethods(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	key := expression.NewGetField(0, types.Text, "k", false)
+	val := expression.NewGetField(1, types.Int64, "v", true)
+	part := expression.NewGetField(2, types.Int64, "g", false)
+	order := expression.NewGetField(3, types.Int64, "id", false)
+
+	base := NewJSONObjectAgg(ctx, key, val).(*JSONObjectAgg).WithId(42).(*JSONObjectAgg)
+
+	// Without window: Children has 2 elements and WithChildren preserves id.
+	require.True(t, base.Resolved())
+	require.Len(t, base.Children(), 2)
+	rebuilt, err := base.WithChildren(ctx, key, val)
+	require.NoError(t, err)
+	require.Equal(t, sql.ColumnId(42), rebuilt.(*JSONObjectAgg).Id())
+	require.Nil(t, rebuilt.(*JSONObjectAgg).Window())
+	_, err = base.WithChildren(ctx, key)
+	require.Error(t, err)
+	require.True(t, sql.ErrInvalidChildrenNumber.Is(err))
+
+	// Unresolved window expression makes Resolved() return false.
+	unresolvedWin := sql.NewWindowDefinition(
+		[]sql.Expression{expression.NewUnresolvedColumn("g")},
+		nil,
+		nil,
+		"",
+		"",
+	)
+	require.False(t, base.WithWindow(ctx, unresolvedWin).Resolved())
+
+	// Resolved window with PARTITION BY and ORDER BY includes window expressions in Children and updates them in WithChildren.
+	win := sql.NewWindowDefinition(
+		[]sql.Expression{part},
+		sql.SortConditions{{Expr: order, Order: sql.Ascending}},
+		nil,
+		"",
+		"",
+	)
+	windowed := base.WithWindow(ctx, win).(*JSONObjectAgg)
+	require.True(t, windowed.Resolved())
+	require.Equal(t, []sql.Expression{key, val, order, part}, windowed.Children())
+
+	newKey := expression.NewGetField(10, types.Text, "k", false)
+	newVal := expression.NewGetField(11, types.Int64, "v", true)
+	newOrder := expression.NewGetField(12, types.Int64, "id", false)
+	newPart := expression.NewGetField(13, types.Int64, "g", false)
+
+	updatedExpr, err := windowed.WithChildren(ctx, newKey, newVal, newOrder, newPart)
+	require.NoError(t, err)
+	updated := updatedExpr.(*JSONObjectAgg)
+	require.Equal(t, sql.ColumnId(42), updated.Id())
+	require.Equal(t, []sql.Expression{newKey, newVal, newOrder, newPart}, updated.Children())
+	require.NotNil(t, updated.Window())
+	require.Equal(t, []sql.Expression{newPart}, updated.Window().PartitionBy)
+	require.Equal(t, newOrder, updated.Window().OrderBy[0].Expr)
+
+	_, err = windowed.WithChildren(ctx, newKey, newVal)
+	require.Error(t, err)
+	require.True(t, sql.ErrInvalidChildrenNumber.Is(err))
+
+	// Empty OVER () preserves window and selects PartitionFramer.
+	emptyWin := sql.NewWindowDefinition(nil, nil, nil, "", "")
+	emptyWindowed := base.WithWindow(ctx, emptyWin).(*JSONObjectAgg)
+	emptyUpdated, err := emptyWindowed.WithChildren(ctx, newKey, newVal)
+	require.NoError(t, err)
+	require.NotNil(t, emptyUpdated.(*JSONObjectAgg).Window())
+	require.Equal(t, sql.ColumnId(42), emptyUpdated.(*JSONObjectAgg).Id())
+
+	wf, err := emptyWindowed.NewWindowFunction(ctx)
+	require.NoError(t, err)
+	require.IsType(t, &PartitionFramer{}, wf.DefaultFramer())
+
+	// OVER (ORDER BY ...) selects PeerGroupFramer with unboundedStart.
+	wfOrdered, err := windowed.NewWindowFunction(ctx)
+	require.NoError(t, err)
+	peerFramer, ok := wfOrdered.DefaultFramer().(*PeerGroupFramer)
+	require.True(t, ok)
+	require.True(t, peerFramer.unboundedStart)
+}

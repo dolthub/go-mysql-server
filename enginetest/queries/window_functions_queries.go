@@ -2433,6 +2433,124 @@ WHERE total <> fourcount + twosum;`,
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12597
+		Name: "JSON_OBJECTAGG as a window aggregate",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, k VARCHAR(10) NOT NULL, v INT);",
+			"INSERT INTO t VALUES (1, 'a', 10), (2, 'b', 20), (3, 'c', 30);",
+			"CREATE TABLE t_grp (id INT PRIMARY KEY, grp INT NOT NULL, k VARCHAR(10) NOT NULL, v INT);",
+			"INSERT INTO t_grp VALUES (1, 1, 'a', 10), (2, 1, 'b', 20), (3, 2, 'c', NULL);",
+			"CREATE TABLE t_dup (id INT PRIMARY KEY, k VARCHAR(10) NOT NULL, v INT);",
+			"INSERT INTO t_dup VALUES (1, 'a', 10), (2, 'a', 20);",
+			"CREATE TABLE t_null_key (id INT PRIMARY KEY, k VARCHAR(10), v INT);",
+			"INSERT INTO t_null_key VALUES (1, 'a', 10), (2, NULL, 20);",
+			"CREATE TABLE t_empty (id INT PRIMARY KEY, k VARCHAR(10) NOT NULL, v INT);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT id,
+       JSON_OBJECTAGG(k, v) OVER (
+         ORDER BY id
+         ROWS BETWEEN CURRENT ROW AND CURRENT ROW
+       ) AS jo
+FROM t
+ORDER BY id;`,
+				Expected: []sql.Row{
+					{1, types.MustJSON(`{"a": 10}`)},
+					{2, types.MustJSON(`{"b": 20}`)},
+					{3, types.MustJSON(`{"c": 30}`)},
+				},
+			},
+			{
+				Query: "SELECT id, JSON_OBJECTAGG(k, v) OVER () AS jo FROM t ORDER BY id;",
+				Expected: []sql.Row{
+					{1, types.MustJSON(`{"a": 10, "b": 20, "c": 30}`)},
+					{2, types.MustJSON(`{"a": 10, "b": 20, "c": 30}`)},
+					{3, types.MustJSON(`{"a": 10, "b": 20, "c": 30}`)},
+				},
+			},
+			{
+				Query: "SELECT id, JSON_OBJECTAGG(k, v) OVER (ORDER BY id) AS jo FROM t ORDER BY id;",
+				Expected: []sql.Row{
+					{1, types.MustJSON(`{"a": 10}`)},
+					{2, types.MustJSON(`{"a": 10, "b": 20}`)},
+					{3, types.MustJSON(`{"a": 10, "b": 20, "c": 30}`)},
+				},
+			},
+			{
+				// Default frame with ORDER BY is RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW (includes peers).
+				Query: "SELECT id, JSON_OBJECTAGG(k, v) OVER (ORDER BY grp) AS jo FROM t_grp ORDER BY id;",
+				Expected: []sql.Row{
+					{1, types.MustJSON(`{"a": 10, "b": 20}`)},
+					{2, types.MustJSON(`{"a": 10, "b": 20}`)},
+					{3, types.MustJSON(`{"a": 10, "b": 20, "c": null}`)},
+				},
+			},
+			{
+				// PARTITION BY column not in SELECT list must still be resolved and bound properly.
+				Query: "SELECT id, JSON_OBJECTAGG(k, v) OVER (PARTITION BY grp ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS jo FROM t_grp ORDER BY id;",
+				Expected: []sql.Row{
+					{1, types.MustJSON(`{"a": 10}`)},
+					{2, types.MustJSON(`{"a": 10, "b": 20}`)},
+					{3, types.MustJSON(`{"c": null}`)},
+				},
+			},
+			{
+				// JOIN verifies analyzer Children/WithChildren reindexing of key, value, PARTITION BY, and ORDER BY.
+				Query: "SELECT g.id, JSON_OBJECTAGG(t.k, t.v) OVER (PARTITION BY g.grp ORDER BY g.id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS jo FROM t_grp g JOIN t ON g.id = t.id ORDER BY g.id;",
+				Expected: []sql.Row{
+					{1, types.MustJSON(`{"a": 10}`)},
+					{2, types.MustJSON(`{"a": 10, "b": 20}`)},
+					{3, types.MustJSON(`{"c": 30}`)},
+				},
+			},
+			{
+				// Duplicate keys within a frame take the later row's value in frame order.
+				Query: "SELECT id, JSON_OBJECTAGG(k, v) OVER (ORDER BY id) AS jo FROM t_dup ORDER BY id;",
+				Expected: []sql.Row{
+					{1, types.MustJSON(`{"a": 10}`)},
+					{2, types.MustJSON(`{"a": 20}`)},
+				},
+			},
+			{
+				// Empty frame yields SQL NULL.
+				Query: "SELECT id, JSON_OBJECTAGG(k, v) OVER (ORDER BY id ROWS BETWEEN 1 FOLLOWING AND 1 FOLLOWING) AS jo FROM t ORDER BY id;",
+				Expected: []sql.Row{
+					{1, types.MustJSON(`{"b": 20}`)},
+					{2, types.MustJSON(`{"c": 30}`)},
+					{3, nil},
+				},
+			},
+			{
+				// Sliding frame and named window.
+				Query: "SELECT id, JSON_OBJECTAGG(k, v) OVER w AS jo FROM t WINDOW w AS (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY id;",
+				Expected: []sql.Row{
+					{1, types.MustJSON(`{"a": 10}`)},
+					{2, types.MustJSON(`{"a": 10, "b": 20}`)},
+					{3, types.MustJSON(`{"b": 20, "c": 30}`)},
+				},
+			},
+			{
+				// Empty table produces zero rows.
+				Query:    "SELECT id, JSON_OBJECTAGG(k, v) OVER (ORDER BY id) AS jo FROM t_empty ORDER BY id;",
+				Expected: []sql.Row{},
+			},
+			{
+				// NULL key outside every evaluated frame does not error.
+				Query: "SELECT id, JSON_OBJECTAGG(k, v) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 PRECEDING) AS jo FROM t_null_key ORDER BY id;",
+				Expected: []sql.Row{
+					{1, nil},
+					{2, types.MustJSON(`{"a": 10}`)},
+				},
+			},
+			{
+				// NULL key in frame returns ErrJSONObjectAggNullKey.
+				Query:       "SELECT id, JSON_OBJECTAGG(k, v) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND CURRENT ROW) AS jo FROM t_null_key ORDER BY id;",
+				ExpectedErr: sql.ErrJSONObjectAggNullKey,
+			},
+		},
+	},
 }
 
 // WindowRowFramesScriptTests tests window functions using ROWS frame specifications.

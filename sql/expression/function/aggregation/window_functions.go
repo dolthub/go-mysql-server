@@ -992,10 +992,8 @@ func (a *WindowedJSONArrayAgg) aggregateVals(ctx *sql.Context, interval sql.Wind
 }
 
 type WindowedJSONObjectAgg struct {
-	j      *JSONObjectAgg
-	framer sql.WindowFramer
-	// we need to eval the partition before Compute to return nil key errors
-	vals map[string]interface{}
+	baseWindowFunction
+	j *JSONObjectAgg
 }
 
 func NewWindowedJSONObjectAgg(j *JSONObjectAgg) *WindowedJSONObjectAgg {
@@ -1006,33 +1004,24 @@ func NewWindowedJSONObjectAgg(j *JSONObjectAgg) *WindowedJSONObjectAgg {
 
 func (a *WindowedJSONObjectAgg) WithWindow(ctx *sql.Context, w *sql.WindowDefinition) (sql.WindowFunction, error) {
 	na := *a
-	if w.Frame != nil {
-		framer, err := w.Frame.NewFramer(w)
-		if err != nil {
+	if w != nil {
+		if err := na.configureWindow(w); err != nil {
 			return nil, err
 		}
-		na.framer = framer
 	}
 	return &na, nil
 }
 
 func (a *WindowedJSONObjectAgg) Dispose(ctx *sql.Context) {
-	expression.Dispose(ctx, a.j)
-}
-
-// DefaultFramer returns a NewUnboundedPrecedingToCurrentRowFramer
-func (a *WindowedJSONObjectAgg) DefaultFramer() sql.WindowFramer {
-	if a.framer != nil {
-		return a.framer
+	if a.j != nil {
+		expression.Dispose(ctx, a.j.key)
+		expression.Dispose(ctx, a.j.value)
 	}
-	return NewUnboundedPrecedingToCurrentRowFramer()
 }
 
 func (a *WindowedJSONObjectAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) error {
 	a.Dispose(ctx)
-	var err error
-	a.vals, err = a.aggregateVals(ctx, interval, buf)
-	return err
+	return nil
 }
 
 func (a *WindowedJSONObjectAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
@@ -1040,15 +1029,20 @@ func (a *WindowedJSONObjectAgg) NewSlidingFrameInterval(added, dropped sql.Windo
 }
 
 func (a *WindowedJSONObjectAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
-	if len(a.vals) == 0 {
+	vals, err := a.aggregateVals(ctx, interval, buf)
+	if err != nil {
+		return nil, err
+	}
+	if len(vals) == 0 {
 		return nil, nil
 	}
-	return types.JSONDocument{Val: a.vals}, nil
+	return types.JSONDocument{Val: vals}, nil
 }
 
 func (a *WindowedJSONObjectAgg) aggregateVals(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (map[string]interface{}, error) {
-	vals := make(map[string]interface{}, 0)
-	for _, row := range buf[interval.Start:interval.End] {
+	vals := make(map[string]interface{}, interval.Len())
+	for i := range interval.Indices() {
+		row := buf[i]
 		key, err := a.j.key.Eval(ctx, row)
 		if err != nil {
 			return nil, err
@@ -1077,12 +1071,15 @@ func (a *WindowedJSONObjectAgg) aggregateVals(ctx *sql.Context, interval sql.Win
 		}
 
 		// Update the map.
-		keyAsString, _, err := types.LongText.Convert(ctx, key)
+		convertedKey, _, err := types.LongText.Convert(ctx, key)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		vals[keyAsString.(string)] = val
-
+		keyAsString, _, err := sql.Unwrap[string](ctx, convertedKey)
+		if err != nil {
+			return nil, err
+		}
+		vals[keyAsString] = val
 	}
 
 	return vals, nil
