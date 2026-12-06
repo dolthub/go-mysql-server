@@ -195,18 +195,37 @@ func TestFilterWindowFunction(t *testing.T) {
 			{Start: 1, End: 4},
 			{Start: 2, End: 3},
 			{Start: 4, End: 6},
+			{Start: 1, End: 6, Exclusions: [2]sql.WindowExclusion{{Start: 3, End: 4}}},
+			{Start: 1, End: 6, Exclusions: [2]sql.WindowExclusion{{Start: 1, End: 2}, {Start: 3, End: 6}}},
 		}
 		expected := []interface{}{
 			types.MustJSON(`{"a": 1, "b": null, "d": 5}`),
 			types.MustJSON(`{"a": 1, "b": null}`),
 			nil,
 			types.MustJSON(`{"d": 5}`),
+			types.MustJSON(`{"a": 1, "d": 5}`),
+			nil,
 		}
 		for i, frame := range frames {
 			actual, err := fn.Compute(ctx, frame, objBuf)
 			require.NoError(t, err)
 			requireFilterResult(t, ctx, expected[i], actual, "frame %v", frame)
 		}
+
+		// Excluding a matched row that has a NULL key must not raise ErrJSONObjectAggNullKey.
+		nullKeyBuf := sql.WindowBuffer{
+			{"a", int64(1), true},
+			{nil, int64(2), true},
+			{"b", int64(3), true},
+		}
+		require.NoError(t, fn.StartPartition(ctx, sql.WindowInterval{Start: 0, End: len(nullKeyBuf)}, nullKeyBuf))
+		actual, err := fn.Compute(ctx, sql.WindowInterval{
+			Start:      0,
+			End:        3,
+			Exclusions: [2]sql.WindowExclusion{{Start: 1, End: 2}},
+		}, nullKeyBuf)
+		require.NoError(t, err)
+		requireFilterResult(t, ctx, types.MustJSON(`{"a": 1, "b": 3}`), actual)
 	})
 }
 
