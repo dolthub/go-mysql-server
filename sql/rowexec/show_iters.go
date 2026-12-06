@@ -429,6 +429,12 @@ func convertColumnDefaultToString(ctx *sql.Context, formatter sql.SchemaFormatte
 	if types.IsBit(def.OutType) {
 		return fmt.Sprintf("b'%b'", v), nil
 	}
+	// ENUM and SET literals are stored as indexes or bit masks, but must be shown as their string values.
+	if df, ok := defType.(sql.ColumnDefaultFormatter); ok && (types.IsEnum(defType) || types.IsSet(defType)) {
+		if str, formatted := df.FormatColumnDefault(v); formatted {
+			return fmt.Sprintf("'%s'", strings.ReplaceAll(str, "'", "''")), nil
+		}
+	}
 	return fmt.Sprintf("'%v'", v), nil
 }
 
