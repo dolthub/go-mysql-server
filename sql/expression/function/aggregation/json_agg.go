@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -71,7 +72,13 @@ func (j *JSONObjectAgg) Description() string {
 
 // Resolved implements the Expression interface.
 func (j *JSONObjectAgg) Resolved() bool {
-	return j.key.Resolved() && j.value.Resolved()
+	if !j.key.Resolved() || !j.value.Resolved() {
+		return false
+	}
+	if j.window == nil {
+		return true
+	}
+	return windowResolved(j.window)
 }
 
 func (j *JSONObjectAgg) String() string {
@@ -99,16 +106,34 @@ func (j *JSONObjectAgg) IsNullable(ctx *sql.Context) bool {
 
 // Children implements the Expression interface.
 func (j *JSONObjectAgg) Children() []sql.Expression {
-	return []sql.Expression{j.key, j.value}
+	children := []sql.Expression{j.key, j.value}
+	if j.window != nil {
+		children = append(children, j.window.ToExpressions()...)
+	}
+	return children
 }
 
 // WithChildren implements the Expression interface.
 func (j *JSONObjectAgg) WithChildren(ctx *sql.Context, children ...sql.Expression) (sql.Expression, error) {
-	if len(children) != 2 {
-		return nil, sql.ErrInvalidChildrenNumber.New(j, len(children), 2)
+	expected := 2
+	if j.window != nil {
+		expected += j.window.ExpressionsLen()
+	}
+	if len(children) != expected {
+		return nil, sql.ErrInvalidChildrenNumber.New(j, len(children), expected)
 	}
 
-	return NewJSONObjectAgg(ctx, children[0], children[1]), nil
+	nj := *j
+	nj.key = children[0]
+	nj.value = children[1]
+	if len(children) > 2 && j.window != nil {
+		w, err := j.window.FromExpressions(ctx, children[2:])
+		if err != nil {
+			return nil, err
+		}
+		return nj.WithWindow(ctx, w), nil
+	}
+	return &nj, nil
 }
 
 // WithWindow implements sql.Aggregation
@@ -131,7 +156,18 @@ func (j *JSONObjectAgg) NewBuffer(ctx *sql.Context) (sql.AggregationBuffer, erro
 
 // NewWindowFunction implements sql.WindowAdaptableExpression
 func (j *JSONObjectAgg) NewWindowFunction(ctx *sql.Context) (sql.WindowFunction, error) {
-	return NewWindowedJSONObjectAgg(j), nil
+	key, err := transform.Clone(ctx, j.key)
+	if err != nil {
+		return nil, err
+	}
+	value, err := transform.Clone(ctx, j.value)
+	if err != nil {
+		return nil, err
+	}
+	nj := *j
+	nj.key = key
+	nj.value = value
+	return NewWindowedJSONObjectAgg(&nj).WithWindow(ctx, j.Window())
 }
 
 // Eval implements the Expression interface.

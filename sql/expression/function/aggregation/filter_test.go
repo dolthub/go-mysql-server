@@ -166,6 +166,48 @@ func TestFilterWindowFunction(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("json_objectagg", func(t *testing.T) {
+		// Columns are (k, v, keep); includes a filtered-out row with a NULL key.
+		objBuf := sql.WindowBuffer{
+			{"other", int64(100), true},
+			{"a", int64(1), true},
+			{nil, int64(2), false},
+			{"b", nil, true},
+			{"c", int64(4), nil},
+			{"d", int64(5), true},
+		}
+		objPartition := sql.WindowInterval{Start: 1, End: len(objBuf)}
+		agg := NewJSONObjectAgg(
+			ctx,
+			expression.NewGetField(0, types.Text, "k", true),
+			expression.NewGetField(1, types.Int64, "v", true),
+		).(sql.Aggregation)
+		cond := expression.NewGetField(2, types.Boolean, "keep", true)
+		window := sql.NewWindowDefinition(nil, nil, nil, "", "")
+
+		fn, err := NewFilter(agg, cond).WithWindow(ctx, window).NewWindowFunction(ctx)
+		require.NoError(t, err)
+		require.NoError(t, fn.StartPartition(ctx, objPartition, objBuf))
+
+		frames := []sql.WindowInterval{
+			{Start: 1, End: 6},
+			{Start: 1, End: 4},
+			{Start: 2, End: 3},
+			{Start: 4, End: 6},
+		}
+		expected := []interface{}{
+			types.MustJSON(`{"a": 1, "b": null, "d": 5}`),
+			types.MustJSON(`{"a": 1, "b": null}`),
+			nil,
+			types.MustJSON(`{"d": 5}`),
+		}
+		for i, frame := range frames {
+			actual, err := fn.Compute(ctx, frame, objBuf)
+			require.NoError(t, err)
+			requireFilterResult(t, ctx, expected[i], actual, "frame %v", frame)
+		}
+	})
 }
 
 func TestFilterExpression(t *testing.T) {
