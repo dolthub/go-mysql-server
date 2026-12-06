@@ -1069,6 +1069,19 @@ var ColumnDefaultTests = []ScriptTest{
 	},
 
 	{
+		Name: "SHOW CREATE TABLE shows ENUM and SET defaults as their string values",
+		SetUpScript: []string{
+			"CREATE TABLE t_enum_set_default (id INT PRIMARY KEY, e ENUM('active','blocked','pending') NOT NULL DEFAULT 'blocked', s SET('a','b','c') DEFAULT 'a,c')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SHOW CREATE TABLE t_enum_set_default",
+				Expected: []sql.Row{{"t_enum_set_default", "CREATE TABLE `t_enum_set_default` (\n  `id` int NOT NULL,\n  `e` enum('active','blocked','pending') NOT NULL DEFAULT 'blocked',\n  `s` set('a','b','c') DEFAULT 'a,c',\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+		},
+	},
+
+	{
 		Name:    "ALTER TABLE, ALTER COLUMN SET, DROP DEFAULT",
 		Dialect: "mysql",
 		SetUpScript: []string{
