@@ -234,17 +234,11 @@ func (f *factory) buildTableAlias(name string, child sql.Node) (plan.TableIdNode
 	}
 }
 
-// buildDistinct will wrap the child node in a distinct node depending on the Sort nodes and Projections there.
-// If the sort fields are a subset of the projection fields:
+// buildDistinct wraps |child| in a plan.Distinct node.
 //
-//	project(sort(table)) -> sort(distinct(project(table)))
-//
-// otherwise, it is:
-//
-//	project(sort(table)) -> distinct(sort(project(table)))
-//
-// With DISTINCT ON columns, we may use columns that are not referenced by the projection, and therefore it must be
-// pushed under it. This also means that the sort node has to be pushed under distinct as well.
+// When |distinctOn| is non-empty, DISTINCT ON may reference columns omitted by
+// the top projection, so the distinct node is pushed below Project and every
+// leading ORDER BY key is validated against |distinctOn|.
 func (f *factory) buildDistinct(ctx *sql.Context, child sql.Node, refsSubquery bool, distinctOn []sql.Expression) (sql.Node, error) {
 	if len(distinctOn) > 0 {
 		if proj, isProj := child.(*plan.Project); isProj {
