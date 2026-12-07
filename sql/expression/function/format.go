@@ -17,8 +17,10 @@ package function
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
+	"github.com/cockroachdb/apd/v3"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 	"golang.org/x/text/number"
@@ -91,15 +93,29 @@ func (f *Format) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	var numValue float64
-	numVal, _, err = types.Float64.Convert(ctx, numVal)
-	if err != nil {
-		ctx.Warn(1292, "Truncated incorrect DOUBLE value: %s", numVal)
-	}
 	if numVal == nil {
 		return nil, nil
 	}
-	numValue = numVal.(float64)
+	// Integers and decimals are formatted from their exact value. Everything else goes through a double, as in MySQL.
+	var exactValue *apd.Decimal
+	var numValue float64
+	switch numVal.(type) {
+	case int8, int16, int32, int64, uint8, uint16, uint32, uint64, *apd.Decimal:
+		dec, _, err := types.InternalDecimalType.Convert(ctx, numVal)
+		if err != nil {
+			return nil, err
+		}
+		exactValue = dec.(*apd.Decimal)
+	default:
+		numVal, _, err = types.Float64.Convert(ctx, numVal)
+		if err != nil {
+			ctx.Warn(1292, "Truncated incorrect DOUBLE value: %s", numVal)
+		}
+		if numVal == nil {
+			return nil, nil
+		}
+		numValue = numVal.(float64)
+	}
 
 	numDP, err := f.NumDecimalPlaces.Eval(ctx, row)
 	if err != nil {
@@ -141,43 +157,40 @@ func (f *Format) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 	}
 
-	// One way to round to a decimal place is to shift the number up by the desired decimal position, round to the
-	// nearest integer, and then shift back down.
-	// For example, we have 5.855 and want to round to 2 decimal places.
-	// In this case, numValue = 5.855 and numDecimalPlaces = 2
-	// round(numValue * 10^numDecimalPlaces) / 10^numDecimalPlaces
-	// round(5.855 * 10^2) / 10^2
-	// round(5.855 * 100) / 100
-	// round(585.5) / 100
-	// 586 / 100
-	// 5.86
-	//TODO: this can introduce rounding errors that don't show up in MySQL when the decimal places are larger than the input due to precision errors
-	roundedValue := math.Round(numValue*math.Pow(10.0, numDecimalPlaces)) / math.Pow(10.0, numDecimalPlaces)
+	var rounded *apd.Decimal
+	if exactValue != nil {
+		rounded, err = sql.DecimalRound(exactValue, int32(numDecimalPlaces))
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// One way to round to a decimal place is to shift the number up by the desired decimal position, round to the
+		// nearest integer, and then shift back down.
+		// For example, we have 5.855 and want to round to 2 decimal places.
+		// In this case, numValue = 5.855 and numDecimalPlaces = 2
+		// round(numValue * 10^numDecimalPlaces) / 10^numDecimalPlaces
+		// round(5.855 * 10^2) / 10^2
+		// round(5.855 * 100) / 100
+		// round(585.5) / 100
+		// 586 / 100
+		// 5.86
+		//TODO: this can introduce rounding errors that don't show up in MySQL when the decimal places are larger than the input due to precision errors
+		roundedValue := math.Round(numValue*math.Pow(10.0, numDecimalPlaces)) / math.Pow(10.0, numDecimalPlaces)
+		rounded = types.DecimalFromFloat64(roundedValue)
+	}
 
 	// FORMAT(-5.932887e-08, 2);     		==> -0.00
 	// FORMAT(-0.00000005932887, 2); 		==> 0.00
 	// will return 0.00 for both cases
-	var whole int64
-	var fractionStr string
 	var negative string
-	if roundedValue != 0 {
-		res := types.DecimalFromFloat64(roundedValue)
-		whole = types.DecimalTruncatedIntPart(res)
-		if whole == 0 && res.Negative {
-			negative = "-"
-		}
-
-		str := res.Text('f')
-		dotIdx := strings.Index(str, ".")
-		if dotIdx == -1 {
-			fractionStr = ""
-		} else {
-			fractionStr = str[dotIdx+1:]
-		}
+	if rounded.Sign() < 0 {
+		negative = "-"
 	}
+	str := new(apd.Decimal).Abs(rounded).Text('f')
+	wholeStr, fractionStr, _ := strings.Cut(str, ".")
 
 	p := message.NewPrinter(locale)
-	formattedWhole := p.Sprintf("%v", number.Decimal(whole))
+	formattedWhole := groupDigits(p, wholeStr)
 	if numDecimalPlaces == 0 {
 		return fmt.Sprintf("%s%s", negative, formattedWhole), nil
 	}
@@ -190,6 +203,28 @@ func (f *Format) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	result := fmt.Sprintf("%s%s%s%s", negative, formattedWhole, decimalChar[1:2], fractionStr)
 	return result, nil
+}
+
+// groupDigits separates the digits of a whole number into groups the way the printer's locale does. The printer only
+// formats numbers that fit into an int64, so for longer numbers the grouping is read from how it prints a 19-digit one.
+func groupDigits(p *message.Printer, digits string) string {
+	if n, err := strconv.ParseInt(digits, 10, 64); err == nil {
+		return p.Sprintf("%v", number.Decimal(n))
+	}
+	pattern := p.Sprintf("%v", number.Decimal(int64(1111111111111111111)))
+	groups := strings.FieldsFunc(pattern, func(r rune) bool { return r != '1' })
+	if len(groups) < 2 {
+		return digits
+	}
+	separator := strings.TrimLeft(pattern, "1")
+	separator = separator[:strings.Index(separator, "1")]
+
+	var parts []string
+	for size := len(groups[len(groups)-1]); len(digits) > size; size = len(groups[len(groups)-2]) {
+		parts = append([]string{digits[len(digits)-size:]}, parts...)
+		digits = digits[:len(digits)-size]
+	}
+	return strings.Join(append([]string{digits}, parts...), separator)
 }
 
 // Resolved implements the Expression interface.
