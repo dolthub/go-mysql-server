@@ -150,10 +150,10 @@ Project
 		{
 			Query: "select distinct abs(y) as a from xy order by abs(y)",
 			ExpectedPlan: `
-Distinct
- └─ Project
-     ├─ columns: [abs(xy.y:2!null)->a:4]
-     └─ Sort(abs(xy.y:2!null) ASC nullsFirst)
+Sort(a:4!null ASC nullsFirst)
+ └─ Distinct
+     └─ Project
+         ├─ columns: [abs(xy.y:2!null)->a:4]
          └─ Table
              ├─ name: xy
              ├─ columns: [x y z]
@@ -164,10 +164,10 @@ Distinct
 		{
 			Query: "select distinct abs(y) as a from xy where x = 1 order by abs(y)",
 			ExpectedPlan: `
-Distinct
- └─ Project
-     ├─ columns: [abs(xy.y:2!null)->a:4]
-     └─ Sort(abs(xy.y:2!null) ASC nullsFirst)
+Sort(a:4!null ASC nullsFirst)
+ └─ Distinct
+     └─ Project
+         ├─ columns: [abs(xy.y:2!null)->a:4]
          └─ Filter
              ├─ Eq
              │   ├─ xy.x:1!null
@@ -182,21 +182,19 @@ Distinct
 		{
 			Query: "select distinct abs(y) as a from xy where x = 1 order by a",
 			ExpectedPlan: `
-Distinct
- └─ Project
-     ├─ columns: [abs(xy.y:2!null)->a:4]
-     └─ Sort(a:4!null ASC nullsFirst)
-         └─ Project
-             ├─ columns: [xy.x:1!null, xy.y:2!null, xy.z:3!null, abs(xy.y:2!null)->a:4]
-             └─ Filter
-                 ├─ Eq
-                 │   ├─ xy.x:1!null
-                 │   └─ 1 (bigint)
-                 └─ Table
-                     ├─ name: xy
-                     ├─ columns: [x y z]
-                     ├─ colSet: (1-3)
-                     └─ tableId: 1
+Sort(a:4!null ASC nullsFirst)
+ └─ Distinct
+     └─ Project
+         ├─ columns: [abs(xy.y:2!null)->a:4]
+         └─ Filter
+             ├─ Eq
+             │   ├─ xy.x:1!null
+             │   └─ 1 (bigint)
+             └─ Table
+                 ├─ name: xy
+                 ├─ columns: [x y z]
+                 ├─ colSet: (1-3)
+                 └─ tableId: 1
 `,
 		},
 		{

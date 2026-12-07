@@ -25333,27 +25333,27 @@ order by x, y;
 	},
 	{
 		Query: `select distinct pk1 + 1 from two_pk order by pk1 + 1`,
-		ExpectedPlan: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk1:0!null + 1 (tinyint))->pk1 + 1:0]\n" +
-			"     └─ Sort((two_pk.pk1:0!null + 1 (tinyint)) ASC nullsFirst)\n" +
+		ExpectedPlan: "Sort(pk1 + 1:0!null ASC nullsFirst)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk1:0!null + 1 (tinyint))->pk1 + 1:0]\n" +
 			"         └─ ProcessTable\n" +
 			"             └─ Table\n" +
 			"                 ├─ name: two_pk\n" +
 			"                 └─ columns: [pk1]\n" +
 			"",
-		ExpectedEstimates: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk1 + 1) as `pk1 + 1`]\n" +
-			"     └─ Sort((two_pk.pk1 + 1) ASC)\n" +
+		ExpectedEstimates: "Sort(pk1 + 1 ASC)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk1 + 1) as `pk1 + 1`]\n" +
 			"         └─ Table\n" +
 			"             ├─ name: two_pk\n" +
 			"             └─ columns: [pk1]\n" +
 			"",
-		ExpectedAnalysis: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk1 + 1) as `pk1 + 1`]\n" +
-			"     └─ Sort((two_pk.pk1 + 1) ASC)\n" +
+		ExpectedAnalysis: "Sort(pk1 + 1 ASC)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk1 + 1) as `pk1 + 1`]\n" +
 			"         └─ Table\n" +
 			"             ├─ name: two_pk\n" +
 			"             └─ columns: [pk1]\n" +
@@ -25361,27 +25361,27 @@ order by x, y;
 	},
 	{
 		Query: `select distinct pk2 + 1 from two_pk order by pk2 + 1`,
-		ExpectedPlan: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk2:0!null + 1 (tinyint))->pk2 + 1:0]\n" +
-			"     └─ Sort((two_pk.pk2:0!null + 1 (tinyint)) ASC nullsFirst)\n" +
+		ExpectedPlan: "Sort(pk2 + 1:0!null ASC nullsFirst)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk2:0!null + 1 (tinyint))->pk2 + 1:0]\n" +
 			"         └─ ProcessTable\n" +
 			"             └─ Table\n" +
 			"                 ├─ name: two_pk\n" +
 			"                 └─ columns: [pk2]\n" +
 			"",
-		ExpectedEstimates: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk2 + 1) as `pk2 + 1`]\n" +
-			"     └─ Sort((two_pk.pk2 + 1) ASC)\n" +
+		ExpectedEstimates: "Sort(pk2 + 1 ASC)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk2 + 1) as `pk2 + 1`]\n" +
 			"         └─ Table\n" +
 			"             ├─ name: two_pk\n" +
 			"             └─ columns: [pk2]\n" +
 			"",
-		ExpectedAnalysis: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk2 + 1) as `pk2 + 1`]\n" +
-			"     └─ Sort((two_pk.pk2 + 1) ASC)\n" +
+		ExpectedAnalysis: "Sort(pk2 + 1 ASC)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk2 + 1) as `pk2 + 1`]\n" +
 			"         └─ Table\n" +
 			"             ├─ name: two_pk\n" +
 			"             └─ columns: [pk2]\n" +
