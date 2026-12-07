@@ -16,6 +16,7 @@ package planbuilder
 
 import (
 	"fmt"
+	"strings"
 
 	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 
@@ -66,6 +67,8 @@ func (b *Builder) buildSelectStmt(inScope *scope, s ast.SelectStatement) (outSco
 	return
 }
 
+// buildSelect binds and plans a SELECT statement |s| against |inScope| and
+// returns its output scope.
 func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 	// General order of binding:
 	// 1) Get definitions in FROM.
@@ -133,7 +136,10 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 		b.attachHaving(outScope, having)
 	}
 
-	b.buildOrderBy(outScope, orderByScope)
+	sortAfterDistinct := s.QueryOpts.Distinct && len(s.QueryOpts.DistinctOn) == 0 && bindSortToProjection(projScope, orderByScope)
+	if !sortAfterDistinct {
+		b.buildOrderBy(outScope, orderByScope)
+	}
 
 	// Last level projection restricts outputs to target projections.
 	b.buildProjection(outScope, projScope)
@@ -141,6 +147,9 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 
 	if err := b.buildDistinct(outScope, s.QueryOpts.Distinct, s.QueryOpts.DistinctOn); err != nil {
 		b.handleErr(err)
+	}
+	if sortAfterDistinct {
+		b.buildOrderBy(outScope, orderByScope)
 	}
 
 	// OFFSET and LIMIT are last
@@ -251,6 +260,51 @@ func (b *Builder) buildDistinct(inScope *scope, distinct bool, distinctOn ast.Ex
 	var err error
 	inScope.node, err = b.f.buildDistinct(b.ctx, inScope.node, inScope.refsSubquery, distinctOnExprs)
 	return err
+}
+
+// bindSortToProjection binds every sort key in |orderByScope| to an output
+// column of |projScope| so sorting can run after Distinct(Project(...)).
+//
+// It returns false without modifying |orderByScope| if any sort key is not
+// produced by |projScope|.
+func bindSortToProjection(projScope, orderByScope *scope) bool {
+	if len(orderByScope.cols) == 0 {
+		return false
+	}
+	byColID := make(map[columnId]sql.Expression, len(projScope.cols))
+	byExpr := make(map[string]sql.Expression, len(projScope.cols)*2)
+	for _, col := range projScope.cols {
+		ref := col.scalarGf()
+		switch e := col.scalar.(type) {
+		case *expression.Literal:
+			byColID[col.id] = e
+			byExpr[strings.ToLower(e.String())] = e
+		case *expression.Alias:
+			byColID[col.id] = ref
+			byExpr[strings.ToLower(e.String())] = ref
+			byExpr[strings.ToLower(e.Child.String())] = ref
+		case *expression.GetField, nil:
+			byColID[col.id] = ref
+			if e != nil {
+				byExpr[strings.ToLower(e.String())] = ref
+			}
+		}
+	}
+	refs := make([]sql.Expression, len(orderByScope.cols))
+	for i, col := range orderByScope.cols {
+		ref := byColID[col.id]
+		if ref == nil && col.scalar != nil {
+			ref = byExpr[strings.ToLower(col.scalar.String())]
+		}
+		if ref == nil {
+			return false
+		}
+		refs[i] = ref
+	}
+	for i, ref := range refs {
+		orderByScope.cols[i].scalar = ref
+	}
+	return true
 }
 
 func (b *Builder) currentDb() sql.Database {

@@ -264,80 +264,8 @@ func (f *factory) buildDistinct(ctx *sql.Context, child sql.Node, refsSubquery b
 			proj.Child = distinct
 			return proj, nil
 		}
-	} else if proj, isProj := child.(*plan.Project); isProj {
-		// TODO: if projection columns are just primary key, distinct is no-op
-		// TODO: distinct literals are just one row
-		if sort, isSort := proj.Child.(*plan.Sort); isSort {
-			if sortKeys, ok := rebindSortKeys(ctx, proj.Projections, sort.SortConditions); ok {
-				proj.Child = sort.Child
-				// collapse potential redundant project->project
-				proj, err := f.buildProject(ctx, proj, refsSubquery)
-				if err != nil {
-					return nil, err
-				}
-				return plan.NewSort(sortKeys, plan.NewDistinct(proj, distinctOn...)), nil
-			}
-		}
 	}
 	return plan.NewDistinct(child, distinctOn...), nil
-}
-
-// rebindSortKeys rebinds |keys| against the output expressions of
-// |projections| so sorting can execute above a projection.
-//
-// Each matched alias is replaced by a column reference to its projected ID,
-// avoiding reads of columns removed by the projection. It returns false if any
-// sort key does not match an output of |projections|.
-func rebindSortKeys(
-	ctx *sql.Context,
-	projections []sql.Expression,
-	keys sql.SortConditions,
-) (sql.SortConditions, bool) {
-	byColID := make(map[sql.ColumnId]sql.Expression, len(projections))
-	byExprText := make(map[string]sql.Expression, len(projections)*2)
-
-	for _, expr := range projections {
-		switch expr := expr.(type) {
-		case *expression.GetField:
-			if expr.Id() != 0 {
-				byColID[expr.Id()] = expr
-			}
-			byExprText[strings.ToLower(expr.String())] = expr
-		case *expression.Alias:
-			if expr.Id() == 0 {
-				continue
-			}
-			colRef := aliasColumnRef(ctx, expr.Id(), expr)
-			byColID[expr.Id()] = colRef
-			byExprText[strings.ToLower(expr.String())] = colRef
-			byExprText[strings.ToLower(expr.Child.String())] = colRef
-		case *expression.Literal:
-			byExprText[strings.ToLower(expr.String())] = expr
-		}
-	}
-
-	rebound := make(sql.SortConditions, len(keys))
-	for i, cond := range keys {
-		var target sql.Expression
-		if gf, ok := cond.Expr.(*expression.GetField); ok && gf.Id() != 0 {
-			target = byColID[gf.Id()]
-		}
-		if target == nil {
-			target = byExprText[strings.ToLower(cond.Expr.String())]
-		}
-		if target == nil {
-			return nil, false
-		}
-		cond.Expr = target
-		rebound[i] = cond
-	}
-	return rebound, true
-}
-
-// aliasColumnRef returns a GetField referencing the projected column produced
-// by |alias| under |id|.
-func aliasColumnRef(ctx *sql.Context, id sql.ColumnId, alias *expression.Alias) *expression.GetField {
-	return expression.NewGetField(int(id), alias.Type(ctx), alias.Name(), alias.IsNullable(ctx))
 }
 
 func (f *factory) buildSort(ctx *sql.Context, child sql.Node, exprs sql.SortConditions, deps sql.ColSet, subquery bool) (sql.Node, error) {

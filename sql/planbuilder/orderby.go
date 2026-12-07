@@ -255,7 +255,7 @@ func (b *Builder) buildSortConditions(orderByScope *scope, sameAlias transform.T
 			scalar, _, _ = transform.Expr(b.ctx, scalar, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
 				switch e := e.(type) {
 				case *expression.Alias:
-					return aliasColumnRef(ctx, sql.ColumnId(c.id), e), transform.NewTree, nil
+					return expression.NewGetField(int(c.id), e.Type(ctx), e.Name(), e.IsNullable(ctx)), transform.NewTree, nil
 				default:
 					return e, transform.SameTree, nil
 				}
