@@ -65,6 +65,39 @@ var FunctionQueryTests = []QueryTest{
 		ExpectedWarningsCount:           1,
 		ExpectedWarningMessageSubstring: "Truncated incorrect time value: '3020400'",
 	},
+	{
+		Query:    `SELECT MAKETIME(1, 2, 3), MAKETIME(-25, 0, 59.5), MAKETIME(1, 2, 59.9999999), MAKETIME(1, 60, 0), MAKETIME(1, 2, 60), MAKETIME(NULL, 2, 3)`,
+		Expected: []sql.Row{{types.Timespan(3723_000000), types.Timespan(-90059_500000), types.Timespan(3780_000000), nil, nil, nil}},
+	},
+	{
+		Query:                           `SELECT MAKETIME(-839, 0, 0)`,
+		Expected:                        []sql.Row{{types.MinTimespan}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect time value: '-839:00:00'",
+	},
+	{
+		Query:                           `SELECT MAKETIME(1, 2, 18446744073709551616)`,
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect DECIMAL value: '18446744073709551616'",
+	},
+	{
+		Query:                           `SELECT MAKETIME(1, 2, 1e30)`,
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect DECIMAL value: '1000000000000000000000000000000'",
+	},
+	{
+		Query:    `SELECT MAKETIME(1, 2, -0.5)`,
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Query:    `SELECT MAKETIME(1, 2, -0.0000001)`,
+		Expected: []sql.Row{{nil}},
+	},
 	// Truncate function https://github.com/dolthub/dolt/issues/9916
 	{
 		Query: "SELECT TRUNCATE(1.223,1)",
