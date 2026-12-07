@@ -4945,7 +4945,7 @@ var FunctionQueryTests = []QueryTest{
 		ExpectedWarning:       mysql.ERTruncatedWrongValue,
 	},
 	{
-		Query: "select date(cast(-20010203.123456 as decimal(10,6)));",
+		Query: "select date(cast(-20010203.123456 as decimal(14,6)));",
 		Expected: []sql.Row{
 			{nil},
 		},

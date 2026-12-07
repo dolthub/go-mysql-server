@@ -24,6 +24,52 @@ import (
 // ConversionsScriptTests contains self-contained conversions script tests.
 var ConversionsScriptTests = []ScriptTest{
 	{
+		// https://github.com/dolthub/dolt/issues/12608
+		Dialect: "mysql",
+		Name:    "cast to decimal clamps out of range values to the closest bound",
+		SetUpScript: []string{
+			"create table t (id int primary key, u int unsigned, s varchar(20), i int);",
+			"insert into t values (1, 4294967295, '123456789', -5), (2, 7, '12.5', 20200228), (3, 20200229, '-99999', 20200229);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                           "select cast(100000000 as decimal(10,2));",
+				Expected:                        []sql.Row{{"99999999.99"}},
+				ExpectedWarningsCount:           1,
+				ExpectedWarning:                 mysql.ERWarnDataOutOfRange,
+				ExpectedWarningMessageSubstring: "Out of range value",
+			},
+			{
+				Query:                           "select cast(-100000000 as decimal(10,2));",
+				Expected:                        []sql.Row{{"-99999999.99"}},
+				ExpectedWarningsCount:           1,
+				ExpectedWarning:                 mysql.ERWarnDataOutOfRange,
+				ExpectedWarningMessageSubstring: "Out of range value",
+			},
+			{
+				Query:                 "select cast(99999999 as decimal(10,2));",
+				Expected:              []sql.Row{{"99999999.00"}},
+				ExpectedWarningsCount: 0,
+			},
+			{
+				Query:    "select cast(123456 as decimal(5,0)), cast(-123456 as decimal(5,0)), cast(99999 as decimal(5,0));",
+				Expected: []sql.Row{{"99999", "-99999", "99999"}},
+			},
+			{
+				Query:    "select cast('123456789' as decimal(5,2)), cast(1e10 as decimal(5,2)), cast(123456.789 as decimal(5,2)), cast(1234.567 as decimal(5,2));",
+				Expected: []sql.Row{{"999.99", "999.99", "999.99", "999.99"}},
+			},
+			{
+				Query: "select id, cast(u as decimal(10,2)), cast(s as decimal(5,0)), convert(i, decimal(5,0)) from t order by id;",
+				Expected: []sql.Row{
+					{1, "99999999.99", "99999", "-5"},
+					{2, "7.00", "13", "99999"},
+					{3, "20200229.00", "-99999", "99999"},
+				},
+			},
+		},
+	},
+	{
 		Dialect: "mysql",
 		Name:    "string to number comparison correctly truncates",
 		Assertions: []ScriptTestAssertion{

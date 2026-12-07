@@ -21,6 +21,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/mysql"
 	"github.com/dolthub/vitess/go/sqltypes"
 	"gopkg.in/src-d/go-errors.v1"
@@ -492,8 +493,17 @@ func convertValue(ctx *sql.Context, val any, castTo string, origType sql.Type, t
 	}
 
 	var inRange sql.ConvertInRange
+	origVal := val
 	val, inRange, err = types.TypeAwareConversion(ctx, val, origType, convType)
 	if err != nil {
+		if types.ErrConvertToDecimalLimit.Is(err) {
+			if decType, ok := convType.(sql.DecimalType); ok {
+				if bound, ok := decimalBoundOf(decType, origVal); ok {
+					ctx.Warn(mysql.ERWarnDataOutOfRange, "%s", err.Error())
+					return bound, nil
+				}
+			}
+		}
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return convType.Zero(), nil
 		}
@@ -503,6 +513,23 @@ func convertValue(ctx *sql.Context, val any, castTo string, origType sql.Type, t
 		ctx.Warn(1105, "Cast to unsigned converted negative integer to its positive complement")
 	}
 	return val, nil
+}
+
+// decimalBoundOf returns the largest value of |decType| for a positive |val| and the smallest for a negative one, which
+// is what MySQL converts a value outside of the range of a decimal type to.
+func decimalBoundOf(decType sql.DecimalType, val any) (*apd.Decimal, bool) {
+	dec, err := decType.ConvertToDecimal(val)
+	if dec == nil || (err != nil && !sql.ErrTruncatedIncorrect.Is(err)) {
+		return nil, false
+	}
+	bound := new(apd.Decimal)
+	if _, err = apd.BaseContext.Sub(bound, decType.ExclusiveUpperBound(), apd.New(1, -int32(decType.Scale()))); err != nil {
+		return nil, false
+	}
+	if dec.Negative {
+		bound.Neg(bound)
+	}
+	return bound, true
 }
 
 // createConvertedDecimalType creates a new Decimal type with the specified |precision| and |scale|.
