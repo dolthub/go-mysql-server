@@ -31,9 +31,9 @@ import (
 // analyzeOrderBy binds |order| against |projScope| and |fromScope| into a sort
 // scope so the planner retains every column needed before sorting.
 //
-// Each sort column either carries an expression to compute during sorting or
-// leaves scalar nil to read an already-projected column by ID, matching how
-// inner projections emit named aliases while leaving unnamed ones as labels.
+// Named aliases leave scalar nil to read the pre-projected column by ID, while
+// unnamed aliases unwrap to their child expression because they are not
+// projected below the sort.
 func (b *Builder) analyzeOrderBy(fromScope, projScope *scope, order ast.OrderBy) (outScope *scope) {
 	// Order by resolves to
 	// 1) alias in projScope
