@@ -663,7 +663,7 @@ var StringFunctionsScriptTests = []ScriptTest{
 		Dialect: "mysql",
 		SetUpScript: []string{
 			"create table f (id int primary key, b bigint, u bigint unsigned, d decimal(30,2), dbl double);",
-			"insert into f values (1, 9223372036854775807, 18446744073709551615, 12345678901234567890.12, 1e19), (2, -9223372036854775808, 0, -12345678901234567890.12, -1e19), (3, 1000, 1000, 1000.5, 1000.5);",
+			"insert into f values (1, 9223372036854775807, 18446744073709551615, '12345678901234567890.12', 1e19), (2, -9223372036854775808, 0, '-12345678901234567890.12', -1e19), (3, 1000, 1000, 1000.5, 1000.5);",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
