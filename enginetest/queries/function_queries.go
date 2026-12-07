@@ -51,6 +51,14 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{{int64(1), types.Timespan(3600_000000)}, {int64(2), types.Timespan(7200_000000)}, {int64(3), types.Timespan(10800_000000)}},
 	},
 	{
+		Query:                 "SELECT SEC_TO_TIME('abc');",
+		Expected:              []sql.Row{{types.Timespan(0)}},
+		ExpectedWarning:       mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount: 1,
+		// MySQL's warning message differs slightly
+		ExpectedWarningMessageSubstring: "Truncated incorrect decimal(65,30) value: 'abc'",
+	},
+	{
 		Query:                           `SELECT SEC_TO_TIME(3020400)`,
 		Expected:                        []sql.Row{{types.MaxTimespan}},
 		ExpectedWarning:                 mysql.ERTruncatedWrongValue,

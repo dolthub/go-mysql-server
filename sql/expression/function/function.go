@@ -175,6 +175,8 @@ func unwrapBytes(ctx *sql.Context, v interface{}) ([]byte, error) {
 // timeFuncPrecFromType returns the resulting precision for time functions based on the type of the input argument.
 func timeFuncPrecFromType(typ sql.Type) (int, bool) {
 	switch t := typ.(type) {
+	case sql.NullType, types.YearType_:
+		return 0, true
 	case types.TimeType:
 		return t.Precision(), true
 	case sql.DatetimeType:
