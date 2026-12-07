@@ -28,21 +28,12 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
-// analyzeOrderBy resolves each sort term in |order| into a sort scope so later
-// planning stages know which expressions and columns to carry into the sort.
+// analyzeOrderBy binds |order| against |projScope| and |fromScope| into a sort
+// scope so the planner retains every column needed before sorting.
 //
-// Each term is resolved against |projScope| (the query's output expressions)
-// and |fromScope| (the input tables and aggregates). Column names check
-// |projScope| aliases first and fall back to |fromScope|, registering any
-// unprojected input columns as extra dependencies. General expressions are
-// built against |fromScope| and record any columns or aggregates they read.
-//
-// Positive integer literals are 1-based positions into |projScope|. Each
-// column in the returned scope stores either an expression to evaluate during
-// sorting or a nil scalar to signal that the sort should read the column by
-// its ID from the projection below it. Named aliases are projected below the
-// sort and use a nil scalar, while unnamed aliases are only output labels and
-// unwrap to their child expression.
+// Each sort column either carries an expression to compute during sorting or
+// leaves scalar nil to read an already-projected column by ID, matching how
+// inner projections emit named aliases while leaving unnamed ones as labels.
 func (b *Builder) analyzeOrderBy(fromScope, projScope *scope, order ast.OrderBy) (outScope *scope) {
 	// Order by resolves to
 	// 1) alias in projScope
