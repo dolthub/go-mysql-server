@@ -52,7 +52,7 @@ func TestMakeTime(t *testing.T) {
 		{"string hours is truncated", expression.NewLiteral("1.6", types.LongText), integer(0), integer(0), types.Timespan(3600_000000), 0, "Truncated incorrect bigint value: '1.6'"},
 		{"null hours", null, integer(1), integer(1), nil, 0, ""},
 		{"null mins", integer(1), null, integer(1), nil, 0, ""},
-		{"null secs", integer(1), integer(1), null, nil, 6, ""},
+		{"null secs", integer(1), integer(1), null, nil, 0, ""},
 		{"mins too large", integer(1), integer(60), integer(0), nil, 0, ""},
 		{"mins rounded too large", integer(1), decimal(595, -1, 3, 1), integer(0), nil, 0, ""},
 		{"negative mins", integer(1), integer(-1), integer(0), nil, 0, ""},
