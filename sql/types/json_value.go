@@ -979,6 +979,8 @@ func (doc JSONDocument) unwrapAndExecute(ctx context.Context, path string, val s
 		if err != nil {
 			return nil, false, err
 		}
+		// Copy the value so later writes to the document do not change the source of the value.
+		unmarshalled = DeepCopyJson(unmarshalled)
 	} else if mode != REMOVE {
 		return nil, false, fmt.Errorf("Invariant violation. value may not be nil")
 	}

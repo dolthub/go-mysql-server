@@ -1647,4 +1647,36 @@ var JsonScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12805
+		Name: "JSON_SET and JSON_INSERT copy the values they write",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, j JSON)",
+			`INSERT INTO t VALUES (1, '{"x": 0}')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_SET('{}', '$.a', j, '$.b', j, '$.a.z', 3), JSON_KEYS(j) FROM t`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {"x": 0, "z": 3}, "b": {"x": 0}}`), types.MustJSON(`["x"]`)}},
+			},
+			{
+				Query:    `SELECT JSON_INSERT('{}', '$.a', j, '$.b', j, '$.a.z', 3), j FROM t`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {"x": 0, "z": 3}, "b": {"x": 0}}`), types.MustJSON(`{"x": 0}`)}},
+			},
+			{
+				Query: `UPDATE t SET j = JSON_SET('{}', '$.a', j, '$.b', j, '$.a.z', 3)`,
+				Expected: []sql.Row{
+					{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}},
+				},
+			},
+			{
+				Query:    `SELECT j FROM t`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {"x": 0, "z": 3}, "b": {"x": 0}}`)}},
+			},
+			{
+				Query:    `SELECT CAST(JSON_SET(JSON_OBJECT('a', 1.5), '$.b', 3) AS CHAR), CAST(JSON_INSERT(JSON_ARRAY(2.5), '$[1]', 1) AS CHAR)`,
+				Expected: []sql.Row{{`{"a": 1.5, "b": 3}`, `[2.5, 1]`}},
+			},
+		},
+	},
 }

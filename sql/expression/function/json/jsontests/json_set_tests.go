@@ -31,6 +31,8 @@ func JsonSetTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 
 	jsonInput := prepare(t, `{"a": 1, "b": [2, 3], "c": {"d": "foo"}}`)
 
+	objectValue := map[string]interface{}{"x": 0}
+
 	return []testCase{
 		{
 			name:     "update existing",
@@ -159,6 +161,12 @@ func JsonSetTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 			f:        f2,
 			row:      sql.Row{jsonInput, "$.z", map[string]interface{}{"zz": 1.1}, "$.z.zz", 42.1},
 			expected: `{"a": 1, "b": [2, 3], "c": {"d": "foo"},"z":{"zz":42.1}}`,
+		},
+		{
+			name:     "a value set at two paths is copied",
+			f:        buildGetFieldExpressions(t, json.NewJSONSet, 7),
+			row:      sql.Row{`{}`, "$.a", objectValue, "$.b", objectValue, "$.a.z", 3},
+			expected: `{"a": {"x": 0, "z": 3}, "b": {"x": 0}}`,
 		},
 
 		// mysql> select JSON_SET(JSON_ARRAY(), "$[2]", 1 , "$[2]", 2 ,"$[2]", 3 ,"$[2]", 4);
