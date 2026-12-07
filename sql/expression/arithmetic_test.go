@@ -358,6 +358,22 @@ func TestMinus(t *testing.T) {
 	}
 }
 
+// Positive literals that the planner stores as UNSIGNED TINYINT, SMALLINT or INT are signed operands, as in MySQL.
+func TestMinusCompactUnsignedLiteral(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+
+	m := NewMinus(NewLiteral(int8(1), types.Int8), NewLiteral(uint16(32768), types.Uint16))
+	require.Equal(t, types.Int64, m.Type(ctx))
+	result, err := m.Eval(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(-32767), result)
+
+	m = NewMinus(NewLiteral(int8(1), types.Int8), NewLiteral(uint64(2), types.Uint64))
+	require.Equal(t, types.Uint64, m.Type(ctx))
+	_, err = m.Eval(ctx, nil)
+	require.True(t, sql.ErrIntegerOutOfRange.Is(err))
+}
+
 func TestMult(t *testing.T) {
 	var testCases = []struct {
 		name  string

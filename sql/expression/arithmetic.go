@@ -221,7 +221,7 @@ func (a *Arithmetic) getReturnType(ctx *sql.Context) sql.Type {
 	}
 
 	if types.IsInteger(lTyp) && types.IsInteger(rTyp) {
-		if types.IsUnsigned(lTyp) || types.IsUnsigned(rTyp) {
+		if isUnsignedOperand(a.LeftChild, lTyp) || isUnsignedOperand(a.RightChild, rTyp) {
 			if a.Op == sqlparser.MinusStr && sql.LoadSqlMode(ctx).ModeEnabled(sql.NO_UNSIGNED_SUBTRACTION) {
 				return types.Int64
 			}
@@ -354,11 +354,27 @@ func (a *Arithmetic) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	return result, nil
 }
 
+// isUnsignedOperand reports whether an operand of type |typ| makes integer arithmetic unsigned. Integer literals are
+// signed in MySQL, but the planner stores small positive literals as UNSIGNED TINYINT, SMALLINT or INT when that is
+// the smallest type that fits them, so those literals count as signed here.
+func isUnsignedOperand(e sql.Expression, typ sql.Type) bool {
+	if !types.IsUnsigned(typ) {
+		return false
+	}
+	if lit, ok := e.(*Literal); ok {
+		switch lit.Value().(type) {
+		case uint8, uint16, uint32:
+			return false
+		}
+	}
+	return true
+}
+
 // evalInteger evaluates integer arithmetic exactly and rejects results outside the signed or unsigned BIGINT range.
 func (a *Arithmetic) evalInteger(ctx *sql.Context, lval, rval interface{}) (interface{}, error) {
 	typ := a.Type(ctx)
-	leftUnsigned := types.IsUnsigned(a.LeftChild.Type(ctx))
-	rightUnsigned := types.IsUnsigned(a.RightChild.Type(ctx))
+	leftUnsigned := isUnsignedOperand(a.LeftChild, a.LeftChild.Type(ctx))
+	rightUnsigned := isUnsignedOperand(a.RightChild, a.RightChild.Type(ctx))
 	if leftUnsigned != rightUnsigned || (!types.IsUnsigned(typ) && (leftUnsigned || rightUnsigned)) {
 		return a.evalMixedInteger(ctx, typ, lval, rval)
 	}
@@ -470,7 +486,7 @@ func (a *Arithmetic) evalMixedInteger(ctx *sql.Context, typ sql.Type, lval, rval
 
 // evalMixedUnsignedInteger evaluates an unsigned result without constructing intermediate signed magnitudes.
 func (a *Arithmetic) evalMixedUnsignedInteger(ctx *sql.Context, lVal, rVal any) (any, error) {
-	leftUnsigned := types.IsUnsigned(a.LeftChild.Type(ctx))
+	leftUnsigned := isUnsignedOperand(a.LeftChild, a.LeftChild.Type(ctx))
 	var unsignedValue uint64
 	var signedValue int64
 	if leftUnsigned {

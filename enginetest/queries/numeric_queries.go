@@ -549,6 +549,46 @@ var NumericScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12592
+		Name: "integer literals stay signed in arithmetic",
+		// MySQL-only: PostgreSQL does not support unsigned integer types.
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, n INT, u INT UNSIGNED)",
+			"INSERT INTO t VALUES (1, 100, 100)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT 1 - 128, 1 - 255, 1 - 32768, 1 - 65535, 1 - 2147483648, 1 - 4294967295",
+				Expected: []sql.Row{{int64(-127), int64(-254), int64(-32767), int64(-65534), int64(-2147483647), int64(-4294967294)}},
+			},
+			{
+				Query:    "SELECT 1000 - 40000, -300 + 200, -5 * 200, 0 - 200, -1 - 200, 1 - (0 + 32768)",
+				Expected: []sql.Row{{int64(-39000), int64(-100), int64(-1000), int64(-200), int64(-201), int64(-32767)}},
+			},
+			{
+				Query:    "SELECT n - 200 FROM t",
+				Expected: []sql.Row{{int64(-100)}},
+			},
+			{
+				Query:    "UPDATE t SET n = n - 200 WHERE id = 1",
+				Expected: []sql.Row{{NewUpdateResult(1, 1)}},
+			},
+			{
+				Query:    "SELECT n FROM t",
+				Expected: []sql.Row{{int32(-100)}},
+			},
+			{
+				Query:       "SELECT u - 200 FROM t",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+			{
+				Query:       "SELECT 1 - 18446744073709551615",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11411
 		Name: "integer arithmetic rejects signed and unsigned BIGINT overflow",
 		// MySQL-only: PostgreSQL does not support unsigned integer types.
