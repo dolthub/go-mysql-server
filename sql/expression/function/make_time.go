@@ -97,8 +97,14 @@ func splitSecsDec(secsMicrosDec *apd.Decimal) (secs, micros int64, overflow bool
 	secsMicrosDec.Modf(secsDec, microsDec)
 	microsDec.Exponent += types.MaxDatetimePrecision
 	microsDec, _ = sql.DecimalRound(microsDec, 0)
-	secs, _ = secsDec.Int64()
-	micros, _ = microsDec.Int64()
+	secs, err := secsDec.Int64()
+	if err != nil {
+		return 0, 0, true
+	}
+	micros, err = microsDec.Int64()
+	if err != nil {
+		return 0, 0, true
+	}
 	return secs, micros, false
 }
 
@@ -129,7 +135,11 @@ func (m *MakeTime) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 		return nil, err
 	}
 	secs, micros, overflow := splitSecsDec(secsDec)
-	if overflow || secs < 0 || secs > types.MaxSecond {
+	if overflow {
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("DECIMAL", secsDec.Text('f')).Error())
+		return nil, nil
+	}
+	if secsDec.Negative || secs > types.MaxSecond {
 		return nil, nil
 	}
 	if hours < -types.MaxTimeHour {
