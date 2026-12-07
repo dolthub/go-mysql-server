@@ -266,7 +266,12 @@ func (b *Builder) buildDistinct(inScope *scope, distinct bool, distinctOn ast.Ex
 }
 
 // bindSortToProjection binds every sort key in |orderByScope| to an output
-// column of |projScope| so sorting can run after Distinct(Project(...)).
+// column of |projScope| so sorting can run after deduplication on fewer rows.
+//
+// A sort placed above a projection only sees the projected row, not the raw
+// input columns from FROM. Replacing each matched key with a reference to the
+// projected column avoids reading dropped columns and prevents recomputing
+// projected expressions.
 //
 // It returns false without modifying |orderByScope| if any sort key is not
 // produced by |projScope|.
