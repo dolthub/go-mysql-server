@@ -136,7 +136,10 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 		b.attachHaving(outScope, having)
 	}
 
-	sortAfterDistinct := s.QueryOpts.Distinct && len(s.QueryOpts.DistinctOn) == 0 && bindSortToProjection(projScope, orderByScope)
+	var sortAfterDistinct bool
+	if s.QueryOpts.Distinct && len(s.QueryOpts.DistinctOn) == 0 {
+		sortAfterDistinct = bindSortToProjection(projScope, orderByScope)
+	}
 	if !sortAfterDistinct {
 		b.buildOrderBy(outScope, orderByScope)
 	}
@@ -277,17 +280,16 @@ func bindSortToProjection(projScope, orderByScope *scope) bool {
 		ref := col.scalarGf()
 		switch e := col.scalar.(type) {
 		case *expression.Literal:
-			byColID[col.id] = e
-			byExpr[strings.ToLower(e.String())] = e
+			ref = e
 		case *expression.Alias:
-			byColID[col.id] = ref
-			byExpr[strings.ToLower(e.String())] = ref
 			byExpr[strings.ToLower(e.Child.String())] = ref
 		case *expression.GetField, nil:
-			byColID[col.id] = ref
-			if e != nil {
-				byExpr[strings.ToLower(e.String())] = ref
-			}
+		default:
+			continue
+		}
+		byColID[col.id] = ref
+		if col.scalar != nil {
+			byExpr[strings.ToLower(col.scalar.String())] = ref
 		}
 	}
 	refs := make([]sql.Expression, len(orderByScope.cols))
