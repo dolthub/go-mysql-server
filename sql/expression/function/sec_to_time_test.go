@@ -34,7 +34,7 @@ func TestSecToTime(t *testing.T) {
 		precision int
 		warning   string
 	}{
-		{"null", expression.NewLiteral(nil, types.Null), nil, 6, ""},
+		{"null", expression.NewLiteral(nil, types.Null), nil, 0, ""},
 		{"integer", expression.NewLiteral(int64(3661), types.Int64), types.Timespan(3661_000000), 0, ""},
 		{"negative integer", expression.NewLiteral(int64(-1), types.Int64), types.Timespan(-1_000000), 0, ""},
 		{"more than a day", expression.NewLiteral(int64(90000), types.Int64), types.Timespan(90000_000000), 0, ""},
