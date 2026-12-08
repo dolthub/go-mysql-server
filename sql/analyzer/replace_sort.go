@@ -17,6 +17,9 @@ func replaceIdxSort(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope
 	return replaceIdxSortHelper(ctx, scope, n, nil)
 }
 
+// replaceIdxSortHelper walks |node| below |sortNode| and replaces eligible
+// table or index scans with ordered index accesses, dropping |sortNode| when
+// its ordering is satisfied.
 func replaceIdxSortHelper(ctx *sql.Context, scope *plan.Scope, node sql.Node, sortNode *plan.Sort) (sql.Node, transform.TreeIdentity, error) {
 	switch n := node.(type) {
 	case *plan.Sort:
@@ -182,33 +185,25 @@ func replaceIdxSortHelper(ctx *sql.Context, scope *plan.Scope, node sql.Node, so
 		same := transform.SameTree
 		switch c := child.(type) {
 		case *plan.Sort, *plan.IndexedTableAccess, *plan.ResolvedTable,
-			*plan.Project, *plan.Filter, *plan.Limit, *plan.Offset, *plan.Distinct, *plan.TableAlias:
+			*plan.Filter, *plan.Limit, *plan.Offset, *plan.Distinct, *plan.TableAlias:
 			newChildren[i], same, err = replaceIdxSortHelper(ctx, scope, child, sortNode)
+		case *plan.Project:
+			var childSort *plan.Sort
+			childSort, err = projectSortThroughAliases(ctx, sortNode, c)
+			if err != nil {
+				return nil, transform.SameTree, err
+			}
+			newChildren[i], same, err = replaceIdxSortHelper(ctx, scope, child, childSort)
 		case *plan.SubqueryAlias:
 			if sortNode == nil {
 				continue
 			}
-			sortConditions := make(sql.SortConditions, len(sortNode.SortConditions))
-			sameSortConditions := true
-			for i, sortCondition := range sortNode.SortConditions {
-				expr, sameExpr, _ := transform.Expr(ctx, sortCondition.Expr, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
-					if gt, ok := e.(*expression.GetField); ok {
-						if gf, ok := c.ScopeMapping[gt.Id()]; ok {
-							return gf, transform.NewTree, nil
-						}
-					}
-					return e, transform.SameTree, nil
-				})
-				if sameExpr {
-					sortConditions[i] = sortCondition
-				} else {
-					sameSortConditions = false
-					sortConditions[i] = sql.SortCondition{
-						Expr:         expr,
-						NullOrdering: sortCondition.NullOrdering,
-						Order:        sortCondition.Order,
-					}
-				}
+			sortConditions, sameSortConditions, rwErr := rewriteSortConditions(ctx, sortNode.SortConditions, func(id sql.ColumnId) (sql.Expression, bool) {
+				gf, ok := c.ScopeMapping[id]
+				return gf, ok
+			})
+			if rwErr != nil {
+				return nil, transform.SameTree, rwErr
 			}
 			if !sameSortConditions {
 				// The Sort node is used to find table aliases, but table aliases can't be found inside SubqueryAlias
@@ -302,6 +297,68 @@ func replaceIdxSortHelper(ctx *sql.Context, scope *plan.Scope, node sql.Node, so
 		return nil, transform.SameTree, err
 	}
 	return newNode, transform.NewTree, nil
+}
+
+// projectSortThroughAliases rewrites |sortNode| to replace alias references
+// defined by |proj| with their underlying expressions, matching by column ID.
+func projectSortThroughAliases(ctx *sql.Context, sortNode *plan.Sort, proj *plan.Project) (*plan.Sort, error) {
+	if sortNode == nil {
+		return nil, nil
+	}
+	var aliasByID map[sql.ColumnId]sql.Expression
+	for _, projExpr := range proj.Projections {
+		if alias, ok := projExpr.(*expression.Alias); ok && alias.Id() != 0 {
+			if aliasByID == nil {
+				aliasByID = make(map[sql.ColumnId]sql.Expression)
+			}
+			aliasByID[alias.Id()] = alias.Child
+		}
+	}
+	if len(aliasByID) == 0 {
+		return sortNode, nil
+	}
+	sortConditions, same, err := rewriteSortConditions(ctx, sortNode.SortConditions, func(id sql.ColumnId) (sql.Expression, bool) {
+		expr, ok := aliasByID[id]
+		return expr, ok
+	})
+	if err != nil {
+		return nil, err
+	}
+	if same {
+		return sortNode, nil
+	}
+	return plan.NewSort(sortConditions, proj.Child), nil
+}
+
+// rewriteSortConditions substitutes each GetField in |scs| using |lookup| and
+// returns the rewritten conditions with whether any expression changed.
+func rewriteSortConditions(ctx *sql.Context, scs sql.SortConditions, lookup func(sql.ColumnId) (sql.Expression, bool)) (sql.SortConditions, transform.TreeIdentity, error) {
+	rewritten := make(sql.SortConditions, len(scs))
+	same := transform.SameTree
+	for i, sc := range scs {
+		expr, sameExpr, err := transform.Expr(ctx, sc.Expr, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+			if gt, ok := e.(*expression.GetField); ok {
+				if repl, ok := lookup(gt.Id()); ok {
+					return repl, transform.NewTree, nil
+				}
+			}
+			return e, transform.SameTree, nil
+		})
+		if err != nil {
+			return nil, transform.SameTree, err
+		}
+		if sameExpr {
+			rewritten[i] = sc
+		} else {
+			same = transform.NewTree
+			rewritten[i] = sql.SortCondition{
+				Expr:         expr,
+				NullOrdering: sc.NullOrdering,
+				Order:        sc.Order,
+			}
+		}
+	}
+	return rewritten, same, nil
 }
 
 // buildReverseIndexedTable will attempt to take the lookup from an IndexedTableAccess, and return a new
