@@ -16,6 +16,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -236,4 +237,24 @@ func (p *Project) WithAliasDeps(aliasDeps map[string]bool) *Project {
 	np := *p
 	np.AliasDeps = aliasDeps
 	return &np
+}
+
+// PrimaryKeyOrder implements [sql.PrimaryKeyOrderer].
+func (p *Project) PrimaryKeyOrder(ctx *sql.Context) ([]int, bool, error) {
+	childKeys, ok, err := childPrimaryKeyOrder(ctx, p.Child)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	keys := make([]int, 0, len(childKeys))
+	for _, childIdx := range childKeys {
+		idx := slices.IndexFunc(p.Projections, func(proj sql.Expression) bool {
+			gf := unwrapGetField(proj)
+			return gf != nil && gf.Index() == childIdx
+		})
+		if idx < 0 {
+			return nil, false, nil
+		}
+		keys = append(keys, idx)
+	}
+	return keys, true, nil
 }

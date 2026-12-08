@@ -110,6 +110,15 @@ type Node interface {
 	IsReadOnly() bool
 }
 
+// PrimaryKeyOrderer is an optional interface for a Node whose output rows are
+// ordered by the full primary key in ascending order.
+type PrimaryKeyOrderer interface {
+	// PrimaryKeyOrder returns the output column indexes of the full primary
+	// key in ascending row order, or false when the node does not preserve
+	// ascending primary key order.
+	PrimaryKeyOrder(ctx *Context) ([]int, bool, error)
+}
+
 // NodeExecBuilder converts a sql.Node tree into a RowIter.
 type NodeExecBuilder interface {
 	Build(ctx *Context, n Node, r Row) (RowIter, error)

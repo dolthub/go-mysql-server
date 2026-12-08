@@ -16,6 +16,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dolthub/go-mysql-server/sql/mysql_db"
@@ -255,6 +256,36 @@ func (t *ResolvedTable) ReplaceTable(ctx *sql.Context, table sql.Table) (sql.Mut
 	nt := *t
 	nt.Table = table
 	return &nt, nil
+}
+
+// PrimaryKeyOrder implements [sql.PrimaryKeyOrderer].
+func (t *ResolvedTable) PrimaryKeyOrder(ctx *sql.Context) ([]int, bool, error) {
+	keys, ok := tablePrimaryKeyOrder(ctx, t)
+	return keys, ok, nil
+}
+
+// tablePrimaryKeyOrder returns the column indexes of |node|'s primary key in
+// ascending key order when its underlying table scans in primary key order.
+func tablePrimaryKeyOrder(ctx *sql.Context, node sql.TableNode) ([]int, bool) {
+	tbl := sql.GetUnderlyingTable(node.UnderlyingTable())
+	ordered, ok := tbl.(sql.PrimaryKeyOrderedTable)
+	if !ok || !ordered.IsPrimaryKeyOrdered() {
+		return nil, false
+	}
+	keys := sql.SchemaToPrimaryKeySchema(ctx, tbl, node.Schema(ctx)).PkOrdinals
+	if len(keys) == 0 || slices.Contains(keys, -1) {
+		return nil, false
+	}
+	return keys, true
+}
+
+// childPrimaryKeyOrder delegates primary key ordering to |child| when it
+// implements [sql.PrimaryKeyOrderer].
+func childPrimaryKeyOrder(ctx *sql.Context, child sql.Node) ([]int, bool, error) {
+	if orderer, ok := child.(sql.PrimaryKeyOrderer); ok {
+		return orderer.PrimaryKeyOrder(ctx)
+	}
+	return nil, false, nil
 }
 
 // TableIdNode is a distinct source of rows associated with a table
