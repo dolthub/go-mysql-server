@@ -54,6 +54,10 @@ func TestYearCompare(t *testing.T) {
 }
 
 func TestYearConvert(t *testing.T) {
+
+	t.Run("boolean inputs match integers", func(t *testing.T) {
+		assertBooleanConversion(t, Year)
+	})
 	ctx := sql.NewEmptyContext()
 	tests := []struct {
 		val         interface{}
