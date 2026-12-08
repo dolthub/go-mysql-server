@@ -28,12 +28,6 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
-// analyzeOrderBy binds |order| against |projScope| and |fromScope| into a sort
-// scope so the planner retains every column needed before sorting.
-//
-// Named aliases leave scalar nil to read the pre-projected column by ID, while
-// unnamed aliases unwrap to their child expression because they are not
-// projected below the sort.
 func (b *Builder) analyzeOrderBy(fromScope, projScope *scope, order ast.OrderBy) (outScope *scope) {
 	// Order by resolves to
 	// 1) alias in projScope
@@ -116,23 +110,11 @@ func (b *Builder) analyzeOrderBy(fromScope, projScope *scope, order ast.OrderBy)
 				if scalar == nil {
 					scalar = target.scalarGf()
 				}
-				if a, ok := target.scalar.(*expression.Alias); ok {
-					if a.Unreferencable() {
-						if fromScope.groupBy != nil {
-							for _, c := range fromScope.groupBy.outScope.cols {
-								if target.id == c.id {
-									target = c
-								}
-							}
-						} else {
-							// Evaluate the child expression directly because
-							// unnamed aliases are not emitted below the sort.
-							scalar = a.Child
+				if a, ok := target.scalar.(*expression.Alias); ok && a.Unreferencable() && fromScope.groupBy != nil {
+					for _, c := range fromScope.groupBy.outScope.cols {
+						if target.id == c.id {
+							target = c
 						}
-					} else {
-						// Leave scalar nil so the sort reads the already
-						// projected column by its ID instead of recomputing.
-						scalar = nil
 					}
 				}
 				outScope.addColumn(scopeColumn{
