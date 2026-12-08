@@ -51,8 +51,11 @@ func resolveDropConstraint(ctx *sql.Context, a *Analyzer, n sql.Node, scope *pla
 			}
 			for _, fk := range append(decFks, refFks...) {
 				if strings.ToLower(fk.Name) == strings.ToLower(dropConstraint.Name) {
-					n, err = plan.NewAlterDropForeignKey(rt.SqlDatabase.Name(), rt.Table.Name(), dropConstraint.Name).
-						WithDatabaseProvider(a.Catalog.DbProvider)
+					dropFk := plan.NewAlterDropForeignKey(rt.SqlDatabase.Name(), rt.Table.Name(), dropConstraint.Name)
+					if ds, ok := rt.SqlDatabase.(sql.DatabaseSchema); ok {
+						dropFk.SchemaName = ds.SchemaName()
+					}
+					n, err = dropFk.WithDatabaseProvider(a.Catalog.DbProvider)
 					return n, transform.NewTree, err
 				}
 			}

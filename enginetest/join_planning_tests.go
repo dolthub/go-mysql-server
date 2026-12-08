@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/enginetest/setup"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -40,8 +41,9 @@ type JoinPlanTest struct {
 	// order is a list of acceptable join plan orders.
 	// used for statistics test plans that are unlikely but otherwise
 	// cause flakes in CI for lack of seed control.
-	order [][]string
-	skip  bool
+	order       [][]string
+	expectedErr *errors.Kind
+	skip        bool
 }
 
 type joinPlanScript struct {
@@ -51,6 +53,27 @@ type joinPlanScript struct {
 }
 
 var JoinPlanningTests = []joinPlanScript{
+	{
+		name: "reversed merge join with NULL keys",
+		setup: []string{
+			"create table xy (x int primary key, y int, index y_idx(y));",
+			"create table ab (a int primary key, b int, index b_idx(b));",
+			"insert into xy values (1, null), (2, 1), (3, 2), (4, 3);",
+			"insert into ab values (1, null), (2, 2), (3, 3), (4, 4);",
+		},
+		tests: []JoinPlanTest{
+			{
+				q:     "select /*+ JOIN_ORDER(xy, ab) MERGE_JOIN(xy, ab) */ x, a from xy join ab on y = b order by y desc",
+				types: []plan.JoinType{plan.JoinTypeMerge},
+				exp:   []sql.Row{{4, 3}, {3, 2}},
+			},
+			{
+				q:     "select /*+ JOIN_ORDER(xy, ab) MERGE_JOIN(xy, ab) */ x, a from xy left join ab on y = b order by y desc",
+				types: []plan.JoinType{plan.JoinTypeLeftOuterMerge},
+				exp:   []sql.Row{{4, 3}, {3, 2}, {2, nil}, {1, nil}},
+			},
+		},
+	},
 	{
 		// https://github.com/dolthub/dolt/issues/9977
 		name: "no filter pushdown through anti join",
@@ -97,7 +120,11 @@ var JoinPlanningTests = []joinPlanScript{
 		},
 		tests: []JoinPlanTest{
 			{
-				q:     "select count(t.*) from information_schema.columns c join information_schema.tables t on `t`.`TABLE_NAME` = `c`.`TABLE_NAME`",
+				q:           "select count(t.*) from information_schema.columns c join information_schema.tables t on `t`.`TABLE_NAME` = `c`.`TABLE_NAME`",
+				expectedErr: sql.ErrSyntaxError,
+			},
+			{
+				q:     "select count(*) from information_schema.columns c join information_schema.tables t on `t`.`TABLE_NAME` = `c`.`TABLE_NAME`",
 				types: []plan.JoinType{plan.JoinTypeHash},
 				exp:   []sql.Row{{734}},
 			},
@@ -556,7 +583,7 @@ order by 1;`,
 		tests: []JoinPlanTest{
 			{
 				q:     "select * from xy where y-1 = (select u from uv where u = 4);",
-				types: []plan.JoinType{plan.JoinTypeSemi},
+				types: []plan.JoinType{plan.JoinTypeInner},
 				exp:   []sql.Row{},
 			},
 			{
@@ -606,22 +633,22 @@ HAVING count(v) >= 1)`,
 			},
 			{
 				q:     "select * from xy where y-1 = (select u from uv where v = 2 order by 1 limit 1);",
-				types: []plan.JoinType{plan.JoinTypeHash},
+				types: []plan.JoinType{plan.JoinTypeInner},
 				exp:   []sql.Row{{3, 3}},
 			},
 			{
 				q:     "select * from xy where x != (select u from uv where v = 2 order by 1 limit 1) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeLeftOuterMerge},
+				types: []plan.JoinType{plan.JoinTypeLeftOuterExcludeNulls},
 				exp:   []sql.Row{{0, 2}, {1, 0}, {3, 3}},
 			},
 			{
 				q:     "select * from xy where x != (select distinct u from uv where v = 2 order by 1 limit 1) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeLeftOuterMerge},
+				types: []plan.JoinType{plan.JoinTypeLeftOuterExcludeNulls},
 				exp:   []sql.Row{{0, 2}, {1, 0}, {3, 3}},
 			},
 			{
 				q:     "select * from xy where (x,y+1) = (select u,v from uv where v = 2 order by 1 limit 1) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeHash},
+				types: []plan.JoinType{plan.JoinTypeInner},
 				exp:   []sql.Row{{2, 1}},
 			},
 			{
@@ -720,27 +747,27 @@ FROM xy
 		tests: []JoinPlanTest{
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, xy) */ * from xy where y >= (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{0, 2}, {3, 3}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, xy) */ * from xy where x <= (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{0, 2}, {1, 0}, {2, 1}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, xy) */ * from xy where x < (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{0, 2}, {1, 0}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv,xy) */ * from xy where x > (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{3, 3}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, uv_1) */ * from uv where v <=> (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{2, 2}, {3, 2}},
 			},
 		},
@@ -865,17 +892,17 @@ where u in (select * from rec);`,
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(xy,uv) */ * from xy where x < (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{0, 2}, {1, 0}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(xy,uv) */ * from xy where x > (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{3, 3}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, uv_1) */ * from uv where v <=> (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{2, 2}, {3, 2}},
 			},
 		},
@@ -1849,6 +1876,8 @@ func TestJoinPlanning(t *testing.T, harness Harness) {
 	runJoinPlanningTests(t, harness, JoinPlanningTests)
 }
 
+// runJoinPlanningTests runs each join planning script in |tests| against
+// |harness| and verifies its expected plan, results, or error.
 func runJoinPlanningTests(t *testing.T, harness Harness, tests []joinPlanScript) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1861,6 +1890,10 @@ func runJoinPlanningTests(t *testing.T, harness Harness, tests []joinPlanScript)
 			e := MustNewEngine(t, harness)
 			defer e.Close()
 			for _, tt := range tt.tests {
+				if tt.expectedErr != nil {
+					AssertErr(t, e, harness, tt.q, nil, tt.expectedErr)
+					continue
+				}
 				if tt.types != nil {
 					evalJoinTypeTest(t, harness, e, tt.q, tt.types, tt.skip)
 				}

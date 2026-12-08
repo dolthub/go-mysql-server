@@ -27,6 +27,10 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/transform"
 )
 
+// SubqueryEvaluator runs a scalar subquery on its own before the query containing it has been built.
+// The subquery must not use any columns from the query containing it.
+type SubqueryEvaluator func(ctx *sql.Context, sq *plan.Subquery, qFlags *sql.QueryFlags) (interface{}, error)
+
 type Builder struct {
 	overrides sql.BuilderOverrides
 	// EventScheduler is used to communicate with the event scheduler
@@ -36,6 +40,7 @@ type Builder struct {
 	parser          sql.Parser
 	currentDatabase sql.Database
 	cat             sql.Catalog
+	subqueryEval    SubqueryEvaluator
 
 	qFlags     *sql.QueryFlags
 	f          *factory
@@ -201,6 +206,10 @@ func (b *Builder) SetBindingsWithExpr(bindings map[string]sql.Expression) {
 
 func (b *Builder) SetParserOptions(opts ast.ParserOptions) {
 	b.parserOpts = opts
+}
+
+func (b *Builder) SetSubqueryEvaluator(eval SubqueryEvaluator) {
+	b.subqueryEval = eval
 }
 
 func (b *Builder) BindCtx() *BindvarContext {
@@ -612,7 +621,7 @@ func (b *Builder) BuildColumnDefaultValueWithTable(defExpr ast.Expr, tableExpr a
 	if tableExpr != nil {
 		outscope = b.buildDataSource(outscope, tableExpr)
 	}
-	return b.convertDefaultExpression(outscope, defExpr, typ, nullable)
+	return b.convertDefaultExpression(outscope, defExpr, "", typ, nullable)
 }
 
 // DisableAuth disables all authorization checks.

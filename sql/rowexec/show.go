@@ -440,6 +440,12 @@ func (b *BaseBuilder) buildShowCreateTrigger(ctx *sql.Context, n *plan.ShowCreat
 	return nil, sql.ErrTriggerDoesNotExist.New(n.TriggerName)
 }
 
+// buildShowColumns constructs the column-metadata iterator for SHOW COLUMNS,
+// SHOW FULL COLUMNS, and DESCRIBE statements.
+//
+// Column defaults and EXTRA flags delegate to [sql.SchemaFormatter] and
+// [sql.FormatColumnExtra] so dialect-specific display rules stay aligned with
+// catalog metadata tables.
 func (b *BaseBuilder) buildShowColumns(ctx *sql.Context, n *plan.ShowColumns, row sql.Row) (sql.RowIter, error) {
 	span, _ := ctx.Span("plan.ShowColumns")
 
@@ -482,13 +488,8 @@ func (b *BaseBuilder) buildShowColumns(ctx *sql.Context, n *plan.ShowColumns, ro
 		}
 
 		var defaultVal interface{}
-		if col.Default != nil {
-			defaultVal = col.Default.String()
-		} else {
-			// From: https://dev.mysql.com/doc/refman/8.0/en/show-columns.html
-			// The default value for the column. This is NULL if the column has an explicit default of NULL,
-			// or if the column definition includes no DEFAULT clause.
-			defaultVal = nil
+		if formatted, ok := b.schemaFormatter.FormatColumnDefault(ctx, col.Default); ok {
+			defaultVal = formatted
 		}
 
 		extra := sql.FormatColumnExtra(col)

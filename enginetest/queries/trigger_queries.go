@@ -5257,4 +5257,51 @@ var TriggerErrorTests = []ScriptTest{
 				FOR EACH ROW BEGIN SET NEW.value = UPPER(NEW.value); END;`,
 		ExpectedErr: sql.ErrIdentifierIsTooLong,
 	},
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4114
+		// https://github.com/dolthub/dolt/issues/2173
+		Name:    "data too long in trigger",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE u (id INT PRIMARY KEY, c VARCHAR(2))",
+			"INSERT INTO u VALUES (1, 'ok'), (2, 'ok')",
+			"CREATE TRIGGER bi_u BEFORE INSERT ON u FOR EACH ROW SET NEW.c = IF(NEW.id = 4, 'long', NEW.c)",
+			"CREATE TRIGGER bu_u BEFORE UPDATE ON u FOR EACH ROW SET NEW.c = IF(NEW.id = 2, 'long', NEW.c)",
+			"CREATE TABLE t_odku (id INT PRIMARY KEY, c VARCHAR(2), hits INT DEFAULT 0)",
+			"INSERT INTO t_odku VALUES (1, 'ok', 0), (2, 'ok', 0)",
+			"CREATE TRIGGER bu_t_odku BEFORE UPDATE ON t_odku FOR EACH ROW SET NEW.hits = OLD.hits + 1",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "INSERT INTO u VALUES (4, 'ok')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "INSERT INTO u VALUES (3, 'ok'), (4, 'ok')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "UPDATE u SET c = 'ok' WHERE id = 2",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "UPDATE u SET c = 'ok' ORDER BY id",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "INSERT INTO u VALUES (1, 'ok'), (2, 'ok') ON DUPLICATE KEY UPDATE c = 'ok'",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "INSERT INTO t_odku (id, c) VALUES (3, 'ok'), (2, 'ok') ON DUPLICATE KEY UPDATE c = 'long'",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 2",
+			},
+		},
+	},
 }

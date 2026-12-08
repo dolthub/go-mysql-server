@@ -633,6 +633,21 @@ func (t *TimestampDiff) WithChildren(ctx *sql.Context, children ...sql.Expressio
 	return NewTimestampDiff(ctx, children[0], children[1], children[2]), nil
 }
 
+// convertTimestampDiffArg converts |val| to a datetime. If |val| is not a valid datetime, it adds an incorrect datetime
+// value warning and returns false.
+func convertTimestampDiffArg(ctx *sql.Context, val interface{}) (time.Time, bool) {
+	res, _, err := types.DatetimeMaxPrecision.Convert(ctx, val)
+	t, ok := res.(time.Time)
+	if !ok || (err != nil && !sql.IsConvertWarning(err)) {
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrIncorrectValue.New("datetime", val).Error())
+		return time.Time{}, false
+	}
+	if err != nil {
+		sql.HandleConvertWarning(ctx, err)
+	}
+	return t, true
+}
+
 // Eval implements the sql.Expression interface.
 func (t *TimestampDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if t.unit == nil {
@@ -658,15 +673,12 @@ func (t *TimestampDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error)
 		return nil, nil
 	}
 
-	expr1, _, err = types.DatetimeMaxPrecision.Convert(ctx, expr1)
-	if err != nil && !sql.HandleConvertWarning(ctx, err) {
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+	time1, ok := convertTimestampDiffArg(ctx, expr1)
+	if !ok {
 		return nil, nil
 	}
-
-	expr2, _, err = types.DatetimeMaxPrecision.Convert(ctx, expr2)
-	if err != nil && !sql.HandleConvertWarning(ctx, err) {
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+	time2, ok := convertTimestampDiffArg(ctx, expr2)
+	if !ok {
 		return nil, nil
 	}
 
@@ -679,9 +691,6 @@ func (t *TimestampDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error)
 	}
 
 	unit = strings.TrimPrefix(strings.ToLower(unit.(string)), "sql_tsi_")
-
-	time1 := expr1.(time.Time)
-	time2 := expr2.(time.Time)
 
 	var res int64
 	switch unit {

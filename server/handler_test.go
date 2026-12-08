@@ -243,12 +243,18 @@ func TestHandlerErrors(t *testing.T) {
 		lastRowsAffected uint64
 	}
 
-	setupCommands := []string{"CREATE TABLE `test_table` ( `id` INT NOT NULL PRIMARY KEY, `v` INT );"}
+	setupCommands := []string{
+		"CREATE TABLE `test_table` ( `id` INT NOT NULL PRIMARY KEY, `v` INT );",
+		"SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'",
+		"CREATE TABLE t (id int PRIMARY KEY, req int NOT NULL, chk int NOT NULL, CONSTRAINT chk_pos CHECK (chk > 0))",
+		"INSERT INTO t VALUES (1, 1, 1)",
+	}
 
 	tests := []struct {
 		name              string
 		query             string
 		expectedErrorCode int
+		expectedSQLState  string
 	}{
 		{
 			name:              "insert with nonexistent field name",
@@ -270,6 +276,56 @@ func TestHandlerErrors(t *testing.T) {
 			query:             "USE does_not_exist_db;",
 			expectedErrorCode: mysql.ERBadDb,
 		},
+		// https://github.com/dolthub/dolt/issues/12665
+		{
+			name:              "missing default on NOT NULL column",
+			query:             "INSERT INTO t (id, chk) VALUES (2, 1)",
+			expectedErrorCode: mysql.ERNoDefaultForField,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
+		{
+			name:              "insert check constraint violated",
+			query:             "INSERT INTO t (id, req, chk) VALUES (3, 1, -1)",
+			expectedErrorCode: 3819,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
+		{
+			name:              "update check constraint violated",
+			query:             "UPDATE t SET chk = -1 WHERE id = 1",
+			expectedErrorCode: 3819,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
+		{
+			name:              "alter table check constraint violated",
+			query:             "ALTER TABLE t ADD CONSTRAINT chk_req CHECK (req > 10)",
+			expectedErrorCode: 3819,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
+		{
+			name:              "invalid timestamp default in CREATE TABLE",
+			query:             "CREATE TABLE ts (target timestamp NOT NULL DEFAULT '1970-01-01 00:00:00')",
+			expectedErrorCode: mysql.ERInvalidDefault,
+			expectedSQLState:  mysql.SSClientError,
+		},
+		{
+			name:              "invalid numeric enum default in CREATE TABLE",
+			query:             "CREATE TABLE e2 (e ENUM('a', 'b') DEFAULT 1)",
+			expectedErrorCode: mysql.ERInvalidDefault,
+			expectedSQLState:  mysql.SSClientError,
+		},
+		// https://github.com/dolthub/dolt/issues/12681
+		{
+			name:              "st_asgeojson with out of range options",
+			query:             "SELECT ST_AsGeoJSON(ST_GeomFromText('POINT(10 11)'), 100, -1)",
+			expectedErrorCode: mysql.ErrWrongValueForType,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
+		{
+			name:              "st_geomfromgeojson with out of range option",
+			query:             `SELECT ST_GeomFromGeoJSON('{"type":"Point","coordinates":[1,2]}', 5)`,
+			expectedErrorCode: mysql.ErrWrongValueForType,
+			expectedSQLState:  mysql.SSUnknownSQLState,
+		},
 	}
 
 	handler.ComInitDB(dummyConn, "test")
@@ -289,6 +345,9 @@ func TestHandlerErrors(t *testing.T) {
 			sqlErr, isSqlError := err.(*mysql.SQLError)
 			require.True(t, isSqlError)
 			require.Equal(t, test.expectedErrorCode, sqlErr.Number())
+			if test.expectedSQLState != "" {
+				require.Equal(t, test.expectedSQLState, sqlErr.SQLState())
+			}
 		})
 	}
 }
@@ -332,7 +391,7 @@ func TestHandlerComResetConnection(t *testing.T) {
 	require.NoError(t, err)
 	sess, err := handler.sm.getOrCreateSession(ctx, dummyConn)
 	require.NoError(t, err)
-	_, cached := sess.GetPreparedQuery(prepareData.PrepareStmt)
+	_, _, cached := sess.GetPreparedQuery(prepareData.PrepareStmt)
 	require.True(t, cached)
 	err = handler.ComQuery(context.Background(), dummyConn, "SET @userVar = 42;", func(res *sqltypes.Result, more bool) error {
 		return nil
@@ -350,7 +409,7 @@ func TestHandlerComResetConnection(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	_, cached = ctx.Session.GetPreparedQuery(prepareData.PrepareStmt)
+	_, _, cached = ctx.Session.GetPreparedQuery(prepareData.PrepareStmt)
 	require.False(t, cached)
 	err = handler.ComQuery(context.Background(), dummyConn, "SELECT @userVar;", func(res *sqltypes.Result, more bool) error {
 		require.True(t, res.Rows[0][0].IsNull())
@@ -826,7 +885,9 @@ func TestServerEventListener(t *testing.T) {
 
 	sess, err := handler.sm.getOrCreateSession(context.Background(), conn3)
 	require.NoError(err)
-	require.NotNil(sess.GetPreparedQuery(query))
+	preparedStmt, _, ok := sess.GetPreparedQuery(query)
+	require.True(ok)
+	require.NotNil(preparedStmt)
 
 	handler.ConnectionClosed(conn3)
 }
@@ -1433,6 +1494,192 @@ func TestHandlerCountMatchedRowsOnUpdate(t *testing.T) {
 				})
 				require.NoError(t, err)
 				require.Equal(t, test.want, got, test.query)
+			}
+		})
+	}
+}
+
+// TestHandlerFailedAutocommitStatementEndsTransaction checks that a write that fails in autocommit mode ends its
+// transaction, so the session's next statement sees what other sessions committed in the meantime.
+func TestHandlerFailedAutocommitStatementEndsTransaction(t *testing.T) {
+	for _, failingWrite := range []string{
+		"INSERT INTO documents VALUES ('doc-a', 'alice-tenant')",
+		"INSERT INTO documents VALUES ('doc-z', 'zed-tenant'), ('doc-a', 'alice-tenant')",
+		"UPDATE documents SET id = 'doc-a' WHERE id = 'doc-z'",
+	} {
+		t.Run(failingWrite, func(t *testing.T) {
+			e, pro := setupMemDB(require.New(t))
+			handler := &Handler{
+				e: e,
+				sm: newTestSessionManager(e, sql.NewContext, testSessionBuilder(e, pro), sql.NoopTracer, pro.Database,
+					sql.NewMemoryManager(nil), "foo"),
+			}
+			ignoreResult := func(*sqltypes.Result, bool) error { return nil }
+			countDocuments := func(conn *mysql.Conn) int64 {
+				var count int64
+				err := handler.ComQuery(context.Background(), conn, "SELECT COUNT(*) FROM documents", func(res *sqltypes.Result, more bool) error {
+					var err error
+					count, err = strconv.ParseInt(res.Rows[0][0].ToString(), 10, 64)
+					return err
+				})
+				require.NoError(t, err)
+				return count
+			}
+
+			writer := newConn(1)
+			handler.NewConnection(writer)
+			require.NoError(t, handler.ComInitDB(writer, "test"))
+			require.NoError(t, handler.ComQuery(context.Background(), writer, "CREATE TABLE documents (id VARCHAR(128) PRIMARY KEY, tenant VARCHAR(128))", ignoreResult))
+			require.NoError(t, handler.ComQuery(context.Background(), writer, "INSERT INTO documents VALUES ('doc-a', 'alice-tenant')", ignoreResult))
+
+			reader := newConn(2)
+			handler.NewConnection(reader)
+			require.NoError(t, handler.ComInitDB(reader, "test"))
+			if strings.HasPrefix(failingWrite, "UPDATE") {
+				require.NoError(t, handler.ComQuery(context.Background(), writer, "INSERT INTO documents VALUES ('doc-z', 'zed-tenant')", ignoreResult))
+			}
+			before := countDocuments(reader)
+
+			err := handler.ComQuery(context.Background(), reader, failingWrite, ignoreResult)
+			require.ErrorContains(t, err, "duplicate primary key")
+			require.Nil(t, handler.sm.GetSession(reader).GetTransaction())
+
+			require.NoError(t, handler.ComQuery(context.Background(), writer, "INSERT INTO documents VALUES ('doc-b', 'bob-tenant')", ignoreResult))
+
+			require.Equal(t, before+1, countDocuments(reader))
+			require.Equal(t, before+1, countDocuments(reader))
+		})
+	}
+}
+
+// TestHandlerFailedStatementKeepsExplicitTransaction checks that a write that fails inside an explicit transaction
+// leaves that transaction open, along with the writes it made before the failure.
+func TestHandlerFailedStatementKeepsExplicitTransaction(t *testing.T) {
+	e, pro := setupMemDB(require.New(t))
+	handler := &Handler{
+		e: e,
+		sm: newTestSessionManager(e, sql.NewContext, testSessionBuilder(e, pro), sql.NoopTracer, pro.Database,
+			sql.NewMemoryManager(nil), "foo"),
+	}
+	ignoreResult := func(*sqltypes.Result, bool) error { return nil }
+	documentIds := func(conn *mysql.Conn) []string {
+		var ids []string
+		err := handler.ComQuery(context.Background(), conn, "SELECT id FROM documents ORDER BY id", func(res *sqltypes.Result, more bool) error {
+			for _, row := range res.Rows {
+				ids = append(ids, row[0].ToString())
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		return ids
+	}
+
+	writer := newConn(1)
+	handler.NewConnection(writer)
+	require.NoError(t, handler.ComInitDB(writer, "test"))
+	require.NoError(t, handler.ComQuery(context.Background(), writer, "CREATE TABLE documents (id VARCHAR(128) PRIMARY KEY)", ignoreResult))
+	require.NoError(t, handler.ComQuery(context.Background(), writer, "INSERT INTO documents VALUES ('doc-a')", ignoreResult))
+
+	txConn := newConn(2)
+	handler.NewConnection(txConn)
+	require.NoError(t, handler.ComInitDB(txConn, "test"))
+	require.NoError(t, handler.ComQuery(context.Background(), txConn, "START TRANSACTION", ignoreResult))
+	require.NoError(t, handler.ComQuery(context.Background(), txConn, "INSERT INTO documents VALUES ('doc-c')", ignoreResult))
+	explicitTx := handler.sm.GetSession(txConn).GetTransaction()
+	require.NotNil(t, explicitTx)
+	require.ErrorContains(t, handler.ComQuery(context.Background(), txConn, "INSERT INTO documents VALUES ('doc-a')", ignoreResult), "duplicate primary key")
+	require.Same(t, explicitTx, handler.sm.GetSession(txConn).GetTransaction())
+
+	require.Equal(t, []string{"doc-a"}, documentIds(writer))
+	require.Equal(t, []string{"doc-a", "doc-c"}, documentIds(txConn))
+	require.NoError(t, handler.ComQuery(context.Background(), txConn, "COMMIT", ignoreResult))
+	require.Equal(t, []string{"doc-a", "doc-c"}, documentIds(writer))
+}
+
+// scriptedRowIter returns |rows| and then |nextErr| from Next, and |closeErr| from Close.
+type scriptedRowIter struct {
+	rows     []sql.Row
+	nextErr  error
+	closeErr error
+	closed   bool
+}
+
+func (i *scriptedRowIter) Next(*sql.Context) (sql.Row, error) {
+	if len(i.rows) == 0 {
+		return nil, i.nextErr
+	}
+	row := i.rows[0]
+	i.rows = i.rows[1:]
+	return row, nil
+}
+
+func (i *scriptedRowIter) Close(*sql.Context) error {
+	i.closed = true
+	return i.closeErr
+}
+
+func TestResultForOkAndEmptyIterCloseAndReportErrors(t *testing.T) {
+	okRow := sql.NewRow(types.NewOkResult(1))
+	nextErr := fmt.Errorf("next failed")
+	closeErr := fmt.Errorf("close failed")
+	resultFuncs := map[string]struct {
+		read      func(*sql.Context, sql.RowIter) (*sqltypes.Result, error)
+		firstRows []sql.Row
+	}{
+		"ok": {
+			read:      resultForOkIter,
+			firstRows: []sql.Row{okRow},
+		},
+		"empty": {
+			read: func(ctx *sql.Context, iter sql.RowIter) (*sqltypes.Result, error) {
+				return resultForEmptyIter(ctx, iter, nil)
+			},
+		},
+	}
+	for name, resultFunc := range resultFuncs {
+		t.Run(name, func(t *testing.T) {
+			ctx := sql.NewEmptyContext()
+			for _, test := range []struct {
+				name    string
+				iter    *scriptedRowIter
+				wantErr string
+			}{
+				{
+					name: "success",
+					iter: &scriptedRowIter{rows: resultFunc.firstRows, nextErr: io.EOF},
+				},
+				{
+					name:    "error on first read",
+					iter:    &scriptedRowIter{nextErr: nextErr, closeErr: closeErr},
+					wantErr: nextErr.Error(),
+				},
+				{
+					name:    "error after expected rows",
+					iter:    &scriptedRowIter{rows: resultFunc.firstRows, nextErr: nextErr, closeErr: closeErr},
+					wantErr: nextErr.Error(),
+				},
+				{
+					name:    "extra row",
+					iter:    &scriptedRowIter{rows: append(append([]sql.Row{}, resultFunc.firstRows...), okRow), nextErr: io.EOF},
+					wantErr: "result schema iterator returned more than",
+				},
+				{
+					name:    "close error",
+					iter:    &scriptedRowIter{rows: resultFunc.firstRows, nextErr: io.EOF, closeErr: closeErr},
+					wantErr: closeErr.Error(),
+				},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					result, err := resultFunc.read(ctx, test.iter)
+					require.True(t, test.iter.closed)
+					if test.wantErr == "" {
+						require.NoError(t, err)
+						require.NotNil(t, result)
+					} else {
+						require.ErrorContains(t, err, test.wantErr)
+						require.Nil(t, result)
+					}
+				})
 			}
 		})
 	}

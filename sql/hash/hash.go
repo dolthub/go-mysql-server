@@ -20,7 +20,6 @@ import (
 	"io"
 	"reflect"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -85,6 +84,44 @@ func HashOf(ctx *sql.Context, sch sql.Schema, row sql.Row) (uint64, error) {
 			continue
 		}
 
+		// TODO: we may not always have the type information available, so we check schema length.
+		//  Then, defer to original behavior
+		if i < len(sch) && sch[i] != nil {
+			switch typ := sch[i].Type.(type) {
+			case types.StringType:
+				var strVal string
+				strVal, _, err = types.ConvertToString(ctx, v, typ, nil)
+				if err != nil {
+					return 0, err
+				}
+				coll := typ.Collation()
+				if types.IsChar(typ) && !coll.IsPadSpace() {
+					strVal = coll.TrimRightSpace(strVal)
+				}
+				if len(row) <= 1 {
+					if err = coll.WriteWeightString(hash, strVal); err != nil {
+						return 0, err
+					}
+					continue
+				}
+				// Hashing each string column to a fixed-width digest keeps
+				// adjacent columns from shifting bytes across their boundary.
+				colHash := digestPool.Get().(*xxhash.Digest)
+				colHash.Reset()
+				err = coll.WriteWeightString(colHash, strVal)
+				var sum [8]byte
+				binary.LittleEndian.PutUint64(sum[:], colHash.Sum64())
+				digestPool.Put(colHash)
+				if err != nil {
+					return 0, err
+				}
+				if _, err = hash.Write(sum[:]); err != nil {
+					return 0, err
+				}
+				continue
+			}
+		}
+
 		if len(row) > 1 {
 			var length int
 			switch v := v.(type) {
@@ -93,30 +130,8 @@ func HashOf(ctx *sql.Context, sch sql.Schema, row sql.Row) (uint64, error) {
 			case []byte:
 				length = len(v)
 			}
-			if length > 0 {
-				var lenBuf [8]byte
-				binary.LittleEndian.PutUint64(lenBuf[:], uint64(length))
-				if _, err := hash.Write(lenBuf[:]); err != nil {
-					return 0, err
-				}
-			}
-		}
-
-		// TODO: we may not always have the type information available, so we check schema length.
-		//  Then, defer to original behavior
-		if i < len(sch) {
-			switch typ := sch[i].Type.(type) {
-			case types.StringType:
-				var strVal string
-				strVal, _, err = types.ConvertToString(ctx, v, typ, nil)
-				if err != nil {
-					return 0, err
-				}
-				err = typ.Collation().WriteWeightString(hash, strVal)
-				if err != nil {
-					return 0, err
-				}
-				continue
+			if err := writeLengthPrefix(hash, length); err != nil {
+				return 0, err
 			}
 		}
 		switch v := v.(type) {
@@ -178,6 +193,18 @@ func HashOf(ctx *sql.Context, sch sql.Schema, row sql.Row) (uint64, error) {
 	return hash.Sum64(), nil
 }
 
+// writeLengthPrefix writes a 64-bit little-endian length prefix to w when
+// length is positive, keeping multi-column values distinct across boundaries.
+func writeLengthPrefix(w io.Writer, length int) error {
+	if length <= 0 {
+		return nil
+	}
+	var lenBuf [8]byte
+	binary.LittleEndian.PutUint64(lenBuf[:], uint64(length))
+	_, err := w.Write(lenBuf[:])
+	return err
+}
+
 // HashOfSimple returns a hash for a single interface value
 func HashOfSimple(ctx *sql.Context, i any, t sql.Type) (uint64, sql.ConvertInRange, error) {
 	if i == nil {
@@ -201,8 +228,8 @@ func HashOfSimple(ctx *sql.Context, i any, t sql.Type) (uint64, sql.ConvertInRan
 				return 0, sql.InRange, err
 			}
 		}
-		if types.IsChar(t) {
-			str = strings.TrimRight(str, " ")
+		if types.IsChar(t) && !coll.IsPadSpace() {
+			str = coll.TrimRightSpace(str)
 		}
 		h, err := coll.HashToUint(str)
 		if err != nil {

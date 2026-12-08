@@ -556,6 +556,7 @@ func TestTableFunctions(t *testing.T) {
 		memory.IntSequenceTable{},
 		memory.LookupSequenceTable{},
 		memory.PointLookupTable{},
+		memory.RequiredLookupTable{},
 		memory.TableFunc{},
 		memory.ExponentialDistTable{},
 		memory.NormalDistTable{})
@@ -588,6 +589,41 @@ func TestExternalProcedures(t *testing.T) {
 			enginetest.TestScriptWithEngine(t, e, harness, script)
 		}()
 	}
+}
+
+// TestExternalProcedureWithUnresolvableCurrentDatabase calls an external stored procedure while the current database
+// can't be resolved. An integrator's procedure might be what repairs that.
+func TestExternalProcedureWithUnresolvableCurrentDatabase(t *testing.T) {
+	harness := enginetest.NewDefaultMemoryHarness()
+	if harness.IsUsingServer() {
+		t.Skip("sets an unresolvable current database directly on the sql.Context, which can't be done over the wire")
+	}
+	harness.Setup(setup.MydbData)
+	e, err := harness.NewEngine(t)
+	require.NoError(t, err)
+	defer e.Close()
+
+	ctx := enginetest.NewContext(harness)
+	ctx.SetCurrentDatabase("missing")
+	query := func(q string) ([]sql.Row, error) {
+		_, iter, _, err := e.Query(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		return sql.RowIterToRows(ctx, iter)
+	}
+
+	_, err = query("SET @outparam = 5")
+	require.NoError(t, err)
+	_, err = query("CALL memory_inout_add(@outparam, 11)")
+	require.NoError(t, err)
+	rows, err := query("SELECT @outparam")
+	require.NoError(t, err)
+	require.Equal(t, []sql.Row{{int64(16)}}, rows)
+
+	// A procedure that isn't external belongs to the current database
+	_, err = query("CALL not_external()")
+	require.True(t, sql.ErrDatabaseNotFound.Is(err), "unexpected error: %v", err)
 }
 
 func TestCallAsOf(t *testing.T) {
@@ -1192,6 +1228,67 @@ func newDatabase() (*sql2.DB, func()) {
 		panic(err)
 	}
 	return db, func() { srv.Close() }
+}
+
+// TestFailedAutocommitWriteOverServerSeesLaterCommits checks, over a real client connection, that a connection whose
+// autocommit write failed reads what another connection committed after the failure.
+func TestFailedAutocommitWriteOverServerSeesLaterCommits(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		setup        []string
+		failingWrite string
+	}{
+		{
+			name:         "duplicate key insert",
+			failingWrite: "INSERT INTO documents VALUES ('doc-a', 'alice-tenant')",
+		},
+		{
+			name:         "multi-row insert failing on its second row",
+			failingWrite: "INSERT INTO documents VALUES ('doc-z', 'zed-tenant'), ('doc-a', 'alice-tenant')",
+		},
+		{
+			name:         "duplicate key update",
+			setup:        []string{"INSERT INTO documents VALUES ('doc-z', 'zed-tenant')"},
+			failingWrite: "UPDATE documents SET id = 'doc-a' WHERE id = 'doc-z'",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, stopServer := newDatabase()
+			defer stopServer()
+			defer db.Close()
+			ctx := context.Background()
+
+			other, err := db.Conn(ctx)
+			require.NoError(t, err)
+			defer other.Close()
+			setup := append([]string{
+				"CREATE TABLE documents (id VARCHAR(128) PRIMARY KEY, tenant VARCHAR(128))",
+				"INSERT INTO documents VALUES ('doc-a', 'alice-tenant')",
+			}, test.setup...)
+			for _, query := range setup {
+				_, err = other.ExecContext(ctx, query)
+				require.NoError(t, err)
+			}
+
+			failing, err := db.Conn(ctx)
+			require.NoError(t, err)
+			defer failing.Close()
+			countDocuments := func(conn *sql2.Conn) int {
+				var count int
+				require.NoError(t, conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM documents").Scan(&count))
+				return count
+			}
+			before := countDocuments(failing)
+
+			_, err = failing.ExecContext(ctx, test.failingWrite)
+			require.ErrorContains(t, err, "duplicate primary key")
+			_, err = other.ExecContext(ctx, "INSERT INTO documents VALUES ('doc-b', 'bob-tenant')")
+			require.NoError(t, err)
+
+			require.Equal(t, before+1, countDocuments(failing))
+			require.Equal(t, before+1, countDocuments(failing))
+		})
+	}
 }
 
 func TestClearAutocommitTransactionOnError(t *testing.T) {

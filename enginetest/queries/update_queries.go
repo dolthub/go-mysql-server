@@ -509,6 +509,61 @@ var UpdateScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "UPDATE with subquery in keyless tables with duplicate rows",
+		SetUpScript: []string{
+			"create table edges (src varchar(10), dst varchar(10))",
+			"insert into edges values ('a', 'b'), ('b', 'c')",
+			"create table target (src varchar(10), dst varchar(10))",
+			"insert into target values ('a', 'b'), ('b', 'c'), ('a', 'b'), ('b', 'c'), ('c', 'd')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "update target set dst = 'z' where src in (select src from edges)",
+				Expected: []sql.Row{
+					{types.OkResult{
+						RowsAffected: 4,
+						Info: plan.UpdateInfo{
+							Matched: 4,
+							Updated: 4,
+						},
+					}},
+				},
+			},
+			{
+				Query: "select * from target order by src, dst",
+				Expected: []sql.Row{
+					{"a", "z"},
+					{"a", "z"},
+					{"b", "z"},
+					{"b", "z"},
+					{"c", "d"},
+				},
+			},
+			{
+				Query: "update target set dst = 'y' where exists (select 1 from edges where edges.src = target.src)",
+				Expected: []sql.Row{
+					{types.OkResult{
+						RowsAffected: 4,
+						Info: plan.UpdateInfo{
+							Matched: 4,
+							Updated: 4,
+						},
+					}},
+				},
+			},
+			{
+				Query: "select * from target order by src, dst",
+				Expected: []sql.Row{
+					{"a", "y"},
+					{"a", "y"},
+					{"b", "y"},
+					{"b", "y"},
+					{"c", "d"},
+				},
+			},
+		},
+	},
+	{
 		// This is a script test here because every table in the harness setup data is in all lowercase
 		Name:    "case insensitive update with insubqueries and update joins",
 		Dialect: "mysql",
@@ -1046,7 +1101,7 @@ var UpdateIgnoreScripts = []ScriptTest{
 				Query:                 "UPDATE IGNORE checksTable SET pk = pk + 1 where pk = 4",
 				Expected:              []sql.Row{{NewUpdateResult(1, 0)}},
 				ExpectedWarningsCount: 1,
-				ExpectedWarning:       mysql.ERUnknownError,
+				ExpectedWarning:       3819,
 			},
 			{
 				Query:    "SELECT * from checksTable ORDER BY pk",
@@ -1162,7 +1217,7 @@ var UpdateErrorTests = []QueryErrorTest{
 	},
 	{
 		Query:       `UPDATE people SET height_inches = IF(SUM(*) % 2 = 0, 42, height_inches)`,
-		ExpectedErr: sql.ErrStarUnsupported,
+		ExpectedErr: sql.ErrSyntaxError,
 	},
 	{
 		Query:       `UPDATE people SET height_inches = IF(ROW_NUMBER() OVER() % 2 = 0, 42, height_inches)`,
@@ -1178,7 +1233,54 @@ var UpdateErrorScripts = []ScriptTest{
 			"insert into bad values ('good')",
 		},
 		Query:       "update bad set s = '1234567890'",
-		ExpectedErr: types.ErrLengthBeyondLimit,
+		ExpectedErr: sql.ErrDataTooLongForColumn,
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4114
+		// https://github.com/dolthub/dolt/issues/2173
+		Name:    "data too long on update",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(2), c CHAR(2), b BINARY(2), vb VARBINARY(2), tt TINYTEXT, tb TINYBLOB)",
+			"INSERT INTO s VALUES (1, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'), (2, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "UPDATE s SET v = 'é日a' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET v = CASE WHEN id = 2 THEN 'long' ELSE 'ok' END ORDER BY id",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 2",
+			},
+			{
+				Query:          "UPDATE s SET c = 'long' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET b = 'long' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'b' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET vb = 'long' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'vb' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET tt = REPEAT('a', 256) WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tt' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET tb = REPEAT('a', 256) WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tb' at row 1",
+			},
+		},
 	},
 }
 
@@ -1700,30 +1802,30 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"ts1", "timestamp", "YES", "", "NULL", "on update CURRENT_TIMESTAMP"},
-					{"ts2", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
-					{"ts3", "datetime(6)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(6)"},
-					{"ts4", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
+					{"ts1", "timestamp", "YES", "", nil, "on update CURRENT_TIMESTAMP"},
+					{"ts2", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
+					{"ts3", "datetime(6)", "YES", "", nil, "on update CURRENT_TIMESTAMP(6)"},
+					{"ts4", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
 				},
 			},
 			{
 				Query: "show columns from t;",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"ts1", "timestamp", "YES", "", "NULL", "on update CURRENT_TIMESTAMP"},
-					{"ts2", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
-					{"ts3", "datetime(6)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(6)"},
-					{"ts4", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
+					{"ts1", "timestamp", "YES", "", nil, "on update CURRENT_TIMESTAMP"},
+					{"ts2", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
+					{"ts3", "datetime(6)", "YES", "", nil, "on update CURRENT_TIMESTAMP(6)"},
+					{"ts4", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
 				},
 			},
 			{
 				Query: "show full columns from t;",
 				Expected: []sql.Row{
 					{"i", "int", nil, "NO", "PRI", nil, "", "", ""},
-					{"ts1", "timestamp", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP", "", ""},
-					{"ts2", "timestamp(3)", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)", "", ""},
-					{"ts3", "datetime(6)", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP(6)", "", ""},
-					{"ts4", "timestamp(3)", nil, "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)", "", ""},
+					{"ts1", "timestamp", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP", "", ""},
+					{"ts2", "timestamp(3)", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP(3)", "", ""},
+					{"ts3", "datetime(6)", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP(6)", "", ""},
+					{"ts4", "timestamp(3)", nil, "YES", "", nil, "on update CURRENT_TIMESTAMP(3)", "", ""},
 				},
 			},
 			{
@@ -1784,7 +1886,7 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"id", "int", "NO", "PRI", nil, ""},
-					{"ts", "timestamp(3)", "YES", "", "NULL", "on update CURRENT_TIMESTAMP(3)"},
+					{"ts", "timestamp(3)", "YES", "", nil, "on update CURRENT_TIMESTAMP(3)"},
 				},
 			},
 			{
@@ -1804,7 +1906,7 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"id", "int", "NO", "PRI", nil, ""},
-					{"ts", "timestamp(3)", "YES", "", "'2020-01-01 00:00:00'", ""},
+					{"ts", "timestamp(3)", "YES", "", "2020-01-01 00:00:00.000", ""},
 				},
 			},
 			{
@@ -1814,7 +1916,7 @@ var OnUpdateExprScripts = []ScriptTest{
 				Query: "describe t;",
 				Expected: []sql.Row{
 					{"id", "int", "NO", "PRI", nil, ""},
-					{"ts", "timestamp(3)", "YES", "", "NULL", ""},
+					{"ts", "timestamp(3)", "YES", "", nil, ""},
 				},
 			},
 		},

@@ -118,6 +118,42 @@ var CharsetCollationEngineTests = []ScriptTest{
 				Query:       "ALTER TABLE test3 MODIFY COLUMN v1 VARCHAR(255) COLLATE utf8mb4_sr_latn_0900_as_cs;",
 				ExpectedErr: sql.ErrCollationNotYetImplementedTemp,
 			},
+			{
+				// https://github.com/dolthub/dolt/issues/12680
+				Query:       "SELECT CONVERT('abc' USING ujis);",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				Query:       "SELECT CONVERT('abc' USING sjis);",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				// https://github.com/dolthub/dolt/issues/12677
+				Query:       "SELECT INET6_ATON(CONVERT('1::1' USING ucs2));",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				Query:       "SELECT CHAR(65 USING ujis);",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				Query:       "SELECT CHAR(65 USING ucs2) IS NULL;",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				Query:       "SELECT CHAR(NULL USING ujis);",
+				ExpectedErr: sql.ErrCharSetNotYetImplementedTemp,
+			},
+			{
+				// A NULL value needs no conversion.
+				Query:    "SELECT CONVERT(NULL USING ujis);",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				// Implemented character sets still convert.
+				Query:    "SELECT CONVERT('abc' USING latin1), CHAR(65 USING latin1);",
+				Expected: []sql.Row{{"abc", "A"}},
+			},
 		},
 	},
 	{
@@ -1333,6 +1369,26 @@ var CharsetCollationEngineTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12624
+		Name: "CAST(... AS CHAR(n)) and CAST(... AS BINARY(n)) truncate columns",
+		// PostgreSQL rejects CHAR(0) and LENGTH() counts characters rather than bytes.
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, s LONGTEXT, b LONGBLOB, v VARCHAR(10));",
+			"INSERT INTO t VALUES (1, 'ñbcde', 'abcde', 'ñbcde');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT CAST(s AS CHAR(2)), CAST(b AS BINARY(2)), CAST(v AS CHAR(2)), CAST(s AS CHAR(0)) FROM t;",
+				Expected: []sql.Row{{"ñb", []byte("ab"), "ñb", ""}},
+			},
+			{
+				Query:    "SELECT LENGTH(CAST(s AS CHAR(2))), LENGTH(CAST(v AS CHAR(2))) FROM t;",
+				Expected: []sql.Row{{3, 3}},
+			},
+		},
+	},
+	{
 		Name: "Issue #5482",
 		Assertions: []ScriptTestAssertion{
 			{
@@ -2174,6 +2230,296 @@ T.TABLE_SCHEMA AS 'database', T.TABLE_CATALOG AS 'catalog',
 			{
 				Query:    "select v from t except select v from t order by v;",
 				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12503
+		Name:    "GROUP BY, DISTINCT, and COUNT(DISTINCT) with explicit utf8mb4 collations",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT, c0 TEXT COLLATE utf8mb4_0900_ai_ci);",
+			"INSERT INTO t VALUES (1, 'a'), (2, 'A'), (3, 'a '), (4, 'é'), (5, 'e'), (6, NULL);",
+			"CREATE TABLE tg (id INT, c0 TEXT COLLATE utf8mb4_general_ci);",
+			"INSERT INTO tg VALUES (1, 'a'), (2, 'A'), (3, 'a '), (4, 'é'), (5, 'e'), (6, NULL);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COUNT(*) FROM (SELECT c0 FROM t GROUP BY c0) g;",
+				Expected: []sql.Row{{int64(4)}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM (SELECT DISTINCT c0 FROM t) d;",
+				Expected: []sql.Row{{int64(4)}},
+			},
+			{
+				Query:    "SELECT COUNT(DISTINCT c0) FROM t;",
+				Expected: []sql.Row{{int64(3)}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM (SELECT c0 FROM tg GROUP BY c0) g;",
+				Expected: []sql.Row{{int64(3)}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM (SELECT DISTINCT c0 FROM tg) d;",
+				Expected: []sql.Row{{int64(3)}},
+			},
+			{
+				Query:    "SELECT COUNT(DISTINCT c0) FROM tg;",
+				Expected: []sql.Row{{int64(2)}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM (SELECT DISTINCT id, c0 FROM (SELECT 1 AS id, c0 FROM t) s) d;",
+				Expected: []sql.Row{{int64(4)}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM (SELECT c0 FROM tg UNION SELECT c0 FROM tg) u;",
+				Expected: []sql.Row{{int64(3)}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM (SELECT DISTINCT c0 FROM tg ORDER BY c0) o;",
+				Expected: []sql.Row{{int64(3)}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM (SELECT DISTINCT a, b FROM (SELECT CAST(0x610062 AS BINARY) AS a, CAST(0x63 AS BINARY) AS b UNION ALL SELECT CAST(0x61 AS BINARY), CAST(0x620063 AS BINARY)) s) d;",
+				Expected: []sql.Row{{int64(2)}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM (SELECT DISTINCT a, b FROM (SELECT _utf8mb4'x' COLLATE utf8mb4_0900_bin AS a, CONCAT(CHAR(1 USING utf8mb4), 'y') COLLATE utf8mb4_0900_bin AS b UNION ALL SELECT _utf8mb4'xĀ' COLLATE utf8mb4_0900_bin, _utf8mb4'y' COLLATE utf8mb4_0900_bin) s) d;",
+				Expected: []sql.Row{{int64(2)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12342
+		Name:    "UCA collations ignore ignorable characters in comparisons, grouping, and indexes",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"SET NAMES utf8mb4;",
+			"CREATE TABLE t (id INT PRIMARY KEY, v VARCHAR(64) COLLATE utf8mb4_unicode_ci, KEY (v));",
+			"INSERT INTO t VALUES (1, 'bob'), (2, CAST(0x62E2808B6F62 AS CHAR)), (3, CAST(0xE2808B424F42E2808B AS CHAR)), (4, 'alice');",
+			"CREATE TABLE e (id INT PRIMARY KEY, v ENUM('bob', 'alice') COLLATE utf8mb4_unicode_ci);",
+			"INSERT INTO e VALUES (1, CAST(0x62E2808B6F62 AS CHAR));",
+			"CREATE TABLE u (v VARCHAR(64) COLLATE utf8mb4_unicode_ci PRIMARY KEY);",
+			"INSERT INTO u VALUES ('bob');",
+			"CREATE TABLE tc (id INT PRIMARY KEY, c_uca CHAR(10) COLLATE utf8mb4_unicode_ci, c_0900 CHAR(10) COLLATE utf8mb4_0900_ai_ci, v_uca VARCHAR(10) COLLATE utf8mb4_unicode_ci);",
+			"INSERT INTO tc VALUES (1, CAST(0x6120E2808B AS CHAR), CAST(0x6120E2808B AS CHAR), CAST(0x6120E2808B AS CHAR)), (2, 'a', 'a', 'a'), (3, 'a ', 'a ', 'a ');",
+			"CREATE TABLE t_cs (id INT PRIMARY KEY, c_mb3 VARCHAR(16) COLLATE utf8mb3_unicode_ci, c_u16 VARCHAR(16) COLLATE utf16_unicode_ci, c_u32 VARCHAR(16) COLLATE utf32_unicode_ci);",
+			"INSERT INTO t_cs VALUES (1, CAST(0x62E2808B6F62 AS CHAR), CAST(0x62E2808B6F62 AS CHAR), CAST(0x62E2808B6F62 AS CHAR)), (2, 'bob', 'bob', 'bob');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci AS zero_width_equal,
+	CAST(0xC3B6 AS CHAR) COLLATE utf8mb4_unicode_ci = 'o' COLLATE utf8mb4_unicode_ci AS accent_equal;`,
+				Expected: []sql.Row{{true, true}},
+			},
+			{
+				Query: `SELECT
+	CAST(0xE2808B626F62 AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci,
+	CAST(0x626F62E2808B AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci,
+	CAST(0xEFBBBF6200E2808BE2808CE2808D6F62 AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci,
+	CAST(0xE2808B AS CHAR) COLLATE utf8mb4_unicode_ci = '' COLLATE utf8mb4_unicode_ci,
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_unicode_ci <=> 'bob' COLLATE utf8mb4_unicode_ci,
+	STRCMP(CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_unicode_ci, 'bob' COLLATE utf8mb4_unicode_ci),
+	CAST(0x61E2808B62 AS CHAR) COLLATE utf8mb4_unicode_ci < 'ac' COLLATE utf8mb4_unicode_ci,
+	CAST(0x61E2808B64 AS CHAR) COLLATE utf8mb4_unicode_ci > 'ac' COLLATE utf8mb4_unicode_ci;`,
+				Expected: []sql.Row{{true, true, true, true, true, 0, true, true}},
+			},
+			{
+				Query: `SELECT
+	CAST(0x62096F62 AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci,
+	CAST(0x62206F62 AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci,
+	CAST(0x62C2A06F62 AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci;`,
+				Expected: []sql.Row{{false, false, false}},
+			},
+			{
+				Query: `SELECT
+	t1.c_mb3 = t2.c_mb3,
+	t1.c_u16 = t2.c_u16,
+	t1.c_u32 = t2.c_u32,
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_unicode_520_ci = 'bob' COLLATE utf8mb4_unicode_520_ci,
+	CAST(0x62F3A084806F62 AS CHAR) COLLATE utf8mb4_unicode_520_ci = 'bob' COLLATE utf8mb4_unicode_520_ci,
+	CAST(0x62E1A08E6F62 AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci,
+	CAST(0x62E1A08E6F62 AS CHAR) COLLATE utf8mb4_unicode_520_ci = 'bob' COLLATE utf8mb4_unicode_520_ci
+FROM t_cs t1 JOIN t_cs t2 ON t1.id = 1 AND t2.id = 2;`,
+				Expected: []sql.Row{{true, true, true, true, true, true, false}},
+			},
+			{
+				Query: `SELECT
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_0900_ai_ci = 'bob' COLLATE utf8mb4_0900_ai_ci,
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_0900_as_cs = 'bob' COLLATE utf8mb4_0900_as_cs,
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_0900_as_ci = 'bob' COLLATE utf8mb4_0900_as_ci,
+	CAST(0x62CC806F62 AS CHAR) COLLATE utf8mb4_0900_ai_ci = 'bob' COLLATE utf8mb4_0900_ai_ci,
+	CAST(0x62CC806F62 AS CHAR) COLLATE utf8mb4_0900_as_cs = 'bob' COLLATE utf8mb4_0900_as_cs,
+	CAST(0x62CC806F62 AS CHAR) COLLATE utf8mb4_0900_as_ci = 'bob' COLLATE utf8mb4_0900_as_ci,
+	CAST(0x62C2AD6F62 AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci,
+	CAST(0x62C2AD6F62 AS CHAR) COLLATE utf8mb4_unicode_520_ci = 'bob' COLLATE utf8mb4_unicode_520_ci,
+	CAST(0x62C2AD6F62 AS CHAR) COLLATE utf8mb4_0900_ai_ci = 'bob' COLLATE utf8mb4_0900_ai_ci;`,
+				Expected: []sql.Row{{true, true, true, true, false, false, false, false, true}},
+			},
+			{
+				Query: `SELECT
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_persian_ci = 'bob' COLLATE utf8mb4_persian_ci,
+	CAST(0x62D98E6F62 AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci,
+	CAST(0x62D98E6F62 AS CHAR) COLLATE utf8mb4_persian_ci = 'bob' COLLATE utf8mb4_persian_ci,
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_sinhala_ci = 'bob' COLLATE utf8mb4_sinhala_ci,
+	CAST(0x62E0B6826F62 AS CHAR) COLLATE utf8mb4_unicode_ci = 'bob' COLLATE utf8mb4_unicode_ci,
+	CAST(0x62E0B6826F62 AS CHAR) COLLATE utf8mb4_sinhala_ci = 'bob' COLLATE utf8mb4_sinhala_ci,
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_general_ci = 'bob' COLLATE utf8mb4_general_ci,
+	CAST(0x62006F62 AS CHAR) COLLATE utf8mb4_general_ci = 'bob' COLLATE utf8mb4_general_ci,
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_bin = 'bob' COLLATE utf8mb4_bin,
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_0900_bin = 'bob' COLLATE utf8mb4_0900_bin;`,
+				Expected: []sql.Row{{true, true, false, true, true, false, false, false, false, false}},
+			},
+			{
+				Query: `SELECT
+	CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_unicode_ci LIKE 'bob' COLLATE utf8mb4_unicode_ci,
+	CAST(0xE2808B AS CHAR) COLLATE utf8mb4_unicode_ci LIKE ' ' COLLATE utf8mb4_unicode_ci,
+	CAST(0xE2808B AS CHAR) COLLATE utf8mb4_unicode_ci LIKE CAST(0xE2808C AS CHAR) COLLATE utf8mb4_unicode_ci,
+	INSTR(CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_unicode_ci, ' ' COLLATE utf8mb4_unicode_ci),
+	SUBSTRING_INDEX(CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_unicode_ci, ' ' COLLATE utf8mb4_unicode_ci, 1);`,
+				Expected: []sql.Row{{false, false, true, 0, "b\u200bob"}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE v = 'bob' ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE v IN ('bob') ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT COUNT(*), CAST(SUM(id) AS SIGNED) FROM t GROUP BY v ORDER BY SUM(id);",
+				Expected: []sql.Row{{1, 4}, {3, 6}},
+			},
+			{
+				Query:    "SELECT COUNT(DISTINCT v) FROM t;",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM (SELECT DISTINCT 1 AS k, v FROM t) d;",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(t1, t2) */ COUNT(*) FROM t t1 JOIN t t2 ON t1.v = t2.v;",
+				Expected: []sql.Row{{10}},
+			},
+			{
+				Query:    "SELECT id, v FROM e;",
+				Expected: []sql.Row{{1, "bob"}},
+			},
+			{
+				Query:    "SELECT v FROM u WHERE v = CAST(0x62E2808B6F62 AS CHAR) COLLATE utf8mb4_unicode_ci;",
+				Expected: []sql.Row{{"bob"}},
+			},
+			{
+				Query:    "SELECT t1.id, t2.id FROM tc t1 JOIN tc t2 ON t1.c_uca = t2.c_uca WHERE t1.id < t2.id ORDER BY t1.id, t2.id;",
+				Expected: []sql.Row{{1, 2}, {1, 3}, {2, 3}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(t1, t2) */ t1.id, t2.id FROM tc t1 JOIN tc t2 ON t1.c_uca = t2.c_uca WHERE t1.id < t2.id ORDER BY t1.id, t2.id;",
+				Expected: []sql.Row{{1, 2}, {1, 3}, {2, 3}},
+			},
+			{
+				Query:    "SELECT t1.id, t2.id FROM tc t1 JOIN tc t2 ON t1.c_0900 = t2.c_0900 WHERE t1.id < t2.id ORDER BY t1.id, t2.id;",
+				Expected: []sql.Row{{2, 3}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(t1, t2) */ t1.id, t2.id FROM tc t1 JOIN tc t2 ON t1.v_uca = t2.v_uca WHERE t1.id < t2.id ORDER BY t1.id, t2.id;",
+				Expected: []sql.Row{{1, 2}, {1, 3}, {2, 3}},
+			},
+			{
+				Query: `SELECT
+	CAST(0x6120E2808B AS CHAR) COLLATE utf8mb4_unicode_ci = 'a' COLLATE utf8mb4_unicode_ci,
+	CAST(0x6120E2808B AS CHAR) COLLATE utf8mb4_unicode_ci = 'a ' COLLATE utf8mb4_unicode_ci,
+	CAST(0x6120E2808B AS CHAR) COLLATE utf8mb4_0900_ai_ci = 'a' COLLATE utf8mb4_0900_ai_ci,
+	CAST(0x6120E2808B AS CHAR) COLLATE utf8mb4_0900_ai_ci = 'a ' COLLATE utf8mb4_0900_ai_ci;`,
+				Expected: []sql.Row{{true, true, false, true}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/3829
+		Name:    "String functions convert numeric and date/time arguments to connection collation",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+			"CREATE TABLE t (n INT, d DECIMAL(10, 2), y YEAR, dt DATE, b BIT(4), s VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_swedish_ci)",
+			"INSERT INTO t VALUES (1, 2.50, 2024, '2024-01-01', b'1010', 'a')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT CONCAT(1, 2), COLLATION(CONCAT(1, 2)), COERCIBILITY(CONCAT(1, 2))",
+				Expected: []sql.Row{{"12", "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT CONCAT(n, d), COLLATION(CONCAT(n, d)), COERCIBILITY(CONCAT(n, d)), CONCAT(y, 1), COLLATION(CONCAT(y, 1)), COERCIBILITY(CONCAT(y, 1)), CONCAT(y, y), COLLATION(CONCAT(y, y)), COERCIBILITY(CONCAT(y, y)), COLLATION(CONCAT(y, NULL)), COERCIBILITY(CONCAT(y, NULL)), COLLATION(CONCAT(dt, 1)), COERCIBILITY(CONCAT(dt, 1)) FROM t",
+				Expected: []sql.Row{{"12.50", "utf8mb4_0900_ai_ci", uint64(4), "20241", "utf8mb4_0900_ai_ci", uint64(4), "20242024", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT CONCAT_WS(0, 1, 2), COLLATION(CONCAT_WS(0, 1, 2)), COERCIBILITY(CONCAT_WS(0, 1, 2)), COLLATION(CONCAT_WS(1, NULL, 2)), COERCIBILITY(CONCAT_WS(1, NULL, 2)), COLLATION(CONCAT_WS(NULL, NULL)), COERCIBILITY(CONCAT_WS(NULL, NULL))",
+				Expected: []sql.Row{{"102", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "binary", uint64(6)}},
+			},
+			{
+				Query:    "SELECT ELT(1, 2, 3), COLLATION(ELT(1, 2, 3)), COERCIBILITY(ELT(1, 2, 3)), COLLATION(ELT(1, 2, NULL)), COERCIBILITY(ELT(1, 2, NULL)), COLLATION(ELT(1, NULL, NULL)), COERCIBILITY(ELT(1, NULL, NULL)), COLLATION(ELT(s, 1, 2)), COERCIBILITY(ELT(s, 1, 2)) FROM t",
+				Expected: []sql.Row{{"2", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "binary", uint64(6), "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT COLLATION(LPAD(1, 3, 0)), COERCIBILITY(LPAD(1, 3, 0)), COLLATION(RPAD(1, 3, 0)), COERCIBILITY(RPAD(1, 3, 0)), COLLATION(REPLACE(1, 1, 2)), COERCIBILITY(REPLACE(1, 1, 2)), COLLATION(INSERT(1, 1, 1, 2)), COERCIBILITY(INSERT(1, 1, 1, 2))",
+				Expected: []sql.Row{{"utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT COLLATION(CONCAT(1, _latin1'a')), COERCIBILITY(CONCAT(1, _latin1'a')), COLLATION(CONCAT(n, _latin1'a')), COERCIBILITY(CONCAT(n, _latin1'a')), COLLATION(CONCAT(b, 1)), COERCIBILITY(CONCAT(b, 1)) FROM t",
+				Expected: []sql.Row{{"latin1_swedish_ci", uint64(4), "latin1_swedish_ci", uint64(4), "binary", uint64(2)}},
+			},
+			{
+				Query:    "SET NAMES latin1",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT COLLATION(CONCAT(1, 2)), COERCIBILITY(CONCAT(1, 2))",
+				Expected: []sql.Row{{"latin1_swedish_ci", uint64(4)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/3829
+		Name:    "FIELD() coercibility with numeric, date/time, string, and NULL arguments",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+			"CREATE TABLE t (y YEAR, dt DATE, b BIT(4), s VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_swedish_ci)",
+			"INSERT INTO t VALUES (2024, '2024-01-01', b'1010', 'a')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COLLATION(FIELD(1, 1, 2)), COERCIBILITY(FIELD(1, 1, 2)), COLLATION(FIELD(y, 2024)), COERCIBILITY(FIELD(y, 2024)), COLLATION(FIELD(y, '2024')), COERCIBILITY(FIELD(y, '2024')), COLLATION(FIELD(b, 'a')), COERCIBILITY(FIELD(b, 'a')), COLLATION(FIELD('a', 1)), COERCIBILITY(FIELD('a', 1)), COLLATION(FIELD(1, NULL)), COERCIBILITY(FIELD(1, NULL)) FROM t",
+				Expected: []sql.Row{{"binary", uint64(5), "binary", uint64(5), "binary", uint64(5), "binary", uint64(5), "binary", uint64(5), "binary", uint64(5)}},
+			},
+			{
+				Query:    "SELECT COLLATION(FIELD(dt, dt)), COERCIBILITY(FIELD(dt, dt)), COLLATION(FIELD(dt, 'a')), COERCIBILITY(FIELD(dt, 'a')), COLLATION(FIELD('a', 'a', 'b')), COERCIBILITY(FIELD('a', 'a', 'b')), COLLATION(FIELD('a', s)), COERCIBILITY(FIELD('a', s)), COLLATION(FIELD(s, 'a', 'b')), COERCIBILITY(FIELD(s, 'a', 'b')), COLLATION(FIELD('a' COLLATE utf8mb4_bin, 'a')), COERCIBILITY(FIELD('a' COLLATE utf8mb4_bin, 'a')), COLLATION(FIELD(NULL, NULL)), COERCIBILITY(FIELD(NULL, NULL)), COLLATION(FIELD(NULL, 'a')), COERCIBILITY(FIELD(NULL, 'a')) FROM t",
+				Expected: []sql.Row{{"binary", uint64(4), "binary", uint64(4), "binary", uint64(4), "binary", uint64(4), "binary", uint64(2), "binary", uint64(0), "binary", uint64(6), "binary", uint64(6)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/3829
+		Name:    "COLLATION(), COERCIBILITY(), and CHARSET() report expression metadata for NULL values",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+			"CREATE TABLE t (s VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_swedish_ci)",
+			"INSERT INTO t VALUES (NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COLLATION(s), COERCIBILITY(s), CHARSET(s) FROM t",
+				Expected: []sql.Row{{"latin1_swedish_ci", uint64(2), "latin1"}},
+			},
+			{
+				Query:    "SELECT COLLATION(CONCAT(1, NULL)), COERCIBILITY(CONCAT(1, NULL)), CHARSET(CONCAT(1, NULL)), COLLATION(CONCAT(NULL, 1)), COERCIBILITY(CONCAT(NULL, 1)), CHARSET(CONCAT(NULL, 1)), COLLATION(CONCAT(NULL, NULL)), COERCIBILITY(CONCAT(NULL, NULL)), CHARSET(CONCAT(NULL, NULL))",
+				Expected: []sql.Row{{"utf8mb4_0900_ai_ci", uint64(4), "utf8mb4", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4", "binary", uint64(6), "binary"}},
 			},
 		},
 	},

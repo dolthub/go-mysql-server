@@ -1051,6 +1051,7 @@ var QueryTests = []QueryTest{
 			{1, 1, 0, 60, 31, 32, 33, 34},
 			{1, 0, 10, 40, 21, 22, 23, 24},
 		},
+		UsesValueRowIter: true,
 	},
 	{
 		Query: `SELECT MIN(pk2) FROM three_pk WHERE pk2=1`,
@@ -1622,6 +1623,7 @@ SELECT * FROM cte WHERE  d = 2;`,
 			{1, 1},
 			{1, 0},
 		},
+		UsesValueRowIter: true,
 	},
 	{
 		Query: "SELECT pk1, pk2 FROM two_pk order by pk1 desc, pk2 desc;",
@@ -2693,6 +2695,34 @@ SELECT * FROM cte WHERE  d = 2;`,
 		},
 	},
 	{
+		Query: "SELECT mytable.s FROM mytable WHERE (SELECT othertable.i2 FROM othertable WHERE othertable.s2 = 'second') = mytable.i",
+		Expected: []sql.Row{
+			{"second row"},
+		},
+	},
+	{
+		Query: "SELECT mytable.s FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable ORDER BY othertable.i2 LIMIT 1 OFFSET 1)",
+		Expected: []sql.Row{
+			{"second row"},
+		},
+	},
+	{
+		Query: "SELECT mytable.i FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable WHERE othertable.s2 = 'third') AND mytable.s = (SELECT CONCAT(othertable.s2, ' row') FROM othertable WHERE othertable.i2 = 3)",
+		Expected: []sql.Row{
+			{1},
+		},
+	},
+	{
+		Query:    "SELECT mytable.i FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable WHERE othertable.s2 = 'third') AND mytable.s = (SELECT CONCAT(othertable.s2, ' row') FROM othertable WHERE othertable.i2 = 2)",
+		Expected: []sql.Row{},
+	},
+	{
+		Query: "SELECT pk1, pk2 FROM two_pk WHERE pk1 = (SELECT pk FROM one_pk WHERE pk = 1) AND pk2 = (SELECT pk FROM one_pk WHERE pk = 0)",
+		Expected: []sql.Row{
+			{1, 0},
+		},
+	},
+	{
 		Query: "SELECT mytable.s FROM mytable WHERE mytable.i IN (SELECT othertable.i2 FROM othertable WHERE CONCAT(othertable.s2, ' row') = mytable.s)",
 		Expected: []sql.Row{
 			{"second row"},
@@ -3520,8 +3550,9 @@ SELECT * FROM cte WHERE  d = 2;`,
 		UsesValueRowIter: true,
 	},
 	{
-		Query:    "SELECT i FROM mytable WHERE s = 'first row' ORDER BY i DESC;",
-		Expected: []sql.Row{{int64(1)}},
+		Query:            "SELECT i FROM mytable WHERE s = 'first row' ORDER BY i DESC;",
+		Expected:         []sql.Row{{int64(1)}},
+		UsesValueRowIter: true,
 	},
 	{
 		Query:    "SELECT * FROM mytable WHERE i = 2 AND s = 'third row'",
@@ -3568,8 +3599,9 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{},
 	},
 	{
-		Query:    "SELECT i FROM mytable ORDER BY i LIMIT 1 OFFSET 1;",
-		Expected: []sql.Row{{int64(2)}},
+		Query:            "SELECT i FROM mytable ORDER BY i LIMIT 1 OFFSET 1;",
+		Expected:         []sql.Row{{int64(2)}},
+		UsesValueRowIter: true,
 	},
 	{
 		Query:    "SELECT i FROM (SELECT i FROM mytable LIMIT 1) sq WHERE i = 3;",
@@ -3588,20 +3620,24 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{3}},
 	},
 	{
-		Query:    "SELECT i FROM (SELECT i FROM mytable WHERE i > 1) sq LIMIT 1;",
-		Expected: []sql.Row{{2}},
+		Query:            "SELECT i FROM (SELECT i FROM mytable WHERE i > 1) sq LIMIT 1;",
+		Expected:         []sql.Row{{2}},
+		UsesValueRowIter: true,
 	},
 	{
-		Query:    "SELECT i FROM (SELECT i FROM (SELECT i FROM mytable WHERE i > 1) sq1) sq2 LIMIT 1;",
-		Expected: []sql.Row{{2}},
+		Query:            "SELECT i FROM (SELECT i FROM (SELECT i FROM mytable WHERE i > 1) sq1) sq2 LIMIT 1;",
+		Expected:         []sql.Row{{2}},
+		UsesValueRowIter: true,
 	},
 	{
-		Query:    "SELECT i FROM (SELECT i FROM (SELECT i FROM mytable) sq1 WHERE i > 1) sq2 LIMIT 1;",
-		Expected: []sql.Row{{2}},
+		Query:            "SELECT i FROM (SELECT i FROM (SELECT i FROM mytable) sq1 WHERE i > 1) sq2 LIMIT 1;",
+		Expected:         []sql.Row{{2}},
+		UsesValueRowIter: true,
 	},
 	{
-		Query:    "SELECT i FROM (SELECT i FROM (SELECT i FROM mytable LIMIT 1) sq1 WHERE i > 1) sq2 LIMIT 10;",
-		Expected: []sql.Row{},
+		Query:            "SELECT i FROM (SELECT i FROM (SELECT i FROM mytable LIMIT 1) sq1 WHERE i > 1) sq2 LIMIT 10;",
+		Expected:         []sql.Row{},
+		UsesValueRowIter: true,
 	},
 	{
 		Query:    "SELECT i FROM mytable WHERE i NOT IN (SELECT i FROM (SELECT * FROM (SELECT i as i, s as s FROM mytable) f) s)",
@@ -3628,16 +3664,19 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{int64(2)}},
 	},
 	{
-		Query:    "SELECT i FROM mytable ORDER BY i LIMIT 1,1;",
-		Expected: []sql.Row{{int64(2)}},
+		Query:            "SELECT i FROM mytable ORDER BY i LIMIT 1,1;",
+		Expected:         []sql.Row{{int64(2)}},
+		UsesValueRowIter: true,
 	},
 	{
-		Query:    "SELECT i FROM mytable ORDER BY i LIMIT 3,1;",
-		Expected: nil,
+		Query:            "SELECT i FROM mytable ORDER BY i LIMIT 3,1;",
+		Expected:         nil,
+		UsesValueRowIter: true,
 	},
 	{
-		Query:    "SELECT i FROM mytable ORDER BY i LIMIT 2,100;",
-		Expected: []sql.Row{{int64(3)}},
+		Query:            "SELECT i FROM mytable ORDER BY i LIMIT 2,100;",
+		Expected:         []sql.Row{{int64(3)}},
+		UsesValueRowIter: true,
 	},
 	{
 		Query:    "SELECT i FROM niltable WHERE b IS NULL",
@@ -3711,12 +3750,14 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{int64(1)}, {int64(2)}, {int64(4)}, {int64(5)}},
 	},
 	{
-		Query:    "SELECT i FROM niltable WHERE i2 IS NULL ORDER BY 1",
-		Expected: []sql.Row{{int64(1)}, {int64(3)}, {int64(5)}},
+		Query:            "SELECT i FROM niltable WHERE i2 IS NULL ORDER BY 1",
+		Expected:         []sql.Row{{int64(1)}, {int64(3)}, {int64(5)}},
+		UsesValueRowIter: true,
 	},
 	{
-		Query:    "SELECT i FROM niltable WHERE i2 IS NOT NULL ORDER BY 1",
-		Expected: []sql.Row{{int64(2)}, {int64(4)}, {int64(6)}},
+		Query:            "SELECT i FROM niltable WHERE i2 IS NOT NULL ORDER BY 1",
+		Expected:         []sql.Row{{int64(2)}, {int64(4)}, {int64(6)}},
+		UsesValueRowIter: true,
 	},
 	{
 		Query:    "SELECT * FROM niltable WHERE i2 = NULL",
@@ -4886,6 +4927,33 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Query: `SELECT substring("first", -1), substring("second", -2), substring("third", -3)`,
 		Expected: []sql.Row{
 			{"t", "nd", "ird"},
+		},
+	},
+	{
+		Query: "SELECT substring(s2 FROM 2), substr(s2 FROM -2), substring(s2 FROM 1 FOR 3) FROM othertable ORDER BY i2",
+		Expected: []sql.Row{
+			{"hird", "rd", "thi"},
+			{"econd", "nd", "sec"},
+			{"irst", "st", "fir"},
+		},
+	},
+	{
+		Query: `SELECT substring("first" FROM 2), substr("second" FROM -3), substring("third" FROM 10)`,
+		Expected: []sql.Row{
+			{"irst", "ond", ""},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12678
+		Query: `SELECT substr('abcdefgh', 6, 9223372036854775807), mid('abcdefgh', -3, 9223372036854775807), substring('abcdefgh' FROM 1 FOR 9223372036854775807)`,
+		Expected: []sql.Row{
+			{"fgh", "fgh", "abcdefgh"},
+		},
+	},
+	{
+		Query: `SELECT SUBSTR('abcdefgh', 6, 9223372036854775807), MID('abcdefgh', 6, 9223372036854775807), SUBSTRING('abcdefgh' FROM 6 FOR 9223372036854775807)`,
+		Expected: []sql.Row{
+			{"fgh", "fgh", "fgh"},
 		},
 	},
 	{
@@ -9057,6 +9125,7 @@ from typestable`,
 			{6, 6, 6},
 			{7, 7, 7},
 		},
+		UsesValueRowIter: true,
 	},
 	{
 		Query: "select length(space(i)) from mytable;",
@@ -10191,6 +10260,7 @@ var KeylessQueries = []QueryTest{
 			{1, 1},
 			{2, 2},
 		},
+		UsesValueRowIter: true,
 	},
 	{
 		Query: "SELECT * FROM keyless ORDER BY c1 DESC",
@@ -10200,6 +10270,7 @@ var KeylessQueries = []QueryTest{
 			{1, 1},
 			{0, 0},
 		},
+		UsesValueRowIter: true,
 	},
 	{
 		Query: "SELECT * FROM keyless JOIN myTable where c0 = i",
@@ -10890,6 +10961,18 @@ var ErrorQueries = []QueryErrorTest{
 		ExpectedErr: sql.ErrColumnNotFound,
 	},
 	{
+		Query:       "SELECT mytable.s FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable)",
+		ExpectedErr: sql.ErrExpectedSingleRow,
+	},
+	{
+		Query:       "SELECT mytable.s FROM mytable WHERE (SELECT othertable.i2 FROM othertable) = mytable.i",
+		ExpectedErr: sql.ErrExpectedSingleRow,
+	},
+	{
+		Query:       "SELECT mytable.i FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable WHERE othertable.s2 = 'third') AND mytable.s = (SELECT othertable.s2 FROM othertable)",
+		ExpectedErr: sql.ErrExpectedSingleRow,
+	},
+	{
 		Query:       "SELECT i FROM myhistorytable AS OF MAX(abc)",
 		ExpectedErr: sql.ErrInvalidAsOfExpression,
 	},
@@ -11151,7 +11234,7 @@ var ErrorQueries = []QueryErrorTest{
 	},
 	{
 		Query:       "select SUM(*) from dual;",
-		ExpectedErr: sql.ErrStarUnsupported,
+		ExpectedErr: sql.ErrSyntaxError,
 	},
 	{
 		Query:          "create table vb_tbl (vb varbinary(123456789));",

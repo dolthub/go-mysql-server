@@ -211,3 +211,59 @@ var ReplaceErrorTests = []GenericErrorQueryTest{
 		Query: "INSERT INTO mytable SET i = null, s = 'y';",
 	},
 }
+
+// ReplaceErrorScriptTests covers REPLACE statements that return errors.
+var ReplaceErrorScriptTests = []ScriptTest{
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4114
+		// https://github.com/dolthub/dolt/issues/2173
+		Name:    "data too long on replace",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(2), c CHAR(2), b BINARY(2), vb VARBINARY(2), tt TINYTEXT, tb TINYBLOB)",
+			"INSERT INTO s VALUES (1, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'), (2, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "REPLACE INTO s (id, v) VALUES (1, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "REPLACE INTO s (id, v) VALUES (1, 'ok'), (2, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 2",
+			},
+			{
+				Query:          "REPLACE INTO s (id, v) VALUES (1, 'é日a')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "REPLACE INTO s (id, c) VALUES (1, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "REPLACE INTO s (id, b) VALUES (1, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'b' at row 1",
+			},
+			{
+				Query:          "REPLACE INTO s (id, vb) VALUES (1, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'vb' at row 1",
+			},
+			{
+				Query:          "REPLACE INTO s (id, tt) VALUES (1, REPEAT('a', 256))",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tt' at row 1",
+			},
+			{
+				Query:          "REPLACE INTO s (id, tb) VALUES (1, REPEAT('a', 256))",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tb' at row 1",
+			},
+		},
+	},
+}

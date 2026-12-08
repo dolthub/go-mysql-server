@@ -721,8 +721,8 @@ var LoadDataScripts = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:          "LOAD DATA INFILE './testdata/test9.txt' INTO TABLE lt(@@k)",
-				ExpectedErrStr: "syntax error near '@@k'",
+				Query:       "LOAD DATA INFILE './testdata/test9.txt' INTO TABLE lt(@@k)",
+				ExpectedErr: sql.ErrSyntaxError,
 			},
 			{
 				Skip:  true, // escaped column names are ok

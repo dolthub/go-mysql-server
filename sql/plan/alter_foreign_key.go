@@ -360,6 +360,7 @@ type DropForeignKey struct {
 	// table that did not yet have that foreign key.
 	DbProvider sql.DatabaseProvider
 	database   string
+	SchemaName string
 	Table      string
 	Name       string
 }
@@ -434,6 +435,7 @@ func (p *DropForeignKey) String() string {
 type RenameForeignKey struct {
 	DbProvider sql.DatabaseProvider
 	database   string
+	SchemaName string
 	Table      string
 	OldName    string
 	NewName    string

@@ -1819,7 +1819,7 @@ var CreateTableScripts = []ScriptTest{
 				Query: "DESCRIBE t",
 				Expected: []sql.Row{
 					{"pk", "int", "NO", "PRI", nil, ""},
-					{"val", "int", "YES", "", "((`pk` * 2))", "DEFAULT_GENERATED"},
+					{"val", "int", "YES", "", "(`pk` * 2)", "DEFAULT_GENERATED"},
 				},
 			},
 		},

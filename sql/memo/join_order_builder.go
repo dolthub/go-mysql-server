@@ -214,6 +214,9 @@ func (j *joinOrderBuilder) populateSubgraph(ctx *sql.Context, n sql.Node) (verte
 	case *plan.Limit:
 		_, _, group = j.populateSubgraph(ctx, n.Child)
 		group.RelProps.Limit = n.Limit
+	case *plan.Offset:
+		_, _, group = j.populateSubgraph(ctx, n.Child)
+		group.RelProps.Offset = n.Offset
 	case *plan.Project:
 		return j.buildProject(ctx, n)
 	case *plan.Sort:
@@ -635,10 +638,12 @@ func (j *joinOrderBuilder) makeEdge(ctx *sql.Context, op *operator, filters ...s
 	return e
 }
 
+const maxJoinTables = 64
+
 // checkSize prevents more than 64 tables
 func (j *joinOrderBuilder) checkSize() {
-	if len(j.vertices) > 1<<7 {
-		panic("tried joining > 64 tables")
+	if len(j.vertices) >= maxJoinTables {
+		j.m.HandleErr(sql.ErrTooManyTables.New(maxJoinTables))
 	}
 }
 
@@ -820,6 +825,8 @@ func (j *joinOrderBuilder) addJoinToGroup(
 		case *Project:
 			group = e.Child
 		case *Distinct:
+			group = e.Child
+		case *Max1Row:
 			group = e.Child
 		default:
 			j.m.HandleErr(fmt.Errorf("failed to reorder join, unexpected intermediate expression: %T", e))

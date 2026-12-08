@@ -34,7 +34,69 @@ var FunctionQueryTests = []QueryTest{
 	},
 	{
 		Query:    `SELECT FIRST_VALUE(TIME_TO_SEC('25:00:00')) OVER ()`,
-		Expected: []sql.Row{{uint64(90000)}},
+		Expected: []sql.Row{{int64(90000)}},
+	},
+	// https://github.com/dolthub/dolt/issues/12609
+	{
+		Query:    `SELECT TIME_TO_SEC('-00:00:05'), TIME_TO_SEC(TIME'-838:59:59'), TIME_TO_SEC(-100), TIME_TO_SEC(-5.5), TIME_TO_SEC(-0.5)`,
+		Expected: []sql.Row{{int64(-5), int64(-3020399), int64(-60), int64(-5), int64(0)}},
+	},
+	{
+		Query: `SELECT SEC_TO_TIME(3661), SEC_TO_TIME(-1.5), SEC_TO_TIME('90000'), SEC_TO_TIME(NULL)`,
+		Expected: []sql.Row{
+			{types.Timespan(3661_000000), types.Timespan(-1_500000), types.Timespan(90000_000000), nil}},
+	},
+	{
+		Query:    `SELECT i, SEC_TO_TIME(i * 3600) FROM mytable ORDER BY i`,
+		Expected: []sql.Row{{int64(1), types.Timespan(3600_000000)}, {int64(2), types.Timespan(7200_000000)}, {int64(3), types.Timespan(10800_000000)}},
+	},
+	{
+		Query:                 "SELECT SEC_TO_TIME('abc');",
+		Expected:              []sql.Row{{types.Timespan(0)}},
+		ExpectedWarning:       mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount: 1,
+		// MySQL's warning message differs slightly
+		ExpectedWarningMessageSubstring: "Truncated incorrect decimal(65,30) value: 'abc'",
+	},
+	{
+		Query:                           `SELECT SEC_TO_TIME(3020400)`,
+		Expected:                        []sql.Row{{types.MaxTimespan}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect time value: '3020400'",
+	},
+	{
+		Query:    `SELECT MAKETIME(1, 2, 3), MAKETIME(-25, 0, 59.5), MAKETIME(1, 2, 59.9999999), MAKETIME(1, 60, 0), MAKETIME(1, 2, 60), MAKETIME(NULL, 2, 3)`,
+		Expected: []sql.Row{{types.Timespan(3723_000000), types.Timespan(-90059_500000), types.Timespan(3780_000000), nil, nil, nil}},
+	},
+	{
+		Query:                           `SELECT MAKETIME(-839, 0, 0)`,
+		Expected:                        []sql.Row{{types.MinTimespan}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect time value: '-839:00:00'",
+	},
+	{
+		Query:                           `SELECT MAKETIME(1, 2, 18446744073709551616)`,
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect DECIMAL value: '18446744073709551616'",
+	},
+	{
+		Query:                           `SELECT MAKETIME(1, 2, 1e30)`,
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect DECIMAL value: '1000000000000000000000000000000'",
+	},
+	{
+		Query:    `SELECT MAKETIME(1, 2, -0.5)`,
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Query:    `SELECT MAKETIME(1, 2, -0.0000001)`,
+		Expected: []sql.Row{{nil}},
 	},
 	// Truncate function https://github.com/dolthub/dolt/issues/9916
 	{
@@ -125,6 +187,31 @@ var FunctionQueryTests = []QueryTest{
 		Query: "SELECT TRUNCATE('abc',1)",
 		Expected: []sql.Row{
 			{0.0},
+		},
+	},
+	// https://github.com/dolthub/dolt/issues/12669
+	{
+		Query: "SELECT TRUNCATE(1.7976931348623157e308, 1.7976931348623157e308)",
+		Expected: []sql.Row{
+			{1.7976931348623157e308},
+		},
+	},
+	{
+		Query: "SELECT TRUNCATE(1e300, 1)",
+		Expected: []sql.Row{
+			{1e300},
+		},
+	},
+	{
+		Query: "SELECT TRUNCATE(-1.5e300, -300)",
+		Expected: []sql.Row{
+			{-1e300},
+		},
+	},
+	{
+		Query: "SELECT TRUNCATE('1e300', 2)",
+		Expected: []sql.Row{
+			{1e300},
 		},
 	},
 	{
@@ -853,6 +940,46 @@ var FunctionQueryTests = []QueryTest{
 		},
 	},
 	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT DATE_FORMAT('0000-00-00', '%x-%v')",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT DATE_FORMAT('0000-00-00', '%x')",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT DATE_FORMAT('0000-00-00', '%v')",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT DATE_FORMAT('0000-00-00', '%X-%V')",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT DATE_FORMAT('0000-00-00', '%Y-%m-%d')",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
+	},
+	{
 		Query: "select time_format(time_col, '%h%p') from datetime_table order by 1",
 		Expected: []sql.Row{
 			{"03AM"},
@@ -1025,6 +1152,50 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query:    "SELECT TIMESTAMPDIFF(SECOND, null, '2007-12-31 00:00:00');",
 		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(SECOND, 1, 1)",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "1").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(microsecond, \"2020-12-12\", 1)",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "1").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(SECOND, 1, \"2020-12-12\")",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "1").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(microsecond, \"2020-12-12\", \"hi\")",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "hi").Error(),
+	},
+	{
+		Dialect:                         "mysql",
+		Query:                           "SELECT TIMESTAMPDIFF(SECOND, 'hi', 1)",
+		Expected:                        []sql.Row{{nil}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", "hi").Error(),
+	},
+	{
+		Query:    "SELECT TIMESTAMPDIFF(DAY, 20201212, 20201215)",
+		Expected: []sql.Row{{3}},
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/11944
@@ -1418,6 +1589,15 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query:    `SELECT INET_ATON("10.0.5.10")`,
 		Expected: []sql.Row{{uint64(167773450)}},
+	},
+	// https://github.com/dolthub/dolt/issues/12605
+	{
+		Query:    `SELECT INET_ATON(x'312e322e332e34'), INET_ATON(x'ff'), INET_ATON(x'312e322e332e34ff')`,
+		Expected: []sql.Row{{uint64(16909060), nil, nil}},
+	},
+	{
+		Query:    `SELECT INET_ATON(CAST(x'ff' AS BINARY(1))), INET_ATON(CONVERT(x'ff' USING binary))`,
+		Expected: []sql.Row{{nil, nil}},
 	},
 	{
 		Query:    `SELECT INET_NTOA(167773450)`,
@@ -1875,8 +2055,51 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{{"10.56789"}},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12624
+		Query:    "SELECT CAST('abc' AS CHAR(2)), CONVERT('abc', CHAR(2)), CAST('abc' AS NCHAR(2));",
+		Expected: []sql.Row{{"ab", "ab", "ab"}},
+	},
+	{
+		Query:    "SELECT CAST('abc' AS CHAR(1)), CAST('abc' AS CHAR(0)), LENGTH(CAST('abc' AS CHAR(2)));",
+		Expected: []sql.Row{{"a", "", 2}},
+	},
+	{
+		Query:                           "SELECT CAST('abc' AS CHAR(2));",
+		Expected:                        []sql.Row{{"ab"}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect CHAR(2) value: 'abc'",
+	},
+	{
+		Query:    "SELECT CAST('2020-02-29' AS CHAR(4)), CAST(DATE '2020-02-29' AS CHAR(4));",
+		Expected: []sql.Row{{"2020", "2020"}},
+	},
+	{
+		Query:    "SELECT CAST('ñbc' AS CHAR(2)), LENGTH(CAST('ñbc' AS CHAR(2)));",
+		Expected: []sql.Row{{"ñb", 3}},
+	},
+	{
+		Query:    "SELECT CAST('ab' AS CHAR(5)), CAST(NULL AS CHAR(2)), CAST(12345 AS CHAR(0));",
+		Expected: []sql.Row{{"ab", nil, ""}},
+	},
+	{
+		Query:    "SELECT CAST('abc' AS CHAR(2)) = 'ab', CONCAT(CAST('abc' AS CHAR(2)), 'x');",
+		Expected: []sql.Row{{true, "abx"}},
+	},
+	{
 		Query:    "SELECT CAST('abcdef' as BINARY(10));",
 		Expected: []sql.Row{{[]byte("abcdef\x00\x00\x00\x00")}},
+	},
+	{
+		Query:    "SELECT CAST('abc' AS BINARY(2)), CAST('abc' AS BINARY(0)), HEX(CAST('ñbc' AS BINARY(2)));",
+		Expected: []sql.Row{{[]byte("ab"), []byte{}, "C3B1"}},
+	},
+	{
+		Query:                           "SELECT CAST('abc' AS BINARY(2));",
+		Expected:                        []sql.Row{{[]byte("ab")}},
+		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
+		ExpectedWarningsCount:           1,
+		ExpectedWarningMessageSubstring: "Truncated incorrect BINARY(2) value: 'abc'",
 	},
 	{
 		Query:    `SELECT CONVERT(10.12345, DECIMAL(4,2))`,
@@ -3690,6 +3913,82 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query:    "SELECT FROM_BASE64('YmFy')",
 		Expected: []sql.Row{{[]byte("bar")}},
+	},
+	// https://github.com/dolthub/dolt/issues/12606
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('!!!!')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('YQ')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('YQ===')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('YQ==YQ==')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(' YQ==')",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(x'090a0b0c0d2059513d3d')",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64('   ')",
+		Expected: []sql.Row{{[]byte{}}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(x'ff')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(x'0059513d3d')",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(1234)",
+		Expected: []sql.Row{{[]byte{0xd7, 0x6d, 0xf8}}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(123)",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_latin7 x'a059513d3d')",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_utf8mb4 0xc2a059513d3d)",
+		Expected: []sql.Row{{nil}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_utf16 0x00a000590051003d003d)",
+		Expected: []sql.Row{{[]byte("a")}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    "SELECT FROM_BASE64(_utf32 0x000000a000000059000000510000003d0000003d)",
+		Expected: []sql.Row{{[]byte("a")}},
 	},
 
 	// Comparison Function Tests

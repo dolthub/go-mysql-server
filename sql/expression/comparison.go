@@ -269,7 +269,7 @@ func (c *comparison) IsValueExpression(ctx *sql.Context) bool {
 		return false
 	}
 	// TODO: only allow comparisons between Integers, Floats, Decimals, Bits and Year for now
-	if !types.IsNumber(c.LeftChild.Type(ctx)) || !types.IsNumber(c.RightChild.Type(ctx)) {
+	if !types.IsComparableValueType(c.LeftChild.Type(ctx)) || !types.IsComparableValueType(c.RightChild.Type(ctx)) {
 		return false
 	}
 	return l.IsValueExpression(ctx) && r.IsValueExpression(ctx)
@@ -446,6 +446,20 @@ func castLeftAndRight(ctx *sql.Context, lTyp, rTyp sql.Type, left, right any) (a
 				return nil, nil, nil, err
 			}
 			return l, r, types.Uint64, nil
+		}
+
+		// Mixed signed and unsigned integers can't necessarily be represented as float64,
+		// but can be represented as decimals.
+		if types.IsInteger(lTyp) && types.IsInteger(rTyp) {
+			l, err := convertValue(ctx, left, ConvertToDecimal, lTyp, 0, 0)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			r, err := convertValue(ctx, right, ConvertToDecimal, rTyp, 0, 0)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			return l, r, types.InternalDecimalType, nil
 		}
 
 		l, err := convertValue(ctx, left, ConvertToDouble, lTyp, 0, 0)

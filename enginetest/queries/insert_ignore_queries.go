@@ -343,7 +343,7 @@ var InsertIgnoreScripts = []ScriptTest{
 			},
 			{
 				Query:       "INSERT INTO l VALUES (UNHEX('E9E9E9'))",
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				Query:                 "INSERT IGNORE INTO l VALUES (UNHEX('E9E9E9'))",
@@ -408,7 +408,7 @@ var InsertIgnoreScripts = []ScriptTest{
 			},
 			{
 				Query:       "INSERT INTO l VALUES (REPEAT('é', 256))",
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				Query:                 "INSERT IGNORE INTO l VALUES (REPEAT('é', 256))",
@@ -426,7 +426,7 @@ var InsertIgnoreScripts = []ScriptTest{
 			},
 			{
 				Query:       "INSERT INTO u16 VALUES (REPEAT('a', 128))",
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				Query:                 "INSERT IGNORE INTO u16 VALUES (REPEAT('a', 200))",
@@ -493,7 +493,7 @@ var InsertIgnoreScripts = []ScriptTest{
 			{
 				// abcd, bad byte
 				Query:       "INSERT INTO a VALUES (UNHEX('61626364FF'))",
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				// a, bad byte, bcd
@@ -529,7 +529,7 @@ var InsertIgnoreScripts = []ScriptTest{
 			{
 				// abcd, unpaired surrogate
 				Query:       "INSERT INTO u VALUES (UNHEX('006100620063D800'))",
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				// a, unpaired surrogate, b
@@ -762,8 +762,8 @@ var InsertIgnoreRegressionScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:       "INSERT IGNORE into t VALUES (1, 'val1');",
-				ExpectedErr: sql.ErrInvalidJson,
+				Query:          "INSERT IGNORE into t VALUES (1, 'val1');",
+				ExpectedErrStr: "Invalid JSON text: \"val1\"",
 			},
 		},
 	},
