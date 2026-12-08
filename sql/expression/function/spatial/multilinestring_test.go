@@ -25,34 +25,63 @@ import (
 )
 
 func TestMultiLineString(t *testing.T) {
-	t.Run("create valid multilinestring", func(t *testing.T) {
-		require := require.New(t)
-		f, err := NewMultiLineString(sql.NewEmptyContext(), expression.NewLiteral(types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 1}}}, types.LineStringType{}))
-		require.NoError(err)
+	line1 := types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 1}}}
+	line2 := types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}}}
+	line3 := types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}}}
+	tests := []struct {
+		name string
+		args []sql.Expression
+		exp  any
+		err  error
+	}{
+		{
+			name: "create valid multilinestring",
+			args: []sql.Expression{
+				expression.NewLiteral(line1, types.LineStringType{}),
+			},
+			exp: types.MultiLineString{
+				Lines: []types.LineString{
+					line1,
+				},
+			},
+		},
+		{
+			name: "create valid multilinestring with multiple linestrings",
+			args: []sql.Expression{
+				expression.NewLiteral(line1, types.LineStringType{}),
+				expression.NewLiteral(line2, types.LineStringType{}),
+				expression.NewLiteral(line3, types.LineStringType{}),
+			},
+			exp: types.MultiLineString{
+				Lines: []types.LineString{
+					line1,
+					line2,
+					line3,
+				},
+			},
+		},
+		{
+			name: "invalid multilinestring with null",
+			args: []sql.Expression{
+				expression.NewLiteral(nil, types.Null),
+			},
+			err: sql.ErrIllegalGISValue.New("NULL"),
+		},
+	}
 
-		v, err := f.Eval(sql.NewEmptyContext(), nil)
-		require.NoError(err)
-		require.Equal(types.MultiLineString{Lines: []types.LineString{{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 1}}}}}, v)
-	})
+	ctx := sql.NewEmptyContext()
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f, err := NewMultiLineString(ctx, test.args...)
+			require.NoError(t, err)
 
-	t.Run("create valid multilinestring with multiple linestrings", func(t *testing.T) {
-		require := require.New(t)
-		f, err := NewMultiLineString(sql.NewEmptyContext(), expression.NewLiteral(types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 1}}}, types.LineStringType{}),
-			expression.NewLiteral(types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}}}, types.LineStringType{}),
-			expression.NewLiteral(types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}}}, types.LineStringType{}))
-		require.NoError(err)
-
-		v, err := f.Eval(sql.NewEmptyContext(), nil)
-		require.NoError(err)
-		require.Equal(types.MultiLineString{Lines: []types.LineString{{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 1}}}, {Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}}}, {Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}}}}}, v)
-	})
-}
-
-func TestNewMultiLineString(t *testing.T) {
-	require := require.New(t)
-	_, err := NewMultiLineString(sql.NewEmptyContext(), expression.NewLiteral(nil, types.LineStringType{}),
-		expression.NewLiteral(nil, types.LineStringType{}),
-		expression.NewLiteral(nil, types.LineStringType{}),
-	)
-	require.NoError(err)
+			res, err := f.Eval(ctx, nil)
+			if test.err != nil {
+				require.EqualError(t, err, test.err.Error())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.exp, res)
+		})
+	}
 }
