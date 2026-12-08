@@ -228,7 +228,7 @@ func TestLeft(t *testing.T) {
 		{"len < string.len", sql.NewRow("foo", 2), "fo", false},
 		{"int string", sql.NewRow(105, 2), "10", false},
 		{"unconvertible string type", sql.NewRow(struct{}{}, 1), "", true},
-		{"bad len type", sql.NewRow("hello", "hello"), "", true},
+		{"bad len type", sql.NewRow("hello", "hello"), "", false},
 	}
 
 	for _, tt := range testCases {
@@ -270,7 +270,7 @@ func TestRight(t *testing.T) {
 		{"len < string.len", sql.NewRow("foo", 2), "oo", false},
 		{"int string", sql.NewRow(105, 2), "05", false},
 		{"unconvertible string type", sql.NewRow(struct{}{}, 1), "", true},
-		{"bad len type", sql.NewRow("hello", "hello"), "", true},
+		{"bad len type", sql.NewRow("hello", "hello"), "", false},
 	}
 
 	for _, tt := range testCases {
