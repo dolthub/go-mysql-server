@@ -198,6 +198,50 @@ Sort(a:4!null ASC nullsFirst)
 `,
 		},
 		{
+			Query: "select distinct abs(xy.y), xy.y from xy order by 1, 2 limit 3",
+			ExpectedPlan: `
+Limit(3)
+ └─ Sort(abs(xy.y):4!null ASC nullsFirst, xy.y:2!null ASC nullsFirst)
+     └─ Distinct
+         └─ Project
+             ├─ columns: [abs(xy.y:2!null)->abs(xy.y), xy.y:2!null]
+             └─ Table
+                 ├─ name: xy
+                 ├─ columns: [x y z]
+                 ├─ colSet: (1-3)
+                 └─ tableId: 1
+`,
+		},
+		{
+			Query: "select distinct x as a, sha2(repeat(y, 128), 256) as b from xy order by x limit 3",
+			ExpectedPlan: `
+Limit(3)
+ └─ Distinct
+     └─ Project
+         ├─ columns: [xy.x:1!null->a:4, sha2(repeat(xy.y, 128),256)->b:5]
+         └─ Sort(xy.x:1!null ASC nullsFirst)
+             └─ Table
+                 ├─ name: xy
+                 ├─ columns: [x y z]
+                 ├─ colSet: (1-3)
+                 └─ tableId: 1
+`,
+		},
+		{
+			Query: "select distinct concat(x, 'A') as a, concat(x, 'a') as b from xy order by concat(x, 'A')",
+			ExpectedPlan: `
+Sort(a:4!null ASC nullsFirst)
+ └─ Distinct
+     └─ Project
+         ├─ columns: [concat(xy.x:1!null,A (longtext))->a:4, concat(xy.x:1!null,a (longtext))->b:5]
+         └─ Table
+             ├─ name: xy
+             ├─ columns: [x y z]
+             ├─ colSet: (1-3)
+             └─ tableId: 1
+`,
+		},
+		{
 			Query: "select 0 as col1, 1 as col2, 2 as col2 group by col2 having col2 = 1",
 			ExpectedPlan: `
 Project
@@ -1002,7 +1046,7 @@ Project
 			ExpectedPlan: `
 Project
  ├─ columns: [xy.x:1!null, sum(xy.x):4!null->sum(x)]
- └─ Sort(sum(xy.x):4!null ASC nullsFirst)
+ └─ Sort(sum(xy.x):4!null->sum(x) ASC nullsFirst)
      └─ Having
          ├─ GreaterThan
          │   ├─ avg(xy.x):6

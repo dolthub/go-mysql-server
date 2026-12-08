@@ -16,7 +16,7 @@ package planbuilder
 
 import (
 	"fmt"
-	"strings"
+	"slices"
 
 	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 
@@ -138,7 +138,7 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 
 	var sortAfterDistinct bool
 	if s.QueryOpts.Distinct && len(s.QueryOpts.DistinctOn) == 0 {
-		sortAfterDistinct = bindSortToProjection(projScope, orderByScope)
+		sortAfterDistinct = bindSortToProjection(b.ctx, projScope, orderByScope, s.Limit != nil)
 	}
 	if !sortAfterDistinct {
 		b.buildOrderBy(outScope, orderByScope)
@@ -268,50 +268,191 @@ func (b *Builder) buildDistinct(inScope *scope, distinct bool, distinctOn ast.Ex
 // bindSortToProjection binds every sort key in |orderByScope| to an output
 // column of |projScope| so sorting can run after deduplication on fewer rows.
 //
-// A sort placed above a projection only sees the projected row, not the raw
-// input columns from FROM. Replacing each matched key with a reference to the
-// projected column avoids reading dropped columns and prevents recomputing
-// projected expressions.
+// Matching checks column IDs before building expression lookups so ordinal and
+// alias sorts avoid formatting expressions. When |hasLimit| is true, sorting
+// stays below projection if an unreferenced output expression is computed,
+// preserving early termination under LIMIT.
 //
-// It returns false without modifying |orderByScope| if any sort key is not
-// produced by |projScope|.
-func bindSortToProjection(projScope, orderByScope *scope) bool {
+// It returns false without modifying either scope if any sort key is missing
+// from |projScope| or early termination should be preserved.
+func bindSortToProjection(ctx *sql.Context, projScope, orderByScope *scope, hasLimit bool) bool {
 	if len(orderByScope.cols) == 0 {
 		return false
 	}
-	byColID := make(map[columnId]sql.Expression, len(projScope.cols))
-	byExpr := make(map[string]sql.Expression, len(projScope.cols)*2)
-	for _, col := range projScope.cols {
-		ref := col.scalarGf()
-		switch e := col.scalar.(type) {
-		case *expression.Literal:
-			ref = e
-		case *expression.Alias:
-			byExpr[strings.ToLower(e.Child.String())] = ref
-		case *expression.GetField, nil:
-		default:
+
+	matched := make([]int, len(orderByScope.cols))
+	unmatched := 0
+	var byColID map[columnId]int
+	if len(orderByScope.cols) > 4 && len(projScope.cols) > 16 {
+		byColID = make(map[columnId]int, len(projScope.cols))
+		for j, col := range projScope.cols {
+			if col.id != 0 {
+				if _, exists := byColID[col.id]; !exists {
+					byColID[col.id] = j
+				}
+			}
+		}
+	}
+
+	for i, col := range orderByScope.cols {
+		matched[i] = -1
+		if col.id == 0 {
+			unmatched++
 			continue
 		}
-		byColID[col.id] = ref
-		if col.scalar != nil {
-			byExpr[strings.ToLower(col.scalar.String())] = ref
+		if byColID != nil {
+			if j, ok := byColID[col.id]; ok {
+				matched[i] = j
+				continue
+			}
+		} else if j := findColByID(projScope.cols, col.id); j >= 0 {
+			matched[i] = j
+			continue
 		}
+		unmatched++
 	}
-	refs := make([]sql.Expression, len(orderByScope.cols))
-	for i, col := range orderByScope.cols {
-		ref := byColID[col.id]
-		if ref == nil && col.scalar != nil {
-			ref = byExpr[strings.ToLower(col.scalar.String())]
-		}
-		if ref == nil {
-			return false
-		}
-		refs[i] = ref
+
+	if unmatched > 0 && !matchSortByExpr(ctx, projScope.cols, orderByScope.cols, matched) {
+		return false
 	}
-	for i, ref := range refs {
-		orderByScope.cols[i].scalar = ref
+	if hasLimit && hasComputedUnorderedProj(projScope.cols, matched) {
+		return false
+	}
+
+	for i, projIdx := range matched {
+		col := &projScope.cols[projIdx]
+		switch col.scalar.(type) {
+		case nil, *expression.Alias, *expression.GetField, *expression.Literal, *expression.ProcedureParam:
+		default:
+			// Wrap bare expressions in an unreferencable alias with the column
+			// ID so execution indexing resolves the projected slot by ID.
+			alias := expression.NewAlias(ctx, col.col, col.scalar).AsUnreferencable().WithId(sql.ColumnId(col.id))
+			col.scalar = alias
+			col.nullable = alias.IsNullable(ctx)
+		}
+		if lit, ok := col.scalar.(*expression.Literal); ok {
+			orderByScope.cols[i].scalar = lit
+		} else {
+			orderByScope.cols[i].scalar = col.scalarGf()
+		}
 	}
 	return true
+}
+
+// findColByID returns the first index in |cols| matching |id|, or -1.
+func findColByID(cols []scopeColumn, id columnId) int {
+	for i, col := range cols {
+		if col.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// matchSortByExpr resolves any unmatched sort columns in |orderCols| against
+// |projCols| using case-preserving expression matching.
+func matchSortByExpr(ctx *sql.Context, projCols, orderCols []scopeColumn, matched []int) bool {
+	byExpr := make(map[string][]int, len(projCols))
+	for j, col := range projCols {
+		if expr := unwrapAlias(col.scalar); expr != nil {
+			key := expr.String()
+			byExpr[key] = append(byExpr[key], j)
+		}
+	}
+	for i, col := range orderCols {
+		if matched[i] >= 0 {
+			continue
+		}
+		target := unwrapAlias(col.scalar)
+		if target == nil {
+			return false
+		}
+		for _, j := range byExpr[target.String()] {
+			if boundExprsEqual(ctx, unwrapAlias(projCols[j].scalar), target) {
+				matched[i] = j
+				break
+			}
+		}
+		if matched[i] < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// hasComputedUnorderedProj reports whether |projCols| contains a non-trivial
+// expression that is not referenced by any index in |matched|.
+func hasComputedUnorderedProj(projCols []scopeColumn, matched []int) bool {
+	for i, col := range projCols {
+		if isSimpleProjExpr(col.scalar) {
+			continue
+		}
+		if !slices.Contains(matched, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// isSimpleProjExpr reports whether |e| is a cheap column or literal reference
+// that does not benefit from deferring behind LIMIT.
+func isSimpleProjExpr(e sql.Expression) bool {
+	switch unwrapAlias(e).(type) {
+	case nil, *expression.GetField, *expression.Literal:
+		return true
+	default:
+		return false
+	}
+}
+
+// unwrapAlias returns the child of |e| when |e| is an Alias, or |e| itself.
+func unwrapAlias(e sql.Expression) sql.Expression {
+	if a, ok := e.(*expression.Alias); ok {
+		return a.Child
+	}
+	return e
+}
+
+// boundExprsEqual reports whether |a| and |b| represent the same deterministic
+// bound expression, preserving column IDs and literal types and values.
+func boundExprsEqual(ctx *sql.Context, a, b sql.Expression) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if nd, ok := a.(sql.NonDeterministicExpression); ok && nd.IsNonDeterministic() {
+		return false
+	}
+	switch a := a.(type) {
+	case *expression.GetField:
+		bf, ok := b.(*expression.GetField)
+		if !ok {
+			return false
+		}
+		if a.Id() != 0 && bf.Id() != 0 {
+			return a.Id() == bf.Id()
+		}
+		return a.IsSameField(bf)
+	case *expression.Literal:
+		bl, ok := b.(*expression.Literal)
+		if !ok {
+			return false
+		}
+		return a.Type(ctx).Equals(bl.Type(ctx)) && a.String() == bl.String()
+	}
+	switch b.(type) {
+	case *expression.GetField, *expression.Literal:
+		return false
+	}
+	ac, bc := a.Children(), b.Children()
+	if len(ac) != len(bc) {
+		return false
+	}
+	for i := range ac {
+		if !boundExprsEqual(ctx, ac[i], bc[i]) {
+			return false
+		}
+	}
+	return a.String() == b.String()
 }
 
 func (b *Builder) currentDb() sql.Database {

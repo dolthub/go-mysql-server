@@ -124,10 +124,11 @@ func (b *Builder) analyzeOrderBy(fromScope, projScope *scope, order ast.OrderBy)
 									target = c
 								}
 							}
+						} else {
+							// Evaluate the child expression directly because
+							// unnamed aliases are not emitted below the sort.
+							scalar = a.Child
 						}
-						// Evaluate the child expression directly because
-						// unnamed aliases are not emitted below the sort.
-						scalar = a.Child
 					} else {
 						// Leave scalar nil so the sort reads the already
 						// projected column by its ID instead of recomputing.
