@@ -102,3 +102,10 @@ func (l *LineString) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	return types.LineString{Points: points}, nil
 }
+
+func newIllegalGISValueError(v interface{}) error {
+	if v == nil {
+		return sql.ErrIllegalGISValue.New("NULL")
+	}
+	return sql.ErrIllegalGISValue.New(v)
+}
