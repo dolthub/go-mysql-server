@@ -276,6 +276,19 @@ func TestHandlerErrors(t *testing.T) {
 			query:             "USE does_not_exist_db;",
 			expectedErrorCode: mysql.ERBadDb,
 		},
+		// https://github.com/dolthub/dolt/issues/12682
+		{
+			name:              "multipoint null argument",
+			query:             "SELECT MultiPoint(NULL)",
+			expectedErrorCode: mysql.ERIllegalValueForType,
+			expectedSQLState:  "22007",
+		},
+		{
+			name:              "geometrycollection null argument",
+			query:             "SELECT GEOMETRYCOLLECTION(NULL, POINT(1, 1))",
+			expectedErrorCode: mysql.ERIllegalValueForType,
+			expectedSQLState:  "22007",
+		},
 		// https://github.com/dolthub/dolt/issues/12665
 		{
 			name:              "missing default on NOT NULL column",
