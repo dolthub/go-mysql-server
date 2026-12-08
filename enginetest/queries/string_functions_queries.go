@@ -220,6 +220,32 @@ var StringFunctionsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name:    "LEFT and RIGHT convert non-string arguments",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table r (id int primary key, t tinyint, i int, b bigint, j json);",
+			`insert into r values (1, 127, 2147483647, 9223372036854775807, '{"a": 1}'), (2, -5, -5, -5, '[1, 2]');`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select left(105, 2), right(105, 2), left(1.5, 2), right(-12, 1);",
+				Expected: []sql.Row{{"10", "05", "1.", "2"}},
+			},
+			{
+				Query:    "select id, left(t, 2), right(i, 2), left(b, 3) from r order by id;",
+				Expected: []sql.Row{{1, "12", "47", "922"}, {2, "-5", "-5", "-5"}},
+			},
+			{
+				Query:    "select id, left(j, 2), right(j, 2) from r order by id;",
+				Expected: []sql.Row{{1, `{"`, "1}"}, {2, "[1", "2]"}},
+			},
+			{
+				Query:    `select left(json_object('a', 1), 2), right(cast('{"a": 1}' as json), 2);`,
+				Expected: []sql.Row{{`{"`, "1}"}},
+			},
+		},
+	},
+	{
 		Name:    "INSTR with text columns and collations",
 		Dialect: "mysql",
 		SetUpScript: []string{

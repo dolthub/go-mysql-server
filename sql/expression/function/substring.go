@@ -371,24 +371,23 @@ func (l Left) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
+	// MySQL converts numbers, JSON and other values to a string first
+	str, _, err = types.LongText.Convert(ctx, str)
+	if err != nil {
+		return nil, err
+	}
+
+	str, err = sql.UnwrapAny(ctx, str)
+	if err != nil {
+		return nil, err
+	}
+
 	var text []rune
 	switch str := str.(type) {
 	case string:
 		text = []rune(str)
-	case sql.StringWrapper:
-		s, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(s)
 	case []byte:
 		text = []rune(string(str))
-	case sql.BytesWrapper:
-		b, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(string(b))
 	case nil:
 		return nil, nil
 	default:
@@ -489,24 +488,23 @@ func (r Right) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
+	// MySQL converts numbers, JSON and other values to a string first
+	str, _, err = types.LongText.Convert(ctx, str)
+	if err != nil {
+		return nil, err
+	}
+
+	str, err = sql.UnwrapAny(ctx, str)
+	if err != nil {
+		return nil, err
+	}
+
 	var text []rune
 	switch str := str.(type) {
 	case string:
 		text = []rune(str)
-	case sql.StringWrapper:
-		s, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(s)
 	case []byte:
 		text = []rune(string(str))
-	case sql.BytesWrapper:
-		b, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(string(b))
 	case nil:
 		return nil, nil
 	default:
