@@ -348,4 +348,89 @@ var CollationCoercionTests = []CollationCoercionTest{
 		Collation:    sql.Collation_latin1_bin,
 		Coercibility: 0,
 	},
+	{
+		Parameters:   `CONCAT(1, 2)`,
+		Collation:    sql.Collation_utf8mb4_0900_bin,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `CONCAT(1, NULL)`,
+		Collation:    sql.Collation_utf8mb4_0900_bin,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `CONCAT(NULL, NULL)`,
+		Collation:    sql.Collation_binary,
+		Coercibility: 6,
+	},
+	{
+		Parameters:   `CONCAT(1, _latin1'a')`,
+		Collation:    sql.Collation_latin1_swedish_ci,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `CONCAT(CONVERT('2020-02-20', DATE), 1)`,
+		Collation:    sql.Collation_utf8mb4_0900_bin,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `CONCAT_WS(0, 1, 2)`,
+		Collation:    sql.Collation_utf8mb4_0900_bin,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `ELT(1, 2, 3)`,
+		Collation:    sql.Collation_utf8mb4_0900_bin,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `ELT(v6, 1, 2)`,
+		Collation:    sql.Collation_utf8mb4_0900_bin,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `LPAD(1, 3, 0)`,
+		Collation:    sql.Collation_utf8mb4_0900_bin,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `RPAD(1, 3, 0)`,
+		Collation:    sql.Collation_utf8mb4_0900_bin,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `REPLACE(1, 1, 2)`,
+		Collation:    sql.Collation_utf8mb4_0900_bin,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `INSERT(1, 1, 1, 2)`,
+		Collation:    sql.Collation_utf8mb4_0900_bin,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `FIELD(1, 1, 2)`,
+		Collation:    sql.Collation_binary,
+		Coercibility: 5,
+	},
+	{
+		Parameters:   `FIELD('a', 1)`,
+		Collation:    sql.Collation_binary,
+		Coercibility: 5,
+	},
+	{
+		Parameters:   `FIELD(CONVERT('2020-02-20', DATE), 'a')`,
+		Collation:    sql.Collation_binary,
+		Coercibility: 4,
+	},
+	{
+		Parameters:   `FIELD(v6, 'a', 'b')`,
+		Collation:    sql.Collation_binary,
+		Coercibility: 2,
+	},
+	{
+		Parameters:   `FIELD(NULL, NULL)`,
+		Collation:    sql.Collation_binary,
+		Coercibility: 6,
+	},
 }
