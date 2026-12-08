@@ -321,6 +321,13 @@ func newSystemVars(startTime time.Time) map[string]sql.SystemVariable {
 			Type:              types.NewSystemStringType("admin_tls_version"),
 			Default:           "TLSv1,TLSv1.1,TLSv1.2,TLSv1.3",
 		},
+		"allow_ddl_in_prepared_statements": &sql.MysqlSystemVariable{
+			Name:    "allow_ddl_in_prepared_statements",
+			Scope:   sql.GetMysqlScope(sql.SystemVariableScope_Both),
+			Dynamic: true,
+			Type:    types.NewSystemBoolType("allow_ddl_in_prepared_statements"),
+			Default: int8(0),
+		},
 		"authentication_windows_log_level": &sql.MysqlSystemVariable{
 			Name:              "authentication_windows_log_level",
 			Scope:             sql.GetMysqlScope(sql.SystemVariableScope_Global),
@@ -1491,12 +1498,12 @@ func newSystemVars(startTime time.Time) map[string]sql.SystemVariable {
 			Type:              types.NewSystemStringType("mandatory_roles"),
 			Default:           "",
 		},
-		"max_allowed_packet": &sql.MysqlSystemVariable{
-			Name:              "max_allowed_packet",
+		sql.MaxAllowedPacketSessionVar: &sql.MysqlSystemVariable{
+			Name:              sql.MaxAllowedPacketSessionVar,
 			Scope:             sql.GetMysqlScope(sql.SystemVariableScope_Both),
 			Dynamic:           true,
 			SetVarHintApplies: false,
-			Type:              types.NewSystemUintType("max_allowed_packet", 1024, 1073741824),
+			Type:              types.NewSystemUintType(sql.MaxAllowedPacketSessionVar, 1024, 1073741824),
 			Default:           int64(1073741824),
 		},
 		"max_binlog_size": &sql.MysqlSystemVariable{

@@ -27,6 +27,8 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
+// buildInsertInto constructs the row iterator for |ii|, opening the
+// destination editors.
 func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row sql.Row) (_ sql.RowIter, err error) {
 	insertable, err := plan.GetInsertable(ii.Destination)
 	if err != nil {
@@ -60,8 +62,12 @@ func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row
 		}
 	}
 
+	prevWarningCount := ctx.Session.WarningCount()
 	rowIter, err = b.buildNodeExec(ctx, ii.Source, row)
 	if err != nil {
+		return nil, err
+	}
+	if err = packetOverflowError(ctx, prevWarningCount, ii.Ignore); err != nil {
 		return nil, err
 	}
 
@@ -191,6 +197,24 @@ func (b *BaseBuilder) buildDropForeignKey(ctx *sql.Context, n *plan.DropForeignK
 	if err != nil {
 		return nil, err
 	}
+
+	if n.SchemaName != "" {
+		sdb, ok := db.(sql.SchemaDatabase)
+		if !ok {
+			return nil, sql.ErrDatabaseSchemasNotSupported.New(n.Database())
+		}
+
+		sch, schemaExists, err := sdb.GetSchema(ctx, n.SchemaName)
+		if err != nil {
+			return nil, err
+		}
+		if !schemaExists {
+			return nil, sql.ErrDatabaseSchemaNotFound.New(n.SchemaName)
+		}
+
+		db = sch
+	}
+
 	tbl, ok, err := db.GetTableInsensitive(ctx, n.Table)
 	if err != nil {
 		return nil, err
@@ -198,12 +222,20 @@ func (b *BaseBuilder) buildDropForeignKey(ctx *sql.Context, n *plan.DropForeignK
 	if !ok {
 		return nil, sql.ErrTableNotFound.New(n.Table)
 	}
+
 	fkTbl, ok := tbl.(sql.ForeignKeyTable)
 	if !ok {
 		return nil, sql.ErrNoForeignKeySupport.New(n.Name)
 	}
-	// TODO: provide schema name
-	err = fkTbl.DropForeignKey(ctx, n.Name, fkTbl.Name(), "")
+
+	schemaName := n.SchemaName
+	if schemaName == "" {
+		if dst, ok := tbl.(sql.DatabaseSchemaTable); ok {
+			schemaName = dst.DatabaseSchema().SchemaName()
+		}
+	}
+
+	err = fkTbl.DropForeignKey(ctx, n.Name, fkTbl.Name(), schemaName)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +277,7 @@ func (b *BaseBuilder) buildDropTable(ctx *sql.Context, n *plan.DropTable, _ sql.
 				}
 				for i, fk := range parentFks {
 					// ignore self referential foreign keys
-					if fk.Table != fk.ParentTable {
+					if !fk.IsSelfReferential() {
 						return nil, sql.ErrForeignKeyDropTable.New(fkTable.Name(), parentFks[i].Name)
 					}
 				}
@@ -255,8 +287,7 @@ func (b *BaseBuilder) buildDropTable(ctx *sql.Context, n *plan.DropTable, _ sql.
 				return nil, err
 			}
 			for _, fk := range fks {
-				// TODO: provide schema name
-				if err = fkTable.DropForeignKey(ctx, fk.Name, fk.Table, ""); err != nil {
+				if err = fkTable.DropForeignKey(ctx, fk.Name, fk.Table, fk.SchemaName); err != nil {
 					return nil, err
 				}
 			}
@@ -465,16 +496,23 @@ func (b *BaseBuilder) buildUpdateJoin(ctx *sql.Context, n *plan.UpdateJoin, row 
 	}
 
 	// The parent Update node's updater does the writes, so only the target names are needed here.
-	for _, target := range n.UpdateTargets {
-		if _, err = plan.GetUpdatable(target); err != nil {
+	keylessTargets := make(map[string]bool)
+	for tableName, target := range n.UpdateTargets {
+		updatable, err := plan.GetUpdatable(target)
+		if err != nil {
 			_ = ji.Close(ctx)
 			return nil, err
+		}
+
+		if sql.IsKeyless(updatable.Schema(ctx)) {
+			keylessTargets[strings.ToLower(tableName)] = true
 		}
 	}
 	return &updateJoinIter{
 		updateSourceIter: ji,
 		joinSchema:       n.Child.(*plan.UpdateSource).Child.Schema(ctx),
 		updateTargets:    n.UpdateTargets,
+		keylessTargets:   keylessTargets,
 		caches:           make(map[string]sql.KeyValueCache),
 		disposals:        make(map[string]sql.DisposeFunc),
 		joinNode:         n.Child.(*plan.UpdateSource).Child,
@@ -486,6 +524,24 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 	if err != nil {
 		return nil, err
 	}
+
+	if n.SchemaName != "" {
+		sdb, ok := db.(sql.SchemaDatabase)
+		if !ok {
+			return nil, sql.ErrDatabaseSchemasNotSupported.New(n.Database())
+		}
+
+		sch, schemaExists, err := sdb.GetSchema(ctx, n.SchemaName)
+		if err != nil {
+			return nil, err
+		}
+		if !schemaExists {
+			return nil, sql.ErrDatabaseSchemaNotFound.New(n.SchemaName)
+		}
+
+		db = sch
+	}
+
 	tbl, ok, err := db.GetTableInsensitive(ctx, n.Table)
 	if err != nil {
 		return nil, err
@@ -493,6 +549,7 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 	if !ok {
 		return nil, sql.ErrTableNotFound.New(n.Table)
 	}
+
 	fkTbl, ok := tbl.(sql.ForeignKeyTable)
 	if !ok {
 		return nil, sql.ErrNoForeignKeySupport.New(n.OldName)
@@ -510,8 +567,13 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 			break
 		}
 	}
-	// TODO: provide schema name
-	err = fkTbl.DropForeignKey(ctx, n.OldName, fkTbl.Name(), "")
+
+	schemaName := existingFk.SchemaName
+	if schemaName == "" {
+		schemaName = n.SchemaName
+	}
+
+	err = fkTbl.DropForeignKey(ctx, n.OldName, fkTbl.Name(), schemaName)
 	if err != nil {
 		return nil, err
 	}
@@ -521,9 +583,37 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 	if err != nil {
 		return nil, err
 	}
+
 	return rowIterWithOkResultWithZeroRowsAffected(), nil
 }
 
 func (b *BaseBuilder) buildOnDupUpdateSource(ctx *sql.Context, n *plan.OnDuplicateKeyUpdateSource, row sql.Row) (sql.RowIter, error) {
 	return &duplicateKeyUpdateIter{schema: n.Child.Schema(ctx), updateExprs: n.UpdateExprs, ignore: n.Ignore, row: row}, nil
+}
+
+// packetOverflowError promotes any warning 1301 recorded on |ctx| since
+// |prevWarningCount| to [sql.ErrAllowedPacketOverflowed] when |ignore| is
+// false and strict SQL mode is active.
+//
+// [sql.Expression.Eval] has no DML or IGNORE context and must return NULL with
+// warning 1301 so SELECT and outer expressions continue evaluating, leaving
+// DML iterators to promote the warning under strict mode.
+func packetOverflowError(ctx *sql.Context, prevWarningCount uint16, ignore bool) error {
+	if ignore || ctx.Session.WarningCount() <= prevWarningCount {
+		return nil
+	}
+	if !sql.LoadSqlMode(ctx).Strict() {
+		return nil
+	}
+	warns := ctx.Session.Warnings()
+	newCount := int(ctx.Session.WarningCount() - prevWarningCount)
+	if newCount > len(warns) {
+		newCount = len(warns)
+	}
+	for i := newCount - 1; i >= 0; i-- {
+		if warns[i].Code == 1301 {
+			return sql.ErrAllowedPacketOverflowed.New(warns[i].Message)
+		}
+	}
+	return nil
 }

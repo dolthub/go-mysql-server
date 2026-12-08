@@ -60,10 +60,9 @@ const (
 
 var (
 	// ErrLengthTooLarge is thrown when a string's length is too large given the other parameters.
-	ErrLengthTooLarge    = errors.NewKind("length is %v but max allowed is %v")
-	ErrLengthBeyondLimit = errors.NewKind("string '%v' is too large for column '%v'")
-	ErrBinaryCollation   = errors.NewKind("binary types must have the binary collation: %v")
-	ErrBadCharsetString  = errors.NewKind("Incorrect string value: '%v' for column '%s' at row %d")
+	ErrLengthTooLarge   = errors.NewKind("length is %v but max allowed is %v")
+	ErrBinaryCollation  = errors.NewKind("binary types must have the binary collation: %v")
+	ErrBadCharsetString = errors.NewKind("Incorrect string value: '%v' for column '%s' at row %d")
 
 	TinyText   = MustCreateStringWithDefaults(sqltypes.Text, TinyTextBlobMax)
 	Text       = MustCreateStringWithDefaults(sqltypes.Text, TextBlobMax)
@@ -317,38 +316,13 @@ func (t StringType) Compare(ctx context.Context, a interface{}, b interface{}) (
 	}
 
 	if IsChar(t) || t.collation.IsPadSpace() {
-		as = strings.TrimRight(as, " ")
-		bs = strings.TrimRight(bs, " ")
+		as = t.collation.TrimRightSpace(as)
+		bs = t.collation.TrimRightSpace(bs)
 	}
 
-	encoder := t.collation.CharacterSet().Encoder()
-	getRuneWeight := t.collation.Sorter()
-	for len(as) > 0 && len(bs) > 0 {
-		ar, aRead := encoder.NextRune(as)
-		br, bRead := encoder.NextRune(bs)
-		if aRead == 0 || bRead == 0 || aRead == utf8.RuneError || bRead == utf8.RuneError {
-			// TODO: return a real error
-			return 0, fmt.Errorf("malformed string encountered while comparing")
-		}
-		aWeight := getRuneWeight(ar)
-		bWeight := getRuneWeight(br)
-		if aWeight < bWeight {
-			return -1, nil
-		} else if aWeight > bWeight {
-			return 1, nil
-		}
-		as = as[aRead:]
-		bs = bs[bRead:]
-	}
-
-	// Strings are equal up to the compared length, so shorter strings sort before longer strings
-	if len(as) < len(bs) {
-		return -1, nil
-	} else if len(as) > len(bs) {
-		return 1, nil
-	} else {
-		return 0, nil
-	}
+	scannerA := sql.NewWeightScanner(t.collation, as)
+	scannerB := sql.NewWeightScanner(t.collation, bs)
+	return scannerA.Compare(&scannerB), nil
 }
 
 // CompareValue implements the sql.ValueType interface.
@@ -523,7 +497,7 @@ func ConvertToBytes(ctx context.Context, v interface{}, t sql.StringType, dest [
 		}
 	}
 	if end != len(converted) {
-		return converted[:end], sql.Overflow, ErrLengthBeyondLimit.New(val, t.String())
+		return converted[:end], sql.Overflow, sql.ErrLengthBeyondLimit.New(val, t.String())
 	}
 
 	if t.Type() == sqltypes.Binary {
@@ -952,6 +926,14 @@ func (t StringType) MaxByteLength() int64 {
 // IsStringType implements the sql.StringType interface.
 func (t StringType) IsStringType() bool {
 	return true
+}
+
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (StringType) FormatColumnDefault(val interface{}) (string, bool) {
+	if b, ok := val.([]uint8); ok {
+		return fmt.Sprintf("0x%x", b), true
+	}
+	return "", false
 }
 
 // TODO: move me

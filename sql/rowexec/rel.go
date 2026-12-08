@@ -285,8 +285,6 @@ func (b *BaseBuilder) buildJoinNode(ctx *sql.Context, n *plan.JoinNode, row sql.
 		return newFullJoinIter(ctx, b, n, row)
 	case n.Op.IsPartial():
 		return newExistsIter(ctx, b, n, row)
-	case n.Op.IsCross():
-		return newCrossJoinIter(ctx, b, n, row)
 	case n.Op.IsPlaceholder():
 		panic(fmt.Sprintf("%s is a placeholder, RowIter called", n.Op))
 	case n.Op.IsMerge():
@@ -345,6 +343,7 @@ func (b *BaseBuilder) buildRecursiveTable(ctx *sql.Context, n *plan.RecursiveTab
 	return &iters.RecursiveTableIter{Buf: n.Buf}, nil
 }
 
+// buildSet builds a row iterator for a [plan.Set] statement.
 func (b *BaseBuilder) buildSet(ctx *sql.Context, n *plan.Set, row sql.Row) (sql.RowIter, error) {
 	span, ctx := ctx.Span("plan.Set")
 	defer span.End()
@@ -387,7 +386,9 @@ func (b *BaseBuilder) buildSet(ctx *sql.Context, n *plan.Set, row sql.Row) (sql.
 	if len(updateExprs) > 0 {
 		newRow, err := applyUpdateExpressions(ctx, updateExprs, row)
 		if err != nil {
-			return nil, err
+			// A trigger SET statement evaluates a single row, so unwrap after
+			// attaching row 1 so an enclosing DML statement does not rewrite it.
+			return nil, sql.UnwrapError(withRowNumber(err, 1))
 		}
 		copy(resultRow, row)
 		resultRow = row.Append(newRow)
@@ -561,7 +562,8 @@ func isUnderSecureFileDir(secureFileDir interface{}, fileStr string) error {
 		return filePathErr
 	}
 	secureFileDirAbsPath, _ := filepath.Abs(secureFileDir.(string))
-	if strings.HasPrefix(fileAbsPath, secureFileDirAbsPath) {
+	rel, err := filepath.Rel(secureFileDirAbsPath, fileAbsPath)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil
 	}
 	return sql.ErrSecureFilePriv.New()

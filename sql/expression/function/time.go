@@ -61,33 +61,23 @@ func (t *Time) Type(ctx *sql.Context) sql.Type {
 		return types.TimeMaxPrecision
 	}
 
-	var precision int
-	switch ct := t.Child.Type(ctx).(type) {
-	case types.TimeType:
-		precision = ct.Precision()
-	case sql.DatetimeType:
-		precision = ct.Precision()
-	case sql.DecimalType:
-		precision = int(ct.Scale())
-	case sql.NumberType:
-		if types.IsFloat(ct) {
-			precision = types.MaxDatetimePrecision
-		}
-	default:
-		if lit, ok := t.Child.(*expression.Literal); ok {
+	var prec int
+	var ok bool
+	if prec, ok = timeFuncPrecFromType(t.Child.Type(ctx)); !ok {
+		if lit, isLit := t.Child.(*expression.Literal); isLit {
 			switch val := lit.Val.(type) {
 			case string:
-				precision = inferTimePrecisionFromString(val)
+				prec = inferTimePrecisionFromString(val)
 			case []byte:
-				precision = inferTimePrecisionFromString(string(val))
+				prec = inferTimePrecisionFromString(string(val))
 			default:
 			}
 		} else {
-			precision = types.MaxDatetimePrecision
+			prec = types.MaxDatetimePrecision
 		}
 	}
-	precision = min(precision, types.MaxDatetimePrecision)
-	return types.MustCreateTimespanType(precision)
+	prec = min(prec, types.MaxDatetimePrecision)
+	return types.MustCreateTimespanType(prec)
 }
 
 func inferTimePrecisionFromString(str string) int {

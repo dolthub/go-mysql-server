@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dolthub/go-mysql-server/sql/expression"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -120,7 +122,7 @@ func (j *JSONContains) IsNullable(ctx *sql.Context) bool {
 func (j *JSONContains) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	target, err := getSearchableJSONVal(ctx, row, j.JSONTarget)
 	if err != nil {
-		return nil, getJsonFunctionError("json_contains", 1, err)
+		return nil, expression.JsonFunctionError("json_contains", 1, err)
 	}
 	if target == nil {
 		return nil, nil
@@ -128,7 +130,7 @@ func (j *JSONContains) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) 
 
 	candidate, err := getSearchableJSONVal(ctx, row, j.JSONCandidate)
 	if err != nil {
-		return nil, getJsonFunctionError("json_contains", 2, err)
+		return nil, expression.JsonFunctionError("json_contains", 2, err)
 	}
 	if candidate == nil {
 		return nil, nil
@@ -138,16 +140,16 @@ func (j *JSONContains) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) 
 	if j.Path != nil {
 		// Evaluate the given path if there is one
 		path, err := j.Path.Eval(ctx, row)
+		if err != nil || path == nil {
+			return nil, err
+		}
+
+		pathStr, _, err := types.ConvertToString(ctx, path, types.LongText, nil)
 		if err != nil {
 			return nil, err
 		}
 
-		path, _, err = types.LongText.Convert(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-
-		extracted, err := types.LookupJSONValue(ctx, target, path.(string))
+		extracted, err := types.LookupJSONValue(ctx, target, pathStr)
 		if err != nil {
 			return nil, err
 		}

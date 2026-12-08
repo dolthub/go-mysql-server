@@ -16,7 +16,6 @@ package json
 
 import (
 	"fmt"
-	"reflect"
 
 	"github.com/dolthub/go-mysql-server/internal/strings"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -88,16 +87,9 @@ func (js *JSONUnquote) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) 
 		return json, err
 	}
 
-	ex, _, err := types.LongText.Convert(ctx, json)
+	str, _, err := types.ConvertToString(ctx, json, types.LongText, nil)
 	if err != nil {
 		return nil, err
-	}
-	if ex == nil {
-		return nil, nil
-	}
-	str, ok := ex.(string)
-	if !ok {
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(ex).String())
 	}
 
 	return strings.Unquote(str)

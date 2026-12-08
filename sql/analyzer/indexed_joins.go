@@ -95,6 +95,10 @@ func inOrderReplanJoin(ctx *sql.Context, a *Analyzer, scope *plan.Scope, sch sql
 	scope.SetLateralJoin(j.Op.IsLateral())
 	ret, err := replanJoin(ctx, j, a, scope, qFlags)
 	if err != nil {
+		if sql.ErrTooManyTables.Is(err) {
+			// wrapping would hide the error kind from CastSQLError
+			return nil, transform.SameTree, err
+		}
 		return nil, transform.SameTree, fmt.Errorf("failed to replan join: %w", err)
 	}
 	if isUpdate {
@@ -483,6 +487,13 @@ func keyForExpr(
 		var right sql.Expression
 		var nullable bool
 		switch e := f.(type) {
+		case sql.IndexComparisonExpression:
+			var op sql.IndexScanOp
+			var ok bool
+			op, left, right, ok = e.IndexScanOperation()
+			if !ok || op != sql.IndexScanOpEq {
+				continue
+			}
 		case expression.Equality:
 			if !e.RepresentsEquality() {
 				continue
@@ -558,26 +569,9 @@ func convertSemiToInnerJoin(ctx *sql.Context, m *memo.Memo) error {
 			return nil
 		}
 
-		rightOutTables := semi.Right.RelProps.OutputTables()
-		var projectExpressions []sql.Expression
-		var err error
-		for _, f := range semi.Filter {
-			if transform.InspectExpr(ctx, f, func(ctx *sql.Context, e sql.Expression) bool {
-				switch e := e.(type) {
-				case *expression.GetField:
-					if rightOutTables.Contains(int(e.TableId())) {
-						projectExpressions = append(projectExpressions, e)
-					}
-				case *expression.Literal, *expression.And, *expression.Or, *expression.Equals, *expression.Arithmetic, *expression.BindVar, expression.Tuple:
-				default:
-					if eq, ok := e.(expression.Equality); !ok || !eq.RepresentsEquality() {
-						return true
-					}
-				}
-				return false
-			}) {
-				return err
-			}
+		projectExpressions, ok := semiJoinRightColumns(semi.Filter, semi.Right.RelProps.OutputTables(), true)
+		if !ok {
+			return nil
 		}
 		if len(projectExpressions) == 0 {
 			p := expression.NewLiteral(1, types.Int64)
@@ -585,7 +579,7 @@ func convertSemiToInnerJoin(ctx *sql.Context, m *memo.Memo) error {
 		}
 
 		var rightGrp *memo.ExprGroup
-		if _, ok := semi.Right.First.(*memo.Distinct); ok {
+		if hasNoDuplicates(ctx, semi.Right) {
 			rightGrp = m.MemoizeProject(ctx, nil, semi.Right, projectExpressions)
 		} else {
 			rightGrp = m.MemoizeDistinctProject(ctx, nil, semi.Right, projectExpressions)
@@ -623,6 +617,66 @@ func convertSemiToInnerJoin(ctx *sql.Context, m *memo.Memo) error {
 
 		return nil
 	})
+}
+
+// semiJoinRightColumns returns the columns of |rightTables| used by the semi join |filters|, which the right side of an
+// equivalent inner join must be distinct on. Returns false if the filters contain an expression other than equalities,
+// boolean logic, arithmetic, and literals, or tuples when |tuplesOk| is set. A comparison that implements
+// sql.IndexComparisonExpression is checked through the operands it compares on an index.
+func semiJoinRightColumns(filters []sql.Expression, rightTables sets.FastIntSet, tuplesOk bool) ([]sql.Expression, bool) {
+	var columns []sql.Expression
+	var supported func(e sql.Expression) bool
+	supported = func(e sql.Expression) bool {
+		switch e := e.(type) {
+		case *expression.GetField:
+			if rightTables.Contains(int(e.TableId())) {
+				columns = append(columns, e)
+			}
+			return true
+		case *expression.Literal, *expression.BindVar:
+			return true
+		case *expression.And, *expression.Or, *expression.Equals, *expression.Arithmetic:
+		case expression.Tuple:
+			if !tuplesOk {
+				return false
+			}
+		default:
+			if ic, ok := e.(sql.IndexComparisonExpression); ok {
+				if op, left, right, ok := ic.IndexScanOperation(); ok && op == sql.IndexScanOpEq {
+					return supported(left) && supported(right)
+				}
+			}
+
+			if eq, ok := e.(expression.Equality); !ok || !eq.RepresentsEquality() {
+				return false
+			}
+		}
+
+		for _, child := range e.Children() {
+			if !supported(child) {
+				return false
+			}
+		}
+		return true
+	}
+
+	for _, f := range filters {
+		if !supported(f) {
+			return nil, false
+		}
+	}
+
+	return columns, true
+}
+
+// hasNoDuplicates returns whether |grp| is known to return distinct rows, because it is a Distinct or returns at most one
+// row.
+func hasNoDuplicates(ctx *sql.Context, grp *memo.ExprGroup) bool {
+	if _, ok := grp.First.(*memo.Distinct); ok {
+		return true
+	}
+
+	return grp.RelProps.FuncDeps(ctx).HasMax1Row()
 }
 
 // getFieldForSourceColumn returns a GetField for the column |colId| of |srcNode|.
@@ -768,27 +822,9 @@ func addRightSemiJoins(ctx *sql.Context, m *memo.Memo, cat sql.Catalog) error {
 			leftRt = n
 		}
 
-		rightOutTables := semi.Right.RelProps.OutputTables()
-
-		var projectExpressions []sql.Expression
-		var err error
-		for _, f := range semi.Filter {
-			if transform.InspectExpr(ctx, f, func(ctx *sql.Context, e sql.Expression) bool {
-				switch e := e.(type) {
-				case *expression.GetField:
-					if rightOutTables.Contains(int(e.TableId())) {
-						projectExpressions = append(projectExpressions, e)
-					}
-				case *expression.Literal, *expression.And, *expression.Or, *expression.Equals, *expression.Arithmetic, *expression.BindVar:
-				default:
-					if eq, ok := e.(expression.Equality); !ok || !eq.RepresentsEquality() {
-						return true
-					}
-				}
-				return false
-			}) {
-				return err
-			}
+		projectExpressions, ok := semiJoinRightColumns(semi.Filter, semi.Right.RelProps.OutputTables(), false)
+		if !ok {
+			return nil
 		}
 
 		// See addLookupJoins: a partial index is only a valid lookup when every matching row satisfies its predicate.
@@ -809,7 +845,7 @@ func addRightSemiJoins(ctx *sql.Context, m *memo.Memo, cat sql.Catalog) error {
 			}
 
 			rGroup := m.MemoizeProject(ctx, nil, semi.Right, projectExpressions)
-			if _, ok := semi.Right.First.(*memo.Distinct); !ok {
+			if !hasNoDuplicates(ctx, semi.Right) {
 				rGroup.RelProps.Distinct = memo.HashDistinctOp
 			}
 
@@ -954,13 +990,13 @@ func addHashJoins(ctx *sql.Context, m *memo.Memo) error {
 				m.Tracer.Log("Filter %s: not an equality expression, skipping hash join", f)
 				return nil
 			}
-			if satisfiesScalarRefs(ctx, eq.Left(), join.Left.RelProps.OutputTables()) &&
-				satisfiesScalarRefs(ctx, eq.Right(), join.Right.RelProps.OutputTables()) {
+			if satisfiesScalarRefs(ctx, eq.Left(), join.Left) &&
+				satisfiesScalarRefs(ctx, eq.Right(), join.Right) {
 				fromExpr = append(fromExpr, eq.Right())
 				toExpr = append(toExpr, eq.Left())
 				m.Tracer.Log("Filter %s: found a left->right hash key mapping", f)
-			} else if satisfiesScalarRefs(ctx, eq.Right(), join.Left.RelProps.OutputTables()) &&
-				satisfiesScalarRefs(ctx, eq.Left(), join.Right.RelProps.OutputTables()) {
+			} else if satisfiesScalarRefs(ctx, eq.Right(), join.Left) &&
+				satisfiesScalarRefs(ctx, eq.Left(), join.Right) {
 				fromExpr = append(fromExpr, eq.Left())
 				toExpr = append(toExpr, eq.Right())
 				m.Tracer.Log("Filter %s: found a right->left hash key mapping", f)
@@ -1113,9 +1149,9 @@ func addRangeHeapJoin(ctx *sql.Context, m *memo.Memo) error {
 		rightTab := join.Right.RelProps.TableIdNodes()[0]
 
 		for _, filter := range getRangeFilters(join.Filter) {
-			if !(satisfiesScalarRefs(ctx, filter.value, join.Left.RelProps.OutputTables()) &&
-				satisfiesScalarRefs(ctx, filter.min, join.Right.RelProps.OutputTables()) &&
-				satisfiesScalarRefs(ctx, filter.max, join.Right.RelProps.OutputTables())) {
+			if !(satisfiesScalarRefs(ctx, filter.value, join.Left) &&
+				satisfiesScalarRefs(ctx, filter.min, join.Right) &&
+				satisfiesScalarRefs(ctx, filter.max, join.Right)) {
 				return nil
 			}
 			// For now, only match expressions that are exactly a column reference.
@@ -1184,19 +1220,31 @@ func addRangeHeapJoin(ctx *sql.Context, m *memo.Memo) error {
 	})
 }
 
-// satisfiesScalarRefs returns true if all GetFields in the expression
-// are columns provided by |tables|
-func satisfiesScalarRefs(ctx *sql.Context, e sql.Expression, tables sets.FastIntSet) bool {
-	// |grp| provides all tables referenced in |e|
+// satisfiesScalarRefs returns true if all GetFields in the expression, and all
+// outer columns referenced by correlated subqueries in it, are provided by |grp|.
+func satisfiesScalarRefs(ctx *sql.Context, e sql.Expression, grp *memo.ExprGroup) bool {
+	tables := grp.RelProps.OutputTables()
 	return !transform.InspectExpr(ctx, e, func(ctx *sql.Context, e sql.Expression) bool {
-		gf, _ := e.(*expression.GetField)
-		if gf != nil {
-			if !tables.Contains(int(gf.TableId())) {
-				return true
-			}
+		switch e := e.(type) {
+		case *expression.GetField:
+			return !tables.Contains(int(e.TableId()))
+		case *plan.Subquery:
+			correlated := e.Correlated()
+			return !correlated.Empty() && !correlated.SubsetOf(outputTableColumns(grp))
 		}
 		return false
 	})
+}
+
+func outputTableColumns(grp *memo.ExprGroup) sql.ColSet {
+	tables := grp.RelProps.OutputTables()
+	var cols sql.ColSet
+	for _, n := range grp.RelProps.TableIdNodes() {
+		if tables.Contains(int(n.Id())) {
+			cols = cols.Union(n.Columns())
+		}
+	}
+	return cols
 }
 
 // addMergeJoins will add merge join operators to join relations

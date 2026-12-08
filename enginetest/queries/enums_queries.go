@@ -894,4 +894,52 @@ var EnumsScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12256
+		Name:    "enum member backslash and special character escaping",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			`CREATE TABLE t (e ENUM('a\\b', 'c'));`,
+			`CREATE TABLE t_esc (e ENUM('a\\b', 'c\'d', 'e\\\'f', 'g\'\\h', 'i\\\\j', 'k\\', 'm\nn', 'o\rp', 'q\0r'));`,
+			`CREATE TABLE t_roundtrip (e enum('a\\b','c''d','e\\''f','g''\\h','i\\\\j','k\\','m\nn','o\rp','q\0r'));`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SHOW CREATE TABLE t;",
+				Expected: []sql.Row{{"t", "CREATE TABLE `t` (\n  `e` enum('a\\\\b','c')\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query:    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_NAME = 't' AND COLUMN_NAME = 'e';",
+				Expected: []sql.Row{{`enum('a\\b','c')`}},
+			},
+			{
+				Query:    `INSERT INTO t VALUES ('a\\b');`,
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    `SELECT HEX(CAST(e AS CHAR)), HEX('a\\b') FROM t;`,
+				Expected: []sql.Row{{"615C62", "615C62"}},
+			},
+			{
+				Query:    "SHOW CREATE TABLE t_esc;",
+				Expected: []sql.Row{{"t_esc", "CREATE TABLE `t_esc` (\n  `e` enum('a\\\\b','c''d','e\\\\''f','g''\\\\h','i\\\\\\\\j','k\\\\','m\\nn','o\\rp','q\\0r')\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query:    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_NAME = 't_esc' AND COLUMN_NAME = 'e';",
+				Expected: []sql.Row{{`enum('a\\b','c''d','e\\''f','g''\\h','i\\\\j','k\\','m\nn','o\rp','q\0r')`}},
+			},
+			{
+				Query:    "SELECT (SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_NAME = 't_esc' AND COLUMN_NAME = 'e') = (SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_NAME = 't_roundtrip' AND COLUMN_NAME = 'e');",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    `INSERT INTO t_roundtrip VALUES ('a\\b'), ('c\'d'), ('e\\\'f'), ('g\'\\h'), ('i\\\\j'), ('k\\'), ('m\nn'), ('o\rp'), ('q\0r');`,
+				Expected: []sql.Row{{types.NewOkResult(9)}},
+			},
+			{
+				Query:    "SELECT HEX(CAST(e AS CHAR)) FROM t_roundtrip;",
+				Expected: []sql.Row{{"615C62"}, {"632764"}, {"655C2766"}, {"67275C68"}, {"695C5C6A"}, {"6B5C"}, {"6D0A6E"}, {"6F0D70"}, {"710072"}},
+			},
+		},
+	},
 }

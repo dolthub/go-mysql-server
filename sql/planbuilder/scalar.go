@@ -16,10 +16,13 @@ package planbuilder
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
+	"github.com/dolthub/vitess/go/sqltypes"
 	"github.com/dolthub/vitess/go/vt/proto/query"
 	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 
@@ -236,10 +239,8 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 		}
 
 		name := v.Name.Lowered()
+		// An unqualified name is resolved by the function provider, which may search more than one schema
 		schemaName := v.Qualifier.String()
-		if schemaName == "" {
-			schemaName = inScope.schemaName
-		}
 		var args []sql.Expression
 		buildArgs := func() []sql.Expression {
 			if args == nil {
@@ -301,6 +302,9 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 		case *function.Sleep, sql.NonDeterministicExpression:
 			b.qFlags.Set(sql.QFlagUndeferrableExprs)
 		}
+		if _, ok := rf.(*function.LoadFile); ok {
+			b.checkFilePrivilege()
+		}
 
 		// NOTE: Not all aggregate functions support DISTINCT. Fortunately, the vitess parser will throw
 		// errors for when DISTINCT is used on aggregate functions that don't support DISTINCT.
@@ -361,6 +365,12 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 
 		charFunc := f.(*function.Char)
 		charFunc.Collation = collId
+		// The result type panics for a character set or collation that is not implemented yet.
+		if collId != sql.Collation_Unspecified {
+			if _, err := types.CreateString(sqltypes.VarChar, 1, collId); err != nil {
+				b.handleErr(err)
+			}
+		}
 		return charFunc
 	case *ast.ConvertExpr:
 		var err error
@@ -369,6 +379,10 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			// TODO move to vitess
 			typeLength, err = strconv.Atoi(v.Type.Length.String())
 			if err != nil {
+				if errors.Is(err, strconv.ErrRange) && isStringCastType(v.Type.Type) {
+					b.handleErr(sql.ErrTooBigDisplayWidth.New("cast as char", math.MaxUint32))
+				}
+
 				b.handleErr(err)
 			}
 		}
@@ -382,7 +396,7 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			}
 		}
 		expr := b.buildScalar(inScope, v.Expr)
-		ret, err := b.f.buildConvert(b.ctx, expr, v.Type.Type, typeLength, typeScale, true)
+		ret, err := b.f.buildConvert(b.ctx, expr, v.Type.Type, v.Type.Charset, typeLength, typeScale, v.Type.Length != nil, true)
 		if err != nil {
 			b.handleErr(err)
 		}
@@ -598,8 +612,13 @@ func (b *Builder) getJsonValueTypeLiteral(e sql.Expression) sql.Expression {
 		err := fmt.Errorf("invalid json_value coercion type: %s; %s", typLit.Value(), err.Error())
 		b.handleErr(err)
 	}
+	typStr, ok := convStr.(string)
+	if !ok {
+		err := fmt.Errorf("invalid type for json_value: %s", typLit)
+		b.handleErr(err)
+	}
 	var typ sql.Type
-	switch strings.ToLower(convStr.(string)) {
+	switch strings.ToLower(typStr) {
 	case "float":
 		typ = types.Float32
 	case "double", "decimal":
@@ -621,29 +640,37 @@ func (b *Builder) getJsonValueTypeLiteral(e sql.Expression) sql.Expression {
 	case "year":
 		typ = types.Year
 	default:
-		err := fmt.Errorf("invalid type for json_value: %s", convStr)
+		err := fmt.Errorf("invalid type for json_value: %s", typStr)
 		b.handleErr(err)
 	}
 	return expression.NewLiteral(typ.Zero(), typ)
+}
+
+// isHexLiteral returns whether |expr|, ignoring parentheses, is a hex literal. MySQL evaluates hex literals as
+// numbers in numeric contexts, unlike binary string expressions with the same bytes.
+func isHexLiteral(expr ast.Expr) bool {
+	for {
+		paren, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		expr = paren.Expr
+	}
+	literal, ok := expr.(*ast.SQLVal)
+	return ok && (literal.Type == ast.HexVal || literal.Type == ast.HexNum)
 }
 
 func (b *Builder) buildUnaryScalar(inScope *scope, e *ast.UnaryExpr) sql.Expression {
 	switch strings.ToLower(e.Operator) {
 	case ast.MinusStr:
 		expr := b.buildScalar(inScope, e.Expr)
+		if isHexLiteral(e.Expr) {
+			return expression.NewUnaryMinusHexLiteral(expr)
+		}
 		return expression.NewUnaryMinus(expr)
 	case ast.TildaStr:
 		expr := b.buildScalar(inScope, e.Expr)
-		// Hex literals use numeric evaluation, unlike binary string expressions.
-		operand := e.Expr
-		for {
-			paren, ok := operand.(*ast.ParenExpr)
-			if !ok {
-				break
-			}
-			operand = paren.Expr
-		}
-		if literal, ok := operand.(*ast.SQLVal); ok && (literal.Type == ast.HexVal || literal.Type == ast.HexNum) {
+		if isHexLiteral(e.Expr) {
 			return expression.NewBitNotNumeric(expr)
 		}
 		return expression.NewBitNot(expr)
@@ -1383,7 +1410,7 @@ func (b *Builder) buildFunctionArgs(inScope *scope, v *ast.FuncExpr) []sql.Expre
 				}
 				args[i] = tableExpr
 			} else {
-				err := sql.ErrStarUnsupported.New(v)
+				err := sql.ErrStarUnsupported.New()
 				b.handleErr(err)
 			}
 		} else {

@@ -190,7 +190,7 @@ func (j *JSONSearch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	doc, err := getJSONDocumentFromRow(ctx, row, j.JSON)
 	if err != nil {
-		return nil, getJsonFunctionError("json_search", 1, err)
+		return nil, expression.JsonFunctionError("json_search", 1, err)
 	}
 	if doc == nil {
 		return nil, nil
@@ -203,11 +203,10 @@ func (j *JSONSearch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if oneOrAll == nil {
 		return nil, nil
 	}
-	oneOrAll, _, err = types.Text.Convert(ctx, oneOrAll)
+	oneOrAllStr, _, err := types.ConvertToString(ctx, oneOrAll, types.Text, nil)
 	if err != nil {
 		return nil, err
 	}
-	oneOrAllStr := oneOrAll.(string)
 	var isOne bool
 	switch strings.ToLower(oneOrAllStr) {
 	case "one":
@@ -225,11 +224,10 @@ func (j *JSONSearch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if search == nil {
 		return nil, nil
 	}
-	search, _, err = types.Text.Convert(ctx, search)
+	searchStr, _, err := types.ConvertToString(ctx, search, types.Text, nil)
 	if err != nil {
 		return nil, err
 	}
-	searchStr := search.(string)
 
 	var escape = '\\'
 	if j.Escape != nil {
@@ -238,11 +236,10 @@ func (j *JSONSearch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			return nil, err
 		}
 		if escapeVal != nil {
-			escapeVal, _, err = types.Text.Convert(ctx, escapeVal)
+			escapeStr, _, err := types.ConvertToString(ctx, escapeVal, types.Text, nil)
 			if err != nil {
 				return nil, err
 			}
-			escapeStr := escapeVal.(string)
 			if len(escapeStr) > 1 {
 				return nil, ErrBadEscape
 			}
