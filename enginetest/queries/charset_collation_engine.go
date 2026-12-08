@@ -889,8 +889,7 @@ var CharsetCollationEngineTests = []ScriptTest{
 	{
 		Name: "STRCMP() function",
 		Assertions: []ScriptTestAssertion{
-			// TODO: returning different results from MySQL
-			/*{
+			{
 				// collation with the lowest coercibility is used
 				Query: "SELECT STRCMP(_utf8mb4'A' COLLATE utf8mb4_0900_ai_ci, 'a')",
 				Expected: []sql.Row{
@@ -899,20 +898,18 @@ var CharsetCollationEngineTests = []ScriptTest{
 			},
 			{
 				// same coercibility, both unicode
-				Query:   "SELECT STRCMP(_utf8mb4'A' COLLATE utf8mb4_0900_ai_ci, _utf8mb4'a' COLLATE utf8mb4_0900_as_cs)",
+				Query:       "SELECT STRCMP(_utf8mb4'A' COLLATE utf8mb4_0900_ai_ci, _utf8mb4'a' COLLATE utf8mb4_0900_as_cs)",
 				ExpectedErr: sql.ErrCollationIllegalMix,
 			},
 			{
 				// same coercibility, both not unicode
-				Query:   "SELECT STRCMP(_latin1'A' COLLATE latin1_general_ci, _latin1'a' COLLATE latin1_german1_ci)",
+				Query:       "SELECT STRCMP(_latin1'A' COLLATE latin1_general_ci, _latin1'a' COLLATE latin1_german1_ci)",
 				ExpectedErr: sql.ErrCollationIllegalMix,
-			},*/
+			},
 			{
 				// same coercibility, one unicode and one not unicode
-				Query: "SELECT STRCMP(_utf8mb4'A' COLLATE utf8mb4_0900_ai_ci, _latin1'b' COLLATE latin1_general_cs)",
-				Expected: []sql.Row{
-					{int(-1)},
-				},
+				Query:       "SELECT STRCMP(_utf8mb4'A' COLLATE utf8mb4_0900_ai_ci, _latin1'b' COLLATE latin1_general_cs)",
+				ExpectedErr: sql.ErrCollationIllegalMix,
 			},
 		},
 	},
@@ -2520,6 +2517,100 @@ FROM t_cs t1 JOIN t_cs t2 ON t1.id = 1 AND t2.id = 2;`,
 			{
 				Query:    "SELECT COLLATION(CONCAT(1, NULL)), COERCIBILITY(CONCAT(1, NULL)), CHARSET(CONCAT(1, NULL)), COLLATION(CONCAT(NULL, 1)), COERCIBILITY(CONCAT(NULL, 1)), CHARSET(CONCAT(NULL, 1)), COLLATION(CONCAT(NULL, NULL)), COERCIBILITY(CONCAT(NULL, NULL)), CHARSET(CONCAT(NULL, NULL))",
 				Expected: []sql.Row{{"utf8mb4_0900_ai_ci", uint64(4), "utf8mb4", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4", "binary", uint64(6), "binary"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/3826
+		Name:    "Conflicting collations raise ER_CANT_AGGREGATE_2COLLATIONS (1267)",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"SET NAMES utf8mb4",
+			"CREATE TABLE bin_col (v VARCHAR(10) COLLATE utf8mb4_bin)",
+			"CREATE TABLE bin0900_col (v VARCHAR(10) COLLATE utf8mb4_0900_bin)",
+			"CREATE TABLE ci_col (v VARCHAR(10) COLLATE utf8mb4_0900_ai_ci)",
+			"CREATE TABLE general_ci_col (v VARCHAR(10) COLLATE utf8mb4_general_ci)",
+			"CREATE TABLE latin1_col (v VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_swedish_ci)",
+			"INSERT INTO bin_col VALUES ('a')",
+			"INSERT INTO bin0900_col VALUES ('a')",
+			"INSERT INTO ci_col VALUES ('a')",
+			"INSERT INTO general_ci_col VALUES ('a')",
+			"INSERT INTO latin1_col VALUES ('a')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// two explicit collations for the same character set conflict
+				Query:       "SELECT _utf8mb4 'a' COLLATE utf8mb4_bin = _utf8mb4 'b' COLLATE utf8mb4_general_ci",
+				ExpectedErr: sql.ErrCollationIllegalMix,
+			},
+			{
+				Query:       "SELECT _utf8mb4 'a' COLLATE utf8mb4_bin <=> _utf8mb4 'a' COLLATE utf8mb4_general_ci",
+				ExpectedErr: sql.ErrCollationIllegalMix,
+			},
+			{
+				Query:       "SELECT _utf8mb4 'a' COLLATE utf8mb4_bin < _utf8mb4 'b' COLLATE utf8mb4_general_ci",
+				ExpectedErr: sql.ErrCollationIllegalMix,
+			},
+			{
+				// two explicit collations for different character sets conflict
+				Query:       "SELECT _latin1 'a' COLLATE latin1_bin = _utf8mb4 'b' COLLATE utf8mb4_bin",
+				ExpectedErr: sql.ErrCollationIllegalMix,
+			},
+			{
+				// a binary collation takes precedence over a non-binary collation of the same strength
+				Query:    "SELECT bin_col.v = ci_col.v FROM bin_col, ci_col",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				// two implicit non-binary collations of the same strength conflict
+				Query:       "SELECT ci_col.v = general_ci_col.v FROM ci_col, general_ci_col",
+				ExpectedErr: sql.ErrCollationIllegalMix,
+			},
+			{
+				// two implicit binary collations of the same strength conflict
+				Query:       "SELECT bin_col.v = bin0900_col.v FROM bin_col, bin0900_col",
+				ExpectedErr: sql.ErrCollationIllegalMix,
+			},
+			{
+				// a literal is coerced to the collation of the column
+				Query:    "SELECT bin_col.v = 'a' FROM bin_col",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				// an explicit collation takes precedence over a column collation
+				Query:    "SELECT bin_col.v = 'a' COLLATE utf8mb4_0900_ai_ci FROM bin_col",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				// a Unicode character set can be converted to from a non-Unicode character set
+				Query:    "SELECT _utf8mb4 'a' COLLATE utf8mb4_bin = latin1_col.v FROM latin1_col",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    "SELECT latin1_col.v = _utf8mb4 'a' COLLATE utf8mb4_bin FROM latin1_col",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				// an introduced literal with COLLATE has explicit coercibility, like any other collated literal
+				Query:    "SELECT COERCIBILITY(_utf8mb4 'a' COLLATE utf8mb4_bin), COERCIBILITY(_utf8mb4 'a')",
+				Expected: []sql.Row{{uint64(0), uint64(4)}},
+			},
+			{
+				// numeric comparisons do not use a collation
+				Query:    "SELECT 1 = _utf8mb4 'a' COLLATE utf8mb4_bin",
+				Expected: []sql.Row{{false}},
+			},
+			{
+				Query:       "SELECT _utf8mb4 'a' COLLATE utf8mb4_bin LIKE 'A' COLLATE utf8mb4_general_ci",
+				ExpectedErr: sql.ErrCollationIllegalMix,
+			},
+			{
+				Query:       "SELECT _utf8mb4 'a' COLLATE utf8mb4_bin IN ('a' COLLATE utf8mb4_general_ci)",
+				ExpectedErr: sql.ErrCollationIllegalMix,
+			},
+			{
+				Query:       "SELECT STRCMP(_utf8mb4 'a' COLLATE utf8mb4_bin, _utf8mb4 'A' COLLATE utf8mb4_general_ci)",
+				ExpectedErr: sql.ErrCollationIllegalMix,
 			},
 		},
 	},

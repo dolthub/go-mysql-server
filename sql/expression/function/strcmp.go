@@ -95,7 +95,14 @@ func (s *StrCmp) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	collationPreference, _ := s.CollationCoercibility(ctx)
+	leftCollation, leftCoercibility := sql.GetCoercibility(ctx, s.LeftChild)
+	rightCollation, rightCoercibility := sql.GetCoercibility(ctx, s.RightChild)
+	collationPreference, _, err := sql.ResolveCoercibilityForOperation(
+		"strcmp", leftCollation, leftCoercibility, rightCollation, rightCoercibility,
+	)
+	if err != nil {
+		return nil, err
+	}
 
 	strType := types.CreateLongText(collationPreference)
 	return strType.Compare(ctx, expr1, expr2)

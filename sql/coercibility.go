@@ -64,33 +64,81 @@ type CollationCoercible interface {
 	CollationCoercibility(ctx *Context) (collation CollationID, coercibility byte)
 }
 
+// CoercibilityName returns the name MySQL uses for |coercibility| in error
+// messages, such as the operands listed by ER_CANT_AGGREGATE_2COLLATIONS.
+func CoercibilityName(coercibility byte) string {
+	switch coercibility {
+	case CoercibilityExplicit:
+		return "EXPLICIT"
+	case CoercibilityNone:
+		return "NONE"
+	case CoercibilityImplicit:
+		return "IMPLICIT"
+	case CoercibilitySysConst:
+		return "SYSTEM CONST"
+	case CoercibilityCoercible:
+		return "COERCIBLE"
+	case CoercibilityNumeric:
+		return "NUMERIC"
+	case CoercibilityIgnorable:
+		return "IGNORABLE"
+	default:
+		return "UNKNOWN"
+	}
+}
+
 // ResolveCoercibility returns the dominant collation and coercibility
 // between two operands according to coercibility rules.
 //
 // When coercibilities differ, the operand with lower coercibility
 // (higher precedence) wins. When coercibilities match, binary
 // character sets take precedent over non-binary character sets.
-// Two explicit collations that differ produce CoercibilityNone.
+// A result of CoercibilityNone indicates that the operands have
+// conflicting collations that cannot be aggregated. Callers that use the
+// result to evaluate an operation should use
+// ResolveCoercibilityForOperation, which reports the conflict as
+// ErrCollationIllegalMix.
 func ResolveCoercibility(leftCollation CollationID, leftCoercibility byte, rightCollation CollationID, rightCoercibility byte) (CollationID, byte) {
+	collation, coercibility, _ := resolveCoercibility(leftCollation, leftCoercibility, rightCollation, rightCoercibility)
+	return collation, coercibility
+}
+
+// ResolveCoercibilityForOperation returns the dominant collation and
+// coercibility between two operands of the operation named |op|. When the
+// operands have conflicting collations, it returns ErrCollationIllegalMix
+// (MySQL error 1267, ER_CANT_AGGREGATE_2COLLATIONS) instead.
+func ResolveCoercibilityForOperation(op string, leftCollation CollationID, leftCoercibility byte, rightCollation CollationID, rightCoercibility byte) (CollationID, byte, error) {
+	collation, coercibility, conflict := resolveCoercibility(leftCollation, leftCoercibility, rightCollation, rightCoercibility)
+	if conflict {
+		return Collation_binary, CoercibilityNone, ErrCollationIllegalMix.New(
+			leftCollation.Name(), CoercibilityName(leftCoercibility),
+			rightCollation.Name(), CoercibilityName(rightCoercibility),
+			op,
+		)
+	}
+	return collation, coercibility, nil
+}
+
+// resolveCoercibility implements ResolveCoercibility and additionally reports
+// whether the operands have conflicting collations.
+func resolveCoercibility(leftCollation CollationID, leftCoercibility byte, rightCollation CollationID, rightCoercibility byte) (CollationID, byte, bool) {
 	if leftCollation == Collation_Unspecified {
-		return rightCollation, rightCoercibility
+		return rightCollation, rightCoercibility, false
 	} else if rightCollation == Collation_Unspecified {
-		return leftCollation, leftCoercibility
+		return leftCollation, leftCoercibility, false
 	}
 
 	// No aggregation needed, return the stronger derivation.
 	if leftCollation == rightCollation {
 		if leftCoercibility <= rightCoercibility {
-			return leftCollation, leftCoercibility
+			return leftCollation, leftCoercibility, false
 		}
-		return rightCollation, rightCoercibility
+		return rightCollation, rightCoercibility, false
 	}
 
 	// With two EXPLICIT derivations, collations must be equal.
-	// TODO(#3826): Support bubbling up collation errors when both
-	// operands are explicit.
 	if leftCoercibility == CoercibilityExplicit && rightCoercibility == CoercibilityExplicit {
-		return Collation_binary, CoercibilityNone
+		return Collation_binary, CoercibilityNone, true
 	}
 
 	leftCharset := leftCollation.CharacterSet()
@@ -99,9 +147,9 @@ func ResolveCoercibility(leftCollation CollationID, leftCoercibility byte, right
 	if leftCharset != rightCharset {
 		// With same or stronger strength, binary strings take precedence.
 		if leftCharset == CharacterSet_binary && leftCoercibility <= rightCoercibility {
-			return leftCollation, leftCoercibility
+			return leftCollation, leftCoercibility, false
 		} else if rightCharset == CharacterSet_binary && rightCoercibility <= leftCoercibility {
-			return rightCollation, rightCoercibility
+			return rightCollation, rightCoercibility, false
 		}
 
 		// TODO(#3828): Implement constant string charset conversion
@@ -109,9 +157,9 @@ func ResolveCoercibility(leftCollation CollationID, leftCoercibility byte, right
 		// transcode literals into the target column charset once for
 		// index lookups, rather than re-converting per row in Eval.
 		if leftCoercibility < rightCoercibility && rightCoercibility >= CoercibilityCoercible {
-			return leftCollation, leftCoercibility
+			return leftCollation, leftCoercibility, false
 		} else if rightCoercibility < leftCoercibility && leftCoercibility >= CoercibilityCoercible {
-			return rightCollation, rightCoercibility
+			return rightCollation, rightCoercibility, false
 		}
 
 		// TODO(#3827): Implement full charset superset conversion
@@ -119,41 +167,41 @@ func ResolveCoercibility(leftCollation CollationID, leftCoercibility byte, right
 		// is a heuristic.
 		if leftCoercibility == rightCoercibility {
 			if leftCharset.MaxLength() > 1 && rightCharset.MaxLength() == 1 {
-				return leftCollation, leftCoercibility
+				return leftCollation, leftCoercibility, false
 			} else if rightCharset.MaxLength() > 1 && leftCharset.MaxLength() == 1 {
-				return rightCollation, rightCoercibility
+				return rightCollation, rightCoercibility, false
 			}
 		}
 
-		// TODO(#3826): Incompatible character sets should error
-		// (ER_CANT_AGGREGATE_2COLLATIONS) instead of defaulting to
+		// TODO(#3827): Once superset conversion is implemented, character
+		// sets that remain incompatible here must raise
+		// ER_CANT_AGGREGATE_2COLLATIONS instead of defaulting to
 		// Collation_binary with CoercibilityNone.
-		return Collation_binary, CoercibilityNone
+		return Collation_binary, CoercibilityNone, false
 	}
 
 	// Same character sets, use collation with highest derivation strength
 	if leftCoercibility < rightCoercibility {
-		return leftCollation, leftCoercibility
+		return leftCollation, leftCoercibility, false
 	} else if rightCoercibility < leftCoercibility {
-		return rightCollation, rightCoercibility
+		return rightCollation, rightCoercibility, false
 	}
 
 	// Same character set and same derivation strength, different collations
 	if leftCollation.IsBinary() != rightCollation.IsBinary() {
 		if leftCollation.IsBinary() {
-			return leftCollation, leftCoercibility
+			return leftCollation, leftCoercibility, false
 		}
-		return rightCollation, rightCoercibility
+		return rightCollation, rightCoercibility, false
 	}
 
 	binCol := leftCharset.BinaryCollation()
 	if binCol == Collation_Unspecified {
 		binCol = Collation_binary
 	}
-	// TODO(#3826): For comparisons (MY_COLL_CMP_CONV), conflicting
-	// collations within the same charset must error rather than
-	// producing CoercibilityNone.
-	return binCol, CoercibilityNone
+	// Both collations are binary or both are non-binary, so neither takes
+	// precedence over the other.
+	return binCol, CoercibilityNone, true
 }
 
 // GetCoercibility returns the coercibility of the given node or expression.
@@ -198,19 +246,51 @@ func GetCoercibility(ctx *Context, nodeOrExpr interface{}) (collation CollationI
 // ResolveCoercibility, then applies any CollationFlags in |flags| using
 // |ctx| for the session connection collation. Empty slices return
 // Collation_binary with CoercibilityIgnorable.
+//
+// A result of CoercibilityNone indicates that the expressions have
+// conflicting collations that cannot be aggregated. Callers that use the
+// result to evaluate an operation should use
+// ResolveCoercibilityExpressionsForOperation, which reports the conflict as
+// ErrCollationIllegalMix.
 func ResolveCoercibilityExpressions(ctx *Context, flags CollationFlags, exprs ...Expression) (CollationID, byte) {
+	collation, coercibility, _ := resolveCoercibilityExpressions(ctx, flags, "", exprs...)
+	return collation, coercibility
+}
+
+// ResolveCoercibilityExpressionsForOperation returns the combined collation
+// and coercibility across a slice of expressions |exprs| for the operation
+// named |op|. When two of the expressions have conflicting collations, it
+// returns ErrCollationIllegalMix (MySQL error 1267,
+// ER_CANT_AGGREGATE_2COLLATIONS) instead.
+func ResolveCoercibilityExpressionsForOperation(op string, ctx *Context, flags CollationFlags, exprs ...Expression) (CollationID, byte, error) {
+	return resolveCoercibilityExpressions(ctx, flags, op, exprs...)
+}
+
+// resolveCoercibilityExpressions implements ResolveCoercibilityExpressions,
+// reporting conflicts as errors when |op| is not empty.
+func resolveCoercibilityExpressions(ctx *Context, flags CollationFlags, op string, exprs ...Expression) (CollationID, byte, error) {
 	if len(exprs) == 0 {
-		return Collation_binary, CoercibilityIgnorable
+		return Collation_binary, CoercibilityIgnorable, nil
 	}
 	collation, coercibility := GetCoercibility(ctx, exprs[0])
 	for i := 1; i < len(exprs); i++ {
 		nextCollation, nextCoercibility := GetCoercibility(ctx, exprs[i])
-		collation, coercibility = ResolveCoercibility(
-			collation, coercibility, nextCollation, nextCoercibility,
-		)
+		if op == "" {
+			collation, coercibility = ResolveCoercibility(
+				collation, coercibility, nextCollation, nextCoercibility,
+			)
+		} else {
+			var err error
+			collation, coercibility, err = ResolveCoercibilityForOperation(
+				op, collation, coercibility, nextCollation, nextCoercibility,
+			)
+			if err != nil {
+				return Collation_binary, CoercibilityNone, err
+			}
+		}
 	}
 	if flags&CollationAllowNumericConv != 0 && coercibility == CoercibilityNumeric {
-		return ctx.GetCollation(), CoercibilityCoercible
+		return ctx.GetCollation(), CoercibilityCoercible, nil
 	}
-	return collation, coercibility
+	return collation, coercibility, nil
 }

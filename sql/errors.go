@@ -934,7 +934,8 @@ var (
 		"please create an issue at https://github.com/dolthub/go-mysql-server/issues/new and the DoltHub developers will implement it")
 
 	// ErrCollationIllegalMix is returned when two different collations are used in a scenario where they are not compatible.
-	ErrCollationIllegalMix = errors.NewKind("Illegal mix of collations (%v) and (%v)")
+	// This is MySQL error 1267, ER_CANT_AGGREGATE_2COLLATIONS.
+	ErrCollationIllegalMix = newMySQLKind("Illegal mix of collations (%s,%s) and (%s,%s) for operation '%s'", mysql.ERCantAggregate2Collations, mysql.SSUnknownSQLState)
 
 	// ErrCharSetIntroducer is returned when a character set introducer is not attached to a string
 	ErrCharSetIntroducer = errors.NewKind("CHARACTER SET introducer must be attached to a string")

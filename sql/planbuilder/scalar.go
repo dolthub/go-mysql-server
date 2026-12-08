@@ -699,6 +699,7 @@ func (b *Builder) buildUnaryScalar(inScope *scope, e *ast.UnaryExpr) sql.Express
 
 			// Due to how vitess orders expressions, COLLATE is a child rather than a parent, so we need to handle it in a special way
 			collation := charSet.DefaultCollation()
+			explicitCollation := false
 			if collateExpr, ok := e.Expr.(*ast.CollateExpr); ok {
 				// We extract the expression out of CollateExpr as we're only concerned about the collation string
 				e.Expr = collateExpr.Expr
@@ -710,6 +711,7 @@ func (b *Builder) buildUnaryScalar(inScope *scope, e *ast.UnaryExpr) sql.Express
 					err := sql.ErrCollationInvalidForCharSet.New(collation.Name(), charSet.Name())
 					b.handleErr(err)
 				}
+				explicitCollation = true
 			}
 
 			// Character set introducers only work on string literals
@@ -721,26 +723,34 @@ func (b *Builder) buildUnaryScalar(inScope *scope, e *ast.UnaryExpr) sql.Express
 			literal, _ := expr.Eval(b.ctx, nil)
 
 			// Internally all strings are `utf8mb4`, so we need to decode the string (which applies the introducer)
+			var lit *expression.Literal
 			if strLiteral, ok := literal.(string); ok {
 				decodedLiteral, ok := charSet.Encoder().Decode(encodings.StringToBytes(strLiteral))
 				if !ok {
 					err := sql.ErrCharSetInvalidString.New(charSet.Name(), strLiteral)
 					b.handleErr(err)
 				}
-				return expression.NewLiteral(encodings.BytesToString(decodedLiteral), types.CreateLongText(collation))
+				lit = expression.NewLiteral(encodings.BytesToString(decodedLiteral), types.CreateLongText(collation))
 			} else if byteLiteral, ok := literal.([]byte); ok {
 				decodedLiteral, ok := charSet.Encoder().Decode(byteLiteral)
 				if !ok {
 					err := sql.ErrCharSetInvalidString.New(charSet.Name(), strLiteral)
 					b.handleErr(err)
 				}
-				return expression.NewLiteral(decodedLiteral, types.CreateLongText(collation))
+				lit = expression.NewLiteral(decodedLiteral, types.CreateLongText(collation))
 			} else {
 				// Should not be possible
 				err := fmt.Errorf("expression literal returned type `%s` but literal value had type `%T`",
 					expr.Type(b.ctx).String(), literal)
 				b.handleErr(err)
 			}
+
+			if explicitCollation {
+				// A COLLATE clause on an introduced literal has explicit coercibility, just like it does on a
+				// literal without an introducer.
+				return expression.NewCollatedExpression(lit, collation)
+			}
+			return lit
 		}
 		err := sql.ErrUnsupportedFeature.New("unary operator: " + e.Operator)
 		b.handleErr(err)

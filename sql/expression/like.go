@@ -101,6 +101,14 @@ func (l *Like) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	span, ctx := ctx.Span("expression.Like")
 	defer span.End()
 
+	leftCollation, leftCoercibility := sql.GetCoercibility(ctx, l.LeftChild)
+	rightCollation, rightCoercibility := sql.GetCoercibility(ctx, l.RightChild)
+	if _, _, err := sql.ResolveCoercibilityForOperation(
+		"like", leftCollation, leftCoercibility, rightCollation, rightCoercibility,
+	); err != nil {
+		return nil, err
+	}
+
 	left, err := l.LeftChild.Eval(ctx, row)
 	if err != nil || left == nil {
 		return nil, err

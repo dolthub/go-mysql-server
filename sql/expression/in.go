@@ -82,6 +82,14 @@ func (in *InTuple) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, ErrUnsupportedInOperand.New(right)
 	}
 
+	// MySQL raises ER_CANT_AGGREGATE_2COLLATIONS when the value being searched
+	// for has a collation that conflicts with one of the values in the list.
+	if _, _, err = sql.ResolveCoercibilityExpressionsForOperation(
+		"in", ctx, sql.CollationFlagsNone, append(Tuple{in.Left()}, right...)...,
+	); err != nil {
+		return nil, err
+	}
+
 	var rHasNull bool
 	for _, el := range right {
 		rType := el.Type(ctx)
@@ -182,7 +190,10 @@ func NewHashInTuple(ctx *sql.Context, left, right sql.Expression) (*HashInTuple,
 		return nil, ErrUnsupportedInOperand.New(right)
 	}
 
-	collation, _ := sql.ResolveCoercibilityExpressions(ctx, sql.CollationFlagsNone, append(Tuple{left}, rightTup...)...)
+	collation, _, err := sql.ResolveCoercibilityExpressionsForOperation("in", ctx, sql.CollationFlagsNone, append(Tuple{left}, rightTup...)...)
+	if err != nil {
+		return nil, err
+	}
 	cmp, cmpType, hasNull, hasTupleNull, err := newInMap(ctx, left.Type(ctx), collation, rightTup)
 	if err != nil {
 		return nil, err

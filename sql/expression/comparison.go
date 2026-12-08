@@ -95,6 +95,9 @@ func tupleTypesMatch(left sql.Type, tup types.TupleType, typeCb func(t sql.Type)
 
 type comparison struct {
 	BinaryExpressionStub
+	// op is the operator this comparison implements, as it appears in
+	// collation error messages.
+	op string
 }
 
 // disableRounding disables rounding for the given expression.
@@ -104,9 +107,13 @@ func disableRounding(expr sql.Expression) {
 }
 
 func newComparison(left, right sql.Expression) comparison {
+	return newComparisonForOperator("=", left, right)
+}
+
+func newComparisonForOperator(op string, left, right sql.Expression) comparison {
 	disableRounding(left)
 	disableRounding(right)
-	return comparison{BinaryExpressionStub{left, right}}
+	return comparison{BinaryExpressionStub{left, right}, op}
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -114,6 +121,17 @@ func (c *comparison) CollationCoercibility(ctx *sql.Context) (collation sql.Coll
 	leftCollation, leftCoercibility := sql.GetCoercibility(ctx, c.Left())
 	rightCollation, rightCoercibility := sql.GetCoercibility(ctx, c.Right())
 	return sql.ResolveCoercibility(leftCollation, leftCoercibility, rightCollation, rightCoercibility)
+}
+
+// collationForComparison returns the collation to compare the operands with,
+// or ErrCollationIllegalMix when their collations cannot be aggregated.
+func (c *comparison) collationForComparison(ctx *sql.Context) (sql.CollationID, error) {
+	leftCollation, leftCoercibility := sql.GetCoercibility(ctx, c.Left())
+	rightCollation, rightCoercibility := sql.GetCoercibility(ctx, c.Right())
+	collation, _, err := sql.ResolveCoercibilityForOperation(
+		c.op, leftCollation, leftCoercibility, rightCollation, rightCoercibility,
+	)
+	return collation, err
 }
 
 // NullUnsafeCompareTuples compares two Tuples, tracking the existence of NULL elements.
@@ -214,8 +232,11 @@ func (c *comparison) compareValues(ctx *sql.Context, left, right any) (cmp int, 
 	if types.IsSet(compareType) {
 		return compareType.Compare(ctx, left, right)
 	}
-	collationPreference, _ := c.CollationCoercibility(ctx)
 	if stringCompareType, ok := compareType.(sql.StringType); ok && types.IsTextOnly(stringCompareType) {
+		collationPreference, err := c.collationForComparison(ctx)
+		if err != nil {
+			return 0, err
+		}
 		compareType = types.MustCreateString(stringCompareType.Type(), stringCompareType.Length(), collationPreference)
 	}
 	return compareType.Compare(ctx, l, r)
@@ -514,7 +535,7 @@ var _ Equality = (*Equals)(nil)
 
 // NewEquals returns a new Equals expression.
 func NewEquals(left sql.Expression, right sql.Expression) *Equals {
-	return &Equals{newComparison(left, right)}
+	return &Equals{newComparisonForOperator("=", left, right)}
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -593,7 +614,7 @@ var _ sql.CollationCoercible = (*NullSafeEquals)(nil)
 
 // NewNullSafeEquals returns a new NullSafeEquals expression.
 func NewNullSafeEquals(left sql.Expression, right sql.Expression) *NullSafeEquals {
-	return &NullSafeEquals{newComparison(left, right)}
+	return &NullSafeEquals{newComparisonForOperator("<=>", left, right)}
 }
 
 // Type implements the Expression interface.
@@ -610,6 +631,12 @@ func (e *NullSafeEquals) Compare(ctx *sql.Context, row sql.Row) (int, error) {
 	left, right, err := e.evalLeftAndRight(ctx, row)
 	if err != nil {
 		return 0, err
+	}
+
+	if types.IsText(e.Left().Type(ctx)) && types.IsText(e.Right().Type(ctx)) {
+		if _, err := e.collationForComparison(ctx); err != nil {
+			return 0, err
+		}
 	}
 
 	return nullSafeCompare(ctx, e.Left().Type(ctx), e.Right().Type(ctx), left, right)
@@ -702,7 +729,7 @@ var _ sql.CollationCoercible = (*GreaterThan)(nil)
 
 // NewGreaterThan creates a new GreaterThan expression.
 func NewGreaterThan(left sql.Expression, right sql.Expression) *GreaterThan {
-	return &GreaterThan{newComparison(left, right)}
+	return &GreaterThan{newComparisonForOperator(">", left, right)}
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -774,7 +801,7 @@ var _ sql.CollationCoercible = (*LessThan)(nil)
 
 // NewLessThan creates a new LessThan expression.
 func NewLessThan(left sql.Expression, right sql.Expression) *LessThan {
-	return &LessThan{newComparison(left, right)}
+	return &LessThan{newComparisonForOperator("<", left, right)}
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -845,7 +872,7 @@ var _ sql.CollationCoercible = (*GreaterThanOrEqual)(nil)
 
 // NewGreaterThanOrEqual creates a new GreaterThanOrEqual
 func NewGreaterThanOrEqual(left sql.Expression, right sql.Expression) *GreaterThanOrEqual {
-	return &GreaterThanOrEqual{newComparison(left, right)}
+	return &GreaterThanOrEqual{newComparisonForOperator(">=", left, right)}
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -916,7 +943,7 @@ var _ sql.CollationCoercible = (*LessThanOrEqual)(nil)
 
 // NewLessThanOrEqual creates a LessThanOrEqual expression.
 func NewLessThanOrEqual(left sql.Expression, right sql.Expression) *LessThanOrEqual {
-	return &LessThanOrEqual{newComparison(left, right)}
+	return &LessThanOrEqual{newComparisonForOperator("<=", left, right)}
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
