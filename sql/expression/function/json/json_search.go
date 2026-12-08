@@ -18,9 +18,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dolthub/jsonpath"
-	"gopkg.in/src-d/go-errors.v1"
-
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -147,42 +144,6 @@ func (j *JSONSearch) IsNullable(ctx *sql.Context) bool {
 		(j.Escape != nil && j.Escape.IsNullable(ctx))
 }
 
-// jsonSearch recursively searches a JSON object for a string that matches the given matcher. It returns the path to the
-// matched string. If once is true, it will only return the first match, breaking out of the recursion early.
-func jsonSearch(json interface{}, matcher *expression.LikeMatcher, currPath string, once bool) ([]string, bool) {
-	switch js := json.(type) {
-	case string:
-		if matcher.Match(js) {
-			return []string{currPath}, once
-		}
-		return nil, false
-	case []interface{}:
-		var results []string
-		for i, v := range js {
-			path := fmt.Sprintf("%s[%d]", currPath, i)
-			res, stop := jsonSearch(v, matcher, path, once)
-			if stop {
-				return res, true
-			}
-			results = append(results, res...)
-		}
-		return results, false
-	case map[string]interface{}:
-		var results []string
-		for k, v := range js {
-			path := fmt.Sprintf("%s.%s", currPath, k)
-			res, stop := jsonSearch(v, matcher, path, once)
-			if stop {
-				return res, true
-			}
-			results = append(results, res...)
-		}
-		return results, false
-	default:
-		return nil, false
-	}
-}
-
 // Eval implements sql.Expression
 func (j *JSONSearch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	span, ctx := ctx.Span(fmt.Sprintf("function.%s", j.FunctionName()))
@@ -283,23 +244,27 @@ func (j *JSONSearch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	seen := make(map[string]struct{})
 	var results []string
+	done := func() bool { return isOne && len(results) > 0 }
 	for _, path := range paths {
-		js, err := jsonpath.JsonPathLookup(val, path)
-		if err != nil && !errors.Is(err, jsonpath.ErrKeyError) {
+		err = types.WalkJSONPath(val, path, func(location string, value interface{}) bool {
+			// Search the value and everything below it, $** cannot fail to parse
+			_ = types.WalkJSONPath(value, "$**", func(below string, value interface{}) bool {
+				if str, ok := value.(string); ok && lm.Match(str) {
+					below = location + below[1:]
+					if _, ok := seen[below]; !ok {
+						seen[below] = struct{}{}
+						results = append(results, below)
+					}
+				}
+				return !done()
+			})
+			return !done()
+		})
+		if err != nil {
 			return nil, err
 		}
-
-		// Special Case: drop $[*] from path
-		if path == "$[*]" {
-			path = "$"
-		}
-
-		res, _ := jsonSearch(js, &lm, path, isOne)
-		for _, r := range res {
-			if _, ok := seen[r]; !ok {
-				seen[r] = struct{}{}
-				results = append(results, r)
-			}
+		if done() {
+			break
 		}
 	}
 
