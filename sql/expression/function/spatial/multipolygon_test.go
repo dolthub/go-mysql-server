@@ -25,8 +25,30 @@ import (
 )
 
 func TestMultiPolygon(t *testing.T) {
-	poly1 := types.Polygon{Lines: []types.LineString{{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 0}}}}}
-	poly2 := types.Polygon{Lines: []types.LineString{{Points: []types.Point{{X: 0, Y: 0}, {X: 0, Y: 1}, {X: 1, Y: 1}, {X: 0, Y: 0}}}}}
+	poly1 := types.Polygon{
+		Lines: []types.LineString{
+			{
+				Points: []types.Point{
+					{X: 0, Y: 0},
+					{X: 1, Y: 0},
+					{X: 1, Y: 1},
+					{X: 0, Y: 0},
+				},
+			},
+		},
+	}
+	poly2 := types.Polygon{
+		Lines: []types.LineString{
+			{
+				Points: []types.Point{
+					{X: 0, Y: 0},
+					{X: 0, Y: 1},
+					{X: 1, Y: 1},
+					{X: 0, Y: 0},
+				},
+			},
+		},
+	}
 	tests := []struct {
 		name string
 		args []sql.Expression
