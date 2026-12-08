@@ -156,6 +156,69 @@ var TimeQueryTests = []ScriptTest{
 // TemporalScriptTests contains self-contained temporal script tests.
 var TemporalScriptTests = []ScriptTest{
 	{
+		// Expected values were checked against MySQL 8.4
+		Name: "period_add and period_diff",
+		SetUpScript: []string{
+			"CREATE TABLE periods (id INT PRIMARY KEY, p INT, s VARCHAR(10), d DATE)",
+			"INSERT INTO periods VALUES (1, 202601, '202512', '2026-03-15'), (2, 2601, '2512', '2025-12-31'), (3, NULL, NULL, NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT period_add(202601, 1), period_add(202612, -12), period_add(2601, 12), period_add(7001, 0), period_add(6912, 1), period_add(202601, 1.6)",
+				Expected: []sql.Row{{int64(202602), int64(202512), int64(202701), int64(197001), int64(207001), int64(202603)}},
+			},
+			{
+				Query:    "SELECT period_diff(202602, 202512), period_diff('202601', '202512'), period_diff(2601, 202601), period_diff(9912, 0001), period_diff(202601.5, 202512)",
+				Expected: []sql.Row{{int64(2), int64(1), int64(0), int64(-1), int64(2)}},
+			},
+			{
+				Query:    "SELECT id, period_add(p, 2), period_diff(p, s), period_diff(DATE_FORMAT(d, '%Y%m'), 202512) FROM periods ORDER BY id",
+				Expected: []sql.Row{{1, int64(202603), int64(1), int64(3)}, {2, int64(202603), int64(1), int64(0)}, {3, nil, nil, nil}},
+			},
+			{
+				Query:    "SELECT period_add(NULL, 1), period_add(202601, NULL), period_diff(NULL, 202601), period_diff(202601, NULL)",
+				Expected: []sql.Row{{nil, nil, nil, nil}},
+			},
+			{
+				// MySQL does this sum in unsigned 64-bit arithmetic, so a period before year 0 wraps around
+				Query:    "SELECT period_add(202601, -202601*12)",
+				Expected: []sql.Row{{int64(6148914691216459677)}},
+			},
+			{
+				Query:       "SELECT period_add(0, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT period_add(202613, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT period_add(202600, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT period_add(-1, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT period_add('abc', 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT period_diff(202613, 202601)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT period_diff(202601, 0)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT period_diff(20261, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+		},
+	},
+	{
 		Dialect: "mysql",
 		Name:    "greatest and least with temporal and string arguments",
 		SetUpScript: []string{

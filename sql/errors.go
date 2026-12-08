@@ -369,6 +369,10 @@ var (
 	// ErrInvalidConstraintSubqueryNotSupported is returned when a CONSTRAINT CHECK is called with a sub-query expression.
 	ErrInvalidConstraintSubqueryNotSupported = errors.NewKind("Invalid constraint expression, sub-queries not supported: %s")
 
+	// ErrWrongArguments is returned when a function gets arguments it can't work with, such as a period that isn't
+	// a valid YYMM or YYYYMM value for PERIOD_ADD or PERIOD_DIFF.
+	ErrWrongArguments = newMySQLKind("Incorrect arguments to %s", mysql.ERWrongArguments, mysql.SSUnknownSQLState)
+
 	// ErrCheckConstraintViolated is returned when a row fails an enforced CHECK
 	// constraint during insert, update, or table alteration.
 	ErrCheckConstraintViolated = newMySQLKind("Check constraint %q violated", 3819, mysql.SSUnknownSQLState)
