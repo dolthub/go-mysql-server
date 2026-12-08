@@ -25,25 +25,52 @@ import (
 )
 
 func TestMultiPoint(t *testing.T) {
-	t.Run("create valid multipoint with points", func(t *testing.T) {
-		require := require.New(t)
-		f, err := NewMultiPoint(sql.NewEmptyContext(), expression.NewLiteral(types.Point{X: 1, Y: 2}, types.PointType{}),
-			expression.NewLiteral(types.Point{X: 3, Y: 4}, types.PointType{}),
-			expression.NewLiteral(types.Point{X: 5, Y: 6}, types.PointType{}),
-		)
-		require.NoError(err)
+	point12 := types.Point{X: 1, Y: 2}
+	point34 := types.Point{X: 3, Y: 4}
+	point56 := types.Point{X: 5, Y: 6}
+	tests := []struct {
+		name string
+		args []sql.Expression
+		exp  any
+		err  error
+	}{
+		{
+			name: "create valid multipoint with points",
+			args: []sql.Expression{
+				expression.NewLiteral(point12, types.PointType{}),
+				expression.NewLiteral(point34, types.PointType{}),
+				expression.NewLiteral(point56, types.PointType{}),
+			},
+			exp: types.MultiPoint{
+				Points: []types.Point{
+					point12,
+					point34,
+					point56,
+				},
+			},
+		},
+		{
+			name: "invalid multipoint with null",
+			args: []sql.Expression{
+				expression.NewLiteral(nil, types.Null),
+			},
+			err: sql.ErrIllegalGISValue.New("NULL"),
+		},
+	}
 
-		v, err := f.Eval(sql.NewEmptyContext(), nil)
-		require.NoError(err)
-		require.Equal(types.MultiPoint{Points: []types.Point{{X: 1, Y: 2}, {X: 3, Y: 4}, {X: 5, Y: 6}}}, v)
-	})
-}
+	ctx := sql.NewEmptyContext()
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f, err := NewMultiPoint(ctx, test.args...)
+			require.NoError(t, err)
 
-func TestNewMultiPoint(t *testing.T) {
-	require := require.New(t)
-	_, err := NewMultiPoint(sql.NewEmptyContext(), expression.NewLiteral(nil, types.PointType{}),
-		expression.NewLiteral(nil, types.PointType{}),
-		expression.NewLiteral(nil, types.PointType{}),
-	)
-	require.NoError(err)
+			res, err := f.Eval(ctx, nil)
+			if test.err != nil {
+				require.EqualError(t, err, test.err.Error())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.exp, res)
+		})
+	}
 }
