@@ -951,4 +951,30 @@ select * from t1 except (
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name: "ORDER BY ordinal on set operations with expressions",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, e DOUBLE);",
+			"INSERT INTO t VALUES (1, 1, 0.5), (2, 2, -1.5), (3, 4, 2.25), (4, 3, -2), (5, 1, 3.5), (6, 7, 0), (7, 2, 1e10), (8, 0, -0.25);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT CEIL(a) FROM t WHERE id <= 3 UNION SELECT CEIL(a) FROM t WHERE id >= 6 ORDER BY 1 DESC LIMIT 3;",
+				Expected: []sql.Row{{7}, {4}, {2}},
+			},
+			{
+				Query:    "SELECT ABS(id), e FROM t WHERE id <= 2 UNION ALL SELECT ABS(id), e FROM t WHERE id >= 7 ORDER BY 1 DESC, 2 LIMIT 3;",
+				Expected: []sql.Row{{8, -0.25}, {7, 1e10}, {2, -1.5}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(a) FROM t WHERE id <= 4 INTERSECT SELECT DISTINCT CEIL(a) FROM t WHERE id >= 3 ORDER BY 1 DESC;",
+				Expected: []sql.Row{{4}, {3}, {2}, {1}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(a) FROM t WHERE id <= 5 EXCEPT SELECT DISTINCT CEIL(a) FROM t WHERE id >= 5 ORDER BY 1 DESC;",
+				Expected: []sql.Row{{4}, {3}},
+			},
+		},
+	},
 }

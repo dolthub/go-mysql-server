@@ -1986,4 +1986,34 @@ var GroupByScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name: "ORDER BY ordinal with DISTINCT and GROUP BY",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, e DOUBLE);",
+			"INSERT INTO t VALUES (1, 1, 0.5), (2, 2, -1.5), (3, 4, 2.25), (4, 3, -2), (5, 1, 3.5), (6, 7, 0), (7, 2, 1e10), (8, 0, -0.25);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT DISTINCT CEIL(SUM(e)) FROM t GROUP BY a ORDER BY 1 LIMIT 4;",
+				Expected: []sql.Row{{-2}, {0}, {3}, {4}},
+			},
+			{
+				Query:    "SELECT DISTINCT a, SUM(e) AS s FROM t GROUP BY a ORDER BY 2 DESC LIMIT 4;",
+				Expected: []sql.Row{{2, 9999999998.5}, {1, 4.0}, {4, 2.25}, {7, 0.0}},
+			},
+			{
+				Query:    "SELECT DISTINCT a, MAX(e) - MIN(e) FROM t GROUP BY a ORDER BY 2 DESC, 1 LIMIT 4;",
+				Expected: []sql.Row{{2, 10000000001.5}, {1, 3.0}, {0, 0.0}, {3, 0.0}},
+			},
+			{
+				Query:    "SELECT DISTINCT a + 1, COUNT(*) FROM t GROUP BY a + 1 ORDER BY 1 DESC, 2 LIMIT 4;",
+				Expected: []sql.Row{{8, 1}, {5, 1}, {4, 1}, {3, 2}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(a) FROM t GROUP BY a HAVING SUM(e) > 0 ORDER BY 1;",
+				Expected: []sql.Row{{1}, {2}, {4}},
+			},
+		},
+	},
 }
