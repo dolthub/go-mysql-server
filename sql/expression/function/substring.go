@@ -370,49 +370,27 @@ func (l Left) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	var text []rune
-	switch str := str.(type) {
-	case string:
-		text = []rune(str)
-	case sql.StringWrapper:
-		s, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(s)
-	case []byte:
-		text = []rune(string(str))
-	case sql.BytesWrapper:
-		b, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(string(b))
-	case nil:
+	if str == nil {
 		return nil, nil
-	default:
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(str).String())
+	}
+	s, _, err := types.ConvertToString(ctx, str, types.LongText, nil)
+	if err != nil {
+		return nil, err
+	}
+	text := []rune(s)
+
+	if l.len == nil {
+		return nil, nil
+	}
+	length, ok, err := evalInt64(ctx, l.len, row)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, nil
 	}
 
-	var length int64
 	runeCount := int64(len(text))
-	len, err := l.len.Eval(ctx, row)
-	if err != nil {
-		return nil, err
-	}
-
-	if len == nil {
-		return nil, nil
-	}
-
-	len, _, err = types.Int64.Convert(ctx, len)
-	if err != nil {
-		return nil, err
-	}
-
-	length = len.(int64)
-
 	if length > runeCount {
 		length = runeCount
 	}
@@ -488,49 +466,27 @@ func (r Right) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	var text []rune
-	switch str := str.(type) {
-	case string:
-		text = []rune(str)
-	case sql.StringWrapper:
-		s, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(s)
-	case []byte:
-		text = []rune(string(str))
-	case sql.BytesWrapper:
-		b, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(string(b))
-	case nil:
+	if str == nil {
 		return nil, nil
-	default:
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(str).String())
+	}
+	s, _, err := types.ConvertToString(ctx, str, types.LongText, nil)
+	if err != nil {
+		return nil, err
+	}
+	text := []rune(s)
+
+	if r.len == nil {
+		return nil, nil
+	}
+	length, ok, err := evalInt64(ctx, r.len, row)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, nil
 	}
 
-	var length int64
 	runeCount := int64(len(text))
-	len, err := r.len.Eval(ctx, row)
-	if err != nil {
-		return nil, err
-	}
-
-	if len == nil {
-		return nil, nil
-	}
-
-	len, _, err = types.Int64.Convert(ctx, len)
-	if err != nil {
-		return nil, err
-	}
-
-	length = len.(int64)
-
 	if length > runeCount {
 		length = runeCount
 	}
