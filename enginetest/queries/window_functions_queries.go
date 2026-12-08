@@ -26,6 +26,46 @@ import (
 // first_value, last_value, lead, lag, and the bitwise aggregate functions.
 var WindowFunctionsScriptTests = []ScriptTest{
 	{
+		Name: "window SUM over a DECIMAL column is exact",
+		SetUpScript: []string{
+			"CREATE TABLE decimal_windows (id int primary key, d decimal(6,2))",
+			"INSERT INTO decimal_windows VALUES (1, 0.10), (2, 0.20), (3, NULL), (4, 0.30), (5, NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, SUM(d) OVER (ORDER BY id) FROM decimal_windows ORDER BY id",
+				Expected: []sql.Row{
+					{1, "0.10"},
+					{2, "0.30"},
+					{3, "0.30"},
+					{4, "0.60"},
+					{5, "0.60"},
+				},
+			},
+			{
+				Query: "SELECT id, SUM(d) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM decimal_windows ORDER BY id",
+				Expected: []sql.Row{
+					{1, "0.30"},
+					{2, "0.30"},
+					{3, "0.50"},
+					{4, "0.30"},
+					{5, "0.30"},
+				},
+			},
+			{
+				// Frames holding only NULLs, or no rows at all, still sum to NULL.
+				Query: "SELECT id, SUM(d) OVER (ORDER BY id ROWS BETWEEN 2 FOLLOWING AND 3 FOLLOWING) FROM decimal_windows ORDER BY id",
+				Expected: []sql.Row{
+					{1, "0.30"},
+					{2, "0.30"},
+					{3, nil},
+					{4, nil},
+					{5, nil},
+				},
+			},
+		},
+	},
+	{
 		Name: "nondeterministic window expressions are evaluated independently",
 		SetUpScript: []string{
 			"CREATE TABLE nondeterministic_windows (id int primary key)",
@@ -1189,8 +1229,8 @@ ORDER BY id;`,
 		Dialect: "mysql",
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:          "SELECT COUNT(DISTINCT *) OVER () FROM (SELECT 1 AS v) t",
-				ExpectedErrStr: "You have an error in your SQL syntax (errno 1064) (sqlstate 42000)",
+				Query:       "SELECT COUNT(DISTINCT *) OVER () FROM (SELECT 1 AS v) t",
+				ExpectedErr: sql.ErrSyntaxError,
 			},
 			{
 				Query:          "SELECT COUNT(DISTINCT v) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM (SELECT 1 AS id, 1 AS v UNION ALL SELECT 2, 1 UNION ALL SELECT 3, 2) t",
@@ -2421,6 +2461,33 @@ WHERE total <> fourcount + twosum;`,
 			{
 				Query:    "SELECT DISTINCT g, RANK() OVER (PARTITION BY g ORDER BY k ASC) AS r FROM w ORDER BY g, 2;",
 				Expected: []sql.Row{{0, uint64(1)}, {0, uint64(2)}, {0, uint64(3)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12684
+		Name:    "star arguments in window functions",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int primary key);",
+			"insert into t values (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT MAX(*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT ROW_NUMBER(*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT COUNT(t.*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:    "SELECT COUNT(*) OVER () FROM t",
+				Expected: []sql.Row{{1}},
 			},
 		},
 	},

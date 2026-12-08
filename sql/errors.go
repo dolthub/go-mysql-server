@@ -37,7 +37,7 @@ func (err ErrInvalidJson) Error() string {
 
 var (
 	// ErrSyntaxError is returned when a syntax error in vitess is encountered.
-	ErrSyntaxError = errors.NewKind("%s")
+	ErrSyntaxError = newMySQLKind("%s", mysql.ERParseError, mysql.SSClientError)
 
 	// ErrUnsupportedFeature is thrown when a feature is not already supported
 	ErrUnsupportedFeature = errors.NewKind("unsupported feature: %s")
@@ -882,6 +882,10 @@ var (
 	// This matches MySQL ERROR 3837 (HY000).
 	ErrColumnFunctionalIndexDependency = newMySQLKind("Column '%s' has a functional index dependency and cannot be dropped or renamed.", 3837, "HY000")
 
+	// ErrColumnGeneratedColumnDependency is returned when a column read by a generated column is dropped.
+	// This matches MySQL ERROR 3108 (HY000).
+	ErrColumnGeneratedColumnDependency = newMySQLKind("Column '%s' has a generated column dependency.", 3108, "HY000")
+
 	// ErrFunctionalIndexFunctionNotAllowed is returned when a functional index expression contains a subquery, a
 	// variable, or a non-deterministic function. This matches MySQL ERROR 3758 (HY000).
 	ErrFunctionalIndexFunctionNotAllowed = newMySQLKind("Expression of functional index '%s' contains a disallowed function.", 3758, "HY000")
@@ -985,9 +989,7 @@ var (
 	ErrInvalidIndexName = errors.NewKind("invalid index name '%s'")
 
 	// ErrStarUnsupported is called for * expressions seen outside: raw projections, count(*), and arrayagg(*)
-	ErrStarUnsupported = errors.NewKind(
-		"a '*' is in a context where it is not allowed.",
-	)
+	ErrStarUnsupported = newMySQLKind("a '*' is in a context where it is not allowed.", mysql.ERParseError, mysql.SSClientError)
 
 	// ErrAggregationUnsupported is returned when the analyzer has failed
 	// to push down an Aggregation in an expression to a GroupBy node.
@@ -1126,6 +1128,13 @@ var (
 
 	// ErrTooBigDisplayWidth is returned when a CAST/CONVERT display width exceeds the maximum allowed value.
 	ErrTooBigDisplayWidth = newMySQLKind("Display width out of range for column '%s' (max = %d)", 1439, mysql.SSClientError)
+
+	// ErrLengthBeyondLimit is returned when a string exceeds its type length limit.
+	ErrLengthBeyondLimit = newMySQLKind("string '%v' is too large for column '%v'", mysql.ERDataTooLong, mysql.SSDataTooLong)
+
+	// ErrDataTooLongForColumn is returned when a value exceeds a column's length
+	// limit during a row-modifying statement.
+	ErrDataTooLongForColumn = newMySQLKind("Data too long for column '%s' at row %d", mysql.ERDataTooLong, mysql.SSDataTooLong)
 
 	// ErrDeprecatedDelimiter is returned when a type receives a precision that is too large.
 	// TODO: this error should include position and row number
@@ -1346,11 +1355,13 @@ func (e IgnorableError) Error() string {
 type WrappedTypeConversionError struct {
 	OffendingVal interface{}
 	Err          error
+	ColumnName   string
 	OffendingIdx int
 }
 
-func NewWrappedTypeConversionError(offendingVal interface{}, idx int, err error) WrappedTypeConversionError {
-	return WrappedTypeConversionError{OffendingVal: offendingVal, OffendingIdx: idx, Err: err}
+// NewWrappedTypeConversionError wraps a conversion error with column metadata.
+func NewWrappedTypeConversionError(offendingVal interface{}, idx int, columnName string, err error) WrappedTypeConversionError {
+	return WrappedTypeConversionError{OffendingVal: offendingVal, OffendingIdx: idx, ColumnName: columnName, Err: err}
 }
 
 func (w WrappedTypeConversionError) Error() string {

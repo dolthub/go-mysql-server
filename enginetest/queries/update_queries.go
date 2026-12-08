@@ -1217,7 +1217,7 @@ var UpdateErrorTests = []QueryErrorTest{
 	},
 	{
 		Query:       `UPDATE people SET height_inches = IF(SUM(*) % 2 = 0, 42, height_inches)`,
-		ExpectedErr: sql.ErrStarUnsupported,
+		ExpectedErr: sql.ErrSyntaxError,
 	},
 	{
 		Query:       `UPDATE people SET height_inches = IF(ROW_NUMBER() OVER() % 2 = 0, 42, height_inches)`,
@@ -1233,7 +1233,54 @@ var UpdateErrorScripts = []ScriptTest{
 			"insert into bad values ('good')",
 		},
 		Query:       "update bad set s = '1234567890'",
-		ExpectedErr: types.ErrLengthBeyondLimit,
+		ExpectedErr: sql.ErrDataTooLongForColumn,
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4114
+		// https://github.com/dolthub/dolt/issues/2173
+		Name:    "data too long on update",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(2), c CHAR(2), b BINARY(2), vb VARBINARY(2), tt TINYTEXT, tb TINYBLOB)",
+			"INSERT INTO s VALUES (1, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'), (2, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "UPDATE s SET v = 'é日a' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET v = CASE WHEN id = 2 THEN 'long' ELSE 'ok' END ORDER BY id",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 2",
+			},
+			{
+				Query:          "UPDATE s SET c = 'long' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET b = 'long' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'b' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET vb = 'long' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'vb' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET tt = REPEAT('a', 256) WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tt' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET tb = REPEAT('a', 256) WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tb' at row 1",
+			},
+		},
 	},
 }
 

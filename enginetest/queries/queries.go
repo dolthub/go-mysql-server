@@ -11234,7 +11234,7 @@ var ErrorQueries = []QueryErrorTest{
 	},
 	{
 		Query:       "select SUM(*) from dual;",
-		ExpectedErr: sql.ErrStarUnsupported,
+		ExpectedErr: sql.ErrSyntaxError,
 	},
 	{
 		Query:          "create table vb_tbl (vb varbinary(123456789));",

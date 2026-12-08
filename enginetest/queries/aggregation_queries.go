@@ -1338,6 +1338,37 @@ var AggregationScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12684
+		Name:    "star arguments in aggregate functions",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int primary key);",
+			"insert into t values (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT SUM(*) FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT GROUP_CONCAT(*) FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT COUNT(DISTINCT *) FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT COUNT(t.*) FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM t",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
 }
 
 var GroupByScriptTests = []ScriptTest{

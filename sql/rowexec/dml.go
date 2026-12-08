@@ -197,6 +197,24 @@ func (b *BaseBuilder) buildDropForeignKey(ctx *sql.Context, n *plan.DropForeignK
 	if err != nil {
 		return nil, err
 	}
+
+	if n.SchemaName != "" {
+		sdb, ok := db.(sql.SchemaDatabase)
+		if !ok {
+			return nil, sql.ErrDatabaseSchemasNotSupported.New(n.Database())
+		}
+
+		sch, schemaExists, err := sdb.GetSchema(ctx, n.SchemaName)
+		if err != nil {
+			return nil, err
+		}
+		if !schemaExists {
+			return nil, sql.ErrDatabaseSchemaNotFound.New(n.SchemaName)
+		}
+
+		db = sch
+	}
+
 	tbl, ok, err := db.GetTableInsensitive(ctx, n.Table)
 	if err != nil {
 		return nil, err
@@ -204,12 +222,20 @@ func (b *BaseBuilder) buildDropForeignKey(ctx *sql.Context, n *plan.DropForeignK
 	if !ok {
 		return nil, sql.ErrTableNotFound.New(n.Table)
 	}
+
 	fkTbl, ok := tbl.(sql.ForeignKeyTable)
 	if !ok {
 		return nil, sql.ErrNoForeignKeySupport.New(n.Name)
 	}
-	// TODO: provide schema name
-	err = fkTbl.DropForeignKey(ctx, n.Name, fkTbl.Name(), "")
+
+	schemaName := n.SchemaName
+	if schemaName == "" {
+		if dst, ok := tbl.(sql.DatabaseSchemaTable); ok {
+			schemaName = dst.DatabaseSchema().SchemaName()
+		}
+	}
+
+	err = fkTbl.DropForeignKey(ctx, n.Name, fkTbl.Name(), schemaName)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +277,7 @@ func (b *BaseBuilder) buildDropTable(ctx *sql.Context, n *plan.DropTable, _ sql.
 				}
 				for i, fk := range parentFks {
 					// ignore self referential foreign keys
-					if fk.Table != fk.ParentTable {
+					if !fk.IsSelfReferential() {
 						return nil, sql.ErrForeignKeyDropTable.New(fkTable.Name(), parentFks[i].Name)
 					}
 				}
@@ -261,8 +287,7 @@ func (b *BaseBuilder) buildDropTable(ctx *sql.Context, n *plan.DropTable, _ sql.
 				return nil, err
 			}
 			for _, fk := range fks {
-				// TODO: provide schema name
-				if err = fkTable.DropForeignKey(ctx, fk.Name, fk.Table, ""); err != nil {
+				if err = fkTable.DropForeignKey(ctx, fk.Name, fk.Table, fk.SchemaName); err != nil {
 					return nil, err
 				}
 			}
@@ -499,6 +524,24 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 	if err != nil {
 		return nil, err
 	}
+
+	if n.SchemaName != "" {
+		sdb, ok := db.(sql.SchemaDatabase)
+		if !ok {
+			return nil, sql.ErrDatabaseSchemasNotSupported.New(n.Database())
+		}
+
+		sch, schemaExists, err := sdb.GetSchema(ctx, n.SchemaName)
+		if err != nil {
+			return nil, err
+		}
+		if !schemaExists {
+			return nil, sql.ErrDatabaseSchemaNotFound.New(n.SchemaName)
+		}
+
+		db = sch
+	}
+
 	tbl, ok, err := db.GetTableInsensitive(ctx, n.Table)
 	if err != nil {
 		return nil, err
@@ -506,6 +549,7 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 	if !ok {
 		return nil, sql.ErrTableNotFound.New(n.Table)
 	}
+
 	fkTbl, ok := tbl.(sql.ForeignKeyTable)
 	if !ok {
 		return nil, sql.ErrNoForeignKeySupport.New(n.OldName)
@@ -523,8 +567,13 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 			break
 		}
 	}
-	// TODO: provide schema name
-	err = fkTbl.DropForeignKey(ctx, n.OldName, fkTbl.Name(), "")
+
+	schemaName := existingFk.SchemaName
+	if schemaName == "" {
+		schemaName = n.SchemaName
+	}
+
+	err = fkTbl.DropForeignKey(ctx, n.OldName, fkTbl.Name(), schemaName)
 	if err != nil {
 		return nil, err
 	}
@@ -534,6 +583,7 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 	if err != nil {
 		return nil, err
 	}
+
 	return rowIterWithOkResultWithZeroRowsAffected(), nil
 }
 

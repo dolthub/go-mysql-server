@@ -15,6 +15,7 @@
 package rowexec
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -867,18 +868,21 @@ type updateSourceIter struct {
 	childIter   sql.RowIter
 	updateExprs *plan.UpdateExprs
 	tableSchema sql.Schema
+	rowNumber   int64
 	ignore      bool
 }
 
+// Next implements [sql.RowIter].
 func (u *updateSourceIter) Next(ctx *sql.Context) (sql.Row, error) {
 	oldRow, err := u.childIter.Next(ctx)
 	if err != nil {
 		return nil, err
 	}
 
+	u.rowNumber++
 	newRow, err := u.applier.ApplyRowUpdate(ctx, u.updateExprs, u.tableSchema, oldRow, u.ignore)
 	if err != nil {
-		return nil, err
+		return nil, withRowNumber(err, u.rowNumber)
 	}
 
 	// Reduce the row to the length of the schema. The length can differ when some update values come from an outer
@@ -896,4 +900,18 @@ func (u *updateSourceIter) Next(ctx *sql.Context) (sql.Row, error) {
 
 func (u *updateSourceIter) Close(ctx *sql.Context) error {
 	return u.childIter.Close(ctx)
+}
+
+// withRowNumber rewrites a [sql.WrappedTypeConversionError] whose cause is
+// row-scoped so the error includes the statement's 1-based row number.
+//
+// Expression evaluation knows the target column name but not the row's
+// position in the statement, so callers that track row position attach it here.
+func withRowNumber(err error, rowNumber int64) error {
+	var wtce sql.WrappedTypeConversionError
+	if errors.As(err, &wtce) && (sql.ErrLengthBeyondLimit.Is(wtce.Err) || sql.ErrDataTooLongForColumn.Is(wtce.Err)) {
+		wtce.Err = sql.ErrDataTooLongForColumn.New(wtce.ColumnName, rowNumber)
+		return wtce
+	}
+	return err
 }

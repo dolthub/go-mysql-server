@@ -1322,6 +1322,9 @@ func TestReplaceIntoErrors(t *testing.T, harness Harness) {
 	for _, tt := range queries.ReplaceErrorTests {
 		runGenericErrorTest(t, harness, tt)
 	}
+	for _, script := range queries.ReplaceErrorScriptTests {
+		TestScript(t, harness, script)
+	}
 }
 
 func TestUpdate(t *testing.T, harness Harness) {

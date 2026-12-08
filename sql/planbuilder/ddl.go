@@ -340,7 +340,7 @@ func (b *Builder) buildCreateTable(inScope *scope, c *ast.DDL) (outScope *scope)
 	idxDefs := b.buildIndexDefs(inScope, c.TableSpec)
 
 	schema, collation, tblOpts := b.tableSpecToSchema(inScope, outScope, database, strings.ToLower(c.Table.Name.String()), c.TableSpec, false)
-	fkDefs, chDefs := b.buildConstraintsDefs(outScope, c.Table, c.TableSpec)
+	fkDefs, chDefs := b.buildConstraintsDefs(outScope, database, c.Table, c.TableSpec)
 
 	schema.Schema = assignColumnIndexesInSchema(b.ctx, schema.Schema)
 	chDefs = assignColumnIndexesInCheckDefs(b.ctx, chDefs, schema.Schema)
@@ -795,6 +795,9 @@ func (b *Builder) buildAlterConstraint(inScope *scope, ddl *ast.DDL, table *plan
 		case *sql.ForeignKeyConstraint:
 			database := table.SqlDatabase.Name()
 			dropFk := plan.NewAlterDropForeignKey(database, table.Name(), c.Name)
+			if ds, ok := table.SqlDatabase.(sql.DatabaseSchema); ok {
+				dropFk.SchemaName = ds.SchemaName()
+			}
 			dropFk.DbProvider = b.cat
 			outScope.node = dropFk
 		case *sql.CheckConstraint:
@@ -824,14 +827,12 @@ func (b *Builder) buildAlterConstraint(inScope *scope, ddl *ast.DDL, table *plan
 			}
 			database := table.SqlDatabase.Name()
 
-			ds, ok := table.SqlDatabase.(sql.DatabaseSchema)
-			if ok {
-				c.SchemaName = ds.SchemaName()
+			renameFk := plan.NewAlterRenameForeignKey(database, table.Name(), c.Name, cc.Name)
+			if ds, ok := table.SqlDatabase.(sql.DatabaseSchema); ok {
+				renameFk.SchemaName = ds.SchemaName()
 			}
-
-			dropFk := plan.NewAlterRenameForeignKey(database, table.Name(), c.Name, cc.Name)
-			dropFk.DbProvider = b.cat
-			outScope.node = dropFk
+			renameFk.DbProvider = b.cat
+			outScope.node = renameFk
 		default:
 			// TODO: *sql.CheckConstraint, namedConstraint
 			err := sql.ErrUnsupportedFeature.New(ast.String(ddl))
@@ -841,12 +842,12 @@ func (b *Builder) buildAlterConstraint(inScope *scope, ddl *ast.DDL, table *plan
 	return
 }
 
-func (b *Builder) buildConstraintsDefs(inScope *scope, tname ast.TableName, spec *ast.TableSpec) (fks []*sql.ForeignKeyConstraint, checks []*sql.CheckConstraint) {
+func (b *Builder) buildConstraintsDefs(inScope *scope, database sql.Database, tname ast.TableName, spec *ast.TableSpec) (fks []*sql.ForeignKeyConstraint, checks []*sql.CheckConstraint) {
 	for _, unknownConstraint := range spec.Constraints {
 		parsedConstraint := b.convertConstraintDefinition(inScope, unknownConstraint)
 		switch constraint := parsedConstraint.(type) {
 		case *sql.ForeignKeyConstraint:
-			b.bindForeignKey(constraint, tname)
+			b.bindForeignKey(constraint, database, tname)
 			fks = append(fks, constraint)
 		case *sql.CheckConstraint:
 			checks = append(checks, constraint)
@@ -864,7 +865,7 @@ func (b *Builder) buildConstraintsDefs(inScope *scope, tname ast.TableName, spec
 			continue
 		}
 		fk := b.fkConstraintFromDef(colDef.Type.ForeignKeyDef, "", []string{colDef.Name.String()})
-		b.bindForeignKey(fk, tname)
+		b.bindForeignKey(fk, database, tname)
 		fks = append(fks, fk)
 	}
 
@@ -900,12 +901,18 @@ func (b *Builder) fkConstraintFromDef(fkDef *ast.ForeignKeyDefinition, name stri
 	}
 }
 
-// bindForeignKey sets the Database and Table fields on |fk| using |tname| and validates its referential actions.
-func (b *Builder) bindForeignKey(fk *sql.ForeignKeyConstraint, tname ast.TableName) {
+// bindForeignKey sets the Database, SchemaName, and Table fields on |fk| using |database| and |tname| and validates its referential actions.
+func (b *Builder) bindForeignKey(fk *sql.ForeignKeyConstraint, database sql.Database, tname ast.TableName) {
 	fk.Database = tname.DbQualifier.String()
 	fk.Table = tname.Name.String()
 	if fk.Database == "" {
 		fk.Database = b.ctx.GetCurrentDatabase()
+	}
+	if privDb, ok := database.(mysql_db.PrivilegedDatabase); ok {
+		database = privDb.Unwrap()
+	}
+	if ds, ok := database.(sql.DatabaseSchema); ok {
+		fk.SchemaName = ds.SchemaName()
 	}
 	if err := b.validateOnUpdateOnDeleteRefActions(fk); err != nil {
 		b.handleErr(err)

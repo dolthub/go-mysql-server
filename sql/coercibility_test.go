@@ -34,14 +34,14 @@ func TestResolveCoercibility(t *testing.T) {
 	ctx := NewEmptyContext()
 
 	t.Run("empty expressions", func(t *testing.T) {
-		col, coer := ResolveCoercibilityExpressions(ctx)
+		col, coer := ResolveCoercibilityExpressions(ctx, CollationFlagsNone)
 		require.Equal(t, Collation_binary, col)
 		require.Equal(t, CoercibilityIgnorable, coer)
 	})
 
 	t.Run("single expression", func(t *testing.T) {
 		e := dummyCoercibleExpr{collation: Collation_latin1_swedish_ci, coercibility: CoercibilityCoercible}
-		col, coer := ResolveCoercibilityExpressions(ctx, e)
+		col, coer := ResolveCoercibilityExpressions(ctx, CollationFlagsNone, e)
 		require.Equal(t, Collation_latin1_swedish_ci, col)
 		require.Equal(t, CoercibilityCoercible, coer)
 	})
@@ -49,9 +49,22 @@ func TestResolveCoercibility(t *testing.T) {
 	t.Run("multiple expressions", func(t *testing.T) {
 		e1 := dummyCoercibleExpr{collation: Collation_latin1_swedish_ci, coercibility: CoercibilityCoercible}
 		e2 := dummyCoercibleExpr{collation: Collation_utf8mb4_0900_ai_ci, coercibility: CoercibilityNumeric}
-		col, coer := ResolveCoercibilityExpressions(ctx, e1, e2)
+		col, coer := ResolveCoercibilityExpressions(ctx, CollationFlagsNone, e1, e2)
 		require.Equal(t, Collation_latin1_swedish_ci, col)
 		require.Equal(t, CoercibilityCoercible, coer)
+	})
+
+	t.Run("numeric conversion uses connection collation", func(t *testing.T) {
+		numExpr := dummyCoercibleExpr{collation: Collation_binary, coercibility: CoercibilityNumeric}
+		nullExpr := dummyCoercibleExpr{collation: Collation_binary, coercibility: CoercibilityIgnorable}
+
+		col, coer := ResolveCoercibilityExpressions(ctx, CollationAllowNumericConv, numExpr, nullExpr)
+		require.Equal(t, ctx.GetCollation(), col)
+		require.Equal(t, CoercibilityCoercible, coer)
+
+		col, coer = ResolveCoercibilityExpressions(ctx, CollationAllowNumericConv, nullExpr)
+		require.Equal(t, Collation_binary, col)
+		require.Equal(t, CoercibilityIgnorable, coer)
 	})
 
 	t.Run("binary precedence at equal coercibility", func(t *testing.T) {

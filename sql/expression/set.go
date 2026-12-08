@@ -20,7 +20,6 @@ import (
 	"gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/sql"
-	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 var errCannotSetField = errors.NewKind("Expected GetField expression on left but got %T")
@@ -78,14 +77,10 @@ func (s *SetField) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			if convertedVal != nil {
 				invalidVal = convertedVal
 			}
-			// Fill in error with information
-			if types.ErrLengthBeyondLimit.Is(err) {
-				return nil, sql.NewWrappedTypeConversionError(invalidVal, getField.fieldIndex, types.ErrLengthBeyondLimit.New(val, getField.Name()))
-			}
 			if sql.ErrTruncatedIncorrect.Is(err) {
 				err = sql.ErrInvalidValue.New(val, getField.fieldType)
 			}
-			return nil, sql.NewWrappedTypeConversionError(invalidVal, getField.fieldIndex, err)
+			return nil, sql.NewWrappedTypeConversionError(invalidVal, getField.fieldIndex, getField.Name(), err)
 		}
 		val = convertedVal
 	}
