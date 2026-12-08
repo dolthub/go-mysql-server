@@ -111,6 +111,20 @@ func pushdownFiltersAboveTables(ctx *sql.Context, a *Analyzer, n sql.Node, scope
 		return plan.NewJoin(ctx, leftChild, rightChild, joinOp, joinCondition).WithComment(node.Comment()), transform.NewTree, nil
 	case *plan.TableAlias, *plan.ResolvedTable, *plan.ValueDerivedTable:
 		return filteredTableNode(ctx, a, node.(plan.TableIdNode), parentFilters)
+	case *plan.GroupBy:
+		if !node.Rollup {
+			return pushdownFiltersIntoChildren(ctx, a, node, scope, parentFilters)
+		}
+		// WITH ROLLUP adds rows whose grouping columns are NULL. A filter on those columns must see the added rows,
+		// so parent filters stay above the GroupBy, but child filters are still pushed down to the table level.
+		newChild, same, err := pushdownFiltersAboveTables(ctx, a, node.Child, scope, newEmptyFilterSet(parentFilters.projectionExpressions))
+		if err != nil {
+			return node, transform.SameTree, err
+		}
+		if !same {
+			newNode, err := node.WithChildren(ctx, newChild)
+			return newNode, transform.NewTree, err
+		}
 	case *plan.Limit, *plan.Window:
 		// Parent filters shouldn't be pushed through Limit or Window nodes but child filters should still get pushed
 		// down to the table level.
@@ -123,24 +137,30 @@ func pushdownFiltersAboveTables(ctx *sql.Context, a *Analyzer, n sql.Node, scope
 			return newNode, transform.NewTree, err
 		}
 	default:
-		children := node.Children()
-		allSame := true
-		for i, child := range children {
-			newChild, same, err := pushdownFiltersAboveTables(ctx, a, child, scope, parentFilters)
-			if err != nil {
-				return node, transform.SameTree, err
-			}
-			if !same {
-				children[i] = newChild
-				allSame = false
-			}
-		}
-		if !allSame {
-			newNode, err := node.WithChildren(ctx, children...)
-			return newNode, transform.NewTree, err
-		}
+		return pushdownFiltersIntoChildren(ctx, a, node, scope, parentFilters)
 	}
 	return n, transform.SameTree, nil
+}
+
+// pushdownFiltersIntoChildren pushes |parentFilters| down into every child of |node|.
+func pushdownFiltersIntoChildren(ctx *sql.Context, a *Analyzer, node sql.Node, scope *plan.Scope, parentFilters *filterSet) (sql.Node, transform.TreeIdentity, error) {
+	children := node.Children()
+	allSame := true
+	for i, child := range children {
+		newChild, same, err := pushdownFiltersAboveTables(ctx, a, child, scope, parentFilters)
+		if err != nil {
+			return node, transform.SameTree, err
+		}
+		if !same {
+			children[i] = newChild
+			allSame = false
+		}
+	}
+	if !allSame {
+		newNode, err := node.WithChildren(ctx, children...)
+		return newNode, transform.NewTree, err
+	}
+	return node, transform.SameTree, nil
 }
 
 // pushdownSubqueryAliasFilters attempts to push conditions in filters down to
@@ -198,6 +218,11 @@ func filterPushdownSelector(ctx *sql.Context, c transform.Context) bool {
 	case *plan.Limit, *plan.Window:
 		// Limit and Window operate across the rows they see and cannot have filters pushed below them.
 		return false
+	case *plan.GroupBy:
+		// WITH ROLLUP adds rows that filters on the grouping columns must see.
+		if n.Rollup {
+			return false
+		}
 	case *plan.JoinNode:
 		// Filters cannot be pushed down into FullOuter joins because it is not null-safe and must be evaluated
 		// after join result is computed. Filters cannot be pushed down into Merge join because they might result into
