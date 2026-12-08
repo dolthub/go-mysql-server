@@ -171,7 +171,8 @@ var JsonScripts = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/12647
-		Name: "comparing a non-JSON value with a JSON value does not depend on operand order",
+		Name:    "comparing a non-JSON value with a JSON value does not depend on operand order",
+		Dialect: "mysql",
 		SetUpScript: []string{
 			"CREATE TABLE t (id INT PRIMARY KEY, n INT, j JSON)",
 			`INSERT INTO t VALUES (1, 1, '{"a": 1}'), (2, 2, '{"a": 2}')`,
