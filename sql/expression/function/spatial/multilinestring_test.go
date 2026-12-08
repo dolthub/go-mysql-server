@@ -25,9 +25,25 @@ import (
 )
 
 func TestMultiLineString(t *testing.T) {
-	line1 := types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 1}}}
-	line2 := types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}}}
-	line3 := types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}}}
+	line1 := types.LineString{
+		Points: []types.Point{
+			{X: 0, Y: 0},
+			{X: 1, Y: 1},
+		},
+	}
+	line2 := types.LineString{
+		Points: []types.Point{
+			{X: 0, Y: 0},
+			{X: 1, Y: 0},
+		},
+	}
+	line3 := types.LineString{
+		Points: []types.Point{
+			{X: 0, Y: 0},
+			{X: 1, Y: 0},
+			{X: 1, Y: 1},
+		},
+	}
 	tests := []struct {
 		name string
 		args []sql.Expression
