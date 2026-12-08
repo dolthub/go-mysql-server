@@ -573,7 +573,8 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
-		Name: "left and right convert non-string arguments to text",
+		Dialect: "mysql",
+		Name:    "left and right convert non-string arguments to text",
 		SetUpScript: []string{
 			"CREATE TABLE r (id INT PRIMARY KEY, t TINYINT, i INT, j JSON)",
 			`INSERT INTO r VALUES (1, 127, 2147483647, '{"a": 1}'), (2, -5, -5, '[10, 20]')`,
