@@ -353,9 +353,6 @@ func tableKeyForFK(table sql.Table) fkTableKey {
 		}
 	}
 	if key.schema == "" {
-		if w, ok := unwrappedTable.(sql.TableWrapper); ok {
-			unwrappedTable = w.Underlying()
-		}
 		key.schema = strings.ToLower(sql.TableSchemaName(unwrappedTable))
 	}
 	return key
