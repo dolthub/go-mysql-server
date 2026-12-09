@@ -403,7 +403,10 @@ func updateFilterNode(ctx *sql.Context, a *Analyzer, node *plan.Filter, nodeChil
 	filters.markFiltersHandled(unhandled...)
 
 	if f, ok := nodeChild.(*plan.Filter); ok {
-		unhandled = append(unhandled, f.Expression)
+		// The child filter's predicates must come first. The child filter is logically applied before this one, so its
+		// predicates may guard against errors in this filter's predicates (e.g. `b <> 0` guarding `a / b > 0`), and
+		// AND evaluates its operands left to right with short-circuiting.
+		unhandled = append([]sql.Expression{f.Expression}, unhandled...)
 		nodeChild = f.Child
 		childSame = transform.NewTree
 	}

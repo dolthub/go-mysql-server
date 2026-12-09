@@ -29,9 +29,15 @@ func newFiltersByTable() filtersByTable {
 	return make(filtersByTable)
 }
 
+// merge adds the filters in |f2| to |f|. Filters are collected top-down, so |f2| holds filters from a node nested below
+// the filters already in |f|. The nested filters are logically applied first and may guard against errors in the outer
+// filters (e.g. `b <> 0` guarding `a / b > 0`), so they are placed first: AND evaluates its operands left to right with
+// short-circuiting.
 func (f filtersByTable) merge(f2 filtersByTable) {
 	for k, exprs := range f2 {
-		f[k] = append(f[k], exprs...)
+		merged := make([]sql.Expression, 0, len(exprs)+len(f[k]))
+		merged = append(merged, exprs...)
+		f[k] = append(merged, f[k]...)
 	}
 }
 
