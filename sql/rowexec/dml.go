@@ -335,6 +335,7 @@ type fkTableKey struct {
 	table  string
 }
 
+// tableKeyForFK returns a normalized (db, schema, table) key for matching tables against FK parent references.
 func tableKeyForFK(table sql.Table) fkTableKey {
 	key := fkTableKey{
 		table: strings.ToLower(table.Name()),
@@ -413,6 +414,7 @@ func sortTablesByFKDependencies(ctx *sql.Context, tableNodes []sql.Node) ([]sql.
 			if parentKey.schema == "" && parentKey.db == keys[i].db {
 				parentKey.schema = keys[i].schema
 			}
+			// Ignore self-referential foreign keys so a table doesn't block itself.
 			if parentKey != keys[i] {
 				parents[parentKey] = struct{}{}
 			}
@@ -434,6 +436,7 @@ func sortTablesByFKDependencies(ctx *sql.Context, tableNodes []sql.Node) ([]sql.
 
 	sortedTables := make([]sql.Table, 0, len(tables))
 	referenced := make(map[fkTableKey]struct{})
+	// Repeatedly emit tables that no remaining table references so children are dropped before parents.
 	for len(remaining) > 0 {
 		clear(referenced)
 		for _, idx := range remaining {
