@@ -1674,4 +1674,17 @@ var JsonScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name: "compare JSON numbers at int64 and uint64 float boundaries",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT CAST('9223372036854775807' AS JSON) < CAST('9223372036854775808.0' AS JSON), CAST('9223372036854775807' AS JSON) = CAST('9223372036854775808.0' AS JSON)`,
+				Expected: []sql.Row{{true, false}},
+			},
+			{
+				Query:    `SELECT CAST('18446744073709551615' AS JSON) < CAST('18446744073709551616.0' AS JSON), CAST('18446744073709551615' AS JSON) = CAST('18446744073709551616.0' AS JSON)`,
+				Expected: []sql.Row{{true, false}},
+			},
+		},
+	},
 }
