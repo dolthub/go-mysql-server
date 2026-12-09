@@ -17,6 +17,7 @@ package planbuilder
 import (
 	"fmt"
 
+	"github.com/dolthub/vitess/go/sqltypes"
 	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -392,6 +393,13 @@ func joinSetOpType(ctx *sql.Context, l, r sql.Type) (columnConversion, error) {
 	kind := expression.GetConvertToType(l, r)
 	hasFloat := types.IsFloat(l) || types.IsFloat(r)
 
+	if kind == expression.ConvertToSigned && isMixedSignBigintUnsigned(l, r) {
+		// CAST AS SIGNED would wrap BIGINT UNSIGNED values above MaxInt64 (e.g.
+		// 18446744073709551615 becomes -1). MySQL combines BIGINT UNSIGNED with
+		// a signed integer as DECIMAL(20,0), which holds both ranges.
+		kind = expression.ConvertToDecimal
+	}
+
 	if kind == expression.ConvertToChar && types.IsNumber(l) && types.IsNumber(r) && hasFloat {
 		// Combine floats with other numbers as DOUBLE instead of strings.
 		// DECIMAL and float stay DECIMAL because SUM of integers returns float.
@@ -415,4 +423,13 @@ func joinSetOpType(ctx *sql.Context, l, r sql.Type) (columnConversion, error) {
 		return columnConversion{}, err
 	}
 	return columnConversion{target: joined, kind: kind}, nil
+}
+
+// isMixedSignBigintUnsigned returns whether one of |l| and |r| is BIGINT
+// UNSIGNED and the other is a signed integer type.
+func isMixedSignBigintUnsigned(l, r sql.Type) bool {
+	isBigintUnsigned := func(t sql.Type) bool {
+		return types.IsInteger(t) && t.Type() == sqltypes.Uint64
+	}
+	return (isBigintUnsigned(l) && types.IsSigned(r)) || (isBigintUnsigned(r) && types.IsSigned(l))
 }
