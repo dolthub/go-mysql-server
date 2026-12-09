@@ -197,8 +197,6 @@ func (t JsonType) ValueType() reflect.Type {
 
 // Zero implements Type interface.
 func (t JsonType) Zero() interface{} {
-	// MySQL's implicit zero value for a JSON NOT NULL column (e.g. under INSERT IGNORE / UPDATE IGNORE)
-	// is the JSON null document, not SQL NULL. Invalid JSON text is rejected separately with ERROR 3140.
 	return JSONDocument{Val: nil}
 }
 

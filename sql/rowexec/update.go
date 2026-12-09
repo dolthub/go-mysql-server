@@ -109,6 +109,7 @@ func (mysqlUpdateExpressionApplier) ApplyRowUpdate(ctx *sql.Context, updateExprs
 		val, err := updateExpr.Eval(ctx, row)
 		if err != nil {
 			var wtce sql.WrappedTypeConversionError
+			// MySQL always errors on invalid JSON text even under IGNORE rather than substituting a zero value.
 			if !ignore || !errors.As(err, &wtce) || tableSchema[wtce.OffendingIdx].Type.Type() == query.Type_JSON {
 				return nil, err
 			}
