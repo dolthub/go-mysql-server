@@ -6016,4 +6016,14 @@ var FunctionQueryTests = []QueryTest{
 		Query:    `SELECT INSERT('a🔥b', 2, 1, 'X')`,
 		Expected: []sql.Row{{"aXb"}},
 	},
+	{
+		Dialect:  "mysql",
+		Query:    `SELECT CAST('9223372036854775807' AS JSON) < CAST('9223372036854775808.0' AS JSON), CAST('9223372036854775807' AS JSON) = CAST('9223372036854775808.0' AS JSON)`,
+		Expected: []sql.Row{{true, false}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    `SELECT CAST('18446744073709551615' AS JSON) < CAST('18446744073709551616.0' AS JSON), CAST('18446744073709551615' AS JSON) = CAST('18446744073709551616.0' AS JSON)`,
+		Expected: []sql.Row{{true, false}},
+	},
 }
