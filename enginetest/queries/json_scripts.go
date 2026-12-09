@@ -171,7 +171,8 @@ var JsonScripts = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/12647
-		Name: "comparing a non-JSON value with a JSON value does not depend on operand order",
+		Name:    "comparing a non-JSON value with a JSON value does not depend on operand order",
+		Dialect: "mysql",
 		SetUpScript: []string{
 			"CREATE TABLE t (id INT PRIMARY KEY, n INT, j JSON)",
 			`INSERT INTO t VALUES (1, 1, '{"a": 1}'), (2, 2, '{"a": 2}')`,
@@ -569,6 +570,32 @@ var JsonScripts = []ScriptTest{
 			//		{nil},
 			//	},
 			//},
+		},
+	},
+	{
+		Dialect: "mysql",
+		Name:    "left and right convert non-string arguments to text",
+		SetUpScript: []string{
+			"CREATE TABLE r (id INT PRIMARY KEY, t TINYINT, i INT, j JSON)",
+			`INSERT INTO r VALUES (1, 127, 2147483647, '{"a": 1}'), (2, -5, -5, '[10, 20]')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `select left(105, 2), right(105, 2), left(1.5, 2), right(-123, 3)`,
+				Expected: []sql.Row{{"10", "05", "1.", "123"}},
+			},
+			{
+				Query:    `select id, left(t, 2), right(i, 2) from r order by id`,
+				Expected: []sql.Row{{1, "12", "47"}, {2, "-5", "-5"}},
+			},
+			{
+				Query:    `select id, left(j, 2), right(j, 2) from r order by id`,
+				Expected: []sql.Row{{1, `{"`, "1}"}, {2, "[1", "0]"}},
+			},
+			{
+				Query:    `select left(json_object('a', 1), 3), right(json_object('a', 1), 3)`,
+				Expected: []sql.Row{{`{"a`, ` 1}`}},
+			},
 		},
 	},
 	{

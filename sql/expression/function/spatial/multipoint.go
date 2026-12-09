@@ -83,7 +83,7 @@ func (l *MultiPoint) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 		gv, err := types.UnwrapGeometry(ctx, val)
 		if err != nil {
-			return nil, sql.ErrIllegalGISValue.New(val)
+			return nil, newIllegalGISValueError(val)
 		}
 		switch v := gv.(type) {
 		case types.Point:
@@ -91,7 +91,7 @@ func (l *MultiPoint) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		case types.GeometryValue:
 			return nil, sql.ErrInvalidArgumentDetails.New(l.FunctionName(), v)
 		default:
-			return nil, sql.ErrIllegalGISValue.New(v)
+			return nil, newIllegalGISValueError(v)
 		}
 	}
 

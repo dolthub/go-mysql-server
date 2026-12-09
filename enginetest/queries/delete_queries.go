@@ -460,4 +460,40 @@ var DeleteScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Dialect:      "mysql",
+		SkipPrepared: true,
+		Name:         "delete from when current database is null",
+		SetUpScript: []string{
+			"create database test;",
+			"create table test.t (i int);",
+			"insert into test.t values (1), (2);",
+
+			// drop current database to set current database to null
+			"create database tmp;",
+			"use tmp;",
+			"drop database tmp;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select database();",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "select * from test.t;",
+				Expected: []sql.Row{
+					{1},
+					{2},
+				},
+			},
+			{
+				Query: "delete from test.t;",
+				Expected: []sql.Row{
+					{types.NewOkResult(2)},
+				},
+			},
+		},
+	},
 }

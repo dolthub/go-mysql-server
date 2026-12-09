@@ -95,6 +95,9 @@ func resolveDropConstraint(ctx *sql.Context, a *Analyzer, n sql.Node, scope *pla
 						newDropIndex := plan.NewDropIndex(dropConstraint.Name, rt)
 						newDropIndex.Catalog = a.Catalog
 						newDropIndex.CurrentDatabase = rt.Database().Name()
+						if ds, ok := rt.SqlDatabase.(sql.DatabaseSchema); ok {
+							newDropIndex.SchemaName = ds.SchemaName()
+						}
 						return newDropIndex, transform.NewTree, nil
 					}
 				}
