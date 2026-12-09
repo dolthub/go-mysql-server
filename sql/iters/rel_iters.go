@@ -118,14 +118,50 @@ func (c *JsonTableCol) NextSibling() bool {
 func (c *JsonTableCol) LoadData(obj interface{}) {
 	var data interface{}
 	data, c.err = jsonpath.JsonPathLookup(obj, c.Path)
-	if d, ok := data.([]interface{}); ok {
-		c.data = d
-	} else {
-		c.data = []interface{}{data}
-	}
+	c.data = JSONTableRows(data, c.Path)
 	c.pos = 0
 
 	c.NextSibling()
+}
+
+// JSONTableRows returns the values JSON_TABLE iterates over for |data|, the result of looking up |path|. A path that
+// can match several values, such as one with a wildcard, returns its matches as a slice, and each match is one row.
+// Any other path matches a single value, which is one row even when that value is an array.
+func JSONTableRows(data interface{}, path string) []interface{} {
+	if d, ok := data.([]interface{}); ok && jsonPathCanMatchMany(path) {
+		return d
+	}
+	return []interface{}{data}
+}
+
+// jsonPathCanMatchMany returns whether |path| contains a step that can select more than one value: a wildcard (*), a
+// recursive descent (..), or a bracket holding a range (:), a list of indexes (,) or a filter (?). Characters inside
+// double-quoted keys are ignored.
+func jsonPathCanMatchMany(path string) bool {
+	inQuotes, inBrackets := false, false
+	var prev rune
+	for _, r := range path {
+		switch {
+		case inQuotes:
+			if r == '"' {
+				inQuotes = false
+			}
+		case r == '"':
+			inQuotes = true
+		case r == '*':
+			return true
+		case r == '.' && prev == '.':
+			return true
+		case r == '[':
+			inBrackets = true
+		case r == ']':
+			inBrackets = false
+		case inBrackets && (r == ':' || r == ',' || r == '?'):
+			return true
+		}
+		prev = r
+	}
+	return false
 }
 
 // Reset clears the column's data and error, and recursively resets all nested columns

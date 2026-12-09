@@ -664,14 +664,40 @@ var JSONTableScriptTests = []ScriptTest{
 					{2, 222, 222},
 				},
 			},
-			// TODO: the path '$.b' and `$.b[*]` are equivalent, but somehow MySQL can differentiate this from the above test
+			// '$.b' selects the array as one value, while '$.b[*]' selects each of its elements.
 			{
 				Query: "SELECT * FROM  JSON_TABLE('[{\"a\": 1, \"b\": [11,111]}, {\"a\": 2, \"b\": [22,222]}]', '$[*]' COLUMNS( a INT PATH '$.a', NESTED PATH '$.b' COLUMNS (b1 INT PATH '$[0]', b2 INT PATH '$[1]'))) AS jt;",
-				Skip:  true,
 				Expected: []sql.Row{
 					{1, 11, 111},
 					{2, 22, 222},
 				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12596
+		Name:        "test paths that select an array without a wildcard",
+		SetUpScript: []string{},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT * FROM JSON_TABLE('{\"b\":[11,111]}', '$' COLUMNS(NESTED PATH '$.b' COLUMNS(x INT PATH '$[0]', y INT PATH '$[1]'))) AS jt;",
+				Expected: []sql.Row{{11, 111}},
+			},
+			{
+				Query:    "SELECT * FROM JSON_TABLE('[[11,111]]', '$[0]' COLUMNS(x INT PATH '$[0]', y INT PATH '$[1]')) AS jt;",
+				Expected: []sql.Row{{11, 111}},
+			},
+			{
+				Query:    "SELECT * FROM JSON_TABLE('{\"a*b\":[11,111]}', '$.\"a*b\"' COLUMNS(x INT PATH '$[0]', y INT PATH '$[1]')) AS jt;",
+				Expected: []sql.Row{{11, 111}},
+			},
+			{
+				Query:    "SELECT * FROM JSON_TABLE('{\"b\":[11,111]}', '$' COLUMNS(NESTED PATH '$.b[*]' COLUMNS(x INT PATH '$'))) AS jt;",
+				Expected: []sql.Row{{11}, {111}},
+			},
+			{
+				Query:    "SELECT * FROM JSON_TABLE('[[1,2],[3,4]]', '$[*]' COLUMNS(x INT PATH '$[0]', y INT PATH '$[1]')) AS jt;",
+				Expected: []sql.Row{{1, 2}, {3, 4}},
 			},
 		},
 	},

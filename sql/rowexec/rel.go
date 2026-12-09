@@ -208,18 +208,16 @@ func (b *BaseBuilder) buildJSONTable(ctx *sql.Context, n *plan.JSONTable, row sq
 		return nil, err
 	}
 
+	rows := []interface{}{}
 	jsonPathData, err := jsonpath.JsonPathLookup(jsonData, n.RootPath)
-	if err != nil {
-		jsonPathData = []interface{}{}
-	}
-	if _, ok := jsonPathData.([]interface{}); !ok {
-		jsonPathData = []interface{}{jsonPathData}
+	if err == nil {
+		rows = iters.JSONTableRows(jsonPathData, n.RootPath)
 	}
 
 	cols, err := b.buildJSONTableCols(ctx, n.Cols, row)
 
 	rowIter := &iters.JsonTableRowIter{
-		Data: jsonPathData.([]interface{}),
+		Data: rows,
 		Cols: cols,
 	}
 	rowIter.NextSibling() // set to first sibling
