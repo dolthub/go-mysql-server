@@ -554,6 +554,54 @@ var InsertIgnoreScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12847
+		Name:    "INSERT IGNORE and UPDATE IGNORE of NULL into JSON NOT NULL column",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, j JSON NOT NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                 "INSERT IGNORE INTO t VALUES (1, NULL)",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarningsCount: 1,
+				ExpectedWarning:       mysql.ERBadNullError,
+			},
+			{
+				Query:                 "INSERT IGNORE INTO t (id) VALUES (2)",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarningsCount: 1,
+				ExpectedWarning:       mysql.ERBadNullError,
+			},
+			{
+				Query:    `INSERT INTO t VALUES (3, '{"a": 1}')`,
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:                 "UPDATE IGNORE t SET j = NULL WHERE id = 3",
+				Expected:              []sql.Row{{NewUpdateResult(1, 1)}},
+				ExpectedWarningsCount: 1,
+				ExpectedWarning:       mysql.ERBadNullError,
+			},
+			{
+				Query: "SELECT id, j, j IS NULL, JSON_TYPE(j) FROM t ORDER BY id",
+				Expected: []sql.Row{
+					{1, types.MustJSON("null"), false, "NULL"},
+					{2, types.MustJSON("null"), false, "NULL"},
+					{3, types.MustJSON("null"), false, "NULL"},
+				},
+			},
+			{
+				Query:          "UPDATE IGNORE t SET j = 'invalid' WHERE id = 1",
+				ExpectedErrStr: `Invalid JSON text: "invalid"`,
+			},
+			{
+				Query:          "INSERT IGNORE INTO t VALUES (1, '{}') ON DUPLICATE KEY UPDATE j = 'invalid'",
+				ExpectedErrStr: `Invalid JSON text: "invalid"`,
+			},
+		},
+	},
 }
 
 var IgnoreWithDuplicateUniqueKeyKeylessScripts = []ScriptTest{
