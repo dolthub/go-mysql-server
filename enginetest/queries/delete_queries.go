@@ -461,7 +461,8 @@ var DeleteScriptTests = []ScriptTest{
 		},
 	},
 	{
-		Name: "delete from when current database is null",
+		Dialect: "mysql",
+		Name:    "delete from when current database is null",
 		SetUpScript: []string{
 			"create database test;",
 			"create table test.t (i int);",
