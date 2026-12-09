@@ -17,12 +17,51 @@ package queries
 import (
 	"math"
 
+	"github.com/dolthub/vitess/go/mysql"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 // NumericScriptTests contains self-contained numeric script tests.
 var NumericScriptTests = []ScriptTest{
+	{
+		Name: "comparisons between signed and unsigned integers are exact",
+		SetUpScript: []string{
+			"CREATE TABLE tsu (i BIGINT, u BIGINT UNSIGNED);",
+			"INSERT INTO tsu VALUES (9223372036854775807, 9223372036854775808), (-1, 18446744073709551615);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT 9223372036854775807 = 9223372036854775808",
+				Expected: []sql.Row{{false}},
+			},
+			{
+				Query:    "SELECT 9223372036854775807 < 9223372036854775808",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    "SELECT CAST('9223372036854775807' AS SIGNED) = 9223372036854775808",
+				Expected: []sql.Row{{false}},
+			},
+			{
+				Query:    "SELECT -1 = 18446744073709551615",
+				Expected: []sql.Row{{false}},
+			},
+			{
+				Query:    "SELECT -1 < 18446744073709551615",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    "SELECT i FROM tsu WHERE i = u ORDER BY i",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT 18446744073709551616 = 18446744073709551617",
+				Expected: []sql.Row{{false}},
+			},
+		},
+	},
 	{
 		// https://github.com/dolthub/dolt/issues/11906
 		Name:    "cast out-of-range bigint unsigned to signed",
@@ -367,6 +406,149 @@ var NumericScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12591
+		Name:    "unary minus result types",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE signed_ints (pk INT PRIMARY KEY, t TINYINT, sm SMALLINT, md MEDIUMINT, i INT, b BIGINT, bo BOOLEAN);",
+			"INSERT INTO signed_ints VALUES (1, -128, -32768, -8388608, -2147483648, -9223372036854775807, true);",
+			"CREATE TABLE unsigned_ints (pk INT PRIMARY KEY, t TINYINT UNSIGNED, sm SMALLINT UNSIGNED, md MEDIUMINT UNSIGNED, i INT UNSIGNED, b BIGINT UNSIGNED);",
+			"INSERT INTO unsigned_ints VALUES (1, 255, 65535, 16777215, 4294967295, 9223372036854775808), (2, 0, 0, 0, 0, 18446744073709551615);",
+			"CREATE TABLE other_types (pk INT PRIMARY KEY, f FLOAT, d DOUBLE, de DECIMAL(5,2), y YEAR, bi BIT(8), bi64 BIT(64), vc VARCHAR(10));",
+			"INSERT INTO other_types VALUES (1, 1.5, 2.5, 3.25, 2026, b'101', b'1111111111111111111111111111111111111111111111111111111111111111', '12');",
+			"CREATE TABLE binary_types (pk INT PRIMARY KEY, vb VARBINARY(10), b BINARY(2), bl BLOB);",
+			"INSERT INTO binary_types VALUES (1, '12', '12', X'3132');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT -t, -sm, -md, -i, -b, -bo FROM signed_ints;",
+				Expected: []sql.Row{{int64(128), int64(32768), int64(8388608), int64(2147483648), int64(9223372036854775807), int64(-1)}},
+				ExpectedColumns: sql.Schema{
+					{Name: "-t", Type: types.Int64},
+					{Name: "-sm", Type: types.Int64},
+					{Name: "-md", Type: types.Int64},
+					{Name: "-i", Type: types.Int64},
+					{Name: "-b", Type: types.Int64},
+					{Name: "-bo", Type: types.Int64},
+				},
+			},
+			{
+				Query:    "SELECT -t, -sm, -md, -i, -b FROM unsigned_ints WHERE pk = 1;",
+				Expected: []sql.Row{{int64(-255), int64(-65535), int64(-16777215), int64(-4294967295), int64(math.MinInt64)}},
+				ExpectedColumns: sql.Schema{
+					{Name: "-t", Type: types.Int64},
+					{Name: "-sm", Type: types.Int64},
+					{Name: "-md", Type: types.Int64},
+					{Name: "-i", Type: types.Int64},
+					{Name: "-b", Type: types.Int64},
+				},
+			},
+			{
+				Query:    "SELECT -t, -sm, -md, -i FROM unsigned_ints WHERE pk = 2;",
+				Expected: []sql.Row{{int64(0), int64(0), int64(0), int64(0)}},
+			},
+			{
+				Query:       "SELECT -b FROM unsigned_ints WHERE pk = 2;",
+				ExpectedErr: sql.ErrValueOutOfRange,
+			},
+			{
+				Query:    "SELECT -f, -d, -de, -y, -bi, -vc FROM other_types;",
+				Expected: []sql.Row{{float64(-1.5), float64(-2.5), "-3.25", int64(-2026), int64(-5), float64(-12)}},
+				ExpectedColumns: sql.Schema{
+					{Name: "-f", Type: types.Float64},
+					{Name: "-d", Type: types.Float64},
+					{Name: "-de", Type: types.MustCreateDecimalType(5, 2)},
+					{Name: "-y", Type: types.Int64},
+					{Name: "-bi", Type: types.Int64},
+					{Name: "-vc", Type: types.Float64},
+				},
+			},
+			{
+				Query:       "SELECT -bi64 FROM other_types;",
+				ExpectedErr: sql.ErrValueOutOfRange,
+			},
+			{
+				Query:    "SELECT -vb, -b, -bl FROM binary_types;",
+				Expected: []sql.Row{{float64(-12), float64(-12), float64(-12)}},
+				ExpectedColumns: sql.Schema{
+					{Name: "-vb", Type: types.Float64},
+					{Name: "-b", Type: types.Float64},
+					{Name: "-bl", Type: types.Float64},
+				},
+			},
+			{
+				Query:    "SELECT -CAST('12' AS BINARY), -CAST(X'3132' AS BINARY), -X'3132', -0x3132, -(X'3132');",
+				Expected: []sql.Row{{float64(-12), float64(-12), float64(-12594), float64(-12594), float64(-12594)}},
+			},
+			{
+				Query:    "SELECT -(18446744073709551615), -(9223372036854775809), -(9223372036854775808);",
+				Expected: []sql.Row{{"-18446744073709551615", "-9223372036854775809", int64(math.MinInt64)}},
+				ExpectedColumns: sql.Schema{
+					{Name: "-(18446744073709551615)", Type: types.InternalDecimalType},
+					{Name: "-(9223372036854775809)", Type: types.InternalDecimalType},
+					{Name: "-(9223372036854775808)", Type: types.Int64},
+				},
+			},
+			{
+				Query:    "SELECT -true, -false, -(1 = 1), -(-true), -(-false);",
+				Expected: []sql.Row{{int64(-1), int64(0), int64(-1), int64(1), int64(0)}},
+				ExpectedColumns: sql.Schema{
+					{Name: "-true", Type: types.Int64},
+					{Name: "-false", Type: types.Int64},
+					{Name: "-(1 = 1)", Type: types.Int64},
+					{Name: "-(-true)", Type: types.Int64},
+					{Name: "-(-false)", Type: types.Int64},
+				},
+			},
+			{
+				Query:    "SELECT -ASCII('a'), -CRC32('a'), -LENGTH('abc'), -FIND_IN_SET('b', 'a,b'), -LOCATE('b', 'abc');",
+				Expected: []sql.Row{{int64(-97), int64(-3904355907), int64(-3), int64(-2), int64(-2)}},
+				ExpectedColumns: sql.Schema{
+					{Name: "-ASCII('a')", Type: types.Int64},
+					{Name: "-CRC32('a')", Type: types.Int64},
+					{Name: "-LENGTH('abc')", Type: types.Int64},
+					{Name: "-FIND_IN_SET('b', 'a,b')", Type: types.Int64},
+					{Name: "-LOCATE('b', 'abc')", Type: types.Int64},
+				},
+			},
+			{
+				Query:    "SELECT -WEEKDAY('2026-11-20'), -YEAR('2026-11-20'), -EXTRACT(DAY FROM '2026-11-20'), -WEEK('2026-11-20'), -YEARWEEK('2026-11-20');",
+				Expected: []sql.Row{{int64(-4), int64(-2026), int64(-20), int64(-46), int64(-202646)}},
+				ExpectedColumns: sql.Schema{
+					{Name: "-WEEKDAY('2026-11-20')", Type: types.Int64},
+					{Name: "-YEAR('2026-11-20')", Type: types.Int64},
+					{Name: "-EXTRACT(DAY FROM '2026-11-20')", Type: types.Int64},
+					{Name: "-WEEK('2026-11-20')", Type: types.Int64},
+					{Name: "-YEARWEEK('2026-11-20')", Type: types.Int64},
+				},
+			},
+			{
+				Query:    "SELECT -DAYOFMONTH('2026-11-20'), -DAYOFWEEK('2026-11-20'), -DAYOFYEAR('2026-11-20'), -MONTH('2026-11-20'), -QUARTER('2026-11-20'), -HOUR('2026-11-20 13:45:00');",
+				Expected: []sql.Row{{int64(-20), int64(-6), int64(-324), int64(-11), int64(-4), int64(-13)}},
+				ExpectedColumns: sql.Schema{
+					{Name: "-DAYOFMONTH('2026-11-20')", Type: types.Int64},
+					{Name: "-DAYOFWEEK('2026-11-20')", Type: types.Int64},
+					{Name: "-DAYOFYEAR('2026-11-20')", Type: types.Int64},
+					{Name: "-MONTH('2026-11-20')", Type: types.Int64},
+					{Name: "-QUARTER('2026-11-20')", Type: types.Int64},
+					{Name: "-HOUR('2026-11-20 13:45:00')", Type: types.Int64},
+				},
+			},
+			{
+				Query:    "SELECT -WEEKDAY(NULL), -YEAR(NULL);",
+				Expected: []sql.Row{{nil, nil}},
+			},
+			{
+				Query:    "SELECT -WEEKDAY('2026-11-20') + 1, -WEEKDAY('2026-11-20') * 2, ABS(-WEEKDAY('2026-11-20')), -WEEKDAY('2026-11-20') IN (-4);",
+				Expected: []sql.Row{{int64(-3), int64(-8), int64(4), true}},
+			},
+			{
+				Query:    "SELECT pk FROM signed_ints WHERE -WEEKDAY('2026-11-20') = -4;",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11411
 		Name: "integer arithmetic rejects signed and unsigned BIGINT overflow",
 		// MySQL-only: PostgreSQL does not support unsigned integer types.
@@ -427,6 +609,34 @@ var NumericScriptTests = []ScriptTest{
 			{
 				Query:       "SELECT CAST(3037000500 AS SIGNED) * CAST(3037000500 AS SIGNED)",
 				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12311
+		Name: "integer division rejects negative BIGINT UNSIGNED results",
+		// MySQL-only: PostgreSQL does not support unsigned integer types.
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE div_bounds (id INT PRIMARY KEY, d DECIMAL(10,2), u INT UNSIGNED, b BIGINT UNSIGNED)",
+			"INSERT INTO div_bounds VALUES (1, -5.50, 2, 18446744073709551615)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT -1 DIV CAST(1 AS UNSIGNED)",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+			{
+				Query:       "SELECT -5 DIV CAST(2 AS UNSIGNED)",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+			{
+				Query:       "SELECT d DIV u FROM div_bounds",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+			{
+				Query:    "SELECT -1 DIV CAST(2 AS UNSIGNED), b DIV 1 FROM div_bounds",
+				Expected: []sql.Row{{uint64(0), uint64(math.MaxUint64)}},
 			},
 		},
 	},
@@ -497,6 +707,100 @@ var NumericScriptTests = []ScriptTest{
 					{uint64(0), uint64(6), uint64(6)},
 					{uint64(0), uint64(6), uint64(6)},
 				},
+			},
+		},
+	},
+	{
+		Name:    "unary bitwise complement",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE test (id INT PRIMARY KEY, value BIGINT)",
+			"INSERT INTO test VALUES (1, 127), (2, 64), (3, NULL), (4, -1)",
+			"CREATE TABLE unsigned_values (id INT PRIMARY KEY, value BIGINT UNSIGNED)",
+			"INSERT INTO unsigned_values VALUES (1, 18446744073709551615), (2, 9223372036854775873)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT ~0, ~64, ~-1, ~~64, ~18446744073709551615, ~NULL",
+				Expected: []sql.Row{{uint64(18446744073709551615), uint64(18446744073709551551), uint64(0), uint64(64), uint64(0), nil}},
+			},
+			{
+				Query:    "UPDATE test SET value = (value & ~64) WHERE id = 1;",
+				Expected: []sql.Row{{NewUpdateResult(1, 1)}},
+			},
+			{
+				Query:    "SELECT id, value FROM test ORDER BY id",
+				Expected: []sql.Row{{1, 63}, {2, 64}, {3, nil}, {4, -1}},
+			},
+			{
+				Query:    "SELECT id, value & ~64 FROM test ORDER BY id",
+				Expected: []sql.Row{{1, uint64(63)}, {2, uint64(0)}, {3, nil}, {4, uint64(18446744073709551551)}},
+			},
+			{
+				Query:    "UPDATE unsigned_values SET value = value & ~64",
+				Expected: []sql.Row{{NewUpdateResult(2, 2)}},
+			},
+			{
+				Query:    "SELECT id, value FROM unsigned_values ORDER BY id",
+				Expected: []sql.Row{{1, uint64(18446744073709551551)}, {2, uint64(9223372036854775809)}},
+			},
+			{
+				Query:    "SELECT ~1.6, ~-1.6, ~CAST(1.6 AS DOUBLE), ~CAST(-1.6 AS DOUBLE), ~'1.6'",
+				Expected: []sql.Row{{uint64(18446744073709551613), uint64(1), uint64(18446744073709551614), uint64(0), uint64(18446744073709551614)}},
+			},
+			{
+				Query:    "SELECT HEX(~_binary'A'), HEX(~CAST(X'0040' AS BINARY(2))), HEX(~BINARY ''), HEX(~~CAST(X'0040' AS BINARY(2)))",
+				Expected: []sql.Row{{"BE", "FFBF", "", "0040"}},
+			},
+			{
+				Query:    "SELECT ~CAST('12:34:56.9' AS TIME(1)), ~CAST('12:34:59.9' AS TIME(1)), ~CAST('-12:34:56.9' AS TIME(1)), ~CAST('00:00:59.9' AS TIME(1))",
+				Expected: []sql.Row{{uint64(18446744073709428158), uint64(18446744073709428115), uint64(123456), uint64(18446744073709551515)}},
+			},
+			{
+				Query:    "SELECT ~CAST('2026-10-30 12:34:59.9' AS DATETIME(1)), ~CAST('2026-10-30 23:59:59.9' AS DATETIME(1))",
+				Expected: []sql.Row{{uint64(18446723812679428115), uint64(18446723812678551615)}},
+			},
+			{
+				Query:    "SELECT ~X'', ~X'000000000000000000'",
+				Expected: []sql.Row{{uint64(18446744073709551615), uint64(18446744073709551615)}},
+			},
+			{
+				Query:       "SELECT ~CAST(-9223372036854775808 AS DOUBLE)",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+			{
+				Query:       "SELECT ~CAST(9223372036854775808 AS DOUBLE)",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+			{
+				Query:       "SELECT ~CAST(1e20 AS DOUBLE)",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+			{
+				Query:       "SELECT ~CAST(-1e20 AS DOUBLE)",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+			{
+				Query:                 "SELECT ~'-18446744073709551616'",
+				Expected:              []sql.Row{{uint64(9223372036854775807)}},
+				ExpectedWarningsCount: 1,
+				ExpectedWarning:       mysql.ERTruncatedWrongValue,
+			},
+			{
+				Query:                 "SELECT ~'18446744073709551616'",
+				Expected:              []sql.Row{{uint64(0)}},
+				ExpectedWarningsCount: 1,
+				ExpectedWarning:       mysql.ERTruncatedWrongValue,
+			},
+			{
+				Query:                 "SELECT ~X'010000000000000000'",
+				Expected:              []sql.Row{{uint64(18446744073709551615)}},
+				ExpectedWarningsCount: 1,
+				ExpectedWarning:       mysql.ERTruncatedWrongValue,
+			},
+			{
+				Query:    "SELECT ~0x40, ~X'40', ~B'1000000'",
+				Expected: []sql.Row{{uint64(18446744073709551551), uint64(18446744073709551551), uint64(18446744073709551551)}},
 			},
 		},
 	},

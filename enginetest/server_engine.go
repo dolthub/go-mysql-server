@@ -56,10 +56,7 @@ var _ QueryEngine = (*ServerQueryEngine)(nil)
 var address = "localhost"
 
 func NewServerQueryEngine(t *testing.T, engine *sqle.Engine, builder server.SessionBuilder) (*ServerQueryEngine, error) {
-	ctx := sql.NewEmptyContext()
-	if engine.IsolatedVariables() {
-		ctx = engine.NewContext(context.Background())
-	}
+	ctx := engine.NewContext(context.Background())
 
 	if err := enableUserAccounts(ctx, engine); err != nil {
 		panic(err)
@@ -74,11 +71,7 @@ func NewServerQueryEngine(t *testing.T, engine *sqle.Engine, builder server.Sess
 		Protocol: "tcp",
 		Address:  fmt.Sprintf("%s:%d", address, p),
 	}
-	ctxFactory := sql.ContextFactory(sql.NewContext)
-	if engine.IsolatedVariables() {
-		ctxFactory = sql.ContextFactoryWithVariables(engine.Variables())
-	}
-	s, err := server.NewServer(config, engine, ctxFactory, builder, nil)
+	s, err := server.NewServer(config, engine, sql.ContextFactoryWithVariables(engine.Variables()), builder, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +249,7 @@ func (s *ServerQueryEngine) queryOrExec(ctx *sql.Context, stmt *gosql.Stmt, pars
 		// Each ServerQueryEngine has its own server and a single client session.
 		var prepared sqlparser.Statement
 		err := s.server.SessionManager().Iter(func(session sql.Session) (bool, error) {
-			prepared, _ = session.GetPreparedQuery(p.Name)
+			prepared, _, _ = session.GetPreparedQuery(p.Name)
 			return prepared != nil, nil
 		})
 		if err != nil {
@@ -810,4 +803,7 @@ var cannotBePrepared = map[string]bool{
 	// The companion cast test exercises the parameterized path.
 	"UPDATE t_seq SET a = 1.6, b = a": true,
 	`select """""foo""""";`:           true,
+	// The harness sends 2.5633000000000384 as a string parameter, and negating a string goes through DOUBLE, which
+	// loses the last digit. MySQL keeps it only because it infers a DECIMAL parameter type from the column.
+	"insert into decimal_table values (1,-2.5633000000000384);": true,
 }

@@ -2676,7 +2676,7 @@ var InsertErrorScripts = []ScriptTest{
 			"create table bad (s varchar(9))",
 		},
 		Query:       "insert into bad values ('1234567890')",
-		ExpectedErr: types.ErrLengthBeyondLimit,
+		ExpectedErr: sql.ErrDataTooLongForColumn,
 	},
 	{
 		Name: "try inserting varbinary larger than max limit",
@@ -2684,7 +2684,7 @@ var InsertErrorScripts = []ScriptTest{
 			"create table bad (vb varbinary(65535))",
 		},
 		Query:       "insert into bad values (repeat('0', 65536))",
-		ExpectedErr: types.ErrLengthBeyondLimit,
+		ExpectedErr: sql.ErrDataTooLongForColumn,
 	},
 	{
 		Name: "try inserting incorrect datetime value",
@@ -2701,6 +2701,73 @@ var InsertErrorScripts = []ScriptTest{
 		},
 		Query:       "insert into t values ('2020-01-01 a')",
 		ExpectedErr: sql.ErrInvalidValue,
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4114
+		// https://github.com/dolthub/dolt/issues/2173
+		Name:    "data too long on insert",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(2), c CHAR(2), b BINARY(2), vb VARBINARY(2), tt TINYTEXT, tb TINYBLOB)",
+			"INSERT INTO s VALUES (1, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'), (2, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "INSERT INTO s (id, v) VALUES (3, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, v) VALUES (3, 'ok'), (4, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 2",
+			},
+			{
+				Query:          "INSERT INTO s (id, v) SELECT 3, 'long'",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, v) VALUES (1, 'ok') ON DUPLICATE KEY UPDATE v = 'long'",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, v) VALUES (1, 'ok'), (2, 'ok') ON DUPLICATE KEY UPDATE v = CASE WHEN id = 2 THEN 'long' ELSE 'ok' END",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 2",
+			},
+			{
+				Query:          "INSERT INTO s (id, v) VALUES (3, 'é日a')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, c) VALUES (3, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, b) VALUES (3, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'b' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, vb) VALUES (3, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'vb' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, tt) VALUES (3, REPEAT('a', 256))",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tt' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, tb) VALUES (3, REPEAT('a', 256))",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tb' at row 1",
+			},
+		},
 	},
 }
 

@@ -25,8 +25,10 @@ import (
 func TestDolt12221NullUnionTypes(t *testing.T) {
 	script := queries.ScriptTest{
 		Name:        "regression (planbuilder): preserve floating and temporal NULL union types",
-		SetUpScript: []string{"CREATE TABLE u AS SELECT NULL AS authored UNION ALL SELECT 1E0", "CREATE TABLE d AS SELECT CAST('2020-01-01' AS DATETIME) AS authored UNION ALL SELECT NULL", "CREATE TABLE b (x BIT(8))"},
+		SetUpScript: []string{"CREATE TABLE u AS SELECT NULL AS authored UNION ALL SELECT 1E0", "CREATE TABLE d AS SELECT CAST('2020-01-01' AS DATETIME) AS authored UNION ALL SELECT NULL", "CREATE TABLE d_reverse AS SELECT NULL AS first_name UNION ALL SELECT CAST('2020-01-02 12:34:56' AS DATETIME) AS second_name UNION ALL SELECT NULL", "CREATE TABLE b (x BIT(8))"},
 		Assertions: []queries.ScriptTestAssertion{
+			{Query: "SELECT column_name,column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='d_reverse'", Expected: []sql.Row{{"first_name", "datetime"}}},
+			{Query: "SELECT CAST(first_name AS CHAR) FROM d_reverse ORDER BY first_name", Expected: []sql.Row{{nil}, {nil}, {"2020-01-02 12:34:56"}}},
 			{Query: "INSERT INTO b SELECT 1E0 UNION ALL SELECT NULL", SkipResultsCheck: true},
 			{Query: "SELECT column_name,column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name IN ('d','u') ORDER BY table_name", Expected: []sql.Row{{"authored", "datetime"}, {"authored", "double"}}},
 			{Query: "SELECT HEX(x) FROM b ORDER BY x", Expected: []sql.Row{{nil}, {"1"}}},

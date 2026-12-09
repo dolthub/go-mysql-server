@@ -57,10 +57,20 @@ func RunQueryWithContext(t *testing.T, e QueryEngine, harness Harness, ctx *sql.
 	validateEngine(t, ctx, harness, e)
 }
 
-// TestScript runs the test script given, making any assertions given
-func TestScript(t *testing.T, harness Harness, script queries.ScriptTest) {
+// TestScript runs |script| using |harness| and verifies its assertions.
+//
+// Optional |checks| inspect the plan after each configured analyzer rule
+// succeeds, catching invalid plans before later rules transform them.
+// Omitting |checks| avoids the cost of inspecting intermediate plans.
+func TestScript(
+	t *testing.T,
+	harness Harness,
+	script queries.ScriptTest,
+	checks ...func(*sql.Context, sql.Node) error,
+) {
 	e := MustNewEngine(t, harness)
 	defer e.Close()
+	addRuleChecks(e, checks...)
 	TestScriptWithEngine(t, e, harness, script)
 }
 
@@ -138,10 +148,12 @@ func TestScriptWithEngine(t *testing.T, e QueryEngine, harness Harness, script q
 					t.Skip()
 				}
 
-				if assertion.ExpectedErr != nil {
-					AssertErr(t, e, harness, assertion.Query, assertion.Bindings, assertion.ExpectedErr)
-				} else if assertion.ExpectedErrStr != "" {
-					AssertErrWithCtx(t, e, harness, ctx, assertion.Query, assertion.Bindings, nil, assertion.ExpectedErrStr)
+				if assertion.ExpectedErr != nil || assertion.ExpectedErrStr != "" {
+					if assertion.ExpectedErrStr == "" {
+						AssertErr(t, e, harness, assertion.Query, assertion.Bindings, assertion.ExpectedErr)
+					} else {
+						AssertErrWithCtx(t, e, harness, ctx, assertion.Query, assertion.Bindings, assertion.ExpectedErr, assertion.ExpectedErrStr)
+					}
 				} else if !assertion.SkipWarnings && assertion.ExpectedWarning != 0 {
 					if IsServerEngine(e) && assertion.SkipResultCheckOnServerEngine {
 						t.Skip()
@@ -217,12 +229,20 @@ func skipAssertion(harness Harness, assertion queries.ScriptTestAssertion) bool 
 	return assertion.Skip || !supportedDialect(harness, assertion.Dialect)
 }
 
-// TestScriptPrepared substitutes literals for bindvars, runs the test script given,
-// and makes any assertions given
-func TestScriptPrepared(t *testing.T, harness Harness, script queries.ScriptTest) bool {
+// TestScriptPrepared runs |script| with bind variables and verifies assertions.
+// It returns whether the subtest for |script| completed without failure.
+//
+// Optional |checks| behave as documented by [TestScript].
+func TestScriptPrepared(
+	t *testing.T,
+	harness Harness,
+	script queries.ScriptTest,
+	checks ...func(*sql.Context, sql.Node) error,
+) bool {
 	return t.Run(script.Name, func(t *testing.T) {
 		e := MustNewEngine(t, harness)
 		defer e.Close()
+		addRuleChecks(e, checks...)
 		TestScriptWithEnginePrepared(t, e, harness, script)
 	})
 }
@@ -273,10 +293,12 @@ func TestScriptWithEnginePrepared(t *testing.T, e QueryEngine, harness Harness, 
 					"but harness doesn't implement TransactionHarness")
 				ctx = th.NewSession()
 			}
-			if assertion.ExpectedErr != nil {
-				AssertErrPreparedWithCtx(t, e, harness, ctx, assertion.Query, assertion.ExpectedErr)
-			} else if assertion.ExpectedErrStr != "" {
-				AssertErrPreparedWithCtx(t, e, harness, ctx, assertion.Query, nil, assertion.ExpectedErrStr)
+			if assertion.ExpectedErr != nil || assertion.ExpectedErrStr != "" {
+				if assertion.ExpectedErrStr == "" {
+					AssertErrPreparedWithCtx(t, e, harness, ctx, assertion.Query, assertion.ExpectedErr)
+				} else {
+					AssertErrPreparedWithCtx(t, e, harness, ctx, assertion.Query, assertion.ExpectedErr, assertion.ExpectedErrStr)
+				}
 			} else if assertion.ExpectedWarning != 0 {
 				AssertWarningAndTestQuery(t, e, nil, harness, assertion.Query,
 					assertion.Expected, nil, assertion.ExpectedWarning, assertion.ExpectedWarningsCount,
@@ -427,7 +449,10 @@ func TestQuery(t *testing.T, harness Harness, e QueryEngine, tt queries.QueryTes
 			}
 			_, iter := runQuery(t, ctx, underlyingEngine, tt.Query, tt.Bindings, nil)
 			valueRowIter, ok := iter.(sql.ValueRowIter)
-			require.True(t, ok && valueRowIter.IsValueRowIter(ctx))
+			isValueRowIter := ok && valueRowIter.IsValueRowIter(ctx)
+			valueRowWriter, ok := iter.(sql.ValueRowWriter)
+			isValueRowWriter := ok && valueRowWriter.IsValueRowWriter(ctx)
+			require.True(t, isValueRowIter || isValueRowWriter)
 		}
 	})
 }
@@ -700,7 +725,7 @@ func injectBindVarsAndPrepare(
 
 	buf := sqlparser.NewTrackedBuffer(nil)
 	parsed.Format(buf)
-	ctx.Session.PrepareQuery(buf.String(), parsed)
+	ctx.Session.PrepareQuery(buf.String(), buf.String(), parsed)
 
 	_, isDatabaser := resPlan.(sql.Databaser)
 
@@ -1110,6 +1135,8 @@ func AssertErrPreparedWithCtx(t *testing.T, e QueryEngine, harness Harness, ctx 
 		err = sql.UnwrapError(err)
 		if !IsServerEngine(e) {
 			require.True(t, expectedErrKind.Is(err), "Expected error of type %s but got %s", expectedErrKind, err)
+		} else {
+			t.Skipf("Unimplemented error kind check for harness %T", harness)
 		}
 	}
 	// If there are multiple error strings then we only match against the first
@@ -1373,7 +1400,7 @@ func runGenericErrorTest(t *testing.T, h Harness, tt queries.GenericErrorQueryTe
 	})
 }
 
-func runQueryErrorTest(t *testing.T, h Harness, tt queries.QueryErrorTest) {
+func runQueryErrorTest(t *testing.T, h Harness, tt queries.QueryErrorTest, setup ...string) {
 	t.Run(tt.Query, func(t *testing.T) {
 		if sh, ok := h.(SkippingHarness); ok {
 			if sh.SkipQueryTest(tt.Query) {
@@ -1382,6 +1409,9 @@ func runQueryErrorTest(t *testing.T, h Harness, tt queries.QueryErrorTest) {
 		}
 		e := MustNewEngine(t, h)
 		defer e.Close()
+		for _, q := range setup {
+			RunQueryWithContext(t, e, h, nil, q)
+		}
 		tfp, ok := e.EngineAnalyzer().Catalog.DbProvider.(sql.TableFunctionProvider)
 		if !ok {
 			t.Skip("database provider does not implement sql.TableFunctionProvider")

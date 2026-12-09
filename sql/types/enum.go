@@ -43,7 +43,7 @@ const (
 var (
 	ErrConvertingToEnum = errors.NewKind("value %v is not valid for this Enum")
 
-	ErrDataTruncatedForColumn      = errors.NewKind("Data truncated for column '%s'")
+	ErrDataTruncatedForColumn      = sql.ErrDataTruncatedForColumn
 	ErrDataTruncatedForColumnAtRow = errors.NewKind("Data truncated for column '%s' at row %d")
 
 	enumValueType = reflect.TypeOf(uint16(0))
@@ -338,6 +338,14 @@ func (t EnumType) At(idx int) (string, bool) {
 	return t.idxToVal[idx-1], true
 }
 
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (t EnumType) FormatColumnDefault(val interface{}) (string, bool) {
+	if idx, ok := val.(uint16); ok {
+		return t.At(int(idx))
+	}
+	return "", false
+}
+
 // CharacterSet implements EnumType interface.
 func (t EnumType) CharacterSet() sql.CharacterSetID {
 	return t.collation.CharacterSet()
@@ -382,6 +390,53 @@ func (t EnumType) IsSubsetOf(otherType sql.EnumType) bool {
 	return false
 }
 
+// NewReencoder implements [sql.TypeReencoder] by precomputing an ordinal
+// translation table from |t| to |dstType| by member name, preserving error
+// ordinal 0.
+//
+// Stored ordinals are position-based, so reordering, inserting, or removing
+// members requires re-encoding by name to preserve logical values.
+func (t EnumType) NewReencoder(dstType sql.Type) (sql.Reencoder, bool) {
+	dst, ok := dstType.(EnumType)
+	if !ok || t.IsSubsetOf(dst) {
+		return nil, false
+	}
+	remap := make([]uint16, len(t.idxToVal)+1)
+	for i, member := range t.idxToVal {
+		if newIdx := dst.IndexOf(member); newIdx > 0 {
+			remap[i+1] = uint16(newIdx)
+		}
+	}
+	return &enumReencoder{src: t, remap: remap}, true
+}
+
+type enumReencoder struct {
+	src   EnumType
+	remap []uint16
+}
+
+// Reencode implements [sql.Reencoder].
+func (r *enumReencoder) Reencode(ctx context.Context, val any) (any, bool, error) {
+	oldVal, ok := val.(uint16)
+	if !ok {
+		v, inRange, err := r.src.Convert(ctx, val)
+		if err != nil {
+			return nil, false, err
+		}
+		if inRange != sql.InRange {
+			return uint16(0), true, nil
+		}
+		oldVal = v.(uint16)
+	}
+	if oldVal == 0 {
+		return uint16(0), false, nil
+	}
+	if int(oldVal) >= len(r.remap) || r.remap[oldVal] == 0 {
+		return uint16(0), true, nil
+	}
+	return r.remap[oldVal], false, nil
+}
+
 // NumberOfElements implements EnumType interface.
 func (t EnumType) NumberOfElements() uint16 {
 	return uint16(len(t.idxToVal))
@@ -401,16 +456,22 @@ func (t EnumType) WithNewCollation(collation sql.CollationID) (sql.Type, error) 
 
 // StringWithTableCollation implements sql.TypeWithCollation interface.
 func (t EnumType) StringWithTableCollation(tableCollation sql.CollationID) string {
-	escapedValues := make([]string, len(t.idxToVal))
+	var b strings.Builder
+	b.WriteString("enum('")
 	for i, value := range t.idxToVal {
-		escapedValues[i] = strings.ReplaceAll(value, "'", "''")
+		if i > 0 {
+			b.WriteString("','")
+		}
+		b.WriteString(sql.StringEscaper.Replace(value))
 	}
-	s := fmt.Sprintf("enum('%s')", strings.Join(escapedValues, `','`))
+	b.WriteString("')")
 	if t.CharacterSet() != tableCollation.CharacterSet() {
-		s += " CHARACTER SET " + t.CharacterSet().String()
+		b.WriteString(" CHARACTER SET ")
+		b.WriteString(t.CharacterSet().String())
 	}
 	if t.collation != tableCollation {
-		s += " COLLATE " + t.collation.String()
+		b.WriteString(" COLLATE ")
+		b.WriteString(t.collation.String())
 	}
-	return s
+	return b.String()
 }

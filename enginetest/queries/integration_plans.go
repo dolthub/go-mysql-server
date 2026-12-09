@@ -159,19 +159,19 @@ WHERE
 			"                 └─ Filter\n" +
 			"                     ├─ AND\n" +
 			"                     │   ├─ Eq\n" +
-			"                     │   │   ├─ TTDPM:2!null\n" +
+			"                     │   │   ├─ TTDPM:2\n" +
 			"                     │   │   └─ 0 (bigint)\n" +
 			"                     │   └─ GreaterThan\n" +
 			"                     │       ├─ FBSRS:3!null\n" +
 			"                     │       └─ 0 (tinyint)\n" +
 			"                     └─ Project\n" +
-			"                         ├─ columns: [ccefl.ZH72S:3->ZH72S:0, count(ccefl.zh72s):0!null->JTOA7:0, min(ccefl.wgbrl):1!null->TTDPM:0, sum(ccefl.wgbrl):2!null->FBSRS:0]\n" +
+			"                         ├─ columns: [ccefl.ZH72S:3->ZH72S:0, count(ccefl.zh72s):0!null->JTOA7:0, min(ccefl.wgbrl):1->TTDPM:0, sum(ccefl.wgbrl):2!null->FBSRS:0]\n" +
 			"                         └─ Having\n" +
 			"                             ├─ GreaterThan\n" +
 			"                             │   ├─ JTOA7:5!null\n" +
 			"                             │   └─ 1 (bigint)\n" +
 			"                             └─ Project\n" +
-			"                                 ├─ columns: [count(ccefl.zh72s):0!null, min(ccefl.wgbrl):1!null, sum(ccefl.wgbrl):2!null, ccefl.ZH72S:3, ccefl.ZH72S:3->ZH72S:0, count(ccefl.zh72s):0!null->JTOA7:0, min(ccefl.wgbrl):1!null->TTDPM:0, sum(ccefl.wgbrl):2!null->FBSRS:0]\n" +
+			"                                 ├─ columns: [count(ccefl.zh72s):0!null, min(ccefl.wgbrl):1, sum(ccefl.wgbrl):2!null, ccefl.ZH72S:3, ccefl.ZH72S:3->ZH72S:0, count(ccefl.zh72s):0!null->JTOA7:0, min(ccefl.wgbrl):1->TTDPM:0, sum(ccefl.wgbrl):2!null->FBSRS:0]\n" +
 			"                                 └─ GroupBy\n" +
 			"                                     ├─ select: COUNT(ccefl.ZH72S:1), MIN(ccefl.WGBRL:2), SUM(ccefl.WGBRL:2), ccefl.ZH72S:1\n" +
 			"                                     ├─ group: ccefl.ZH72S:1\n" +
@@ -827,9 +827,6 @@ WHERE
 			"         │   ├─ tizhk.id:1!null\n" +
 			"         │   └─ hddvb.ETPQV:11\n" +
 			"         ├─ LookupJoin\n" +
-			"         │   ├─ Eq\n" +
-			"         │   │   ├─ tizhk.id:1!null\n" +
-			"         │   │   └─ tizhk_1.id:0!null\n" +
 			"         │   ├─ Distinct\n" +
 			"         │   │   └─ Project\n" +
 			"         │   │       ├─ columns: [tizhk_1.id:17!null]\n" +
@@ -910,7 +907,6 @@ WHERE
 			"     └─ LeftOuterHashJoinExcludingNulls (estimated cost=8539.020 rows=5101)\n" +
 			"         ├─ (tizhk.id = hddvb.ETPQV)\n" +
 			"         ├─ LookupJoin (estimated cost=17102.981 rows=5101)\n" +
-			"         │   ├─ (tizhk.id = tizhk_1.id)\n" +
 			"         │   ├─ Distinct\n" +
 			"         │   │   └─ Project\n" +
 			"         │   │       ├─ columns: [tizhk_1.id]\n" +
@@ -960,7 +956,6 @@ WHERE
 			"     └─ LeftOuterHashJoinExcludingNulls (estimated cost=8539.020 rows=5101) (actual rows=0 loops=1)\n" +
 			"         ├─ (tizhk.id = hddvb.ETPQV)\n" +
 			"         ├─ LookupJoin (estimated cost=17102.981 rows=5101) (actual rows=0 loops=1)\n" +
-			"         │   ├─ (tizhk.id = tizhk_1.id)\n" +
 			"         │   ├─ Distinct\n" +
 			"         │   │   └─ Project\n" +
 			"         │   │       ├─ columns: [tizhk_1.id]\n" +
@@ -1043,9 +1038,6 @@ WHERE
 			"         │   ├─ tizhk.id:1!null\n" +
 			"         │   └─ hddvb.ETPQV:11\n" +
 			"         ├─ LookupJoin\n" +
-			"         │   ├─ Eq\n" +
-			"         │   │   ├─ tizhk.id:1!null\n" +
-			"         │   │   └─ tizhk_1.id:0!null\n" +
 			"         │   ├─ Distinct\n" +
 			"         │   │   └─ Project\n" +
 			"         │   │       ├─ columns: [tizhk_1.id:17!null]\n" +
@@ -1126,7 +1118,6 @@ WHERE
 			"     └─ LeftOuterHashJoinExcludingNulls (estimated cost=8539.020 rows=5101)\n" +
 			"         ├─ (tizhk.id = hddvb.ETPQV)\n" +
 			"         ├─ LookupJoin (estimated cost=17102.981 rows=5101)\n" +
-			"         │   ├─ (tizhk.id = tizhk_1.id)\n" +
 			"         │   ├─ Distinct\n" +
 			"         │   │   └─ Project\n" +
 			"         │   │       ├─ columns: [tizhk_1.id]\n" +
@@ -1176,7 +1167,6 @@ WHERE
 			"     └─ LeftOuterHashJoinExcludingNulls (estimated cost=8539.020 rows=5101) (actual rows=0 loops=1)\n" +
 			"         ├─ (tizhk.id = hddvb.ETPQV)\n" +
 			"         ├─ LookupJoin (estimated cost=17102.981 rows=5101) (actual rows=0 loops=1)\n" +
-			"         │   ├─ (tizhk.id = tizhk_1.id)\n" +
 			"         │   ├─ Distinct\n" +
 			"         │   │   └─ Project\n" +
 			"         │   │       ├─ columns: [tizhk_1.id]\n" +
@@ -1286,19 +1276,19 @@ WHERE
 			"                 └─ Filter\n" +
 			"                     ├─ AND\n" +
 			"                     │   ├─ Eq\n" +
-			"                     │   │   ├─ BADTB:2!null\n" +
+			"                     │   │   ├─ BADTB:2\n" +
 			"                     │   │   └─ 0 (bigint)\n" +
 			"                     │   └─ GreaterThan\n" +
 			"                     │       ├─ FLHXH:3!null\n" +
 			"                     │       └─ 0 (tinyint)\n" +
 			"                     └─ Project\n" +
-			"                         ├─ columns: [wooj5.ZH72S:3->ZH72S:0, count(wooj5.zh72s):0!null->JTOA7:0, min(wooj5.lea4j):1!null->BADTB:0, sum(wooj5.lea4j):2!null->FLHXH:0]\n" +
+			"                         ├─ columns: [wooj5.ZH72S:3->ZH72S:0, count(wooj5.zh72s):0!null->JTOA7:0, min(wooj5.lea4j):1->BADTB:0, sum(wooj5.lea4j):2!null->FLHXH:0]\n" +
 			"                         └─ Having\n" +
 			"                             ├─ GreaterThan\n" +
 			"                             │   ├─ JTOA7:5!null\n" +
 			"                             │   └─ 1 (bigint)\n" +
 			"                             └─ Project\n" +
-			"                                 ├─ columns: [count(wooj5.zh72s):0!null, min(wooj5.lea4j):1!null, sum(wooj5.lea4j):2!null, wooj5.ZH72S:3, wooj5.ZH72S:3->ZH72S:0, count(wooj5.zh72s):0!null->JTOA7:0, min(wooj5.lea4j):1!null->BADTB:0, sum(wooj5.lea4j):2!null->FLHXH:0]\n" +
+			"                                 ├─ columns: [count(wooj5.zh72s):0!null, min(wooj5.lea4j):1, sum(wooj5.lea4j):2!null, wooj5.ZH72S:3, wooj5.ZH72S:3->ZH72S:0, count(wooj5.zh72s):0!null->JTOA7:0, min(wooj5.lea4j):1->BADTB:0, sum(wooj5.lea4j):2!null->FLHXH:0]\n" +
 			"                                 └─ GroupBy\n" +
 			"                                     ├─ select: COUNT(wooj5.ZH72S:1), MIN(wooj5.LEA4J:2), SUM(wooj5.LEA4J:2), wooj5.ZH72S:1\n" +
 			"                                     ├─ group: wooj5.ZH72S:1\n" +
@@ -3285,19 +3275,19 @@ WHERE
 			"                 └─ Filter\n" +
 			"                     ├─ AND\n" +
 			"                     │   ├─ Eq\n" +
-			"                     │   │   ├─ B4OVH:2!null\n" +
+			"                     │   │   ├─ B4OVH:2\n" +
 			"                     │   │   └─ 0 (bigint)\n" +
 			"                     │   └─ GreaterThan\n" +
 			"                     │       ├─ R5CKX:3!null\n" +
 			"                     │       └─ 0 (tinyint)\n" +
 			"                     └─ Project\n" +
-			"                         ├─ columns: [tq57w.ZH72S:3->ZH72S:0, count(tq57w.zh72s):0!null->JTOA7:0, min(tq57w.tj66d):1!null->B4OVH:0, sum(tq57w.tj66d):2!null->R5CKX:0]\n" +
+			"                         ├─ columns: [tq57w.ZH72S:3->ZH72S:0, count(tq57w.zh72s):0!null->JTOA7:0, min(tq57w.tj66d):1->B4OVH:0, sum(tq57w.tj66d):2!null->R5CKX:0]\n" +
 			"                         └─ Having\n" +
 			"                             ├─ GreaterThan\n" +
 			"                             │   ├─ JTOA7:5!null\n" +
 			"                             │   └─ 1 (bigint)\n" +
 			"                             └─ Project\n" +
-			"                                 ├─ columns: [count(tq57w.zh72s):0!null, min(tq57w.tj66d):1!null, sum(tq57w.tj66d):2!null, tq57w.ZH72S:3, tq57w.ZH72S:3->ZH72S:0, count(tq57w.zh72s):0!null->JTOA7:0, min(tq57w.tj66d):1!null->B4OVH:0, sum(tq57w.tj66d):2!null->R5CKX:0]\n" +
+			"                                 ├─ columns: [count(tq57w.zh72s):0!null, min(tq57w.tj66d):1, sum(tq57w.tj66d):2!null, tq57w.ZH72S:3, tq57w.ZH72S:3->ZH72S:0, count(tq57w.zh72s):0!null->JTOA7:0, min(tq57w.tj66d):1->B4OVH:0, sum(tq57w.tj66d):2!null->R5CKX:0]\n" +
 			"                                 └─ GroupBy\n" +
 			"                                     ├─ select: COUNT(tq57w.ZH72S:1), MIN(tq57w.TJ66D:2), SUM(tq57w.TJ66D:2), tq57w.ZH72S:1\n" +
 			"                                     ├─ group: tq57w.ZH72S:1\n" +
@@ -6316,19 +6306,19 @@ WHERE
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [count(1):0!null->COUNT(*):0]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [NOXN3.COUNT(1):0!null->COUNT(1):0]\n" +
+			"     ├─ columns: [NOXN3.COUNT(1):0!null]\n" +
 			"     └─ table_count(NOXN3) as COUNT(1)\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [count(1) as `COUNT(*)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [NOXN3.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [NOXN3.COUNT(1)]\n" +
 			"     └─ table_count(NOXN3) as COUNT(1)\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [count(1) as `COUNT(*)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [NOXN3.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [NOXN3.COUNT(1)]\n" +
 			"     └─ table_count(NOXN3) as COUNT(1)\n" +
 			"",
 	},
@@ -9215,8 +9205,8 @@ WHERE
 	   ORDER BY nd.T722E ASC) YZXYP`,
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [CASE  WHEN NOT\n" +
-			" │   └─ yzxyp.Z35GY:1!null IS NULL\n" +
-			" │   THEN yzxyp.Z35GY:1!null ELSE -1 (tinyint) END->FMSOH:0]\n" +
+			" │   └─ yzxyp.Z35GY:1 IS NULL\n" +
+			" │   THEN yzxyp.Z35GY:1 ELSE -1 (tinyint) END->FMSOH:0]\n" +
 			" └─ SubqueryAlias\n" +
 			"     ├─ name: yzxyp\n" +
 			"     ├─ outerVisibility: false\n" +
@@ -9225,7 +9215,7 @@ WHERE
 			"     ├─ colSet: (33,34)\n" +
 			"     ├─ tableId: 5\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [nd.T722E:0!null, fc.Z35GY:2!null]\n" +
+			"         ├─ columns: [nd.T722E:0!null, fc.Z35GY:2]\n" +
 			"         └─ Sort(nd.T722E:0!null ASC nullsFirst)\n" +
 			"             └─ LeftOuterHashJoin\n" +
 			"                 ├─ Eq\n" +
@@ -9257,7 +9247,7 @@ WHERE
 			"                             ├─ colSet: (31,32)\n" +
 			"                             ├─ tableId: 4\n" +
 			"                             └─ Project\n" +
-			"                                 ├─ columns: [amyxq.LUEVY:1!null->ZPAIK:0, max(amyxq.z35gy):0!null->Z35GY:0]\n" +
+			"                                 ├─ columns: [amyxq.LUEVY:1!null->ZPAIK:0, max(amyxq.z35gy):0->Z35GY:0]\n" +
 			"                                 └─ GroupBy\n" +
 			"                                     ├─ select: MAX(amyxq.Z35GY:1!null), amyxq.LUEVY:0!null\n" +
 			"                                     ├─ group: amyxq.luevy:0!null\n" +
@@ -10941,244 +10931,245 @@ WHERE
 			"         │   │   ├─ colSet: (144-154)\n" +
 			"         │   │   ├─ tableId: 16\n" +
 			"         │   │   └─ Union distinct\n" +
-			"         │   │       ├─ Project\n" +
-			"         │   │       │   ├─ columns: [jchir.FJDP5:0!null, jchir.BJUF2:1!null, jchir.PSMU6:2!null, jchir.M22QN:3!null, jchir.GE5EL:4, jchir.F7A4Q:5, jchir.ESFVY:6!null, jchir.CC4AX:7, jchir.SL76B:8!null, convert\n" +
-			"         │   │       │   │   ├─ type: char\n" +
-			"         │   │       │   │   └─ jchir.QNI57:9!null\n" +
-			"         │   │       │   │  ->QNI57:0, TDEIU:10->TDEIU:0]\n" +
-			"         │   │       │   └─ Union distinct\n" +
-			"         │   │       │       ├─ Project\n" +
-			"         │   │       │       │   ├─ columns: [jchir.FJDP5:0!null, jchir.BJUF2:1!null, jchir.PSMU6:2!null, jchir.M22QN:3!null, jchir.GE5EL:4, jchir.F7A4Q:5, jchir.ESFVY:6!null, jchir.CC4AX:7, jchir.SL76B:8!null, jchir.QNI57:9!null, convert\n" +
-			"         │   │       │       │   │   ├─ type: char\n" +
-			"         │   │       │       │   │   └─ jchir.TDEIU:10!null\n" +
-			"         │   │       │       │   │  ->TDEIU:0]\n" +
-			"         │   │       │       │   └─ SubqueryAlias\n" +
-			"         │   │       │       │       ├─ name: jchir\n" +
-			"         │   │       │       │       ├─ outerVisibility: false\n" +
-			"         │   │       │       │       ├─ isLateral: false\n" +
-			"         │   │       │       │       ├─ cacheable: true\n" +
-			"         │   │       │       │       ├─ colSet: (98-108)\n" +
-			"         │   │       │       │       ├─ tableId: 11\n" +
-			"         │   │       │       │       └─ Filter\n" +
-			"         │   │       │       │           ├─ Or\n" +
-			"         │   │       │       │           │   ├─ AND\n" +
-			"         │   │       │       │           │   │   ├─ NOT\n" +
-			"         │   │       │       │           │   │   │   └─ QNI57:9!null IS NULL\n" +
-			"         │   │       │       │           │   │   └─ TDEIU:10!null IS NULL\n" +
-			"         │   │       │       │           │   └─ AND\n" +
-			"         │   │       │       │           │       ├─ QNI57:9!null IS NULL\n" +
-			"         │   │       │       │           │       └─ NOT\n" +
-			"         │   │       │       │           │           └─ TDEIU:10!null IS NULL\n" +
-			"         │   │       │       │           └─ Project\n" +
-			"         │   │       │       │               ├─ columns: [ism.FV24E:0!null->FJDP5:0, cpmfe.id:12!null->BJUF2:0, cpmfe.TW55N:13!null->PSMU6:0, ism.M22QN:2!null->M22QN:0, g3yxs.GE5EL:8, g3yxs.F7A4Q:9, g3yxs.ESFVY:6!null, CASE  WHEN IN\n" +
-			"         │   │       │       │               │   ├─ left: g3yxs.SL76B:7!null\n" +
-			"         │   │       │       │               │   └─ right: TUPLE(FO422 (longtext), SJ53H (longtext))\n" +
-			"         │   │       │       │               │   THEN 0 (tinyint) WHEN IN\n" +
-			"         │   │       │       │               │   ├─ left: g3yxs.SL76B:7!null\n" +
-			"         │   │       │       │               │   └─ right: TUPLE(DCV4Z (longtext), UOSM4 (longtext), FUGIP (longtext), H5MCC (longtext), YKEQE (longtext), D3AKL (longtext))\n" +
-			"         │   │       │       │               │   THEN 1 (tinyint) WHEN IN\n" +
-			"         │   │       │       │               │   ├─ left: g3yxs.SL76B:7!null\n" +
-			"         │   │       │       │               │   └─ right: TUPLE(QJEXM (longtext), J6S7P (longtext), VT7FI (longtext))\n" +
-			"         │   │       │       │               │   THEN 2 (tinyint) WHEN IN\n" +
-			"         │   │       │       │               │   ├─ left: g3yxs.SL76B:7!null\n" +
-			"         │   │       │       │               │   └─ right: TUPLE(Y62X7 (longtext))\n" +
-			"         │   │       │       │               │   THEN 3 (tinyint) END->CC4AX:0, g3yxs.SL76B:7!null->SL76B:0, yqif4.id:15!null->QNI57:0, yvhjz.id:18!null->TDEIU:0]\n" +
-			"         │   │       │       │               └─ Filter\n" +
-			"         │   │       │       │                   ├─ Or\n" +
-			"         │   │       │       │                   │   ├─ NOT\n" +
-			"         │   │       │       │                   │   │   └─ yqif4.id:15!null IS NULL\n" +
-			"         │   │       │       │                   │   └─ NOT\n" +
-			"         │   │       │       │                   │       └─ yvhjz.id:18!null IS NULL\n" +
-			"         │   │       │       │                   └─ LeftOuterLookupJoin\n" +
-			"         │   │       │       │                       ├─ Eq\n" +
-			"         │   │       │       │                       │   ├─ yvhjz.BRQP2:19!null\n" +
-			"         │   │       │       │                       │   └─ ism.UJ6XY:1!null\n" +
-			"         │   │       │       │                       ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │       │                       │   ├─ Eq\n" +
-			"         │   │       │       │                       │   │   ├─ yqif4.BRQP2:16!null\n" +
-			"         │   │       │       │                       │   │   └─ ism.FV24E:0!null\n" +
-			"         │   │       │       │                       │   ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │       │                       │   │   ├─ NOT\n" +
-			"         │   │       │       │                       │   │   │   └─ Eq\n" +
-			"         │   │       │       │                       │   │   │       ├─ cpmfe.id:12!null\n" +
-			"         │   │       │       │                       │   │   │       └─ ism.FV24E:0!null\n" +
-			"         │   │       │       │                       │   │   ├─ LeftOuterHashJoin\n" +
-			"         │   │       │       │                       │   │   │   ├─ Eq\n" +
-			"         │   │       │       │                       │   │   │   │   ├─ nhmxw.id:10!null\n" +
-			"         │   │       │       │                       │   │   │   │   └─ ism.PRUV2:4\n" +
-			"         │   │       │       │                       │   │   │   ├─ MergeJoin\n" +
-			"         │   │       │       │                       │   │   │   │   ├─ cmp: Eq\n" +
-			"         │   │       │       │                       │   │   │   │   │   ├─ ism.NZ4MQ:3!null\n" +
-			"         │   │       │       │                       │   │   │   │   │   └─ g3yxs.id:5!null\n" +
-			"         │   │       │       │                       │   │   │   │   ├─ TableAlias(ism)\n" +
-			"         │   │       │       │                       │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
-			"         │   │       │       │                       │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
-			"         │   │       │       │                       │   │   │   │   │       ├─ static: [{[NULL, ∞)}]\n" +
-			"         │   │       │       │                       │   │   │   │   │       ├─ colSet: (16-19,21)\n" +
-			"         │   │       │       │                       │   │   │   │   │       ├─ tableId: 4\n" +
-			"         │   │       │       │                       │   │   │   │   │       └─ Table\n" +
-			"         │   │       │       │                       │   │   │   │   │           ├─ name: HDDVB\n" +
-			"         │   │       │       │                       │   │   │   │   │           └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
-			"         │   │       │       │                       │   │   │   │   └─ TableAlias(g3yxs)\n" +
-			"         │   │       │       │                       │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
-			"         │   │       │       │                       │   │   │   │           ├─ index: [YYBCX.id]\n" +
-			"         │   │       │       │                       │   │   │   │           ├─ static: [{[NULL, ∞)}]\n" +
-			"         │   │       │       │                       │   │   │   │           ├─ colSet: (24-28)\n" +
-			"         │   │       │       │                       │   │   │   │           ├─ tableId: 5\n" +
-			"         │   │       │       │                       │   │   │   │           └─ Table\n" +
-			"         │   │       │       │                       │   │   │   │               ├─ name: YYBCX\n" +
-			"         │   │       │       │                       │   │   │   │               └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
-			"         │   │       │       │                       │   │   │   └─ HashLookup\n" +
-			"         │   │       │       │                       │   │   │       ├─ left-key: TUPLE(ism.PRUV2:4)\n" +
-			"         │   │       │       │                       │   │   │       ├─ right-key: TUPLE(nhmxw.id:0!null)\n" +
-			"         │   │       │       │                       │   │   │       └─ TableAlias(nhmxw)\n" +
-			"         │   │       │       │                       │   │   │           └─ Table\n" +
-			"         │   │       │       │                       │   │   │               ├─ name: WGSDC\n" +
-			"         │   │       │       │                       │   │   │               ├─ columns: [id nohhr]\n" +
-			"         │   │       │       │                       │   │   │               ├─ colSet: (32,33)\n" +
-			"         │   │       │       │                       │   │   │               └─ tableId: 6\n" +
-			"         │   │       │       │                       │   │   └─ TableAlias(cpmfe)\n" +
-			"         │   │       │       │                       │   │       └─ IndexedTableAccess(E2I7U)\n" +
-			"         │   │       │       │                       │   │           ├─ index: [E2I7U.ZH72S]\n" +
-			"         │   │       │       │                       │   │           ├─ keys: [nhmxw.NOHHR:11!null]\n" +
-			"         │   │       │       │                       │   │           ├─ colSet: (42,45,49)\n" +
-			"         │   │       │       │                       │   │           ├─ tableId: 7\n" +
-			"         │   │       │       │                       │   │           └─ Table\n" +
-			"         │   │       │       │                       │   │               ├─ name: E2I7U\n" +
-			"         │   │       │       │                       │   │               └─ columns: [id tw55n zh72s]\n" +
-			"         │   │       │       │                       │   └─ TableAlias(yqif4)\n" +
-			"         │   │       │       │                       │       └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │       │                       │           ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │       │                       │           ├─ keys: [ism.UJ6XY:1!null]\n" +
-			"         │   │       │       │                       │           ├─ colSet: (59-61)\n" +
-			"         │   │       │       │                       │           ├─ tableId: 8\n" +
-			"         │   │       │       │                       │           └─ Table\n" +
-			"         │   │       │       │                       │               ├─ name: NOXN3\n" +
-			"         │   │       │       │                       │               └─ columns: [id brqp2 fftbj]\n" +
-			"         │   │       │       │                       └─ TableAlias(yvhjz)\n" +
-			"         │   │       │       │                           └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │       │                               ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │       │                               ├─ keys: [ism.FV24E:0!null]\n" +
-			"         │   │       │       │                               ├─ colSet: (69-71)\n" +
-			"         │   │       │       │                               ├─ tableId: 9\n" +
-			"         │   │       │       │                               └─ Table\n" +
-			"         │   │       │       │                                   ├─ name: NOXN3\n" +
-			"         │   │       │       │                                   └─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       ├─ Union distinct\n" +
+			"         │   │       │   ├─ Project\n" +
+			"         │   │       │   │   ├─ columns: [jchir.FJDP5:0!null, jchir.BJUF2:1!null, jchir.PSMU6:2!null, jchir.M22QN:3!null, jchir.GE5EL:4, jchir.F7A4Q:5, jchir.ESFVY:6!null, jchir.CC4AX:7, jchir.SL76B:8!null, convert\n" +
+			"         │   │       │   │   │   ├─ type: char\n" +
+			"         │   │       │   │   │   └─ jchir.QNI57:9!null\n" +
+			"         │   │       │   │   │  ->QNI57:0, convert\n" +
+			"         │   │       │   │   │   ├─ type: char\n" +
+			"         │   │       │   │   │   └─ jchir.TDEIU:10!null\n" +
+			"         │   │       │   │   │  ->TDEIU:0]\n" +
+			"         │   │       │   │   └─ SubqueryAlias\n" +
+			"         │   │       │   │       ├─ name: jchir\n" +
+			"         │   │       │   │       ├─ outerVisibility: false\n" +
+			"         │   │       │   │       ├─ isLateral: false\n" +
+			"         │   │       │   │       ├─ cacheable: true\n" +
+			"         │   │       │   │       ├─ colSet: (98-108)\n" +
+			"         │   │       │   │       ├─ tableId: 11\n" +
+			"         │   │       │   │       └─ Filter\n" +
+			"         │   │       │   │           ├─ Or\n" +
+			"         │   │       │   │           │   ├─ AND\n" +
+			"         │   │       │   │           │   │   ├─ NOT\n" +
+			"         │   │       │   │           │   │   │   └─ QNI57:9!null IS NULL\n" +
+			"         │   │       │   │           │   │   └─ TDEIU:10!null IS NULL\n" +
+			"         │   │       │   │           │   └─ AND\n" +
+			"         │   │       │   │           │       ├─ QNI57:9!null IS NULL\n" +
+			"         │   │       │   │           │       └─ NOT\n" +
+			"         │   │       │   │           │           └─ TDEIU:10!null IS NULL\n" +
+			"         │   │       │   │           └─ Project\n" +
+			"         │   │       │   │               ├─ columns: [ism.FV24E:0!null->FJDP5:0, cpmfe.id:12!null->BJUF2:0, cpmfe.TW55N:13!null->PSMU6:0, ism.M22QN:2!null->M22QN:0, g3yxs.GE5EL:8, g3yxs.F7A4Q:9, g3yxs.ESFVY:6!null, CASE  WHEN IN\n" +
+			"         │   │       │   │               │   ├─ left: g3yxs.SL76B:7!null\n" +
+			"         │   │       │   │               │   └─ right: TUPLE(FO422 (longtext), SJ53H (longtext))\n" +
+			"         │   │       │   │               │   THEN 0 (tinyint) WHEN IN\n" +
+			"         │   │       │   │               │   ├─ left: g3yxs.SL76B:7!null\n" +
+			"         │   │       │   │               │   └─ right: TUPLE(DCV4Z (longtext), UOSM4 (longtext), FUGIP (longtext), H5MCC (longtext), YKEQE (longtext), D3AKL (longtext))\n" +
+			"         │   │       │   │               │   THEN 1 (tinyint) WHEN IN\n" +
+			"         │   │       │   │               │   ├─ left: g3yxs.SL76B:7!null\n" +
+			"         │   │       │   │               │   └─ right: TUPLE(QJEXM (longtext), J6S7P (longtext), VT7FI (longtext))\n" +
+			"         │   │       │   │               │   THEN 2 (tinyint) WHEN IN\n" +
+			"         │   │       │   │               │   ├─ left: g3yxs.SL76B:7!null\n" +
+			"         │   │       │   │               │   └─ right: TUPLE(Y62X7 (longtext))\n" +
+			"         │   │       │   │               │   THEN 3 (tinyint) END->CC4AX:0, g3yxs.SL76B:7!null->SL76B:0, yqif4.id:15!null->QNI57:0, yvhjz.id:18!null->TDEIU:0]\n" +
+			"         │   │       │   │               └─ Filter\n" +
+			"         │   │       │   │                   ├─ Or\n" +
+			"         │   │       │   │                   │   ├─ NOT\n" +
+			"         │   │       │   │                   │   │   └─ yqif4.id:15!null IS NULL\n" +
+			"         │   │       │   │                   │   └─ NOT\n" +
+			"         │   │       │   │                   │       └─ yvhjz.id:18!null IS NULL\n" +
+			"         │   │       │   │                   └─ LeftOuterLookupJoin\n" +
+			"         │   │       │   │                       ├─ Eq\n" +
+			"         │   │       │   │                       │   ├─ yvhjz.BRQP2:19!null\n" +
+			"         │   │       │   │                       │   └─ ism.UJ6XY:1!null\n" +
+			"         │   │       │   │                       ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │   │                       │   ├─ Eq\n" +
+			"         │   │       │   │                       │   │   ├─ yqif4.BRQP2:16!null\n" +
+			"         │   │       │   │                       │   │   └─ ism.FV24E:0!null\n" +
+			"         │   │       │   │                       │   ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │   │                       │   │   ├─ NOT\n" +
+			"         │   │       │   │                       │   │   │   └─ Eq\n" +
+			"         │   │       │   │                       │   │   │       ├─ cpmfe.id:12!null\n" +
+			"         │   │       │   │                       │   │   │       └─ ism.FV24E:0!null\n" +
+			"         │   │       │   │                       │   │   ├─ LeftOuterHashJoin\n" +
+			"         │   │       │   │                       │   │   │   ├─ Eq\n" +
+			"         │   │       │   │                       │   │   │   │   ├─ nhmxw.id:10!null\n" +
+			"         │   │       │   │                       │   │   │   │   └─ ism.PRUV2:4\n" +
+			"         │   │       │   │                       │   │   │   ├─ MergeJoin\n" +
+			"         │   │       │   │                       │   │   │   │   ├─ cmp: Eq\n" +
+			"         │   │       │   │                       │   │   │   │   │   ├─ ism.NZ4MQ:3!null\n" +
+			"         │   │       │   │                       │   │   │   │   │   └─ g3yxs.id:5!null\n" +
+			"         │   │       │   │                       │   │   │   │   ├─ TableAlias(ism)\n" +
+			"         │   │       │   │                       │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
+			"         │   │       │   │                       │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
+			"         │   │       │   │                       │   │   │   │   │       ├─ static: [{[NULL, ∞)}]\n" +
+			"         │   │       │   │                       │   │   │   │   │       ├─ colSet: (16-19,21)\n" +
+			"         │   │       │   │                       │   │   │   │   │       ├─ tableId: 4\n" +
+			"         │   │       │   │                       │   │   │   │   │       └─ Table\n" +
+			"         │   │       │   │                       │   │   │   │   │           ├─ name: HDDVB\n" +
+			"         │   │       │   │                       │   │   │   │   │           └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
+			"         │   │       │   │                       │   │   │   │   └─ TableAlias(g3yxs)\n" +
+			"         │   │       │   │                       │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
+			"         │   │       │   │                       │   │   │   │           ├─ index: [YYBCX.id]\n" +
+			"         │   │       │   │                       │   │   │   │           ├─ static: [{[NULL, ∞)}]\n" +
+			"         │   │       │   │                       │   │   │   │           ├─ colSet: (24-28)\n" +
+			"         │   │       │   │                       │   │   │   │           ├─ tableId: 5\n" +
+			"         │   │       │   │                       │   │   │   │           └─ Table\n" +
+			"         │   │       │   │                       │   │   │   │               ├─ name: YYBCX\n" +
+			"         │   │       │   │                       │   │   │   │               └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
+			"         │   │       │   │                       │   │   │   └─ HashLookup\n" +
+			"         │   │       │   │                       │   │   │       ├─ left-key: TUPLE(ism.PRUV2:4)\n" +
+			"         │   │       │   │                       │   │   │       ├─ right-key: TUPLE(nhmxw.id:0!null)\n" +
+			"         │   │       │   │                       │   │   │       └─ TableAlias(nhmxw)\n" +
+			"         │   │       │   │                       │   │   │           └─ Table\n" +
+			"         │   │       │   │                       │   │   │               ├─ name: WGSDC\n" +
+			"         │   │       │   │                       │   │   │               ├─ columns: [id nohhr]\n" +
+			"         │   │       │   │                       │   │   │               ├─ colSet: (32,33)\n" +
+			"         │   │       │   │                       │   │   │               └─ tableId: 6\n" +
+			"         │   │       │   │                       │   │   └─ TableAlias(cpmfe)\n" +
+			"         │   │       │   │                       │   │       └─ IndexedTableAccess(E2I7U)\n" +
+			"         │   │       │   │                       │   │           ├─ index: [E2I7U.ZH72S]\n" +
+			"         │   │       │   │                       │   │           ├─ keys: [nhmxw.NOHHR:11!null]\n" +
+			"         │   │       │   │                       │   │           ├─ colSet: (42,45,49)\n" +
+			"         │   │       │   │                       │   │           ├─ tableId: 7\n" +
+			"         │   │       │   │                       │   │           └─ Table\n" +
+			"         │   │       │   │                       │   │               ├─ name: E2I7U\n" +
+			"         │   │       │   │                       │   │               └─ columns: [id tw55n zh72s]\n" +
+			"         │   │       │   │                       │   └─ TableAlias(yqif4)\n" +
+			"         │   │       │   │                       │       └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │   │                       │           ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │   │                       │           ├─ keys: [ism.UJ6XY:1!null]\n" +
+			"         │   │       │   │                       │           ├─ colSet: (59-61)\n" +
+			"         │   │       │   │                       │           ├─ tableId: 8\n" +
+			"         │   │       │   │                       │           └─ Table\n" +
+			"         │   │       │   │                       │               ├─ name: NOXN3\n" +
+			"         │   │       │   │                       │               └─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │   │                       └─ TableAlias(yvhjz)\n" +
+			"         │   │       │   │                           └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │   │                               ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │   │                               ├─ keys: [ism.FV24E:0!null]\n" +
+			"         │   │       │   │                               ├─ colSet: (69-71)\n" +
+			"         │   │       │   │                               ├─ tableId: 9\n" +
+			"         │   │       │   │                               └─ Table\n" +
+			"         │   │       │   │                                   ├─ name: NOXN3\n" +
+			"         │   │       │   │                                   └─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │   └─ Project\n" +
+			"         │   │       │       ├─ columns: [jchir.FJDP5:0!null, jchir.BJUF2:1!null, jchir.PSMU6:2!null, jchir.M22QN:3!null, jchir.GE5EL:4, jchir.F7A4Q:5, jchir.ESFVY:6!null, jchir.CC4AX:7, jchir.SL76B:8!null, convert\n" +
+			"         │   │       │       │   ├─ type: char\n" +
+			"         │   │       │       │   └─ jchir.QNI57:9!null\n" +
+			"         │   │       │       │  ->QNI57:0, convert\n" +
+			"         │   │       │       │   ├─ type: char\n" +
+			"         │   │       │       │   └─ TDEIU:10\n" +
+			"         │   │       │       │  ->TDEIU:0]\n" +
 			"         │   │       │       └─ Project\n" +
-			"         │   │       │           ├─ columns: [jchir.FJDP5:0!null, jchir.BJUF2:1!null, jchir.PSMU6:2!null, jchir.M22QN:3!null, jchir.GE5EL:4, jchir.F7A4Q:5, jchir.ESFVY:6!null, jchir.CC4AX:7, jchir.SL76B:8!null, jchir.QNI57:9!null, convert\n" +
-			"         │   │       │           │   ├─ type: char\n" +
-			"         │   │       │           │   └─ TDEIU:10\n" +
-			"         │   │       │           │  ->TDEIU:0]\n" +
-			"         │   │       │           └─ Project\n" +
-			"         │   │       │               ├─ columns: [jchir.FJDP5:0!null, jchir.BJUF2:1!null, jchir.PSMU6:2!null, jchir.M22QN:3!null, jchir.GE5EL:4, jchir.F7A4Q:5, jchir.ESFVY:6!null, jchir.CC4AX:7, jchir.SL76B:8!null, jchir.QNI57:9!null, NULL (null)->TDEIU:120]\n" +
-			"         │   │       │               └─ SubqueryAlias\n" +
-			"         │   │       │                   ├─ name: jchir\n" +
-			"         │   │       │                   ├─ outerVisibility: false\n" +
-			"         │   │       │                   ├─ isLateral: false\n" +
-			"         │   │       │                   ├─ cacheable: true\n" +
-			"         │   │       │                   ├─ colSet: (109-119)\n" +
-			"         │   │       │                   ├─ tableId: 12\n" +
-			"         │   │       │                   └─ Filter\n" +
-			"         │   │       │                       ├─ AND\n" +
-			"         │   │       │                       │   ├─ NOT\n" +
-			"         │   │       │                       │   │   └─ QNI57:9!null IS NULL\n" +
-			"         │   │       │                       │   └─ NOT\n" +
-			"         │   │       │                       │       └─ TDEIU:10!null IS NULL\n" +
-			"         │   │       │                       └─ Project\n" +
-			"         │   │       │                           ├─ columns: [ism.FV24E:0!null->FJDP5:0, cpmfe.id:12!null->BJUF2:0, cpmfe.TW55N:13!null->PSMU6:0, ism.M22QN:2!null->M22QN:0, g3yxs.GE5EL:8, g3yxs.F7A4Q:9, g3yxs.ESFVY:6!null, CASE  WHEN IN\n" +
-			"         │   │       │                           │   ├─ left: g3yxs.SL76B:7!null\n" +
-			"         │   │       │                           │   └─ right: TUPLE(FO422 (longtext), SJ53H (longtext))\n" +
-			"         │   │       │                           │   THEN 0 (tinyint) WHEN IN\n" +
-			"         │   │       │                           │   ├─ left: g3yxs.SL76B:7!null\n" +
-			"         │   │       │                           │   └─ right: TUPLE(DCV4Z (longtext), UOSM4 (longtext), FUGIP (longtext), H5MCC (longtext), YKEQE (longtext), D3AKL (longtext))\n" +
-			"         │   │       │                           │   THEN 1 (tinyint) WHEN IN\n" +
-			"         │   │       │                           │   ├─ left: g3yxs.SL76B:7!null\n" +
-			"         │   │       │                           │   └─ right: TUPLE(QJEXM (longtext), J6S7P (longtext), VT7FI (longtext))\n" +
-			"         │   │       │                           │   THEN 2 (tinyint) WHEN IN\n" +
-			"         │   │       │                           │   ├─ left: g3yxs.SL76B:7!null\n" +
-			"         │   │       │                           │   └─ right: TUPLE(Y62X7 (longtext))\n" +
-			"         │   │       │                           │   THEN 3 (tinyint) END->CC4AX:0, g3yxs.SL76B:7!null->SL76B:0, yqif4.id:15!null->QNI57:0, yvhjz.id:18!null->TDEIU:0]\n" +
-			"         │   │       │                           └─ Filter\n" +
-			"         │   │       │                               ├─ Or\n" +
-			"         │   │       │                               │   ├─ NOT\n" +
-			"         │   │       │                               │   │   └─ yqif4.id:15!null IS NULL\n" +
-			"         │   │       │                               │   └─ NOT\n" +
-			"         │   │       │                               │       └─ yvhjz.id:18!null IS NULL\n" +
-			"         │   │       │                               └─ LeftOuterLookupJoin\n" +
-			"         │   │       │                                   ├─ Eq\n" +
-			"         │   │       │                                   │   ├─ yvhjz.BRQP2:19!null\n" +
-			"         │   │       │                                   │   └─ ism.UJ6XY:1!null\n" +
-			"         │   │       │                                   ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │                                   │   ├─ Eq\n" +
-			"         │   │       │                                   │   │   ├─ yqif4.BRQP2:16!null\n" +
-			"         │   │       │                                   │   │   └─ ism.FV24E:0!null\n" +
-			"         │   │       │                                   │   ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │                                   │   │   ├─ NOT\n" +
-			"         │   │       │                                   │   │   │   └─ Eq\n" +
-			"         │   │       │                                   │   │   │       ├─ cpmfe.id:12!null\n" +
-			"         │   │       │                                   │   │   │       └─ ism.FV24E:0!null\n" +
-			"         │   │       │                                   │   │   ├─ LeftOuterHashJoin\n" +
-			"         │   │       │                                   │   │   │   ├─ Eq\n" +
-			"         │   │       │                                   │   │   │   │   ├─ nhmxw.id:10!null\n" +
-			"         │   │       │                                   │   │   │   │   └─ ism.PRUV2:4\n" +
-			"         │   │       │                                   │   │   │   ├─ MergeJoin\n" +
-			"         │   │       │                                   │   │   │   │   ├─ cmp: Eq\n" +
-			"         │   │       │                                   │   │   │   │   │   ├─ ism.NZ4MQ:3!null\n" +
-			"         │   │       │                                   │   │   │   │   │   └─ g3yxs.id:5!null\n" +
-			"         │   │       │                                   │   │   │   │   ├─ TableAlias(ism)\n" +
-			"         │   │       │                                   │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
-			"         │   │       │                                   │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
-			"         │   │       │                                   │   │   │   │   │       ├─ static: [{[NULL, ∞)}]\n" +
-			"         │   │       │                                   │   │   │   │   │       ├─ colSet: (16-19,21)\n" +
-			"         │   │       │                                   │   │   │   │   │       ├─ tableId: 4\n" +
-			"         │   │       │                                   │   │   │   │   │       └─ Table\n" +
-			"         │   │       │                                   │   │   │   │   │           ├─ name: HDDVB\n" +
-			"         │   │       │                                   │   │   │   │   │           └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
-			"         │   │       │                                   │   │   │   │   └─ TableAlias(g3yxs)\n" +
-			"         │   │       │                                   │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
-			"         │   │       │                                   │   │   │   │           ├─ index: [YYBCX.id]\n" +
-			"         │   │       │                                   │   │   │   │           ├─ static: [{[NULL, ∞)}]\n" +
-			"         │   │       │                                   │   │   │   │           ├─ colSet: (24-28)\n" +
-			"         │   │       │                                   │   │   │   │           ├─ tableId: 5\n" +
-			"         │   │       │                                   │   │   │   │           └─ Table\n" +
-			"         │   │       │                                   │   │   │   │               ├─ name: YYBCX\n" +
-			"         │   │       │                                   │   │   │   │               └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
-			"         │   │       │                                   │   │   │   └─ HashLookup\n" +
-			"         │   │       │                                   │   │   │       ├─ left-key: TUPLE(ism.PRUV2:4)\n" +
-			"         │   │       │                                   │   │   │       ├─ right-key: TUPLE(nhmxw.id:0!null)\n" +
-			"         │   │       │                                   │   │   │       └─ TableAlias(nhmxw)\n" +
-			"         │   │       │                                   │   │   │           └─ Table\n" +
-			"         │   │       │                                   │   │   │               ├─ name: WGSDC\n" +
-			"         │   │       │                                   │   │   │               ├─ columns: [id nohhr]\n" +
-			"         │   │       │                                   │   │   │               ├─ colSet: (32,33)\n" +
-			"         │   │       │                                   │   │   │               └─ tableId: 6\n" +
-			"         │   │       │                                   │   │   └─ TableAlias(cpmfe)\n" +
-			"         │   │       │                                   │   │       └─ IndexedTableAccess(E2I7U)\n" +
-			"         │   │       │                                   │   │           ├─ index: [E2I7U.ZH72S]\n" +
-			"         │   │       │                                   │   │           ├─ keys: [nhmxw.NOHHR:11!null]\n" +
-			"         │   │       │                                   │   │           ├─ colSet: (42,45,49)\n" +
-			"         │   │       │                                   │   │           ├─ tableId: 7\n" +
-			"         │   │       │                                   │   │           └─ Table\n" +
-			"         │   │       │                                   │   │               ├─ name: E2I7U\n" +
-			"         │   │       │                                   │   │               └─ columns: [id tw55n zh72s]\n" +
-			"         │   │       │                                   │   └─ TableAlias(yqif4)\n" +
-			"         │   │       │                                   │       └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │                                   │           ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │                                   │           ├─ keys: [ism.UJ6XY:1!null]\n" +
-			"         │   │       │                                   │           ├─ colSet: (59-61)\n" +
-			"         │   │       │                                   │           ├─ tableId: 8\n" +
-			"         │   │       │                                   │           └─ Table\n" +
-			"         │   │       │                                   │               ├─ name: NOXN3\n" +
-			"         │   │       │                                   │               └─ columns: [id brqp2 fftbj]\n" +
-			"         │   │       │                                   └─ TableAlias(yvhjz)\n" +
-			"         │   │       │                                       └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │                                           ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │                                           ├─ keys: [ism.FV24E:0!null]\n" +
-			"         │   │       │                                           ├─ colSet: (69-71)\n" +
-			"         │   │       │                                           ├─ tableId: 9\n" +
-			"         │   │       │                                           └─ Table\n" +
-			"         │   │       │                                               ├─ name: NOXN3\n" +
-			"         │   │       │                                               └─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │           ├─ columns: [jchir.FJDP5:0!null, jchir.BJUF2:1!null, jchir.PSMU6:2!null, jchir.M22QN:3!null, jchir.GE5EL:4, jchir.F7A4Q:5, jchir.ESFVY:6!null, jchir.CC4AX:7, jchir.SL76B:8!null, jchir.QNI57:9!null, NULL (null)->TDEIU:120]\n" +
+			"         │   │       │           └─ SubqueryAlias\n" +
+			"         │   │       │               ├─ name: jchir\n" +
+			"         │   │       │               ├─ outerVisibility: false\n" +
+			"         │   │       │               ├─ isLateral: false\n" +
+			"         │   │       │               ├─ cacheable: true\n" +
+			"         │   │       │               ├─ colSet: (109-119)\n" +
+			"         │   │       │               ├─ tableId: 12\n" +
+			"         │   │       │               └─ Filter\n" +
+			"         │   │       │                   ├─ AND\n" +
+			"         │   │       │                   │   ├─ NOT\n" +
+			"         │   │       │                   │   │   └─ QNI57:9!null IS NULL\n" +
+			"         │   │       │                   │   └─ NOT\n" +
+			"         │   │       │                   │       └─ TDEIU:10!null IS NULL\n" +
+			"         │   │       │                   └─ Project\n" +
+			"         │   │       │                       ├─ columns: [ism.FV24E:0!null->FJDP5:0, cpmfe.id:12!null->BJUF2:0, cpmfe.TW55N:13!null->PSMU6:0, ism.M22QN:2!null->M22QN:0, g3yxs.GE5EL:8, g3yxs.F7A4Q:9, g3yxs.ESFVY:6!null, CASE  WHEN IN\n" +
+			"         │   │       │                       │   ├─ left: g3yxs.SL76B:7!null\n" +
+			"         │   │       │                       │   └─ right: TUPLE(FO422 (longtext), SJ53H (longtext))\n" +
+			"         │   │       │                       │   THEN 0 (tinyint) WHEN IN\n" +
+			"         │   │       │                       │   ├─ left: g3yxs.SL76B:7!null\n" +
+			"         │   │       │                       │   └─ right: TUPLE(DCV4Z (longtext), UOSM4 (longtext), FUGIP (longtext), H5MCC (longtext), YKEQE (longtext), D3AKL (longtext))\n" +
+			"         │   │       │                       │   THEN 1 (tinyint) WHEN IN\n" +
+			"         │   │       │                       │   ├─ left: g3yxs.SL76B:7!null\n" +
+			"         │   │       │                       │   └─ right: TUPLE(QJEXM (longtext), J6S7P (longtext), VT7FI (longtext))\n" +
+			"         │   │       │                       │   THEN 2 (tinyint) WHEN IN\n" +
+			"         │   │       │                       │   ├─ left: g3yxs.SL76B:7!null\n" +
+			"         │   │       │                       │   └─ right: TUPLE(Y62X7 (longtext))\n" +
+			"         │   │       │                       │   THEN 3 (tinyint) END->CC4AX:0, g3yxs.SL76B:7!null->SL76B:0, yqif4.id:15!null->QNI57:0, yvhjz.id:18!null->TDEIU:0]\n" +
+			"         │   │       │                       └─ Filter\n" +
+			"         │   │       │                           ├─ Or\n" +
+			"         │   │       │                           │   ├─ NOT\n" +
+			"         │   │       │                           │   │   └─ yqif4.id:15!null IS NULL\n" +
+			"         │   │       │                           │   └─ NOT\n" +
+			"         │   │       │                           │       └─ yvhjz.id:18!null IS NULL\n" +
+			"         │   │       │                           └─ LeftOuterLookupJoin\n" +
+			"         │   │       │                               ├─ Eq\n" +
+			"         │   │       │                               │   ├─ yvhjz.BRQP2:19!null\n" +
+			"         │   │       │                               │   └─ ism.UJ6XY:1!null\n" +
+			"         │   │       │                               ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │                               │   ├─ Eq\n" +
+			"         │   │       │                               │   │   ├─ yqif4.BRQP2:16!null\n" +
+			"         │   │       │                               │   │   └─ ism.FV24E:0!null\n" +
+			"         │   │       │                               │   ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │                               │   │   ├─ NOT\n" +
+			"         │   │       │                               │   │   │   └─ Eq\n" +
+			"         │   │       │                               │   │   │       ├─ cpmfe.id:12!null\n" +
+			"         │   │       │                               │   │   │       └─ ism.FV24E:0!null\n" +
+			"         │   │       │                               │   │   ├─ LeftOuterHashJoin\n" +
+			"         │   │       │                               │   │   │   ├─ Eq\n" +
+			"         │   │       │                               │   │   │   │   ├─ nhmxw.id:10!null\n" +
+			"         │   │       │                               │   │   │   │   └─ ism.PRUV2:4\n" +
+			"         │   │       │                               │   │   │   ├─ MergeJoin\n" +
+			"         │   │       │                               │   │   │   │   ├─ cmp: Eq\n" +
+			"         │   │       │                               │   │   │   │   │   ├─ ism.NZ4MQ:3!null\n" +
+			"         │   │       │                               │   │   │   │   │   └─ g3yxs.id:5!null\n" +
+			"         │   │       │                               │   │   │   │   ├─ TableAlias(ism)\n" +
+			"         │   │       │                               │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
+			"         │   │       │                               │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
+			"         │   │       │                               │   │   │   │   │       ├─ static: [{[NULL, ∞)}]\n" +
+			"         │   │       │                               │   │   │   │   │       ├─ colSet: (16-19,21)\n" +
+			"         │   │       │                               │   │   │   │   │       ├─ tableId: 4\n" +
+			"         │   │       │                               │   │   │   │   │       └─ Table\n" +
+			"         │   │       │                               │   │   │   │   │           ├─ name: HDDVB\n" +
+			"         │   │       │                               │   │   │   │   │           └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
+			"         │   │       │                               │   │   │   │   └─ TableAlias(g3yxs)\n" +
+			"         │   │       │                               │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
+			"         │   │       │                               │   │   │   │           ├─ index: [YYBCX.id]\n" +
+			"         │   │       │                               │   │   │   │           ├─ static: [{[NULL, ∞)}]\n" +
+			"         │   │       │                               │   │   │   │           ├─ colSet: (24-28)\n" +
+			"         │   │       │                               │   │   │   │           ├─ tableId: 5\n" +
+			"         │   │       │                               │   │   │   │           └─ Table\n" +
+			"         │   │       │                               │   │   │   │               ├─ name: YYBCX\n" +
+			"         │   │       │                               │   │   │   │               └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
+			"         │   │       │                               │   │   │   └─ HashLookup\n" +
+			"         │   │       │                               │   │   │       ├─ left-key: TUPLE(ism.PRUV2:4)\n" +
+			"         │   │       │                               │   │   │       ├─ right-key: TUPLE(nhmxw.id:0!null)\n" +
+			"         │   │       │                               │   │   │       └─ TableAlias(nhmxw)\n" +
+			"         │   │       │                               │   │   │           └─ Table\n" +
+			"         │   │       │                               │   │   │               ├─ name: WGSDC\n" +
+			"         │   │       │                               │   │   │               ├─ columns: [id nohhr]\n" +
+			"         │   │       │                               │   │   │               ├─ colSet: (32,33)\n" +
+			"         │   │       │                               │   │   │               └─ tableId: 6\n" +
+			"         │   │       │                               │   │   └─ TableAlias(cpmfe)\n" +
+			"         │   │       │                               │   │       └─ IndexedTableAccess(E2I7U)\n" +
+			"         │   │       │                               │   │           ├─ index: [E2I7U.ZH72S]\n" +
+			"         │   │       │                               │   │           ├─ keys: [nhmxw.NOHHR:11!null]\n" +
+			"         │   │       │                               │   │           ├─ colSet: (42,45,49)\n" +
+			"         │   │       │                               │   │           ├─ tableId: 7\n" +
+			"         │   │       │                               │   │           └─ Table\n" +
+			"         │   │       │                               │   │               ├─ name: E2I7U\n" +
+			"         │   │       │                               │   │               └─ columns: [id tw55n zh72s]\n" +
+			"         │   │       │                               │   └─ TableAlias(yqif4)\n" +
+			"         │   │       │                               │       └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │                               │           ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │                               │           ├─ keys: [ism.UJ6XY:1!null]\n" +
+			"         │   │       │                               │           ├─ colSet: (59-61)\n" +
+			"         │   │       │                               │           ├─ tableId: 8\n" +
+			"         │   │       │                               │           └─ Table\n" +
+			"         │   │       │                               │               ├─ name: NOXN3\n" +
+			"         │   │       │                               │               └─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │                               └─ TableAlias(yvhjz)\n" +
+			"         │   │       │                                   └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │                                       ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │                                       ├─ keys: [ism.FV24E:0!null]\n" +
+			"         │   │       │                                       ├─ colSet: (69-71)\n" +
+			"         │   │       │                                       ├─ tableId: 9\n" +
+			"         │   │       │                                       └─ Table\n" +
+			"         │   │       │                                           ├─ name: NOXN3\n" +
+			"         │   │       │                                           └─ columns: [id brqp2 fftbj]\n" +
 			"         │   │       └─ Project\n" +
 			"         │   │           ├─ columns: [jchir.FJDP5:0!null, jchir.BJUF2:1!null, jchir.PSMU6:2!null, jchir.M22QN:3!null, jchir.GE5EL:4, jchir.F7A4Q:5, jchir.ESFVY:6!null, jchir.CC4AX:7, jchir.SL76B:8!null, convert\n" +
 			"         │   │           │   ├─ type: char\n" +
@@ -11496,125 +11487,123 @@ WHERE
 			"         │   │   ├─ colSet: (144-154)\n" +
 			"         │   │   ├─ tableId: 16\n" +
 			"         │   │   └─ Union distinct\n" +
-			"         │   │       ├─ Project\n" +
-			"         │   │       │   ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, convert(jchir.QNI57, char) as QNI57, TDEIU as TDEIU]\n" +
-			"         │   │       │   └─ Union distinct\n" +
-			"         │   │       │       ├─ Project\n" +
-			"         │   │       │       │   ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, jchir.QNI57, convert(jchir.TDEIU, char) as TDEIU]\n" +
-			"         │   │       │       │   └─ SubqueryAlias\n" +
-			"         │   │       │       │       ├─ name: jchir\n" +
-			"         │   │       │       │       ├─ outerVisibility: false\n" +
-			"         │   │       │       │       ├─ isLateral: false\n" +
-			"         │   │       │       │       ├─ cacheable: true\n" +
-			"         │   │       │       │       ├─ colSet: (98-108)\n" +
-			"         │   │       │       │       ├─ tableId: 11\n" +
-			"         │   │       │       │       └─ Filter\n" +
-			"         │   │       │       │           ├─ (((NOT(QNI57 IS NULL)) AND TDEIU IS NULL) OR (QNI57 IS NULL AND (NOT(TDEIU IS NULL))))\n" +
-			"         │   │       │       │           └─ Project\n" +
-			"         │   │       │       │               ├─ columns: [ism.FV24E as FJDP5, cpmfe.id as BJUF2, cpmfe.TW55N as PSMU6, ism.M22QN as M22QN, g3yxs.GE5EL, g3yxs.F7A4Q, g3yxs.ESFVY, CASE  WHEN (g3yxs.SL76B IN ('FO422', 'SJ53H')) THEN 0 WHEN (g3yxs.SL76B IN ('DCV4Z', 'UOSM4', 'FUGIP', 'H5MCC', 'YKEQE', 'D3AKL')) THEN 1 WHEN (g3yxs.SL76B IN ('QJEXM', 'J6S7P', 'VT7FI')) THEN 2 WHEN (g3yxs.SL76B IN ('Y62X7')) THEN 3 END as CC4AX, g3yxs.SL76B as SL76B, yqif4.id as QNI57, yvhjz.id as TDEIU]\n" +
-			"         │   │       │       │               └─ Filter\n" +
-			"         │   │       │       │                   ├─ ((NOT(yqif4.id IS NULL)) OR (NOT(yvhjz.id IS NULL)))\n" +
-			"         │   │       │       │                   └─ LeftOuterLookupJoin\n" +
-			"         │   │       │       │                       ├─ (yvhjz.BRQP2 = ism.UJ6XY)\n" +
-			"         │   │       │       │                       ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │       │                       │   ├─ (yqif4.BRQP2 = ism.FV24E)\n" +
-			"         │   │       │       │                       │   ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │       │                       │   │   ├─ (NOT((cpmfe.id = ism.FV24E)))\n" +
-			"         │   │       │       │                       │   │   ├─ LeftOuterHashJoin\n" +
-			"         │   │       │       │                       │   │   │   ├─ (nhmxw.id = ism.PRUV2)\n" +
-			"         │   │       │       │                       │   │   │   ├─ MergeJoin\n" +
-			"         │   │       │       │                       │   │   │   │   ├─ cmp: (ism.NZ4MQ = g3yxs.id)\n" +
-			"         │   │       │       │                       │   │   │   │   ├─ TableAlias(ism)\n" +
-			"         │   │       │       │                       │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
-			"         │   │       │       │                       │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
-			"         │   │       │       │                       │   │   │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   │       │       │                       │   │   │   │   │       └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
-			"         │   │       │       │                       │   │   │   │   └─ TableAlias(g3yxs)\n" +
-			"         │   │       │       │                       │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
-			"         │   │       │       │                       │   │   │   │           ├─ index: [YYBCX.id]\n" +
-			"         │   │       │       │                       │   │   │   │           ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   │       │       │                       │   │   │   │           └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
-			"         │   │       │       │                       │   │   │   └─ HashLookup\n" +
-			"         │   │       │       │                       │   │   │       ├─ left-key: (ism.PRUV2)\n" +
-			"         │   │       │       │                       │   │   │       ├─ right-key: (nhmxw.id)\n" +
-			"         │   │       │       │                       │   │   │       └─ TableAlias(nhmxw)\n" +
-			"         │   │       │       │                       │   │   │           └─ Table\n" +
-			"         │   │       │       │                       │   │   │               ├─ name: WGSDC\n" +
-			"         │   │       │       │                       │   │   │               └─ columns: [id nohhr]\n" +
-			"         │   │       │       │                       │   │   └─ TableAlias(cpmfe)\n" +
-			"         │   │       │       │                       │   │       └─ IndexedTableAccess(E2I7U)\n" +
-			"         │   │       │       │                       │   │           ├─ index: [E2I7U.ZH72S]\n" +
-			"         │   │       │       │                       │   │           ├─ columns: [id tw55n zh72s]\n" +
-			"         │   │       │       │                       │   │           └─ keys: nhmxw.NOHHR\n" +
-			"         │   │       │       │                       │   └─ TableAlias(yqif4)\n" +
-			"         │   │       │       │                       │       └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │       │                       │           ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │       │                       │           ├─ columns: [id brqp2 fftbj]\n" +
-			"         │   │       │       │                       │           └─ keys: ism.UJ6XY\n" +
-			"         │   │       │       │                       └─ TableAlias(yvhjz)\n" +
-			"         │   │       │       │                           └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │       │                               ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │       │                               ├─ columns: [id brqp2 fftbj]\n" +
-			"         │   │       │       │                               └─ keys: ism.FV24E\n" +
+			"         │   │       ├─ Union distinct\n" +
+			"         │   │       │   ├─ Project\n" +
+			"         │   │       │   │   ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, convert(jchir.QNI57, char) as QNI57, convert(jchir.TDEIU, char) as TDEIU]\n" +
+			"         │   │       │   │   └─ SubqueryAlias\n" +
+			"         │   │       │   │       ├─ name: jchir\n" +
+			"         │   │       │   │       ├─ outerVisibility: false\n" +
+			"         │   │       │   │       ├─ isLateral: false\n" +
+			"         │   │       │   │       ├─ cacheable: true\n" +
+			"         │   │       │   │       ├─ colSet: (98-108)\n" +
+			"         │   │       │   │       ├─ tableId: 11\n" +
+			"         │   │       │   │       └─ Filter\n" +
+			"         │   │       │   │           ├─ (((NOT(QNI57 IS NULL)) AND TDEIU IS NULL) OR (QNI57 IS NULL AND (NOT(TDEIU IS NULL))))\n" +
+			"         │   │       │   │           └─ Project\n" +
+			"         │   │       │   │               ├─ columns: [ism.FV24E as FJDP5, cpmfe.id as BJUF2, cpmfe.TW55N as PSMU6, ism.M22QN as M22QN, g3yxs.GE5EL, g3yxs.F7A4Q, g3yxs.ESFVY, CASE  WHEN (g3yxs.SL76B IN ('FO422', 'SJ53H')) THEN 0 WHEN (g3yxs.SL76B IN ('DCV4Z', 'UOSM4', 'FUGIP', 'H5MCC', 'YKEQE', 'D3AKL')) THEN 1 WHEN (g3yxs.SL76B IN ('QJEXM', 'J6S7P', 'VT7FI')) THEN 2 WHEN (g3yxs.SL76B IN ('Y62X7')) THEN 3 END as CC4AX, g3yxs.SL76B as SL76B, yqif4.id as QNI57, yvhjz.id as TDEIU]\n" +
+			"         │   │       │   │               └─ Filter\n" +
+			"         │   │       │   │                   ├─ ((NOT(yqif4.id IS NULL)) OR (NOT(yvhjz.id IS NULL)))\n" +
+			"         │   │       │   │                   └─ LeftOuterLookupJoin\n" +
+			"         │   │       │   │                       ├─ (yvhjz.BRQP2 = ism.UJ6XY)\n" +
+			"         │   │       │   │                       ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │   │                       │   ├─ (yqif4.BRQP2 = ism.FV24E)\n" +
+			"         │   │       │   │                       │   ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │   │                       │   │   ├─ (NOT((cpmfe.id = ism.FV24E)))\n" +
+			"         │   │       │   │                       │   │   ├─ LeftOuterHashJoin\n" +
+			"         │   │       │   │                       │   │   │   ├─ (nhmxw.id = ism.PRUV2)\n" +
+			"         │   │       │   │                       │   │   │   ├─ MergeJoin\n" +
+			"         │   │       │   │                       │   │   │   │   ├─ cmp: (ism.NZ4MQ = g3yxs.id)\n" +
+			"         │   │       │   │                       │   │   │   │   ├─ TableAlias(ism)\n" +
+			"         │   │       │   │                       │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
+			"         │   │       │   │                       │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
+			"         │   │       │   │                       │   │   │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
+			"         │   │       │   │                       │   │   │   │   │       └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
+			"         │   │       │   │                       │   │   │   │   └─ TableAlias(g3yxs)\n" +
+			"         │   │       │   │                       │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
+			"         │   │       │   │                       │   │   │   │           ├─ index: [YYBCX.id]\n" +
+			"         │   │       │   │                       │   │   │   │           ├─ filters: [{[NULL, ∞)}]\n" +
+			"         │   │       │   │                       │   │   │   │           └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
+			"         │   │       │   │                       │   │   │   └─ HashLookup\n" +
+			"         │   │       │   │                       │   │   │       ├─ left-key: (ism.PRUV2)\n" +
+			"         │   │       │   │                       │   │   │       ├─ right-key: (nhmxw.id)\n" +
+			"         │   │       │   │                       │   │   │       └─ TableAlias(nhmxw)\n" +
+			"         │   │       │   │                       │   │   │           └─ Table\n" +
+			"         │   │       │   │                       │   │   │               ├─ name: WGSDC\n" +
+			"         │   │       │   │                       │   │   │               └─ columns: [id nohhr]\n" +
+			"         │   │       │   │                       │   │   └─ TableAlias(cpmfe)\n" +
+			"         │   │       │   │                       │   │       └─ IndexedTableAccess(E2I7U)\n" +
+			"         │   │       │   │                       │   │           ├─ index: [E2I7U.ZH72S]\n" +
+			"         │   │       │   │                       │   │           ├─ columns: [id tw55n zh72s]\n" +
+			"         │   │       │   │                       │   │           └─ keys: nhmxw.NOHHR\n" +
+			"         │   │       │   │                       │   └─ TableAlias(yqif4)\n" +
+			"         │   │       │   │                       │       └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │   │                       │           ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │   │                       │           ├─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │   │                       │           └─ keys: ism.UJ6XY\n" +
+			"         │   │       │   │                       └─ TableAlias(yvhjz)\n" +
+			"         │   │       │   │                           └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │   │                               ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │   │                               ├─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │   │                               └─ keys: ism.FV24E\n" +
+			"         │   │       │   └─ Project\n" +
+			"         │   │       │       ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, convert(jchir.QNI57, char) as QNI57, convert(TDEIU, char) as TDEIU]\n" +
 			"         │   │       │       └─ Project\n" +
-			"         │   │       │           ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, jchir.QNI57, convert(TDEIU, char) as TDEIU]\n" +
-			"         │   │       │           └─ Project\n" +
-			"         │   │       │               ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, jchir.QNI57, NULL as TDEIU]\n" +
-			"         │   │       │               └─ SubqueryAlias\n" +
-			"         │   │       │                   ├─ name: jchir\n" +
-			"         │   │       │                   ├─ outerVisibility: false\n" +
-			"         │   │       │                   ├─ isLateral: false\n" +
-			"         │   │       │                   ├─ cacheable: true\n" +
-			"         │   │       │                   ├─ colSet: (109-119)\n" +
-			"         │   │       │                   ├─ tableId: 12\n" +
-			"         │   │       │                   └─ Filter\n" +
-			"         │   │       │                       ├─ ((NOT(QNI57 IS NULL)) AND (NOT(TDEIU IS NULL)))\n" +
-			"         │   │       │                       └─ Project\n" +
-			"         │   │       │                           ├─ columns: [ism.FV24E as FJDP5, cpmfe.id as BJUF2, cpmfe.TW55N as PSMU6, ism.M22QN as M22QN, g3yxs.GE5EL, g3yxs.F7A4Q, g3yxs.ESFVY, CASE  WHEN (g3yxs.SL76B IN ('FO422', 'SJ53H')) THEN 0 WHEN (g3yxs.SL76B IN ('DCV4Z', 'UOSM4', 'FUGIP', 'H5MCC', 'YKEQE', 'D3AKL')) THEN 1 WHEN (g3yxs.SL76B IN ('QJEXM', 'J6S7P', 'VT7FI')) THEN 2 WHEN (g3yxs.SL76B IN ('Y62X7')) THEN 3 END as CC4AX, g3yxs.SL76B as SL76B, yqif4.id as QNI57, yvhjz.id as TDEIU]\n" +
-			"         │   │       │                           └─ Filter\n" +
-			"         │   │       │                               ├─ ((NOT(yqif4.id IS NULL)) OR (NOT(yvhjz.id IS NULL)))\n" +
-			"         │   │       │                               └─ LeftOuterLookupJoin\n" +
-			"         │   │       │                                   ├─ (yvhjz.BRQP2 = ism.UJ6XY)\n" +
-			"         │   │       │                                   ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │                                   │   ├─ (yqif4.BRQP2 = ism.FV24E)\n" +
-			"         │   │       │                                   │   ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │                                   │   │   ├─ (NOT((cpmfe.id = ism.FV24E)))\n" +
-			"         │   │       │                                   │   │   ├─ LeftOuterHashJoin\n" +
-			"         │   │       │                                   │   │   │   ├─ (nhmxw.id = ism.PRUV2)\n" +
-			"         │   │       │                                   │   │   │   ├─ MergeJoin\n" +
-			"         │   │       │                                   │   │   │   │   ├─ cmp: (ism.NZ4MQ = g3yxs.id)\n" +
-			"         │   │       │                                   │   │   │   │   ├─ TableAlias(ism)\n" +
-			"         │   │       │                                   │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
-			"         │   │       │                                   │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
-			"         │   │       │                                   │   │   │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   │       │                                   │   │   │   │   │       └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
-			"         │   │       │                                   │   │   │   │   └─ TableAlias(g3yxs)\n" +
-			"         │   │       │                                   │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
-			"         │   │       │                                   │   │   │   │           ├─ index: [YYBCX.id]\n" +
-			"         │   │       │                                   │   │   │   │           ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   │       │                                   │   │   │   │           └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
-			"         │   │       │                                   │   │   │   └─ HashLookup\n" +
-			"         │   │       │                                   │   │   │       ├─ left-key: (ism.PRUV2)\n" +
-			"         │   │       │                                   │   │   │       ├─ right-key: (nhmxw.id)\n" +
-			"         │   │       │                                   │   │   │       └─ TableAlias(nhmxw)\n" +
-			"         │   │       │                                   │   │   │           └─ Table\n" +
-			"         │   │       │                                   │   │   │               ├─ name: WGSDC\n" +
-			"         │   │       │                                   │   │   │               └─ columns: [id nohhr]\n" +
-			"         │   │       │                                   │   │   └─ TableAlias(cpmfe)\n" +
-			"         │   │       │                                   │   │       └─ IndexedTableAccess(E2I7U)\n" +
-			"         │   │       │                                   │   │           ├─ index: [E2I7U.ZH72S]\n" +
-			"         │   │       │                                   │   │           ├─ columns: [id tw55n zh72s]\n" +
-			"         │   │       │                                   │   │           └─ keys: nhmxw.NOHHR\n" +
-			"         │   │       │                                   │   └─ TableAlias(yqif4)\n" +
-			"         │   │       │                                   │       └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │                                   │           ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │                                   │           ├─ columns: [id brqp2 fftbj]\n" +
-			"         │   │       │                                   │           └─ keys: ism.UJ6XY\n" +
-			"         │   │       │                                   └─ TableAlias(yvhjz)\n" +
-			"         │   │       │                                       └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │                                           ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │                                           ├─ columns: [id brqp2 fftbj]\n" +
-			"         │   │       │                                           └─ keys: ism.FV24E\n" +
+			"         │   │       │           ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, jchir.QNI57, NULL as TDEIU]\n" +
+			"         │   │       │           └─ SubqueryAlias\n" +
+			"         │   │       │               ├─ name: jchir\n" +
+			"         │   │       │               ├─ outerVisibility: false\n" +
+			"         │   │       │               ├─ isLateral: false\n" +
+			"         │   │       │               ├─ cacheable: true\n" +
+			"         │   │       │               ├─ colSet: (109-119)\n" +
+			"         │   │       │               ├─ tableId: 12\n" +
+			"         │   │       │               └─ Filter\n" +
+			"         │   │       │                   ├─ ((NOT(QNI57 IS NULL)) AND (NOT(TDEIU IS NULL)))\n" +
+			"         │   │       │                   └─ Project\n" +
+			"         │   │       │                       ├─ columns: [ism.FV24E as FJDP5, cpmfe.id as BJUF2, cpmfe.TW55N as PSMU6, ism.M22QN as M22QN, g3yxs.GE5EL, g3yxs.F7A4Q, g3yxs.ESFVY, CASE  WHEN (g3yxs.SL76B IN ('FO422', 'SJ53H')) THEN 0 WHEN (g3yxs.SL76B IN ('DCV4Z', 'UOSM4', 'FUGIP', 'H5MCC', 'YKEQE', 'D3AKL')) THEN 1 WHEN (g3yxs.SL76B IN ('QJEXM', 'J6S7P', 'VT7FI')) THEN 2 WHEN (g3yxs.SL76B IN ('Y62X7')) THEN 3 END as CC4AX, g3yxs.SL76B as SL76B, yqif4.id as QNI57, yvhjz.id as TDEIU]\n" +
+			"         │   │       │                       └─ Filter\n" +
+			"         │   │       │                           ├─ ((NOT(yqif4.id IS NULL)) OR (NOT(yvhjz.id IS NULL)))\n" +
+			"         │   │       │                           └─ LeftOuterLookupJoin\n" +
+			"         │   │       │                               ├─ (yvhjz.BRQP2 = ism.UJ6XY)\n" +
+			"         │   │       │                               ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │                               │   ├─ (yqif4.BRQP2 = ism.FV24E)\n" +
+			"         │   │       │                               │   ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │                               │   │   ├─ (NOT((cpmfe.id = ism.FV24E)))\n" +
+			"         │   │       │                               │   │   ├─ LeftOuterHashJoin\n" +
+			"         │   │       │                               │   │   │   ├─ (nhmxw.id = ism.PRUV2)\n" +
+			"         │   │       │                               │   │   │   ├─ MergeJoin\n" +
+			"         │   │       │                               │   │   │   │   ├─ cmp: (ism.NZ4MQ = g3yxs.id)\n" +
+			"         │   │       │                               │   │   │   │   ├─ TableAlias(ism)\n" +
+			"         │   │       │                               │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
+			"         │   │       │                               │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
+			"         │   │       │                               │   │   │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
+			"         │   │       │                               │   │   │   │   │       └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
+			"         │   │       │                               │   │   │   │   └─ TableAlias(g3yxs)\n" +
+			"         │   │       │                               │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
+			"         │   │       │                               │   │   │   │           ├─ index: [YYBCX.id]\n" +
+			"         │   │       │                               │   │   │   │           ├─ filters: [{[NULL, ∞)}]\n" +
+			"         │   │       │                               │   │   │   │           └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
+			"         │   │       │                               │   │   │   └─ HashLookup\n" +
+			"         │   │       │                               │   │   │       ├─ left-key: (ism.PRUV2)\n" +
+			"         │   │       │                               │   │   │       ├─ right-key: (nhmxw.id)\n" +
+			"         │   │       │                               │   │   │       └─ TableAlias(nhmxw)\n" +
+			"         │   │       │                               │   │   │           └─ Table\n" +
+			"         │   │       │                               │   │   │               ├─ name: WGSDC\n" +
+			"         │   │       │                               │   │   │               └─ columns: [id nohhr]\n" +
+			"         │   │       │                               │   │   └─ TableAlias(cpmfe)\n" +
+			"         │   │       │                               │   │       └─ IndexedTableAccess(E2I7U)\n" +
+			"         │   │       │                               │   │           ├─ index: [E2I7U.ZH72S]\n" +
+			"         │   │       │                               │   │           ├─ columns: [id tw55n zh72s]\n" +
+			"         │   │       │                               │   │           └─ keys: nhmxw.NOHHR\n" +
+			"         │   │       │                               │   └─ TableAlias(yqif4)\n" +
+			"         │   │       │                               │       └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │                               │           ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │                               │           ├─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │                               │           └─ keys: ism.UJ6XY\n" +
+			"         │   │       │                               └─ TableAlias(yvhjz)\n" +
+			"         │   │       │                                   └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │                                       ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │                                       ├─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │                                       └─ keys: ism.FV24E\n" +
 			"         │   │       └─ Project\n" +
 			"         │   │           ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, convert(QNI57, char) as QNI57, convert(jchir.TDEIU, char) as TDEIU]\n" +
 			"         │   │           └─ Project\n" +
@@ -11848,125 +11837,123 @@ WHERE
 			"         │   │   ├─ colSet: (144-154)\n" +
 			"         │   │   ├─ tableId: 16\n" +
 			"         │   │   └─ Union distinct\n" +
-			"         │   │       ├─ Project\n" +
-			"         │   │       │   ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, convert(jchir.QNI57, char) as QNI57, TDEIU as TDEIU]\n" +
-			"         │   │       │   └─ Union distinct\n" +
-			"         │   │       │       ├─ Project\n" +
-			"         │   │       │       │   ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, jchir.QNI57, convert(jchir.TDEIU, char) as TDEIU]\n" +
-			"         │   │       │       │   └─ SubqueryAlias\n" +
-			"         │   │       │       │       ├─ name: jchir\n" +
-			"         │   │       │       │       ├─ outerVisibility: false\n" +
-			"         │   │       │       │       ├─ isLateral: false\n" +
-			"         │   │       │       │       ├─ cacheable: true\n" +
-			"         │   │       │       │       ├─ colSet: (98-108)\n" +
-			"         │   │       │       │       ├─ tableId: 11\n" +
-			"         │   │       │       │       └─ Filter\n" +
-			"         │   │       │       │           ├─ (((NOT(QNI57 IS NULL)) AND TDEIU IS NULL) OR (QNI57 IS NULL AND (NOT(TDEIU IS NULL))))\n" +
-			"         │   │       │       │           └─ Project\n" +
-			"         │   │       │       │               ├─ columns: [ism.FV24E as FJDP5, cpmfe.id as BJUF2, cpmfe.TW55N as PSMU6, ism.M22QN as M22QN, g3yxs.GE5EL, g3yxs.F7A4Q, g3yxs.ESFVY, CASE  WHEN (g3yxs.SL76B IN ('FO422', 'SJ53H')) THEN 0 WHEN (g3yxs.SL76B IN ('DCV4Z', 'UOSM4', 'FUGIP', 'H5MCC', 'YKEQE', 'D3AKL')) THEN 1 WHEN (g3yxs.SL76B IN ('QJEXM', 'J6S7P', 'VT7FI')) THEN 2 WHEN (g3yxs.SL76B IN ('Y62X7')) THEN 3 END as CC4AX, g3yxs.SL76B as SL76B, yqif4.id as QNI57, yvhjz.id as TDEIU]\n" +
-			"         │   │       │       │               └─ Filter\n" +
-			"         │   │       │       │                   ├─ ((NOT(yqif4.id IS NULL)) OR (NOT(yvhjz.id IS NULL)))\n" +
-			"         │   │       │       │                   └─ LeftOuterLookupJoin\n" +
-			"         │   │       │       │                       ├─ (yvhjz.BRQP2 = ism.UJ6XY)\n" +
-			"         │   │       │       │                       ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │       │                       │   ├─ (yqif4.BRQP2 = ism.FV24E)\n" +
-			"         │   │       │       │                       │   ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │       │                       │   │   ├─ (NOT((cpmfe.id = ism.FV24E)))\n" +
-			"         │   │       │       │                       │   │   ├─ LeftOuterHashJoin\n" +
-			"         │   │       │       │                       │   │   │   ├─ (nhmxw.id = ism.PRUV2)\n" +
-			"         │   │       │       │                       │   │   │   ├─ MergeJoin\n" +
-			"         │   │       │       │                       │   │   │   │   ├─ cmp: (ism.NZ4MQ = g3yxs.id)\n" +
-			"         │   │       │       │                       │   │   │   │   ├─ TableAlias(ism)\n" +
-			"         │   │       │       │                       │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
-			"         │   │       │       │                       │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
-			"         │   │       │       │                       │   │   │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   │       │       │                       │   │   │   │   │       └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
-			"         │   │       │       │                       │   │   │   │   └─ TableAlias(g3yxs)\n" +
-			"         │   │       │       │                       │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
-			"         │   │       │       │                       │   │   │   │           ├─ index: [YYBCX.id]\n" +
-			"         │   │       │       │                       │   │   │   │           ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   │       │       │                       │   │   │   │           └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
-			"         │   │       │       │                       │   │   │   └─ HashLookup\n" +
-			"         │   │       │       │                       │   │   │       ├─ left-key: (ism.PRUV2)\n" +
-			"         │   │       │       │                       │   │   │       ├─ right-key: (nhmxw.id)\n" +
-			"         │   │       │       │                       │   │   │       └─ TableAlias(nhmxw)\n" +
-			"         │   │       │       │                       │   │   │           └─ Table\n" +
-			"         │   │       │       │                       │   │   │               ├─ name: WGSDC\n" +
-			"         │   │       │       │                       │   │   │               └─ columns: [id nohhr]\n" +
-			"         │   │       │       │                       │   │   └─ TableAlias(cpmfe)\n" +
-			"         │   │       │       │                       │   │       └─ IndexedTableAccess(E2I7U)\n" +
-			"         │   │       │       │                       │   │           ├─ index: [E2I7U.ZH72S]\n" +
-			"         │   │       │       │                       │   │           ├─ columns: [id tw55n zh72s]\n" +
-			"         │   │       │       │                       │   │           └─ keys: nhmxw.NOHHR\n" +
-			"         │   │       │       │                       │   └─ TableAlias(yqif4)\n" +
-			"         │   │       │       │                       │       └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │       │                       │           ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │       │                       │           ├─ columns: [id brqp2 fftbj]\n" +
-			"         │   │       │       │                       │           └─ keys: ism.UJ6XY\n" +
-			"         │   │       │       │                       └─ TableAlias(yvhjz)\n" +
-			"         │   │       │       │                           └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │       │                               ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │       │                               ├─ columns: [id brqp2 fftbj]\n" +
-			"         │   │       │       │                               └─ keys: ism.FV24E\n" +
+			"         │   │       ├─ Union distinct\n" +
+			"         │   │       │   ├─ Project\n" +
+			"         │   │       │   │   ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, convert(jchir.QNI57, char) as QNI57, convert(jchir.TDEIU, char) as TDEIU]\n" +
+			"         │   │       │   │   └─ SubqueryAlias\n" +
+			"         │   │       │   │       ├─ name: jchir\n" +
+			"         │   │       │   │       ├─ outerVisibility: false\n" +
+			"         │   │       │   │       ├─ isLateral: false\n" +
+			"         │   │       │   │       ├─ cacheable: true\n" +
+			"         │   │       │   │       ├─ colSet: (98-108)\n" +
+			"         │   │       │   │       ├─ tableId: 11\n" +
+			"         │   │       │   │       └─ Filter\n" +
+			"         │   │       │   │           ├─ (((NOT(QNI57 IS NULL)) AND TDEIU IS NULL) OR (QNI57 IS NULL AND (NOT(TDEIU IS NULL))))\n" +
+			"         │   │       │   │           └─ Project\n" +
+			"         │   │       │   │               ├─ columns: [ism.FV24E as FJDP5, cpmfe.id as BJUF2, cpmfe.TW55N as PSMU6, ism.M22QN as M22QN, g3yxs.GE5EL, g3yxs.F7A4Q, g3yxs.ESFVY, CASE  WHEN (g3yxs.SL76B IN ('FO422', 'SJ53H')) THEN 0 WHEN (g3yxs.SL76B IN ('DCV4Z', 'UOSM4', 'FUGIP', 'H5MCC', 'YKEQE', 'D3AKL')) THEN 1 WHEN (g3yxs.SL76B IN ('QJEXM', 'J6S7P', 'VT7FI')) THEN 2 WHEN (g3yxs.SL76B IN ('Y62X7')) THEN 3 END as CC4AX, g3yxs.SL76B as SL76B, yqif4.id as QNI57, yvhjz.id as TDEIU]\n" +
+			"         │   │       │   │               └─ Filter\n" +
+			"         │   │       │   │                   ├─ ((NOT(yqif4.id IS NULL)) OR (NOT(yvhjz.id IS NULL)))\n" +
+			"         │   │       │   │                   └─ LeftOuterLookupJoin\n" +
+			"         │   │       │   │                       ├─ (yvhjz.BRQP2 = ism.UJ6XY)\n" +
+			"         │   │       │   │                       ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │   │                       │   ├─ (yqif4.BRQP2 = ism.FV24E)\n" +
+			"         │   │       │   │                       │   ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │   │                       │   │   ├─ (NOT((cpmfe.id = ism.FV24E)))\n" +
+			"         │   │       │   │                       │   │   ├─ LeftOuterHashJoin\n" +
+			"         │   │       │   │                       │   │   │   ├─ (nhmxw.id = ism.PRUV2)\n" +
+			"         │   │       │   │                       │   │   │   ├─ MergeJoin\n" +
+			"         │   │       │   │                       │   │   │   │   ├─ cmp: (ism.NZ4MQ = g3yxs.id)\n" +
+			"         │   │       │   │                       │   │   │   │   ├─ TableAlias(ism)\n" +
+			"         │   │       │   │                       │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
+			"         │   │       │   │                       │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
+			"         │   │       │   │                       │   │   │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
+			"         │   │       │   │                       │   │   │   │   │       └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
+			"         │   │       │   │                       │   │   │   │   └─ TableAlias(g3yxs)\n" +
+			"         │   │       │   │                       │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
+			"         │   │       │   │                       │   │   │   │           ├─ index: [YYBCX.id]\n" +
+			"         │   │       │   │                       │   │   │   │           ├─ filters: [{[NULL, ∞)}]\n" +
+			"         │   │       │   │                       │   │   │   │           └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
+			"         │   │       │   │                       │   │   │   └─ HashLookup\n" +
+			"         │   │       │   │                       │   │   │       ├─ left-key: (ism.PRUV2)\n" +
+			"         │   │       │   │                       │   │   │       ├─ right-key: (nhmxw.id)\n" +
+			"         │   │       │   │                       │   │   │       └─ TableAlias(nhmxw)\n" +
+			"         │   │       │   │                       │   │   │           └─ Table\n" +
+			"         │   │       │   │                       │   │   │               ├─ name: WGSDC\n" +
+			"         │   │       │   │                       │   │   │               └─ columns: [id nohhr]\n" +
+			"         │   │       │   │                       │   │   └─ TableAlias(cpmfe)\n" +
+			"         │   │       │   │                       │   │       └─ IndexedTableAccess(E2I7U)\n" +
+			"         │   │       │   │                       │   │           ├─ index: [E2I7U.ZH72S]\n" +
+			"         │   │       │   │                       │   │           ├─ columns: [id tw55n zh72s]\n" +
+			"         │   │       │   │                       │   │           └─ keys: nhmxw.NOHHR\n" +
+			"         │   │       │   │                       │   └─ TableAlias(yqif4)\n" +
+			"         │   │       │   │                       │       └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │   │                       │           ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │   │                       │           ├─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │   │                       │           └─ keys: ism.UJ6XY\n" +
+			"         │   │       │   │                       └─ TableAlias(yvhjz)\n" +
+			"         │   │       │   │                           └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │   │                               ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │   │                               ├─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │   │                               └─ keys: ism.FV24E\n" +
+			"         │   │       │   └─ Project\n" +
+			"         │   │       │       ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, convert(jchir.QNI57, char) as QNI57, convert(TDEIU, char) as TDEIU]\n" +
 			"         │   │       │       └─ Project\n" +
-			"         │   │       │           ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, jchir.QNI57, convert(TDEIU, char) as TDEIU]\n" +
-			"         │   │       │           └─ Project\n" +
-			"         │   │       │               ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, jchir.QNI57, NULL as TDEIU]\n" +
-			"         │   │       │               └─ SubqueryAlias\n" +
-			"         │   │       │                   ├─ name: jchir\n" +
-			"         │   │       │                   ├─ outerVisibility: false\n" +
-			"         │   │       │                   ├─ isLateral: false\n" +
-			"         │   │       │                   ├─ cacheable: true\n" +
-			"         │   │       │                   ├─ colSet: (109-119)\n" +
-			"         │   │       │                   ├─ tableId: 12\n" +
-			"         │   │       │                   └─ Filter\n" +
-			"         │   │       │                       ├─ ((NOT(QNI57 IS NULL)) AND (NOT(TDEIU IS NULL)))\n" +
-			"         │   │       │                       └─ Project\n" +
-			"         │   │       │                           ├─ columns: [ism.FV24E as FJDP5, cpmfe.id as BJUF2, cpmfe.TW55N as PSMU6, ism.M22QN as M22QN, g3yxs.GE5EL, g3yxs.F7A4Q, g3yxs.ESFVY, CASE  WHEN (g3yxs.SL76B IN ('FO422', 'SJ53H')) THEN 0 WHEN (g3yxs.SL76B IN ('DCV4Z', 'UOSM4', 'FUGIP', 'H5MCC', 'YKEQE', 'D3AKL')) THEN 1 WHEN (g3yxs.SL76B IN ('QJEXM', 'J6S7P', 'VT7FI')) THEN 2 WHEN (g3yxs.SL76B IN ('Y62X7')) THEN 3 END as CC4AX, g3yxs.SL76B as SL76B, yqif4.id as QNI57, yvhjz.id as TDEIU]\n" +
-			"         │   │       │                           └─ Filter\n" +
-			"         │   │       │                               ├─ ((NOT(yqif4.id IS NULL)) OR (NOT(yvhjz.id IS NULL)))\n" +
-			"         │   │       │                               └─ LeftOuterLookupJoin\n" +
-			"         │   │       │                                   ├─ (yvhjz.BRQP2 = ism.UJ6XY)\n" +
-			"         │   │       │                                   ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │                                   │   ├─ (yqif4.BRQP2 = ism.FV24E)\n" +
-			"         │   │       │                                   │   ├─ LeftOuterLookupJoin\n" +
-			"         │   │       │                                   │   │   ├─ (NOT((cpmfe.id = ism.FV24E)))\n" +
-			"         │   │       │                                   │   │   ├─ LeftOuterHashJoin\n" +
-			"         │   │       │                                   │   │   │   ├─ (nhmxw.id = ism.PRUV2)\n" +
-			"         │   │       │                                   │   │   │   ├─ MergeJoin\n" +
-			"         │   │       │                                   │   │   │   │   ├─ cmp: (ism.NZ4MQ = g3yxs.id)\n" +
-			"         │   │       │                                   │   │   │   │   ├─ TableAlias(ism)\n" +
-			"         │   │       │                                   │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
-			"         │   │       │                                   │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
-			"         │   │       │                                   │   │   │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   │       │                                   │   │   │   │   │       └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
-			"         │   │       │                                   │   │   │   │   └─ TableAlias(g3yxs)\n" +
-			"         │   │       │                                   │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
-			"         │   │       │                                   │   │   │   │           ├─ index: [YYBCX.id]\n" +
-			"         │   │       │                                   │   │   │   │           ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   │       │                                   │   │   │   │           └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
-			"         │   │       │                                   │   │   │   └─ HashLookup\n" +
-			"         │   │       │                                   │   │   │       ├─ left-key: (ism.PRUV2)\n" +
-			"         │   │       │                                   │   │   │       ├─ right-key: (nhmxw.id)\n" +
-			"         │   │       │                                   │   │   │       └─ TableAlias(nhmxw)\n" +
-			"         │   │       │                                   │   │   │           └─ Table\n" +
-			"         │   │       │                                   │   │   │               ├─ name: WGSDC\n" +
-			"         │   │       │                                   │   │   │               └─ columns: [id nohhr]\n" +
-			"         │   │       │                                   │   │   └─ TableAlias(cpmfe)\n" +
-			"         │   │       │                                   │   │       └─ IndexedTableAccess(E2I7U)\n" +
-			"         │   │       │                                   │   │           ├─ index: [E2I7U.ZH72S]\n" +
-			"         │   │       │                                   │   │           ├─ columns: [id tw55n zh72s]\n" +
-			"         │   │       │                                   │   │           └─ keys: nhmxw.NOHHR\n" +
-			"         │   │       │                                   │   └─ TableAlias(yqif4)\n" +
-			"         │   │       │                                   │       └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │                                   │           ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │                                   │           ├─ columns: [id brqp2 fftbj]\n" +
-			"         │   │       │                                   │           └─ keys: ism.UJ6XY\n" +
-			"         │   │       │                                   └─ TableAlias(yvhjz)\n" +
-			"         │   │       │                                       └─ IndexedTableAccess(NOXN3)\n" +
-			"         │   │       │                                           ├─ index: [NOXN3.FFTBJ]\n" +
-			"         │   │       │                                           ├─ columns: [id brqp2 fftbj]\n" +
-			"         │   │       │                                           └─ keys: ism.FV24E\n" +
+			"         │   │       │           ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, jchir.QNI57, NULL as TDEIU]\n" +
+			"         │   │       │           └─ SubqueryAlias\n" +
+			"         │   │       │               ├─ name: jchir\n" +
+			"         │   │       │               ├─ outerVisibility: false\n" +
+			"         │   │       │               ├─ isLateral: false\n" +
+			"         │   │       │               ├─ cacheable: true\n" +
+			"         │   │       │               ├─ colSet: (109-119)\n" +
+			"         │   │       │               ├─ tableId: 12\n" +
+			"         │   │       │               └─ Filter\n" +
+			"         │   │       │                   ├─ ((NOT(QNI57 IS NULL)) AND (NOT(TDEIU IS NULL)))\n" +
+			"         │   │       │                   └─ Project\n" +
+			"         │   │       │                       ├─ columns: [ism.FV24E as FJDP5, cpmfe.id as BJUF2, cpmfe.TW55N as PSMU6, ism.M22QN as M22QN, g3yxs.GE5EL, g3yxs.F7A4Q, g3yxs.ESFVY, CASE  WHEN (g3yxs.SL76B IN ('FO422', 'SJ53H')) THEN 0 WHEN (g3yxs.SL76B IN ('DCV4Z', 'UOSM4', 'FUGIP', 'H5MCC', 'YKEQE', 'D3AKL')) THEN 1 WHEN (g3yxs.SL76B IN ('QJEXM', 'J6S7P', 'VT7FI')) THEN 2 WHEN (g3yxs.SL76B IN ('Y62X7')) THEN 3 END as CC4AX, g3yxs.SL76B as SL76B, yqif4.id as QNI57, yvhjz.id as TDEIU]\n" +
+			"         │   │       │                       └─ Filter\n" +
+			"         │   │       │                           ├─ ((NOT(yqif4.id IS NULL)) OR (NOT(yvhjz.id IS NULL)))\n" +
+			"         │   │       │                           └─ LeftOuterLookupJoin\n" +
+			"         │   │       │                               ├─ (yvhjz.BRQP2 = ism.UJ6XY)\n" +
+			"         │   │       │                               ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │                               │   ├─ (yqif4.BRQP2 = ism.FV24E)\n" +
+			"         │   │       │                               │   ├─ LeftOuterLookupJoin\n" +
+			"         │   │       │                               │   │   ├─ (NOT((cpmfe.id = ism.FV24E)))\n" +
+			"         │   │       │                               │   │   ├─ LeftOuterHashJoin\n" +
+			"         │   │       │                               │   │   │   ├─ (nhmxw.id = ism.PRUV2)\n" +
+			"         │   │       │                               │   │   │   ├─ MergeJoin\n" +
+			"         │   │       │                               │   │   │   │   ├─ cmp: (ism.NZ4MQ = g3yxs.id)\n" +
+			"         │   │       │                               │   │   │   │   ├─ TableAlias(ism)\n" +
+			"         │   │       │                               │   │   │   │   │   └─ IndexedTableAccess(HDDVB)\n" +
+			"         │   │       │                               │   │   │   │   │       ├─ index: [HDDVB.NZ4MQ]\n" +
+			"         │   │       │                               │   │   │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
+			"         │   │       │                               │   │   │   │   │       └─ columns: [fv24e uj6xy m22qn nz4mq pruv2]\n" +
+			"         │   │       │                               │   │   │   │   └─ TableAlias(g3yxs)\n" +
+			"         │   │       │                               │   │   │   │       └─ IndexedTableAccess(YYBCX)\n" +
+			"         │   │       │                               │   │   │   │           ├─ index: [YYBCX.id]\n" +
+			"         │   │       │                               │   │   │   │           ├─ filters: [{[NULL, ∞)}]\n" +
+			"         │   │       │                               │   │   │   │           └─ columns: [id esfvy sl76b ge5el f7a4q]\n" +
+			"         │   │       │                               │   │   │   └─ HashLookup\n" +
+			"         │   │       │                               │   │   │       ├─ left-key: (ism.PRUV2)\n" +
+			"         │   │       │                               │   │   │       ├─ right-key: (nhmxw.id)\n" +
+			"         │   │       │                               │   │   │       └─ TableAlias(nhmxw)\n" +
+			"         │   │       │                               │   │   │           └─ Table\n" +
+			"         │   │       │                               │   │   │               ├─ name: WGSDC\n" +
+			"         │   │       │                               │   │   │               └─ columns: [id nohhr]\n" +
+			"         │   │       │                               │   │   └─ TableAlias(cpmfe)\n" +
+			"         │   │       │                               │   │       └─ IndexedTableAccess(E2I7U)\n" +
+			"         │   │       │                               │   │           ├─ index: [E2I7U.ZH72S]\n" +
+			"         │   │       │                               │   │           ├─ columns: [id tw55n zh72s]\n" +
+			"         │   │       │                               │   │           └─ keys: nhmxw.NOHHR\n" +
+			"         │   │       │                               │   └─ TableAlias(yqif4)\n" +
+			"         │   │       │                               │       └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │                               │           ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │                               │           ├─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │                               │           └─ keys: ism.UJ6XY\n" +
+			"         │   │       │                               └─ TableAlias(yvhjz)\n" +
+			"         │   │       │                                   └─ IndexedTableAccess(NOXN3)\n" +
+			"         │   │       │                                       ├─ index: [NOXN3.FFTBJ]\n" +
+			"         │   │       │                                       ├─ columns: [id brqp2 fftbj]\n" +
+			"         │   │       │                                       └─ keys: ism.FV24E\n" +
 			"         │   │       └─ Project\n" +
 			"         │   │           ├─ columns: [jchir.FJDP5, jchir.BJUF2, jchir.PSMU6, jchir.M22QN, jchir.GE5EL, jchir.F7A4Q, jchir.ESFVY, jchir.CC4AX, jchir.SL76B, convert(QNI57, char) as QNI57, convert(jchir.TDEIU, char) as TDEIU]\n" +
 			"         │   │           └─ Project\n" +
@@ -16215,19 +16202,19 @@ SELECT COUNT(*) FROM E2I7U`,
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [count(1):0!null->COUNT(*):0]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [E2I7U.COUNT(1):0!null->COUNT(1):0]\n" +
+			"     ├─ columns: [E2I7U.COUNT(1):0!null]\n" +
 			"     └─ table_count(E2I7U) as COUNT(1)\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [count(1) as `COUNT(*)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [E2I7U.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [E2I7U.COUNT(1)]\n" +
 			"     └─ table_count(E2I7U) as COUNT(1)\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [count(1) as `COUNT(*)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [E2I7U.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [E2I7U.COUNT(1)]\n" +
 			"     └─ table_count(E2I7U) as COUNT(1)\n" +
 			"",
 	},

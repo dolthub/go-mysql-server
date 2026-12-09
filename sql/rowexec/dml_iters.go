@@ -15,6 +15,7 @@
 package rowexec
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -262,10 +263,16 @@ func (t *triggerIter) Next(ctx *sql.Context) (row sql.Row, returnErr error) {
 		return nil, err
 	}
 
-	// We don't do anything interesting with this subcontext yet, but it's a good idea to cancel it independently of the
-	// parent context if something goes wrong in trigger execution.
+	// Cancel the trigger's context independently of the parent context if something goes wrong in trigger execution.
+	// The trigger body, and any procedure it calls, runs as part of this statement.
 	ctx, cancelFunc := ctx.NewSubContext()
 	defer cancelFunc()
+	ctx = ctx.WithSubStatement()
+
+	// Trigger body statements commit with the enclosing statement.
+	ignoreAutoCommit := ctx.GetIgnoreAutoCommit()
+	ctx.SetIgnoreAutoCommit(true)
+	defer ctx.SetIgnoreAutoCommit(ignoreAutoCommit)
 
 	logicIter, err := t.b.buildNodeExec(ctx, logic, childRow)
 	if err != nil {
@@ -374,7 +381,7 @@ type updateIgnoreAccumulatorRowHandler interface {
 }
 
 type insertRowHandler struct {
-	lastInsertIdGetter        func(row sql.Row) int64
+	lastInsertIdGetter        func(row sql.Row) (int64, error)
 	rowsAffected              int
 	lastInsertId              uint64
 	updatedAutoIncrementValue bool
@@ -385,7 +392,11 @@ func (i *insertRowHandler) handleRowUpdate(ctx *sql.Context, row sql.Row) error 
 	if !i.updatedAutoIncrementValue {
 		i.updatedAutoIncrementValue = true
 		if i.lastInsertIdGetter != nil {
-			i.lastInsertId = uint64(i.lastInsertIdGetter(row))
+			val, err := i.lastInsertIdGetter(row)
+			if err != nil {
+				return err
+			}
+			i.lastInsertId = uint64(val)
 		}
 	}
 	return nil
@@ -523,7 +534,7 @@ func (u *updateRowHandler) RowsMatched() int64 {
 // updateJoinRowHandler handles row update count for all UPDATEs that use a JOIN.
 type updateJoinRowHandler struct {
 	tableMap                 map[string]sql.Schema
-	updaterMap               map[string]sql.RowUpdater
+	updateTargets            map[string]sql.Node
 	joinSchema               sql.Schema
 	rowsMatched              int
 	rowsAffected             int
@@ -542,7 +553,7 @@ func (u *updateJoinRowHandler) handleRowUpdate(ctx *sql.Context, row sql.Row) er
 	tableToOldRow := plan.SplitRowIntoTableRowMap(oldJoinRow, u.joinSchema)
 	tableToNewRow := plan.SplitRowIntoTableRowMap(newJoinRow, u.joinSchema)
 
-	for tableName, _ := range u.updaterMap {
+	for tableName := range u.updateTargets {
 		tableOldRow := tableToOldRow[tableName]
 		tableNewRow := tableToNewRow[tableName]
 		if equals, err := tableOldRow.Equals(ctx, tableNewRow, u.tableMap[tableName]); err == nil {
@@ -614,15 +625,15 @@ func getRowHandler(countMode updateRowCountMode, iter sql.RowIter) accumulatorRo
 		}
 		sch := i.schema
 		// special case for foreign keys; plan.ForeignKeyHandler.Schema(ctx) returns original schema
-		if fkHandler, isFk := i.updater.(*plan.ForeignKeyHandler); isFk {
-			sch = fkHandler.Sch
+		if fkEditor, isFk := i.updater.(*plan.ForeignKeyHandlerEditor); isFk {
+			sch = fkEditor.Handler.Sch
 		}
 		return &updateRowHandler{schema: sch, countMatchedRowsOnUpdate: countMode != countChangedRows}
 	case *updateJoinIter:
 		rowHandler := &updateJoinRowHandler{
 			joinSchema:               i.joinSchema,
 			tableMap:                 plan.RecreateTableSchemaFromJoinSchema(i.joinSchema),
-			updaterMap:               i.updaters,
+			updateTargets:            i.updateTargets,
 			countMatchedRowsOnUpdate: countMode != countChangedRows,
 		}
 		i.accumulator = rowHandler
@@ -857,18 +868,21 @@ type updateSourceIter struct {
 	childIter   sql.RowIter
 	updateExprs *plan.UpdateExprs
 	tableSchema sql.Schema
+	rowNumber   int64
 	ignore      bool
 }
 
+// Next implements [sql.RowIter].
 func (u *updateSourceIter) Next(ctx *sql.Context) (sql.Row, error) {
 	oldRow, err := u.childIter.Next(ctx)
 	if err != nil {
 		return nil, err
 	}
 
+	u.rowNumber++
 	newRow, err := u.applier.ApplyRowUpdate(ctx, u.updateExprs, u.tableSchema, oldRow, u.ignore)
 	if err != nil {
-		return nil, err
+		return nil, withRowNumber(err, u.rowNumber)
 	}
 
 	// Reduce the row to the length of the schema. The length can differ when some update values come from an outer
@@ -886,4 +900,18 @@ func (u *updateSourceIter) Next(ctx *sql.Context) (sql.Row, error) {
 
 func (u *updateSourceIter) Close(ctx *sql.Context) error {
 	return u.childIter.Close(ctx)
+}
+
+// withRowNumber rewrites a [sql.WrappedTypeConversionError] whose cause is
+// row-scoped so the error includes the statement's 1-based row number.
+//
+// Expression evaluation knows the target column name but not the row's
+// position in the statement, so callers that track row position attach it here.
+func withRowNumber(err error, rowNumber int64) error {
+	var wtce sql.WrappedTypeConversionError
+	if errors.As(err, &wtce) && (sql.ErrLengthBeyondLimit.Is(wtce.Err) || sql.ErrDataTooLongForColumn.Is(wtce.Err)) {
+		wtce.Err = sql.ErrDataTooLongForColumn.New(wtce.ColumnName, rowNumber)
+		return wtce
+	}
+	return err
 }
