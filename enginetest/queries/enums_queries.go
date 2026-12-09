@@ -23,7 +23,8 @@ import (
 // EnumsScriptTests contains self-contained enums script tests.
 var EnumsScriptTests = []ScriptTest{
 	{
-		Name: "Boolean YEAR, ENUM and SET inputs",
+		Name:    "Boolean YEAR, ENUM and SET inputs",
+		Dialect: "mysql",
 		SetUpScript: []string{
 			"CREATE TABLE y (y YEAR,e ENUM('x','y'),s SET('x','y'))",
 			"INSERT INTO y VALUES (TRUE,TRUE,TRUE),(FALSE,TRUE,FALSE)",

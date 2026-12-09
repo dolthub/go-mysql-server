@@ -4138,6 +4138,7 @@ func TestPreparedInsert(t *testing.T, harness Harness) {
 	}
 	TestScriptPrepared(t, harness, queries.ScriptTest{
 		Name:        "Boolean YEAR, ENUM and SET inputs",
+		Dialect:     "mysql",
 		SetUpScript: []string{"CREATE TABLE y (y YEAR,e ENUM('x','y'),s SET('x','y'))"},
 		Assertions: []queries.ScriptTestAssertion{
 			{
