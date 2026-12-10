@@ -581,32 +581,32 @@ func containsJSONBool(a bool, b interface{}) (bool, error) {
 //	select json_contains('[1, [1, 2, 3], 10]', '[1, 10]'); => true
 //	select json_contains('[1, [1, 2, 3, 10]]', '[1, 10]'); => true
 //	select json_contains('[1, [1, 2, 3], [10]]', '[1, [10]]'); => true
+//	select json_contains('[1, 3]', '[[1, 3]]'); => false
+//	select json_contains('[[1, 2], [3]]', '[[1, 3]]'); => false
 func containsJSONArray(a JsonArray, b interface{}) (bool, error) {
-	if _, ok := b.(JsonArray); ok {
-		for _, bb := range b.(JsonArray) {
-			contains, err := containsJSONArray(a, bb)
+	// A candidate array is checked element by element, so a nested candidate array must be contained in a single
+	// element of the target rather than spread across the target's own elements.
+	candidates, ok := b.(JsonArray)
+	if !ok {
+		candidates = JsonArray{b}
+	}
+	for _, bb := range candidates {
+		found := false
+		for _, aa := range a {
+			contains, err := ContainsJSON(aa, bb)
 			if err != nil {
 				return false, err
 			}
-			if contains == false {
-				return false, nil
+			if contains {
+				found = true
+				break
 			}
 		}
-		return true, nil
-	} else {
-		// A candidate non-array is contained in a target array if and only if the candidate is contained in some element of the target.
-		for _, aa := range a {
-			contains, err := ContainsJSON(aa, b)
-			if err != nil {
-				return false, err
-			}
-			if contains == true {
-				return true, nil
-			}
+		if !found {
+			return false, nil
 		}
 	}
-
-	return false, nil
+	return true, nil
 }
 
 // containsJSONObject returns true if b is contained in the JSON object a. From the
