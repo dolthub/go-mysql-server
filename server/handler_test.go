@@ -2497,3 +2497,32 @@ func TestHandlerNewConnectionProcessListInteractions(t *testing.T) {
 		assert.Equal(t, "test", procs[0].Database)
 	}
 }
+
+// TestHandlerConcurrentWarnings checks that warnings raised by both the row iterator and the deferred top-level
+// projections, which the handler evaluates on separate goroutines, are all recorded.
+func TestHandlerConcurrentWarnings(t *testing.T) {
+	e, pro := setupMemDB(require.New(t))
+	handler := &Handler{
+		e: e,
+		sm: newTestSessionManager(e,
+			sql.NewContext,
+			testSessionBuilder(e, pro),
+			sql.NoopTracer,
+			pro.Database,
+			sql.NewMemoryManager(nil),
+			"foo",
+		),
+		readTimeout: time.Second,
+	}
+	conn := newConn(1)
+	handler.NewConnection(conn)
+
+	const rows = 600
+	query := fmt.Sprintf(`with recursive t(n) as (select 1 union all select n + 1 from t where n < %d)
+select cast(concat(n, 'x') as signed) from t where cast(concat(n, 'x') as signed) > 0`, rows)
+	for i := 0; i < 20; i++ {
+		err := handler.ComQuery(context.Background(), conn, query, func(*sqltypes.Result, bool) error { return nil })
+		require.NoError(t, err)
+		require.Equal(t, uint16(2*rows), handler.sm.sessions[1].session.WarningCount())
+	}
+}
