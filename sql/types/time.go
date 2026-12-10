@@ -928,6 +928,27 @@ func (t Timespan) timespanToUnits() (isNegative bool, hours int16, minutes int8,
 	return
 }
 
+// asNumber returns the Timespan as the integer made of its fields, so that 12:34:56 is 123456 and -01:02:03 is
+// -10203. Fractional seconds are discarded.
+func (t Timespan) asNumber() int64 {
+	isNegative, hours, minutes, seconds, _ := t.timespanToUnits()
+	n := int64(hours)*10000 + int64(minutes)*100 + int64(seconds)
+	if isNegative {
+		return -n
+	}
+	return n
+}
+
+// asFloat is like asNumber, but keeps the fractional seconds.
+func (t Timespan) asFloat() float64 {
+	_, _, _, _, micros := t.timespanToUnits()
+	f := float64(t.asNumber())
+	if t < 0 {
+		return f - float64(micros)/float64(MicrosPerSec)
+	}
+	return f + float64(micros)/float64(MicrosPerSec)
+}
+
 // String returns the Timespan formatted as a string (such as for display purposes).
 func (t Timespan) String() string {
 	return string(t.Bytes())

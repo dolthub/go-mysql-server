@@ -10220,6 +10220,15 @@ from typestable`,
 		Query:    "WITH t AS ((SELECT 1 as x)) SELECT * FROM t;",
 		Expected: []sql.Row{{int64(1)}},
 	},
+	// https://github.com/dolthub/dolt/issues/12615
+	{
+		Query:    "SELECT TIME('12:34:56') + 0, TIME('12:34:56') * 1, -TIME('12:34:56'), TIME('-01:02:03') + 0, CAST(TIME('12:34:56') AS SIGNED)",
+		Expected: []sql.Row{{float64(123456), float64(123456), float64(-123456), float64(-10203), int64(123456)}},
+	},
+	{
+		Query:    "SELECT ABS(TIME('12:34:56')), ABS(TIME('-01:02:03')), TIME('12:34:56') MOD 100, TIME('-01:02:03') MOD 100",
+		Expected: []sql.Row{{float64(123456), float64(10203), "56", "-3"}},
+	},
 }
 
 var KeylessQueries = []QueryTest{

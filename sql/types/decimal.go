@@ -259,6 +259,8 @@ func (t DecimalType_) ConvertToDecimal(v interface{}) (*apd.Decimal, error) {
 		return t.ConvertToDecimal(string(value))
 	case time.Time:
 		return t.ConvertToDecimal(DateTimeToNumber(value))
+	case Timespan:
+		return t.ConvertToDecimal(value.asFloat())
 	case JSONDocument:
 		return t.ConvertToDecimal(value.Val)
 	}
