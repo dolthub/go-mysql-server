@@ -358,6 +358,42 @@ func tableKeyForFK(table sql.Table) fkTableKey {
 	return key
 }
 
+// getParentMap returns the set of parent table keys referenced by |table|'s declared foreign keys,
+// excluding self-references.
+func getParentMap(ctx *sql.Context, table sql.Table, tableKey fkTableKey) (map[fkTableKey]struct{}, error) {
+	fkTable, err := getForeignKeyTable(table)
+	if err != nil {
+		return nil, nil
+	}
+	foreignKeys, err := fkTable.GetDeclaredForeignKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(foreignKeys) == 0 {
+		return nil, nil
+	}
+
+	parents := make(map[fkTableKey]struct{}, len(foreignKeys))
+	for _, fk := range foreignKeys {
+		parentKey := fkTableKey{
+			db:     strings.ToLower(fk.ParentDatabase),
+			schema: strings.ToLower(fk.ParentSchema),
+			table:  strings.ToLower(fk.ParentTable),
+		}
+		if parentKey.db == "" {
+			parentKey.db = tableKey.db
+		}
+		if parentKey.schema == "" && parentKey.db == tableKey.db {
+			parentKey.schema = tableKey.schema
+		}
+		// Ignore self-referential foreign keys so a table doesn't block itself.
+		if parentKey != tableKey {
+			parents[parentKey] = struct{}{}
+		}
+	}
+	return parents, nil
+}
+
 // sortTablesByFKDependencies examines the specified |tableNodes| and returns a slice of sql.Table instances, sorted
 // by their foreign key dependencies. Tables that have a foreign key reference to another table in the list will be
 // sorted first in the list, so that foreign key constraints can be dropped in the correct order.
@@ -386,35 +422,9 @@ func sortTablesByFKDependencies(ctx *sql.Context, tableNodes []sql.Node) ([]sql.
 		tables[i] = table
 		keys[i] = tableKeyForFK(table)
 
-		fkTable, err := getForeignKeyTable(table)
-		if err != nil {
-			continue
-		}
-		foreignKeys, err := fkTable.GetDeclaredForeignKeys(ctx)
+		parents, err := getParentMap(ctx, table, keys[i])
 		if err != nil {
 			return nil, err
-		}
-		if len(foreignKeys) == 0 {
-			continue
-		}
-
-		parents := make(map[fkTableKey]struct{}, len(foreignKeys))
-		for _, fk := range foreignKeys {
-			parentKey := fkTableKey{
-				db:     strings.ToLower(fk.ParentDatabase),
-				schema: strings.ToLower(fk.ParentSchema),
-				table:  strings.ToLower(fk.ParentTable),
-			}
-			if parentKey.db == "" {
-				parentKey.db = keys[i].db
-			}
-			if parentKey.schema == "" && parentKey.db == keys[i].db {
-				parentKey.schema = keys[i].schema
-			}
-			// Ignore self-referential foreign keys so a table doesn't block itself.
-			if parentKey != keys[i] {
-				parents[parentKey] = struct{}{}
-			}
 		}
 		if len(parents) > 0 {
 			parentsOf[i] = parents
