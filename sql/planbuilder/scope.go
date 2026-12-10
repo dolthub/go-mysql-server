@@ -727,6 +727,22 @@ func (s *scope) appendColumnsFromScope(src *scope) {
 	}
 }
 
+// markColumnsNullableFrom marks columns and redirected columns originating from
+// |src| as nullable to reflect NULL-complemented outer-join rows.
+func (s *scope) markColumnsNullableFrom(src *scope) {
+	for i := range s.cols {
+		if src.colset.Contains(sql.ColumnId(s.cols[i].id)) {
+			s.cols[i].nullable = true
+		}
+	}
+	for k, v := range s.redirectCol {
+		if src.colset.Contains(sql.ColumnId(v.id)) {
+			v.nullable = true
+			s.redirectCol[k] = v
+		}
+	}
+}
+
 func (s *scope) handleErr(err error) {
 	panic(parseErr{err})
 }

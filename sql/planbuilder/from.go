@@ -90,6 +90,8 @@ func (b *Builder) canConvertToCrossJoin(te *ast.JoinTableExpr) bool {
 	}
 }
 
+// buildJoin builds a join scope from |te| in |inScope| and marks columns on
+// NULL-complemented outer-join inputs as nullable.
 func (b *Builder) buildJoin(inScope *scope, te *ast.JoinTableExpr) (outScope *scope) {
 	b.qFlags.Set(sql.QFlagInnerJoin)
 
@@ -162,6 +164,15 @@ func (b *Builder) buildJoin(inScope *scope, te *ast.JoinTableExpr) (outScope *sc
 	default:
 		b.handleErr(fmt.Errorf("unknown join type: %s", te.Join))
 	}
+
+	leftNullable, rightNullable := op.NullComplementedSides()
+	if leftNullable {
+		outScope.markColumnsNullableFrom(leftScope)
+	}
+	if rightNullable {
+		outScope.markColumnsNullableFrom(rightScope)
+	}
+
 	var err error
 	outScope.node, err = b.f.buildJoin(b.ctx, leftScope.node, rightScope.node, op, filter)
 	if err != nil {
@@ -255,6 +266,14 @@ func (b *Builder) buildUsingJoin(inScope, leftScope, rightScope *scope, te *ast.
 		}
 	}
 
+	joinType := strings.ToLower(te.Join)
+	switch joinType {
+	case ast.LeftJoinStr, ast.NaturalLeftJoinStr, ast.RightJoinStr, ast.NaturalRightJoinStr:
+		// RIGHT joins swap left and right above, so right is always the
+		// NULL-complemented input for outer USING and NATURAL joins.
+		outScope.markColumnsNullableFrom(right)
+	}
+
 	// joining two tables with no common columns is just cross join
 	if len(te.Condition.Using) == 0 {
 		if b.isLateral(te.RightExpr) {
@@ -265,7 +284,7 @@ func (b *Builder) buildUsingJoin(inScope, leftScope, rightScope *scope, te *ast.
 		return outScope
 	}
 
-	switch strings.ToLower(te.Join) {
+	switch joinType {
 	// TODO handle ast.FullOuterJoinStr, ast.NaturalFullJoinStr case https://github.com/dolthub/dolt/issues/10295
 	case ast.JoinStr, ast.NaturalJoinStr:
 		outScope.node = plan.NewInnerJoin(b.ctx, leftScope.node, rightScope.node, filter)
