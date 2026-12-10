@@ -882,7 +882,7 @@ func (b *Builder) buildCheckConstraint(inScope *scope, check *sql.CheckDefinitio
 		b.handleErr(err)
 	}
 
-	c := b.buildScalar(inScope, ae.Expr)
+	c := b.buildScalar(inScope, ae.Expr) // TODO: check constraints are missing table and expr IDs
 
 	return &sql.CheckConstraint{
 		Name:       check.Name,

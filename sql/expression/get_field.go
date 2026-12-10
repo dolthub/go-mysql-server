@@ -60,6 +60,9 @@ func NewGetField(index int, fieldType sql.Type, fieldName string, nullable bool)
 
 // NewGetFieldWithTable creates a GetField expression with table name. The table name may be an alias.
 func NewGetFieldWithTable(index, tableId int, fieldType sql.Type, db, table, fieldName string, nullable bool) *GetField {
+	if table == "t1" && fieldName == "b" {
+		print()
+	}
 	return &GetField{
 		db:         db,
 		table:      table,
