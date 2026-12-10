@@ -1149,4 +1149,30 @@ var VariablesScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Dialect:     "mysql",
+		Name:        "MariaDB specific system variables",
+		SetUpScript: []string{},
+		Assertions: []ScriptTestAssertion{
+			// https://github.com/dolthub/dolt/issues/12793
+			{
+				Query: "SELECT @@MAX_STATEMENT_TIME;",
+				Expected: []sql.Row{
+					{float64(0)},
+				},
+			},
+			{
+				Query: "/*M!100100 SET @@MAX_STATEMENT_TIME=1.23456 */",
+				Expected: []sql.Row{
+					{types.NewOkResult(0)},
+				},
+			},
+			{
+				Query: "SELECT @@MAX_STATEMENT_TIME;",
+				Expected: []sql.Row{
+					{1.23456},
+				},
+			},
+		},
+	},
 }
