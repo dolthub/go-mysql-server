@@ -564,14 +564,11 @@ func (s *idxScope) visitSelf(ctx *sql.Context, n sql.Node) error {
 			newE := fixExprToScope(ctx, r, dstScope)
 			s.expressions = append(s.expressions, newE)
 		}
-	case *plan.Update: // TODO: check constraints need to account for aliases
+	case *plan.Update:
 		newScope := s.copy()
 		srcScope := s.childScopes[0]
 		// schema is |old_row|-|new_row|; checks only receive half
-		// TODO: it is possible for update joins to have table aliases, which mess up check constraint evaluation
-		//  need to dealias the table or update the check constraints
 		newScope.columns = append(newScope.columns, srcScope.columns[:len(srcScope.columns)/2]...)
-		//newScope.ids = srcScope.ids // TODO: seems wrong, but we'll go with it for now
 		for _, c := range n.Checks() {
 			newE := fixExprToScope(ctx, c.Expr, newScope)
 			newCheck := *c
@@ -697,7 +694,7 @@ func (s *idxScope) finalizeSelf(ctx *sql.Context, n sql.Node) (sql.Node, error) 
 		}
 
 		s.ids = columnIdsForNode(ctx, n)
-		s.addSchema(n.Schema(ctx)) // TODO: schema here may be aliased. need to keep check constraints aligned?
+		s.addSchema(n.Schema(ctx))
 		if s.children != nil {
 			n, err = n.WithChildren(ctx, s.children...)
 			if err != nil {
@@ -824,14 +821,7 @@ func fixExprToScope(ctx *sql.Context, e sql.Expression, scopes ...*idxScope) sql
 			//  this error for the case of DEFAULT in a `plan.Values`, since we analyze the insert source in isolation (we
 			//  don't have the destination schema, and column references in default values are determined in the build phase)
 
-			// TODO; specifically, for the update join case, we might be able to match id instead of string?
 			// TODO: If we don't find a valid index for a field, we should report an error
-			if e.String() == "t1.b" {
-				print()
-			}
-			if e.String() == "tt.b" {
-				print()
-			}
 			idx, _ := newScope.getIdxId(e.Id(), e.String())
 			if idx >= 0 {
 				return e.WithIndex(idx), transform.NewTree, nil
