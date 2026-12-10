@@ -329,48 +329,146 @@ func (b *BaseBuilder) buildDropTable(ctx *sql.Context, n *plan.DropTable, _ sql.
 	return rowIterWithOkResultWithZeroRowsAffected(), nil
 }
 
+type fkTableKey struct {
+	db     string
+	schema string
+	table  string
+}
+
+// tableKeyForFK returns a normalized (db, schema, table) key for matching tables against FK parent references.
+func tableKeyForFK(table sql.Table) fkTableKey {
+	key := fkTableKey{
+		table: strings.ToLower(table.Name()),
+	}
+	unwrappedTable := table
+	if rt, ok := table.(*plan.ResolvedTable); ok {
+		if db := rt.UnwrappedDatabase(); db != nil {
+			key.db = strings.ToLower(db.Name())
+			if ds, ok := db.(sql.DatabaseSchema); ok {
+				key.schema = strings.ToLower(ds.SchemaName())
+			}
+		}
+		if rt.Table != nil {
+			unwrappedTable = rt.UnderlyingTable()
+		}
+	}
+	if key.schema == "" {
+		key.schema = strings.ToLower(sql.TableSchemaName(unwrappedTable))
+	}
+	return key
+}
+
+// getParentMap returns the set of parent table keys referenced by |table|'s declared foreign keys,
+// excluding self-references.
+func getParentMap(ctx *sql.Context, table sql.Table, tableKey fkTableKey) (map[fkTableKey]struct{}, error) {
+	fkTable, err := getForeignKeyTable(table)
+	if err != nil {
+		return nil, nil
+	}
+	foreignKeys, err := fkTable.GetDeclaredForeignKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(foreignKeys) == 0 {
+		return nil, nil
+	}
+
+	parents := make(map[fkTableKey]struct{}, len(foreignKeys))
+	for _, fk := range foreignKeys {
+		parentKey := fkTableKey{
+			db:     strings.ToLower(fk.ParentDatabase),
+			schema: strings.ToLower(fk.ParentSchema),
+			table:  strings.ToLower(fk.ParentTable),
+		}
+		if parentKey.db == "" {
+			parentKey.db = tableKey.db
+		}
+		if parentKey.schema == "" && parentKey.db == tableKey.db {
+			parentKey.schema = tableKey.schema
+		}
+		// Ignore self-referential foreign keys so a table doesn't block itself.
+		if parentKey != tableKey {
+			parents[parentKey] = struct{}{}
+		}
+	}
+	return parents, nil
+}
+
 // sortTablesByFKDependencies examines the specified |tableNodes| and returns a slice of sql.Table instances, sorted
 // by their foreign key dependencies. Tables that have a foreign key reference to another table in the list will be
 // sorted first in the list, so that foreign key constraints can be dropped in the correct order.
-func sortTablesByFKDependencies(ctx *sql.Context, tableNodes []sql.Node) (sortedTables []sql.Table, err error) {
-	for _, tableNode := range tableNodes {
+func sortTablesByFKDependencies(ctx *sql.Context, tableNodes []sql.Node) ([]sql.Table, error) {
+	if len(tableNodes) <= 1 {
+		if len(tableNodes) == 0 {
+			return nil, nil
+		}
+		table, ok := tableNodes[0].(sql.Table)
+		if !ok {
+			return nil, fmt.Errorf("encountered unexpected table type `%T` during DROP TABLE", tableNodes[0])
+		}
+		return []sql.Table{table}, nil
+	}
+
+	tables := make([]sql.Table, len(tableNodes))
+	keys := make([]fkTableKey, len(tableNodes))
+	parentsOf := make([]map[fkTableKey]struct{}, len(tableNodes))
+	hasFKs := false
+
+	for i, tableNode := range tableNodes {
 		table, ok := tableNode.(sql.Table)
 		if !ok {
-			return nil, fmt.Errorf("encountered unexpected table type `%T` during DROP TABLE", table)
+			return nil, fmt.Errorf("encountered unexpected table type `%T` during DROP TABLE", tableNode)
+		}
+		tables[i] = table
+		keys[i] = tableKeyForFK(table)
+
+		parents, err := getParentMap(ctx, table, keys[i])
+		if err != nil {
+			return nil, err
+		}
+		if len(parents) > 0 {
+			parentsOf[i] = parents
+			hasFKs = true
+		}
+	}
+
+	if !hasFKs {
+		return tables, nil
+	}
+
+	remaining := make([]int, len(tables))
+	for i := range remaining {
+		remaining[i] = i
+	}
+
+	sortedTables := make([]sql.Table, 0, len(tables))
+	referenced := make(map[fkTableKey]struct{})
+	// Repeatedly emit tables that no remaining table references so children are dropped before parents.
+	for len(remaining) > 0 {
+		clear(referenced)
+		for _, idx := range remaining {
+			for parentKey := range parentsOf[idx] {
+				referenced[parentKey] = struct{}{}
+			}
 		}
 
-		if fkTable, err := getForeignKeyTable(table); err == nil {
-			foreignKeys, err := fkTable.GetDeclaredForeignKeys(ctx)
-			if err != nil {
-				return nil, err
+		var nextRemaining []int
+		for _, idx := range remaining {
+			if _, isParent := referenced[keys[idx]]; !isParent {
+				sortedTables = append(sortedTables, tables[idx])
+			} else {
+				nextRemaining = append(nextRemaining, idx)
 			}
-
-			parentTables := make(map[string]struct{})
-			for _, foreignKey := range foreignKeys {
-				qualifiedTableName := foreignKey.ParentTable
-				parentTables[qualifiedTableName] = struct{}{}
-			}
-
-			inserted := false
-			for i, sortedTable := range sortedTables {
-				qualifiedTableName := sortedTable.Name()
-				if _, ok := parentTables[qualifiedTableName]; ok {
-					if i == 0 {
-						sortedTables = append([]sql.Table{table}, sortedTables[i:]...)
-					} else {
-						sortedTables = append(sortedTables[:i-1], append([]sql.Table{table}, sortedTables[i:]...)...)
-					}
-					inserted = true
-					break
-				}
-			}
-
-			if !inserted {
-				sortedTables = append(sortedTables, table)
-			}
-		} else {
-			sortedTables = append(sortedTables, table)
 		}
+
+		// If no table could be emitted, the remaining tables form an FK cycle (e.g. with foreign_key_checks=0).
+		if len(nextRemaining) == len(remaining) {
+			for _, idx := range remaining {
+				sortedTables = append(sortedTables, tables[idx])
+			}
+			break
+		}
+		remaining = nextRemaining
 	}
 
 	return sortedTables, nil
