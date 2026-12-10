@@ -2082,6 +2082,57 @@ from three_pk outer_table join lateral (
 			},
 		},
 	},
+	{
+		Name: "lateral join inside EXISTS on right side of parent join",
+		SetUpScript: []string{
+			"CREATE TABLE t0 (x INT NOT NULL, y INT);",
+			"CREATE TABLE t_empty (a INT PRIMARY KEY, b INT);",
+			"INSERT INTO t0 VALUES (3, 10), (4, 40);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// https://github.com/dolthub/doltgresql/issues/4107
+				Query: `SELECT sub.c0, sub.c1
+FROM (SELECT a1.x, a2.x FROM t0 AS a1 LEFT JOIN t0 AS a2 ON a1.x = a2.x) AS sub(c0, c1)
+WHERE EXISTS (
+  SELECT q1.c0, j2.a
+  FROM (
+    SELECT * FROM (SELECT 0 AS z) t1
+    LEFT JOIN (SELECT true AS a) t2 ON true,
+    LATERAL (SELECT true AS b UNION ALL SELECT a AS b) t3
+    WHERE b
+  ) AS q1(c0, c1, c2)
+  FULL JOIN t_empty AS j2 ON q1.c0 = j2.a
+)
+ORDER BY sub.c0;`,
+				Expected: []sql.Row{
+					{3, 3},
+					{4, 4},
+				},
+			},
+			{
+				// Verify LEFT JOIN LATERAL non-matching rows also strip non-scope parent columns.
+				Query: `SELECT sub.c0, sub.c1
+FROM (SELECT a1.x, a2.x FROM t0 AS a1 LEFT JOIN t0 AS a2 ON a1.x = a2.x) AS sub(c0, c1)
+WHERE EXISTS (
+  SELECT q1.c0, j2.a
+  FROM (
+    SELECT t1.z, t2.a, t3.b
+    FROM (SELECT 0 AS z) t1
+    LEFT JOIN (SELECT true AS a) t2 ON true
+    LEFT JOIN LATERAL (SELECT a AS b FROM t_empty) t3 ON true
+    WHERE t3.b IS NULL
+  ) AS q1(c0, c1, c2)
+  FULL JOIN t_empty AS j2 ON q1.c0 = j2.a
+)
+ORDER BY sub.c0;`,
+				Expected: []sql.Row{
+					{3, 3},
+					{4, 4},
+				},
+			},
+		},
+	},
 }
 
 // JoinsScriptTests contains self-contained joins script tests.

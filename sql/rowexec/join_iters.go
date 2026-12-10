@@ -652,8 +652,7 @@ func (i *lateralJoinIterator) Next(ctx *sql.Context) (sql.Row, error) {
 		if err := i.loadSecondary(ctx); err != nil {
 			if errors.Is(err, io.EOF) {
 				if !i.foundMatch && i.joinType == plan.JoinTypeLateralLeft {
-					res := make(sql.Row, i.fullRowSize())
-					copy(res, i.primaryRow)
+					res := i.makeLeftOuterNonMatchingResult()
 					if resetErr := i.resetSecondaryIter(ctx); resetErr != nil {
 						return nil, resetErr
 					}
@@ -666,9 +665,8 @@ func (i *lateralJoinIterator) Next(ctx *sql.Context) (sql.Row, error) {
 			}
 			return nil, err
 		}
-		row := i.fullRow
 		if i.cond != nil {
-			if res, err := sql.EvaluateCondition(ctx, i.cond, row); err != nil {
+			if res, err := sql.EvaluateCondition(ctx, i.cond, i.fullRow); err != nil {
 				return nil, err
 			} else if !sql.IsTrue(res) {
 				continue
@@ -676,6 +674,6 @@ func (i *lateralJoinIterator) Next(ctx *sql.Context) (sql.Row, error) {
 		}
 
 		i.foundMatch = true
-		return row.Copy(), nil
+		return i.makeResultRow(), nil
 	}
 }
