@@ -700,7 +700,7 @@ var (
 	ErrSystemVariableCannotBeSetLocal = errors.NewKind("system variable %s cannot be set with transaction-local scope")
 
 	// ErrInvalidGISData is thrown when a "ST_<spatial_type>FromText" function receives a malformed string
-	ErrInvalidGISData = errors.NewKind("invalid GIS data provided to function %s")
+	ErrInvalidGISData = errors.NewKind("Invalid GIS data provided to function %s")
 
 	// ErrInvalidKeyPair is thrown when a function receives an invalid key-pair option
 	ErrInvalidKeyPair = errors.NewKind("the string '%v' is not a valid key paid for function %s")
