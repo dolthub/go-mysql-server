@@ -97,28 +97,75 @@ func unnestSelectExistsHelper(ctx *sql.Context, scope *plan.Scope, a *Analyzer, 
 	})
 }
 
+// checkLimitForExists inspects a Limit or TopN limit expression during EXISTS unnesting.
+// It returns (isEmpty, canStrip):
+//   - (true, true) when the limit is a constant <= 0 (subquery always yields 0 rows)
+//   - (false, true) when the limit is a constant > 0 (safe to drop for existence checks)
+//   - (false, false) when the limit cannot be statically evaluated (e.g. BindVar or ProcedureParam)
+func checkLimitForExists(ctx *sql.Context, limitExpr sql.Expression) (isEmpty bool, canStrip bool) {
+	lit, ok := limitExpr.(*expression.Literal)
+	if !ok {
+		return false, false
+	}
+	v, err := lit.Eval(ctx, nil)
+	if err != nil || v == nil {
+		return false, false
+	}
+	i64, _, err := types.Int64.Convert(ctx, v)
+	if err != nil {
+		return false, false
+	}
+	n, ok := i64.(int64)
+	if !ok {
+		return false, false
+	}
+	if n <= 0 {
+		return true, true
+	}
+	return false, true
+}
+
 // simplifyPartialJoinParents discards nodes that will not affect an existence check.
-func simplifyPartialJoinParents(n sql.Node) (sql.Node, bool) {
+// It returns (node, emptyScope, ok):
+//   - emptyScope == true when a constant LIMIT <= 0 guarantees the subquery produces 0 rows
+//   - ok == false when the subquery cannot be safely unnested
+func simplifyPartialJoinParents(ctx *sql.Context, n sql.Node) (sql.Node, bool, bool) {
 	ret := n
 	// TODO: This should probably be a transform since we could have multiple layers of these types of nodes wrapped
 	//  together.
 	for {
 		switch n := ret.(type) {
 		case *plan.Having:
-			return nil, false
+			return nil, false, false
 		case *plan.GroupBy:
 			// An aggregate without grouping expressions produces one row even when its child is empty. Removing it
 			// would therefore change the result of the existence check.
 			if len(n.GroupByExprs) == 0 {
-				return nil, false
+				return nil, false, false
 			}
 			ret = n.Child
-		case *plan.Project, *plan.Sort, *plan.Distinct, *plan.TopN, *plan.Limit, *plan.Window:
-			// TODO: In most cases, it's necessary to remove *plan.Limit because child Filter nodes will have been
-			//  hoisted out. But what if Limit.Limit evals to 0? https://github.com/dolthub/dolt/issues/10493
+		case *plan.Limit:
+			isEmpty, canStrip := checkLimitForExists(ctx, n.Limit)
+			if !canStrip {
+				return nil, false, false
+			}
+			if isEmpty {
+				return nil, true, true
+			}
+			ret = n.Child
+		case *plan.TopN:
+			isEmpty, canStrip := checkLimitForExists(ctx, n.Limit)
+			if !canStrip {
+				return nil, false, false
+			}
+			if isEmpty {
+				return nil, true, true
+			}
+			ret = n.Child
+		case *plan.Project, *plan.Sort, *plan.Distinct, *plan.Window:
 			ret = n.Children()[0]
 		default:
-			return ret, true
+			return ret, false, true
 		}
 	}
 }
@@ -204,8 +251,6 @@ func unnestExistSubqueries(ctx *sql.Context, scope *plan.Scope, a *Analyzer, fil
 		}
 
 		if len(s.joinFilters) == 0 {
-			// TODO: this is unsafe to do if query was originally wrapped in a Limit that evaluates to zero
-			//   https://github.com/dolthub/dolt/issues/10493
 			limited := plan.NewLimit(expression.NewLiteral(1, types.Int64), s.inner)
 			switch joinType {
 			case plan.JoinTypeAntiIncludeNulls:
@@ -410,9 +455,14 @@ func decorrelateOuterCols(ctx *sql.Context, sqChild sql.Node, aliasDisambig *ali
 		}
 	}
 
-	n, ok := simplifyPartialJoinParents(n)
+	n, emptyScope, ok := simplifyPartialJoinParents(ctx, n)
 	if !ok {
 		return nil, nil
+	}
+	if emptyScope {
+		return &hoistSubquery{
+			emptyScope: true,
+		}, nil
 	}
 	if len(filtersToKeep) > 0 {
 		n = plan.NewFilter(ctx, expression.JoinAnd(filtersToKeep...), n)

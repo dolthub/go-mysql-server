@@ -1429,9 +1429,48 @@ join uv d on d.u = c.x`,
 			},
 			{
 				// https://github.com/dolthub/dolt/issues/10493
-				skip: true,
-				q:    "select * from vals where exists (select * from ranges where val between min and max limit 0);",
-				exp:  []sql.Row{},
+				// https://github.com/dolthub/doltgresql/issues/4090
+				q:     "select * from vals where exists (select * from ranges where val between min and max limit 0);",
+				types: []plan.JoinType{},
+				exp:   []sql.Row{},
+			},
+			{
+				q:     "select * from vals where not exists (select * from ranges where val between min and max limit 0) order by 1;",
+				types: []plan.JoinType{},
+				exp: []sql.Row{
+					{nil},
+					{0},
+					{1},
+					{2},
+					{3},
+					{4},
+					{5},
+					{6},
+				},
+			},
+			{
+				q:     "select * from vals where exists (select * from ranges limit 0);",
+				types: []plan.JoinType{},
+				exp:   []sql.Row{},
+			},
+			{
+				q:     "select * from vals where not exists (select * from ranges limit 0) order by 1;",
+				types: []plan.JoinType{},
+				exp: []sql.Row{
+					{nil},
+					{0},
+					{1},
+					{2},
+					{3},
+					{4},
+					{5},
+					{6},
+				},
+			},
+			{
+				q:     "select * from vals where exists (select * from ranges where val between min and max order by 1 limit 0);",
+				types: []plan.JoinType{},
+				exp:   []sql.Row{},
 			},
 			{
 				q:     "select * from vals where exists (select distinct val from ranges where val between min and max);",
