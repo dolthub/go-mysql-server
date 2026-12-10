@@ -110,10 +110,10 @@ func compareIntToFloat(i int64number, f float64number) int {
 	if math.IsNaN(fv) {
 		return 1
 	}
-	if fv < -0x1p63 {
+	if fv < math.MinInt64 {
 		return 1
 	}
-	if fv >= 0x1p63 {
+	if fv >= math.MaxInt64 {
 		return -1
 	}
 	trunc := math.Trunc(fv)
