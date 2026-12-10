@@ -15,6 +15,7 @@
 package rowexec
 
 import (
+	"errors"
 	"io"
 	"sort"
 
@@ -43,11 +44,14 @@ type groupByRollupIter struct {
 	// groupingIndexes holds, for each selected expression, the grouping expression it returns, or -1
 	groupingIndexes []int
 	child           sql.RowIter
-	groups          map[uint64]*rollupGroup
-	ordered         []*rollupGroup
-	keySch          sql.Schema
-	pos             int
-	computed        bool
+	// groups holds every group by its key in the session's memory-managed cache, so a large rollup stops with
+	// ErrNoMemoryAvailable rather than growing past the server's memory limit
+	groups   sql.KeyValueCache
+	dispose  sql.DisposeFunc
+	ordered  []*rollupGroup
+	keySch   sql.Schema
+	pos      int
+	computed bool
 }
 
 func newGroupByRollupIter(
@@ -65,7 +69,6 @@ func newGroupByRollupIter(
 		groupByExprs:    groupByExprs,
 		groupingIndexes: plan.RollupGroupingIndexes(selectedExprs, groupByExprs),
 		child:           child,
-		groups:          make(map[uint64]*rollupGroup),
 		keySch:          keySch,
 	}
 }
@@ -73,6 +76,7 @@ func newGroupByRollupIter(
 func (i *groupByRollupIter) Next(ctx *sql.Context) (sql.Row, error) {
 	if !i.computed {
 		i.computed = true
+		i.groups, i.dispose = ctx.Memory.NewHistoryCache(ctx)
 		if err := i.compute(ctx); err != nil {
 			return nil, err
 		}
@@ -123,7 +127,10 @@ func (i *groupByRollupIter) compute(ctx *sql.Context) error {
 			keyRow[0] = int64(level)
 			for j := range values {
 				if j < level {
-					keyRow[j+1] = groupingKeyValue(ctx, i.groupByExprs[j], values[j])
+					keyRow[j+1], err = groupingKeyValue(ctx, i.groupByExprs[j], values[j])
+					if err != nil {
+						return err
+					}
 				} else {
 					keyRow[j+1] = nil
 				}
@@ -133,8 +140,13 @@ func (i *groupByRollupIter) compute(ctx *sql.Context) error {
 				return err
 			}
 
-			group, ok := i.groups[key]
-			if !ok {
+			var group *rollupGroup
+			v, err := i.groups.Get(key)
+			if err == nil {
+				group = v.(*rollupGroup)
+			} else if !errors.Is(err, sql.ErrKeyNotFound) {
+				return err
+			} else {
 				group = &rollupGroup{level: level, values: values.Copy()}
 				group.buffers = make([]sql.AggregationBuffer, len(i.selectedExprs))
 				for j, a := range i.selectedExprs {
@@ -143,7 +155,9 @@ func (i *groupByRollupIter) compute(ctx *sql.Context) error {
 						return err
 					}
 				}
-				i.groups[key] = group
+				if err := i.groups.Put(key, group); err != nil {
+					return err
+				}
 				i.ordered = append(i.ordered, group)
 			}
 			if err := updateBuffers(ctx, group.buffers, row); err != nil {
@@ -188,19 +202,25 @@ func (i *groupByRollupIter) sort(ctx *sql.Context) error {
 
 // groupingKeyValue returns the value to hash for a grouping expression, as groupByGroupingIter does: values of
 // extended types that don't hash canonically are serialized first.
-func groupingKeyValue(ctx *sql.Context, expr sql.Expression, v interface{}) interface{} {
+func groupingKeyValue(ctx *sql.Context, expr sql.Expression, v interface{}) (interface{}, error) {
 	if extTyp, ok := expr.Type(ctx).(sql.ExtendedType); ok && !hash.HashesCanonically(v) {
-		if val, err := extTyp.SerializeValue(ctx, v); err == nil {
-			return string(val)
+		val, err := extTyp.SerializeValue(ctx, v)
+		if err != nil {
+			return nil, err
 		}
+		return string(val), nil
 	}
-	return v
+	return v, nil
 }
 
 func (i *groupByRollupIter) Close(ctx *sql.Context) error {
 	i.Dispose(ctx)
 	i.groups = nil
 	i.ordered = nil
+	if i.dispose != nil {
+		i.dispose()
+		i.dispose = nil
+	}
 	return i.child.Close(ctx)
 }
 
