@@ -528,8 +528,7 @@ var CreateTableScriptTests = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/9316
-		Name:         "CREATE TABLE with constraints AS SELECT osticket repro",
-		SkipPrepared: true, // SHOW KEYS with WHERE clause doesn't work with prepared statements
+		Name: "CREATE TABLE with constraints AS SELECT osticket repro",
 		SetUpScript: []string{
 			"CREATE TABLE ost_form_entry (id INT PRIMARY KEY, object_id INT, object_type VARCHAR(1))",
 			"CREATE TABLE ost_form_entry_values (entry_id INT, field_id INT, value VARCHAR(100), value_id INT)",
@@ -570,8 +569,7 @@ var CreateTableScriptTests = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/9316
-		Name:         "CREATE TABLE with constraints AS SELECT",
-		SkipPrepared: true,
+		Name: "CREATE TABLE with constraints AS SELECT",
 		SetUpScript: []string{
 			"CREATE TABLE t1 (a int not null, b varchar(10))",
 			"INSERT INTO t1 VALUES (1, 'one'), (2, 'two'), (3, 'three')",

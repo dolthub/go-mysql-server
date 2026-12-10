@@ -768,9 +768,9 @@ func columnIdsForNode(ctx *sql.Context, n sql.Node) []sql.ColumnId {
 		}
 	case *plan.SetOp:
 		ret = append(ret, columnIdsForNode(ctx, n.Left())...)
-	case *plan.EmptyTable:
+	case *plan.EmptyTable, *plan.ShowIndexes:
 		// ColumnIds are all zero here. The index will be determined based on the column name or by the Projector that
-		// wraps the EmptyTable.
+		// wraps the node.
 		return make([]sql.ColumnId, len(n.Schema(ctx)))
 	case plan.TableIdNode:
 		if rt, ok := n.(*plan.ResolvedTable); ok && plan.IsDualTable(rt.Table) {
