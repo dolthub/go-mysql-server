@@ -3260,11 +3260,11 @@ Select * from (
 			" │       └─ Filter\n" +
 			" │           ├─ AND\n" +
 			" │           │   ├─ Eq\n" +
-			" │           │   │   ├─ xy.y:1\n" +
-			" │           │   │   └─ 1 (int)\n" +
+			" │           │   │   ├─ uv.u:5!null\n" +
+			" │           │   │   └─ xy.x:0!null\n" +
 			" │           │   └─ Eq\n" +
-			" │           │       ├─ uv.u:5!null\n" +
-			" │           │       └─ xy.x:0!null\n" +
+			" │           │       ├─ xy.y:1\n" +
+			" │           │       └─ 1 (int)\n" +
 			" │           └─ IndexedTableAccess(uv)\n" +
 			" │               ├─ index: [uv.u]\n" +
 			" │               ├─ keys: [xy.x:0!null]\n" +
@@ -3283,11 +3283,11 @@ Select * from (
 			"     │       └─ Filter\n" +
 			"     │           ├─ AND\n" +
 			"     │           │   ├─ Eq\n" +
-			"     │           │   │   ├─ xy.y:3\n" +
-			"     │           │   │   └─ 1 (int)\n" +
+			"     │           │   │   ├─ uv.u:4!null\n" +
+			"     │           │   │   └─ xy.x:2!null\n" +
 			"     │           │   └─ Eq\n" +
-			"     │           │       ├─ uv.u:4!null\n" +
-			"     │           │       └─ xy.x:2!null\n" +
+			"     │           │       ├─ xy.y:3\n" +
+			"     │           │       └─ 1 (int)\n" +
 			"     │           └─ IndexedTableAccess(uv)\n" +
 			"     │               ├─ index: [uv.u]\n" +
 			"     │               ├─ keys: [xy.x:2!null]\n" +
@@ -3318,7 +3318,7 @@ Select * from (
 			" │   └─ Project\n" +
 			" │       ├─ columns: [1]\n" +
 			" │       └─ Filter\n" +
-			" │           ├─ ((xy.y = 1) AND (uv.u = xy.x))\n" +
+			" │           ├─ ((uv.u = xy.x) AND (xy.y = 1))\n" +
 			" │           └─ IndexedTableAccess(uv)\n" +
 			" │               ├─ index: [uv.u]\n" +
 			" │               ├─ columns: [u]\n" +
@@ -3330,7 +3330,7 @@ Select * from (
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [1]\n" +
 			"     │       └─ Filter\n" +
-			"     │           ├─ ((xy.y = 1) AND (uv.u = xy.x))\n" +
+			"     │           ├─ ((uv.u = xy.x) AND (xy.y = 1))\n" +
 			"     │           └─ IndexedTableAccess(uv)\n" +
 			"     │               ├─ index: [uv.u]\n" +
 			"     │               ├─ columns: [u]\n" +
@@ -3350,7 +3350,7 @@ Select * from (
 			" │   └─ Project\n" +
 			" │       ├─ columns: [1]\n" +
 			" │       └─ Filter\n" +
-			" │           ├─ ((xy.y = 1) AND (uv.u = xy.x))\n" +
+			" │           ├─ ((uv.u = xy.x) AND (xy.y = 1))\n" +
 			" │           └─ IndexedTableAccess(uv)\n" +
 			" │               ├─ index: [uv.u]\n" +
 			" │               ├─ columns: [u]\n" +
@@ -3362,7 +3362,7 @@ Select * from (
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [1]\n" +
 			"     │       └─ Filter\n" +
-			"     │           ├─ ((xy.y = 1) AND (uv.u = xy.x))\n" +
+			"     │           ├─ ((uv.u = xy.x) AND (xy.y = 1))\n" +
 			"     │           └─ IndexedTableAccess(uv)\n" +
 			"     │               ├─ index: [uv.u]\n" +
 			"     │               ├─ columns: [u]\n" +
@@ -16368,12 +16368,12 @@ inner join pq on true
 			"     │           ├─ alias-string: select i2 from othertable where i2 = i and i > 2\n" +
 			"     │           └─ Filter\n" +
 			"     │               ├─ AND\n" +
-			"     │               │   ├─ GreaterThan\n" +
-			"     │               │   │   ├─ mt.i:0!null\n" +
-			"     │               │   │   └─ 2 (bigint)\n" +
-			"     │               │   └─ Eq\n" +
-			"     │               │       ├─ othertable.i2:2!null\n" +
-			"     │               │       └─ mt.i:0!null\n" +
+			"     │               │   ├─ Eq\n" +
+			"     │               │   │   ├─ othertable.i2:2!null\n" +
+			"     │               │   │   └─ mt.i:0!null\n" +
+			"     │               │   └─ GreaterThan\n" +
+			"     │               │       ├─ mt.i:0!null\n" +
+			"     │               │       └─ 2 (bigint)\n" +
 			"     │               └─ IndexedTableAccess(othertable)\n" +
 			"     │                   ├─ index: [othertable.i2]\n" +
 			"     │                   ├─ keys: [mt.i:0!null]\n" +
@@ -16403,7 +16403,7 @@ inner join pq on true
 			"     │   IS NULL)) AND (NOT(Subquery\n" +
 			"     │   ├─ cacheable: false\n" +
 			"     │   └─ Filter\n" +
-			"     │       ├─ ((mt.i > 2) AND (othertable.i2 = mt.i))\n" +
+			"     │       ├─ ((othertable.i2 = mt.i) AND (mt.i > 2))\n" +
 			"     │       └─ IndexedTableAccess(othertable)\n" +
 			"     │           ├─ index: [othertable.i2]\n" +
 			"     │           ├─ columns: [i2]\n" +
@@ -16427,7 +16427,7 @@ inner join pq on true
 			"     │   IS NULL)) AND (NOT(Subquery\n" +
 			"     │   ├─ cacheable: false\n" +
 			"     │   └─ Filter\n" +
-			"     │       ├─ ((mt.i > 2) AND (othertable.i2 = mt.i))\n" +
+			"     │       ├─ ((othertable.i2 = mt.i) AND (mt.i > 2))\n" +
 			"     │       └─ IndexedTableAccess(othertable)\n" +
 			"     │           ├─ index: [othertable.i2]\n" +
 			"     │           ├─ columns: [i2]\n" +

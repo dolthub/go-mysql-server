@@ -29,9 +29,12 @@ func newFiltersByTable() filtersByTable {
 	return make(filtersByTable)
 }
 
+// merge prepends the filters in |f2| to |f|. Nested filters should be logically applied first.
 func (f filtersByTable) merge(f2 filtersByTable) {
 	for k, exprs := range f2 {
-		f[k] = append(f[k], exprs...)
+		merged := make([]sql.Expression, 0, len(exprs)+len(f[k]))
+		merged = append(merged, exprs...)
+		f[k] = append(merged, f[k]...)
 	}
 }
 
