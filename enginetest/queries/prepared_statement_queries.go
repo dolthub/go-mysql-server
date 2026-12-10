@@ -1395,4 +1395,71 @@ end`,
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12794
+		Name:    "SHOW INDEX with WHERE clause and prepared parameter",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE k (id INT PRIMARY KEY, a INT, KEY ka (a));",
+			"CREATE TABLE k16 (c1 INT PRIMARY KEY, c2 INT, c3 INT, c4 INT, c5 INT, c6 INT, c7 INT, c8 INT, c9 INT, c10 INT, c11 INT, c12 INT, c13 INT, c14 INT, c15 INT, c16 INT, KEY ka (c2));",
+			"CREATE TABLE names (k VARCHAR(50));",
+			"INSERT INTO names VALUES ('ka');",
+			"SET @k1 = 'ka';",
+			"SET @k2 = 'missing';",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "PREPARE stmt FROM 'SHOW INDEX FROM k WHERE key_name = ?';",
+				Expected: []sql.Row{{types.OkResult{Info: plan.PrepareInfo{}}}},
+			},
+			{
+				Query: "EXECUTE stmt USING @k1;",
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query:    "EXECUTE stmt USING @k2;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE key_name = ?",
+				Bindings: map[string]sqlparser.Expr{
+					"v1": sqlparser.NewStrVal([]byte("KA")),
+				},
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE key_name = ?",
+				Bindings: map[string]sqlparser.Expr{
+					"v1": sqlparser.NewStrVal([]byte("missing")),
+				},
+				Expected: []sql.Row{},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE Key_name IN (SELECT k FROM names)",
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k16 WHERE Key_name IN (SELECT k FROM names)",
+				Expected: []sql.Row{
+					{"k16", 1, "ka", 1, "c2", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE EXISTS (SELECT 1 FROM names WHERE names.k = Key_name)",
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query:       "SHOW INDEX FROM k WHERE bogus = 1",
+				ExpectedErr: sql.ErrColumnNotFound,
+			},
+		},
+	},
 }

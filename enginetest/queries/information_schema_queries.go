@@ -347,21 +347,21 @@ var InfoSchemaQueries = []QueryTest{
 	{
 		Query: `SHOW INDEXES FROM mytaBLE`,
 		ExpectedColumns: sql.Schema{
-			&sql.Column{Name: "Table", Type: types.LongText},
+			&sql.Column{Name: "Table", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default)},
 			&sql.Column{Name: "Non_unique", Type: types.Int32},
-			&sql.Column{Name: "Key_name", Type: types.LongText},
+			&sql.Column{Name: "Key_name", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default)},
 			&sql.Column{Name: "Seq_in_index", Type: types.Uint32},
-			&sql.Column{Name: "Column_name", Type: types.LongText, Nullable: true},
-			&sql.Column{Name: "Collation", Type: types.LongText, Nullable: true},
+			&sql.Column{Name: "Column_name", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default), Nullable: true},
+			&sql.Column{Name: "Collation", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default), Nullable: true},
 			&sql.Column{Name: "Cardinality", Type: types.Int64},
 			&sql.Column{Name: "Sub_part", Type: types.Int64, Nullable: true},
-			&sql.Column{Name: "Packed", Type: types.LongText, Nullable: true},
-			&sql.Column{Name: "Null", Type: types.LongText},
-			&sql.Column{Name: "Index_type", Type: types.LongText},
-			&sql.Column{Name: "Comment", Type: types.LongText},
-			&sql.Column{Name: "Index_comment", Type: types.LongText},
-			&sql.Column{Name: "Visible", Type: types.LongText},
-			&sql.Column{Name: "Expression", Type: types.LongText, Nullable: true},
+			&sql.Column{Name: "Packed", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default), Nullable: true},
+			&sql.Column{Name: "Null", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default)},
+			&sql.Column{Name: "Index_type", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default)},
+			&sql.Column{Name: "Comment", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default)},
+			&sql.Column{Name: "Index_comment", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default)},
+			&sql.Column{Name: "Visible", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default)},
+			&sql.Column{Name: "Expression", Type: types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default), Nullable: true},
 		},
 		Expected: []sql.Row{
 			{"mytable", 0, "PRIMARY", 1, "i", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
@@ -393,6 +393,52 @@ var InfoSchemaQueries = []QueryTest{
 			{"mytable", 1, "mytable_i_s", 2, "s", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
 			{"mytable", 1, "idx_si", 1, "s", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
 			{"mytable", 1, "idx_si", 2, "i", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+		},
+	},
+	{
+		Query: `SHOW INDEX FROM mytable WHERE Key_name = 'mytable_s'`,
+		Expected: []sql.Row{
+			{"mytable", 0, "mytable_s", 1, "s", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+		},
+	},
+	{
+		Query: `SHOW INDEXES FROM mytable WHERE key_name = 'mytable_i_s'`,
+		Expected: []sql.Row{
+			{"mytable", 1, "mytable_i_s", 1, "i", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+			{"mytable", 1, "mytable_i_s", 2, "s", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+		},
+	},
+	{
+		Query:    `SHOW KEYS FROM mytable WHERE Key_name = 'nonexistent'`,
+		Expected: []sql.Row{},
+	},
+	{
+		Query: `SHOW INDEX FROM mytable WHERE Non_unique = 1 AND Column_name = 's'`,
+		Expected: []sql.Row{
+			{"mytable", 1, "mytable_i_s", 2, "s", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+			{"mytable", 1, "idx_si", 1, "s", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+		},
+	},
+	{
+		Query: `SHOW INDEX FROM foo.othertable WHERE Key_name = 'PRIMARY'`,
+		Expected: []sql.Row{
+			{"othertable", 0, "PRIMARY", 1, "text", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+		},
+	},
+	{
+		Query:    `SHOW INDEX FROM othertable FROM foo WHERE Key_name = 'missing'`,
+		Expected: []sql.Row{},
+	},
+	{
+		Query: `SHOW INDEX FROM mytable WHERE Key_name = 'primary'`,
+		Expected: []sql.Row{
+			{"mytable", 0, "PRIMARY", 1, "i", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
+		},
+	},
+	{
+		Query: `SHOW INDEX FROM mytable WHERE Key_name = 'MYTABLE_S'`,
+		Expected: []sql.Row{
+			{"mytable", 0, "mytable_s", 1, "s", "A", 0, nil, nil, "", "BTREE", "", "", "YES", nil},
 		},
 	},
 	{
