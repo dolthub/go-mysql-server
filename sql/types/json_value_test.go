@@ -15,6 +15,7 @@
 package types
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -79,4 +80,132 @@ func TestJsonZero(t *testing.T) {
 	v, ok := JSON.Zero().(JSONDocument)
 	require.True(t, ok)
 	require.Equal(t, JSONDocument{Val: nil}, v)
+}
+
+func TestUnescapeJSONMemberName(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+		ok    bool
+	}{
+		{name: "no escapes", input: "plain", want: "plain", ok: true},
+		{name: "quote", input: `a\"b`, want: `a"b`, ok: true},
+		{name: "backslash", input: `a\\b`, want: `a\b`, ok: true},
+		{name: "solidus", input: `a\/b`, want: `a/b`, ok: true},
+		{name: "control escapes", input: `\b\f\n\r\t`, want: "\b\f\n\r\t", ok: true},
+		{name: "unicode escape", input: `b\u000A`, want: "b\n", ok: true},
+		{name: "unicode escape uppercase hex", input: `\u00E9`, want: "é", ok: true},
+		{name: "surrogate pair", input: `\ud83d\ude00`, want: "😀", ok: true},
+		{name: "lone high surrogate", input: `\ud83d`, ok: false},
+		{name: "lone low surrogate", input: `\ude00`, ok: false},
+		{name: "short unicode escape", input: `\u00`, ok: false},
+		{name: "non-hex unicode escape", input: `\u00G1`, ok: false},
+		{name: "unknown escape", input: `\x`, ok: false},
+		{name: "trailing backslash", input: `a\`, ok: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, ok := unescapeJSONMemberName(test.input)
+			require.Equal(t, test.ok, ok)
+			if test.ok {
+				require.Equal(t, test.want, got)
+			}
+		})
+	}
+}
+
+func TestEscapedJSONPaths(t *testing.T) {
+	ctx := context.Background()
+	newDoc := func() JSONDocument {
+		return JSONDocument{Val: JsonObject{
+			"b\n":  "old",
+			`a\b`:  1.0,
+			`a"b`:  2.0,
+			"A":    3.0,
+			"😀":    4.0,
+			"nest": JsonObject{"c\t": 5.0},
+		}}
+	}
+
+	t.Run("lookup decodes member names", func(t *testing.T) {
+		tests := []struct {
+			path string
+			want interface{}
+		}{
+			{`$."b\u000A"`, "old"},
+			{`$."b\n"`, "old"},
+			{`$."a\\b"`, 1.0},
+			{`$."a\"b"`, 2.0},
+			{`$."\u0041"`, 3.0},
+			{`$."\ud83d\ude00"`, 4.0},
+			{`$."nest"."c\t"`, 5.0},
+			{`$."missing\n"`, nil},
+		}
+		for _, test := range tests {
+			t.Run(test.path, func(t *testing.T) {
+				res, err := LookupJSONValue(ctx, newDoc(), test.path)
+				require.NoError(t, err)
+				if test.want == nil {
+					require.Nil(t, res)
+					return
+				}
+				require.NotNil(t, res)
+				val, err := res.ToInterface(ctx)
+				require.NoError(t, err)
+				require.Equal(t, test.want, val)
+			})
+		}
+	})
+
+	t.Run("lookup with wildcard and escaped member", func(t *testing.T) {
+		doc := JSONDocument{Val: JsonObject{"x": JsonObject{"y\n": 7.0}}}
+		res, err := LookupJSONValue(ctx, doc, `$.*."y\u000A"`)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		val, err := res.ToInterface(ctx)
+		require.NoError(t, err)
+		// A wildcard may select several values, so MySQL returns them in an array.
+		require.Equal(t, []interface{}{7.0}, val)
+	})
+
+	t.Run("lookup rejects an invalid escape", func(t *testing.T) {
+		_, err := LookupJSONValue(ctx, newDoc(), `$."b\x"`)
+		require.Error(t, err)
+	})
+
+	t.Run("insert decodes member names", func(t *testing.T) {
+		res, changed, err := newDoc().Insert(ctx, `$."a\u0042"`, MustJSON(`7`))
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.Equal(t, 7.0, res.(JSONDocument).Val.(JsonObject)["aB"])
+		require.NotContains(t, res.(JSONDocument).Val.(JsonObject), "a\\u0042")
+	})
+
+	t.Run("insert of an existing decoded name is a no-op", func(t *testing.T) {
+		_, changed, err := newDoc().Insert(ctx, `$."b\u000A"`, MustJSON(`7`))
+		require.NoError(t, err)
+		require.False(t, changed)
+	})
+
+	t.Run("set matches escaped backslash and quote names", func(t *testing.T) {
+		res, changed, err := newDoc().Set(ctx, `$."a\\b"`, MustJSON(`9`))
+		require.NoError(t, err)
+		require.True(t, changed)
+		obj := res.(JSONDocument).Val.(JsonObject)
+		require.Equal(t, 9.0, obj[`a\b`])
+		require.Len(t, obj, 6)
+
+		res, changed, err = newDoc().Set(ctx, `$."a\"b"`, MustJSON(`9`))
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.Equal(t, 9.0, res.(JSONDocument).Val.(JsonObject)[`a"b`])
+	})
+
+	t.Run("remove decodes member names", func(t *testing.T) {
+		res, changed, err := newDoc().Remove(ctx, `$."b\n"`)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.NotContains(t, res.(JSONDocument).Val.(JsonObject), "b\n")
+	})
 }
