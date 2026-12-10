@@ -1,0 +1,123 @@
+// Copyright 2026 Dolthub, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package function
+
+import (
+	"fmt"
+
+	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/types"
+)
+
+// PeriodAdd adds a number of months to a period in YYMM or YYYYMM format, returning a YYYYMM period.
+type PeriodAdd struct {
+	expression.BinaryExpressionStub
+}
+
+var _ sql.FunctionExpression = (*PeriodAdd)(nil)
+var _ sql.CollationCoercible = (*PeriodAdd)(nil)
+
+// NewPeriodAdd returns a new PERIOD_ADD expression.
+func NewPeriodAdd(ctx *sql.Context, period, months sql.Expression) sql.Expression {
+	return &PeriodAdd{expression.BinaryExpressionStub{LeftChild: period, RightChild: months}}
+}
+
+// FunctionName implements [sql.FunctionExpression].
+func (p *PeriodAdd) FunctionName() string { return "period_add" }
+
+// Description implements [sql.FunctionExpression].
+func (p *PeriodAdd) Description() string {
+	return "adds a number of months to a period in YYMM or YYYYMM format."
+}
+
+// Type implements [sql.Expression].
+func (p *PeriodAdd) Type(ctx *sql.Context) sql.Type { return types.Int64 }
+
+// CollationCoercibility implements [sql.CollationCoercible].
+func (p *PeriodAdd) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
+	return sql.Collation_binary, 5
+}
+
+// IsNullable implements [sql.Expression].
+func (p *PeriodAdd) IsNullable(ctx *sql.Context) bool { return true }
+
+// String implements [fmt.Stringer].
+func (p *PeriodAdd) String() string {
+	return fmt.Sprintf("PERIOD_ADD(%s, %s)", p.LeftChild, p.RightChild)
+}
+
+// WithChildren implements [sql.Expression].
+func (p *PeriodAdd) WithChildren(ctx *sql.Context, children ...sql.Expression) (sql.Expression, error) {
+	if len(children) != 2 {
+		return nil, sql.ErrInvalidChildrenNumber.New(p, len(children), 2)
+	}
+	return NewPeriodAdd(ctx, children[0], children[1]), nil
+}
+
+// Eval implements [sql.Expression].
+func (p *PeriodAdd) Eval(ctx *sql.Context, row sql.Row) (any, error) {
+	return nil, fmt.Errorf("PERIOD_ADD not implemented")
+}
+
+// PeriodDiff returns the number of months between two periods in YYMM or YYYYMM format.
+type PeriodDiff struct {
+	expression.BinaryExpressionStub
+}
+
+var _ sql.FunctionExpression = (*PeriodDiff)(nil)
+var _ sql.CollationCoercible = (*PeriodDiff)(nil)
+
+// NewPeriodDiff returns a new PERIOD_DIFF expression.
+func NewPeriodDiff(ctx *sql.Context, period1, period2 sql.Expression) sql.Expression {
+	return &PeriodDiff{expression.BinaryExpressionStub{LeftChild: period1, RightChild: period2}}
+}
+
+// FunctionName implements [sql.FunctionExpression].
+func (p *PeriodDiff) FunctionName() string { return "period_diff" }
+
+// Description implements [sql.FunctionExpression].
+func (p *PeriodDiff) Description() string {
+	return "returns the number of months between two periods in YYMM or YYYYMM format."
+}
+
+// Type implements [sql.Expression].
+func (p *PeriodDiff) Type(ctx *sql.Context) sql.Type { return types.Int64 }
+
+// CollationCoercibility implements [sql.CollationCoercible].
+func (p *PeriodDiff) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
+	return sql.Collation_binary, 5
+}
+
+// IsNullable implements [sql.Expression].
+func (p *PeriodDiff) IsNullable(ctx *sql.Context) bool { return true }
+
+// String implements [fmt.Stringer].
+func (p *PeriodDiff) String() string {
+	return fmt.Sprintf("PERIOD_DIFF(%s, %s)", p.LeftChild, p.RightChild)
+}
+
+// WithChildren implements [sql.Expression].
+func (p *PeriodDiff) WithChildren(ctx *sql.Context, children ...sql.Expression) (sql.Expression, error) {
+	if len(children) != 2 {
+		return nil, sql.ErrInvalidChildrenNumber.New(p, len(children), 2)
+	}
+	return NewPeriodDiff(ctx, children[0], children[1]), nil
+}
+
+// Eval implements [sql.Expression].
+func (p *PeriodDiff) Eval(ctx *sql.Context, row sql.Row) (any, error) {
+	return nil, fmt.Errorf("PERIOD_DIFF not implemented")
+}
