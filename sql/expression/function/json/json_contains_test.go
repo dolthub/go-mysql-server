@@ -85,6 +85,15 @@ func TestJSONContains(t *testing.T) {
 		{f2, sql.Row{`[1, [1, 2, 3], [10]]`, `1`}, true, nil},
 		{f2, sql.Row{`[1, [1, 2, 3], [10], {"e": 1, "f": 2}]`, `{"e": 1}`}, true, nil},
 		{f2, sql.Row{`[1, [1, 2, 3], [10], {"e": [6, 7], "f": 2}]`, `[6, 7]`}, false, nil},
+		// A nested candidate array must be contained in a single element of the target
+		{f2, sql.Row{`[1, 3]`, `[[1, 3]]`}, false, nil},
+		{f2, sql.Row{`[1, 2]`, `[[1, 2]]`}, false, nil},
+		{f2, sql.Row{`[[1, 2], [3]]`, `[[1, 3]]`}, false, nil},
+		{f2, sql.Row{`[[1, 3]]`, `[[1, 3]]`}, true, nil},
+		{f2, sql.Row{`[[1, 2, 3]]`, `[[1, 3]]`}, true, nil},
+		{f2, sql.Row{`[[1, 2], [3, 4]]`, `[[1], [4]]`}, true, nil},
+		{f2, sql.Row{`[[1, 2]]`, `[1, 2]`}, true, nil},
+		{f2, sql.Row{`[1, 2]`, `[]`}, true, nil},
 
 		// JSON Object Tests
 		{f2, sql.Row{`{"b": {"a": [1, 2, 3]}}`, `{"a": [1]}`}, false, nil},

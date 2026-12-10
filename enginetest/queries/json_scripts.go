@@ -694,6 +694,24 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12851
+		Name: "JSON_CONTAINS nested candidate array must match a single target element",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, j JSON)",
+			"INSERT INTO t VALUES (1, '[1, 3]'), (2, '[[1, 3]]'), (3, '[[1, 2], [3]]')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT id FROM t WHERE JSON_CONTAINS(j, '[[1, 3]]') ORDER BY id",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "SELECT JSON_CONTAINS('[1, 2]', '[[1, 2]]'), JSON_CONTAINS('[[1, 2], [3]]', '[[1, 3]]')",
+				Expected: []sql.Row{{false, false}},
+			},
+		},
+	},
+	{
 		Name: "JSON_ARRAYAGG on one column",
 		SetUpScript: []string{
 			"create table t (o_id int primary key)",
