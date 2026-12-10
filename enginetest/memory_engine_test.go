@@ -193,29 +193,30 @@ func TestSingleQueryPrepared(t *testing.T) {
 
 // Convenience test for debugging a single query. Unskip and set to the desired query.
 func TestSingleScript(t *testing.T) {
-	//t.Skip()
+	t.Skip()
 	var scripts = []queries.ScriptTest{
 		{
 			Name: "Parse table name as column",
 			SetUpScript: []string{
-				"create table t1 (id int primary key, a int, b int, constraint chk check (b is null));",
-				"create table t2 (id int primary key, a int);",
-				"insert into t1 values (1, 0, null);",
-				"insert into t2 values (1, 1);",
+				`CREATE TABLE test (pk INT PRIMARY KEY, v1 VARCHAR(255));`,
+				`INSERT INTO test VALUES (1, 'a'), (2, 'b');`,
 			},
 			Assertions: []queries.ScriptTestAssertion{
 				{
-					//Skip:     true,
-					Query:    "update t1 join t2 on t1.id = t2.id set t1.a = t2.a;",
+					Query:    "SELECT temporarytesting(t) FROM test AS t;",
 					Expected: []sql.Row{},
 				},
 				{
-					Skip:     true,
-					Query:    "update t1 tt join t2 on tt.id = t2.id set tt.a = t2.a;",
+					Query:    "SELECT temporarytesting(test) FROM test;",
 					Expected: []sql.Row{},
 				},
 				{
-					Query: "insert into t1 values();",
+					Query:    "SELECT temporarytesting(pk, test) FROM test;",
+					Expected: []sql.Row{},
+				},
+				{
+					Query:    "SELECT temporarytesting(v1, test, pk) FROM test;",
+					Expected: []sql.Row{},
 				},
 			},
 		},
@@ -229,8 +230,8 @@ func TestSingleScript(t *testing.T) {
 			panic(err)
 		}
 
-		engine.EngineAnalyzer().Debug = true
-		engine.EngineAnalyzer().Verbose = true
+		// engine.EngineAnalyzer().Debug = true
+		// engine.EngineAnalyzer().Verbose = true
 
 		enginetest.TestScriptWithEngine(t, engine, harness, test)
 	}
