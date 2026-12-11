@@ -4,7 +4,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/cockroachdb/apd/v3 v3.2.3
 	github.com/dolthub/flatbuffers/v23 v23.3.3-dh.2
-	github.com/dolthub/go-icu-regex v0.0.0-20260610153742-72563bc7ca83
+	github.com/dolthub/go-icu-regex v0.0.0-20261211175504-15faede7ff38
 	github.com/dolthub/jsonpath v0.0.2-0.20261106005357-131d88a5ca62
 	github.com/dolthub/sqllogictest/go v0.0.0-20240618184124-ca47f9354216
 	github.com/dolthub/vitess v0.0.0-20261210235744-666984e1c6e4
