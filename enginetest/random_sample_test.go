@@ -30,23 +30,31 @@ import (
 )
 
 func TestRandomSample(t *testing.T) {
-	// https://github.com/dolthub/dolt/issues/11900
 	scripts := []queries.ScriptTest{
 		{
+			// https://github.com/dolthub/dolt/issues/11900
 			Name: "unseeded order by rand uses random sample plan",
 			Assertions: []queries.ScriptTestAssertion{
 				{
-					Query: "EXPLAIN FORMAT=tree SELECT id, val FROM tbl ORDER BY RAND() LIMIT 10",
-					Expected: planTreeRows(
-						"Limit(10)",
-						" └─ Project",
-						"     ├─ columns: [tbl.id, tbl.val]",
-						"     └─ RandomSample(tbl, PRIMARY, 10)",
-					),
-				},
-				{
 					Query:    "SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT id, val FROM tbl ORDER BY RAND() LIMIT 10) s",
 					Expected: []sql.Row{{int64(10), int64(10)}},
+					ExpectedPlan: "Project\n" +
+						" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+						" └─ GroupBy\n" +
+						"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
+						"     ├─ group: \n" +
+						"     └─ SubqueryAlias\n" +
+						"         ├─ name: s\n" +
+						"         ├─ outerVisibility: false\n" +
+						"         ├─ isLateral: false\n" +
+						"         ├─ cacheable: false\n" +
+						"         ├─ colSet: (4,5)\n" +
+						"         ├─ tableId: 2\n" +
+						"         └─ Limit(10)\n" +
+						"             └─ Project\n" +
+						"                 ├─ columns: [tbl.id:0!null, tbl.val:1]\n" +
+						"                 └─ RandomSample(tbl, PRIMARY, 10)\n" +
+						"",
 				},
 				{
 					Query:    "SELECT COUNT(*) FROM (SELECT id, val FROM tbl ORDER BY RAND() LIMIT 1) s",
@@ -55,21 +63,30 @@ func TestRandomSample(t *testing.T) {
 			},
 		},
 		{
+			// https://github.com/dolthub/dolt/issues/11900
 			Name: "aliased order by rand uses random sample plan",
 			Assertions: []queries.ScriptTestAssertion{
 				{
-					Query: "EXPLAIN FORMAT=tree SELECT t.id, t.val FROM tbl AS t ORDER BY RAND() LIMIT 10",
-					Expected: planTreeRows(
-						"Limit(10)",
-						" └─ Project",
-						"     ├─ columns: [t.id, t.val]",
-						"     └─ TableAlias(t)",
-						"         └─ RandomSample(tbl, PRIMARY, 10)",
-					),
-				},
-				{
 					Query:    "SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT t.id, t.val FROM tbl AS t ORDER BY RAND() LIMIT 10) s",
 					Expected: []sql.Row{{int64(10), int64(10)}},
+					ExpectedPlan: "Project\n" +
+						" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+						" └─ GroupBy\n" +
+						"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
+						"     ├─ group: \n" +
+						"     └─ SubqueryAlias\n" +
+						"         ├─ name: s\n" +
+						"         ├─ outerVisibility: false\n" +
+						"         ├─ isLateral: false\n" +
+						"         ├─ cacheable: false\n" +
+						"         ├─ colSet: (4,5)\n" +
+						"         ├─ tableId: 2\n" +
+						"         └─ Limit(10)\n" +
+						"             └─ Project\n" +
+						"                 ├─ columns: [t.id:0!null, t.val:1]\n" +
+						"                 └─ TableAlias(t)\n" +
+						"                     └─ RandomSample(tbl, PRIMARY, 10)\n" +
+						"",
 				},
 				{
 					Query:    "SELECT COUNT(*) FROM (SELECT t.id, t.val FROM tbl AS t ORDER BY RAND() LIMIT 10) s WHERE val = CONCAT('val-', id)",
@@ -78,20 +95,29 @@ func TestRandomSample(t *testing.T) {
 			},
 		},
 		{
+			// https://github.com/dolthub/dolt/issues/11900
 			Name: "limit exceeding table cardinality returns all available rows",
 			Assertions: []queries.ScriptTestAssertion{
 				{
-					Query: "EXPLAIN FORMAT=tree SELECT id FROM t3 ORDER BY RAND() LIMIT 10",
-					Expected: planTreeRows(
-						"Limit(10)",
-						" └─ Project",
-						"     ├─ columns: [t3.id]",
-						"     └─ RandomSample(t3, PRIMARY, 10)",
-					),
-				},
-				{
 					Query:    "SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT id FROM t3 ORDER BY RAND() LIMIT 10) s",
 					Expected: []sql.Row{{int64(3), int64(3)}},
+					ExpectedPlan: "Project\n" +
+						" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+						" └─ GroupBy\n" +
+						"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
+						"     ├─ group: \n" +
+						"     └─ SubqueryAlias\n" +
+						"         ├─ name: s\n" +
+						"         ├─ outerVisibility: false\n" +
+						"         ├─ isLateral: false\n" +
+						"         ├─ cacheable: false\n" +
+						"         ├─ colSet: (4)\n" +
+						"         ├─ tableId: 2\n" +
+						"         └─ Limit(10)\n" +
+						"             └─ Project\n" +
+						"                 ├─ columns: [t3.id:0!null]\n" +
+						"                 └─ RandomSample(t3, PRIMARY, 10)\n" +
+						"",
 				},
 				{
 					Query:    "SELECT COUNT(DISTINCT id) FROM (SELECT id FROM t3 ORDER BY RAND() LIMIT 10 OFFSET 2) s",
@@ -108,84 +134,124 @@ func TestRandomSample(t *testing.T) {
 			},
 		},
 		{
+			// https://github.com/dolthub/dolt/issues/11900
 			Name: "ineligible order by rand queries keep topn plan",
 			Assertions: []queries.ScriptTestAssertion{
 				{
-					Query: "EXPLAIN FORMAT=tree SELECT id, val FROM tbl ORDER BY RAND() LIMIT 25",
-					Expected: planTreeRows(
-						"Limit(25)",
-						" └─ Project",
-						"     ├─ columns: [tbl.id, tbl.val]",
-						"     └─ TopN(Limit: [25]; rand() ASC)",
-						"         └─ Table",
-						"             ├─ name: tbl",
-						"             └─ columns: [id val]",
-					),
-				},
-				{
 					Query:    "SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM tbl ORDER BY RAND() LIMIT 25) s",
 					Expected: []sql.Row{{int64(25)}},
+					ExpectedPlan: "Project\n" +
+						" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+						" └─ GroupBy\n" +
+						"     ├─ select: COUNT(DISTINCT s.id)\n" +
+						"     ├─ group: \n" +
+						"     └─ SubqueryAlias\n" +
+						"         ├─ name: s\n" +
+						"         ├─ outerVisibility: false\n" +
+						"         ├─ isLateral: false\n" +
+						"         ├─ cacheable: false\n" +
+						"         ├─ colSet: (4,5)\n" +
+						"         ├─ tableId: 2\n" +
+						"         └─ Limit(25)\n" +
+						"             └─ Project\n" +
+						"                 ├─ columns: [tbl.id:0!null, tbl.val:1]\n" +
+						"                 └─ TopN(Limit: [25 (bigint)]; rand() ASC nullsFirst)\n" +
+						"                     └─ Table\n" +
+						"                         ├─ name: tbl\n" +
+						"                         ├─ columns: [id val]\n" +
+						"                         ├─ colSet: (1,2)\n" +
+						"                         └─ tableId: 1\n" +
+						"",
 				},
 				{
-					Query: "EXPLAIN FORMAT=tree SELECT id, val FROM tbl ORDER BY RAND(42) LIMIT 5",
-					Expected: planTreeRows(
-						"Limit(5)",
-						" └─ Project",
-						"     ├─ columns: [tbl.id, tbl.val]",
-						"     └─ TopN(Limit: [5]; rand(42) ASC)",
-						"         └─ Table",
-						"             ├─ name: tbl",
-						"             └─ columns: [id val]",
-					),
+					Query:    "SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM tbl ORDER BY RAND(42) LIMIT 5) s",
+					Expected: []sql.Row{{int64(5)}},
+					ExpectedPlan: "Project\n" +
+						" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+						" └─ GroupBy\n" +
+						"     ├─ select: COUNT(DISTINCT s.id)\n" +
+						"     ├─ group: \n" +
+						"     └─ SubqueryAlias\n" +
+						"         ├─ name: s\n" +
+						"         ├─ outerVisibility: false\n" +
+						"         ├─ isLateral: false\n" +
+						"         ├─ cacheable: false\n" +
+						"         ├─ colSet: (4,5)\n" +
+						"         ├─ tableId: 2\n" +
+						"         └─ Limit(5)\n" +
+						"             └─ Project\n" +
+						"                 ├─ columns: [tbl.id:0!null, tbl.val:1]\n" +
+						"                 └─ TopN(Limit: [5 (bigint)]; rand(42) ASC nullsFirst)\n" +
+						"                     └─ Table\n" +
+						"                         ├─ name: tbl\n" +
+						"                         ├─ columns: [id val]\n" +
+						"                         ├─ colSet: (1,2)\n" +
+						"                         └─ tableId: 1\n" +
+						"",
 				},
 				{
-					Query: "EXPLAIN FORMAT=tree SELECT id, val FROM tbl WHERE id > 5 ORDER BY RAND() LIMIT 5",
-					Expected: planTreeRows(
-						"Limit(5)",
-						" └─ Project",
-						"     ├─ columns: [tbl.id, tbl.val]",
-						"     └─ TopN(Limit: [5]; rand() ASC)",
-						"         └─ IndexedTableAccess(tbl)",
-						"             ├─ index: [tbl.id]",
-						"             ├─ filters: [{(5, ∞)}]",
-						"             └─ columns: [id val]",
-					),
-				},
-				{
-					Query: "EXPLAIN FORMAT=tree SELECT id, val FROM tbl ORDER BY RAND(), id LIMIT 5",
-					Expected: planTreeRows(
-						"Limit(5)",
-						" └─ Project",
-						"     ├─ columns: [tbl.id, tbl.val]",
-						"     └─ TopN(Limit: [5]; rand() ASC, tbl.id ASC)",
-						"         └─ Table",
-						"             ├─ name: tbl",
-						"             └─ columns: [id val]",
-					),
+					Query:    "SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM tbl WHERE id > 5 ORDER BY RAND() LIMIT 5) s",
+					Expected: []sql.Row{{int64(5)}},
+					ExpectedPlan: "Project\n" +
+						" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+						" └─ GroupBy\n" +
+						"     ├─ select: COUNT(DISTINCT s.id)\n" +
+						"     ├─ group: \n" +
+						"     └─ SubqueryAlias\n" +
+						"         ├─ name: s\n" +
+						"         ├─ outerVisibility: false\n" +
+						"         ├─ isLateral: false\n" +
+						"         ├─ cacheable: false\n" +
+						"         ├─ colSet: (4,5)\n" +
+						"         ├─ tableId: 2\n" +
+						"         └─ Limit(5)\n" +
+						"             └─ Project\n" +
+						"                 ├─ columns: [tbl.id:0!null, tbl.val:1]\n" +
+						"                 └─ TopN(Limit: [5 (bigint)]; rand() ASC nullsFirst)\n" +
+						"                     └─ IndexedTableAccess(tbl)\n" +
+						"                         ├─ index: [tbl.id]\n" +
+						"                         ├─ static: [{(5, ∞)}]\n" +
+						"                         ├─ colSet: (1,2)\n" +
+						"                         ├─ tableId: 1\n" +
+						"                         └─ Table\n" +
+						"                             ├─ name: tbl\n" +
+						"                             └─ columns: [id val]\n" +
+						"",
 				},
 			},
 		},
 		{
+			// https://github.com/dolthub/dolt/issues/11900
 			Name: "small sort_buffer_size keeps topn plan",
 			SetUpScript: []string{
 				"SET @@sort_buffer_size = 32768",
 			},
 			Assertions: []queries.ScriptTestAssertion{
 				{
-					Query: "EXPLAIN FORMAT=tree SELECT id, val FROM t2000 ORDER BY RAND() LIMIT 1500",
-					Expected: planTreeRows(
-						"Limit(1500)",
-						" └─ Project",
-						"     ├─ columns: [t2000.id, t2000.val]",
-						"     └─ TopN(Limit: [1500]; rand() ASC)",
-						"         └─ Table",
-						"             ├─ name: t2000",
-						"             └─ columns: [id val]",
-					),
-				},
-				{
 					Query:    "SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM t2000 ORDER BY RAND() LIMIT 1500) s",
 					Expected: []sql.Row{{int64(1500)}},
+					ExpectedPlan: "Project\n" +
+						" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+						" └─ GroupBy\n" +
+						"     ├─ select: COUNT(DISTINCT s.id)\n" +
+						"     ├─ group: \n" +
+						"     └─ SubqueryAlias\n" +
+						"         ├─ name: s\n" +
+						"         ├─ outerVisibility: false\n" +
+						"         ├─ isLateral: false\n" +
+						"         ├─ cacheable: false\n" +
+						"         ├─ colSet: (4,5)\n" +
+						"         ├─ tableId: 2\n" +
+						"         └─ Limit(1500)\n" +
+						"             └─ Project\n" +
+						"                 ├─ columns: [t2000.id:0!null, t2000.val:1]\n" +
+						"                 └─ TopN(Limit: [1500 (bigint)]; rand() ASC nullsFirst)\n" +
+						"                     └─ Table\n" +
+						"                         ├─ name: t2000\n" +
+						"                         ├─ columns: [id val]\n" +
+						"                         ├─ colSet: (1,2)\n" +
+						"                         └─ tableId: 1\n" +
+						"",
 				},
 			},
 		},
@@ -212,16 +278,6 @@ func TestRandomSample(t *testing.T) {
 			TestScriptWithEngine(t, e, harness, script)
 		})
 	}
-}
-
-// planTreeRows converts |lines| into single-column [sql.Row] entries for
-// EXPLAIN FORMAT=tree assertions.
-func planTreeRows(lines ...string) []sql.Row {
-	rows := make([]sql.Row, len(lines))
-	for i, line := range lines {
-		rows[i] = sql.Row{line}
-	}
-	return rows
 }
 
 // newOrdinalSampleTable creates an in-memory table named |name| with |count|

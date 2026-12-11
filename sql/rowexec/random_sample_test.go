@@ -52,8 +52,8 @@ func TestSampleOrdinalsDistribution(t *testing.T) {
 		}
 	}
 
-	// Pearson chi-squared goodness-of-fit test (df = 19; critical value at
-	// p = 0.001 is 43.82).
+	// Pearson chi-squared goodness-of-fit test with df = 19. The critical
+	// value at p = 0.001 is 43.82.
 	const chi2Crit = 43.82
 
 	expMarginal := float64(trials*size) / float64(count)
