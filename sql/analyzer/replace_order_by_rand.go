@@ -96,10 +96,9 @@ func replaceOrderByRand(
 			if k <= 0 {
 				return node, transform.SameTree, nil
 			}
-			if totalRows, err := candidate.Count(ctx); err == nil && totalRows > 0 {
-				sampleSize := min(uint64(k), totalRows)
+			if totalRows, err := candidate.Count(ctx); err == nil {
 				maxLimit := plan.MaxSampleLimit(ctx, candidate, totalRows)
-				if maxLimit <= 0 || sampleSize > uint64(maxLimit) {
+				if maxLimit <= 0 || (totalRows > 0 && min(uint64(k), totalRows) > uint64(maxLimit)) {
 					return node, transform.SameTree, nil
 				}
 			}

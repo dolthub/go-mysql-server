@@ -46,14 +46,19 @@ func (b *BaseBuilder) buildRandomSample(
 		span.End()
 		return nil, err
 	}
+
+	maxLimit := plan.MaxSampleLimit(ctx, n.Index, count)
+	if maxLimit <= 0 {
+		span.End()
+		return b.buildTopN(ctx, plan.NewTopN(n.SortConditions, n.Limit, n.TableNode), row)
+	}
 	if count == 0 {
 		span.End()
 		return sql.RowsToRowIter(), nil
 	}
 
 	sampleSize := min(uint64(limit), count)
-	maxLimit := plan.MaxSampleLimit(ctx, n.Index, count)
-	if maxLimit <= 0 || sampleSize > uint64(maxLimit) {
+	if sampleSize > uint64(maxLimit) {
 		span.End()
 		return b.buildTopN(ctx, plan.NewTopN(n.SortConditions, n.Limit, n.TableNode), row)
 	}
