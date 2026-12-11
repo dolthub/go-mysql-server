@@ -52,8 +52,16 @@ func TestSampleOrdinalsDistribution(t *testing.T) {
 		}
 	}
 
-	// Pearson chi-squared goodness-of-fit test with df = 19. The critical
-	// value at p = 0.001 is 43.82.
+	// Verify MySQL's uniform ORDER BY RAND() LIMIT semantics: every row must
+	// have equal marginal probability of being selected and equal probability
+	// of appearing in any output position (first or last).
+	//
+	// Pearson's chi-squared goodness-of-fit test with df = count - 1 = 19
+	// degrees of freedom has critical value 43.82 at significance level
+	// alpha = 0.001 (0.1% false-positive rate per check).
+	//
+	// MySQL RAND(): https://dev.mysql.com/doc/refman/8.4/en/mathematical-functions.html#function_rand
+	// Chi-square table: https://www.itl.nist.gov/div898/handbook/eda/section3/eda3674.htm
 	const chi2Crit = 43.82
 
 	chi2Marginal := chi2(marginal[:], float64(trials*size)/float64(count))

@@ -149,8 +149,12 @@ func (r *RandomSample) IsReadOnly() bool {
 	return true
 }
 
-// maxMemorySampleLimit calculates the maximum number of sampled ordinals
-// that fit within the session's sort_buffer_size in |ctx|.
+// maxMemorySampleLimit derives the maximum number of sampled ordinals that fit
+// within MySQL's official [sort_buffer_size] session variable (default 256 KiB,
+// min 32 KiB). MySQL has no ordinal-sampling variable of its own, so we reuse
+// sort_buffer_size as the per-query memory budget for the deduplication map.
+//
+// [sort_buffer_size]: https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_sort_buffer_size
 func maxMemorySampleLimit(ctx *sql.Context) int64 {
 	if ctx == nil || ctx.Session == nil {
 		return defaultSampleLimit
