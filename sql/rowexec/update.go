@@ -372,11 +372,11 @@ func (u *updateJoinIter) shouldUpdateDirectionalJoin(ctx *sql.Context, joinRow, 
 	//  indexes in the join condition would no longer match the correct columns. We also need to consider how to handle
 	//  updateJoins where a LeftOuterJoin is filtered by a null right side. JoinCond could also be nil.
 	//  https://github.com/dolthub/dolt/issues/10614
-	val, err := jn.JoinCond().Eval(ctx, joinRow)
+	val, err := sql.EvaluateCondition(ctx, jn.JoinCond(), joinRow)
 	if err != nil {
 		return true, err
 	}
-	if v, ok := val.(bool); ok && v && !isIndexedAccess(jn) {
+	if sql.IsTrue(val) && !isIndexedAccess(jn) {
 		return true, nil
 	}
 

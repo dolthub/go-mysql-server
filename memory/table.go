@@ -726,12 +726,11 @@ func (i *tableIter) Next(ctx *sql.Context) (sql.Row, error) {
 	row = normalizeRowForRead(row, i.numColumns, i.virtualCols)
 
 	for _, f := range i.filters {
-		result, err := f.Eval(ctx, row)
+		result, err := sql.EvaluateCondition(ctx, f, row)
 		if err != nil {
 			return nil, err
 		}
-		result, _ = sql.ConvertToBool(ctx, result)
-		if result != true {
+		if !sql.IsTrue(result) {
 			return i.Next(ctx)
 		}
 	}

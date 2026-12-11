@@ -160,11 +160,11 @@ func (iter *rangeHeapJoinIter) Next(ctx *sql.Context) (sql.Row, error) {
 		}
 
 		row := iter.buildRow(primary, secondary)
-		res, err := iter.cond.Eval(ctx, row)
-		matches := res == true
+		res, err := sql.EvaluateCondition(ctx, iter.cond, row)
 		if err != nil {
 			return nil, err
 		}
+		matches := sql.IsTrue(res)
 
 		if res == nil && iter.joinType.IsExcludeNulls() {
 			err = iter.secondary.Close(ctx)

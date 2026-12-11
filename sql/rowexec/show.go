@@ -535,16 +535,11 @@ func (b *BaseBuilder) buildShowVariables(ctx *sql.Context, n *plan.ShowVariables
 
 	for k, v := range sysVars {
 		if n.Filter != nil {
-			res, err := n.Filter.Eval(ctx, sql.Row{strings.ToLower(k)})
+			res, err := sql.EvaluateCondition(ctx, n.Filter, sql.Row{strings.ToLower(k)})
 			if err != nil {
 				return nil, err
 			}
-			res, _, err = types.Boolean.Convert(ctx, res)
-			if err != nil {
-				ctx.Warn(1292, "%s", err.Error())
-				continue
-			}
-			if res.(int8) == 0 {
+			if !sql.IsTrue(res) {
 				continue
 			}
 		}
