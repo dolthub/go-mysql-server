@@ -247,12 +247,16 @@ func (b *Builder) markDeferProjection(proj sql.Node, inScope, outScope *scope) {
 	proj.(*plan.Project).CanDefer = true
 }
 
+// buildProjection wraps |inScope|'s plan node in a [plan.Project] carrying the
+// output expressions and column IDs from |outScope|.
 func (b *Builder) buildProjection(inScope, outScope *scope) {
 	projections := make([]sql.Expression, len(outScope.cols))
+	colIds := make([]sql.ColumnId, len(outScope.cols))
 	for i, sc := range outScope.cols {
 		projections[i] = sc.scalar
+		colIds[i] = sql.ColumnId(sc.id)
 	}
-	proj, err := b.f.buildProject(b.ctx, plan.NewProject(b.ctx, projections, inScope.node), outScope.refsSubquery)
+	proj, err := b.f.buildProject(b.ctx, plan.NewProject(b.ctx, projections, inScope.node).WithColIds(colIds), outScope.refsSubquery)
 	if err != nil {
 		b.handleErr(err)
 	}

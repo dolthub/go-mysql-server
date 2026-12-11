@@ -43,6 +43,9 @@ func (f *factory) log(ctx *sql.Context, s string) {
 	}
 }
 
+// buildProject simplifies |p| by eliminating redundant projections over a
+// [plan.SubqueryAlias] or collapsing stacked [plan.Project] nodes when
+// |subquery| is false.
 func (f *factory) buildProject(ctx *sql.Context, p *plan.Project, subquery bool) (sql.Node, error) {
 	{
 		// todo generalize this. proj->proj with subquery expression alias
@@ -77,7 +80,11 @@ func (f *factory) buildProject(ctx *sql.Context, p *plan.Project, subquery bool)
 					}
 					newP = append(newP, newE)
 				}
-				return plan.NewProject(ctx, newP, p2.Child), nil
+				np, err := p.WithExpressions(ctx, newP...)
+				if err != nil {
+					return nil, err
+				}
+				return np.WithChildren(ctx, p2.Child)
 			}
 		}
 	}
@@ -234,17 +241,12 @@ func (f *factory) buildTableAlias(name string, child sql.Node) (plan.TableIdNode
 	}
 }
 
-// buildDistinct will wrap the child node in a distinct node depending on the Sort nodes and Projections there.
-// If the sort fields are a subset of the projection fields:
+// buildDistinct wraps |child| in a [plan.Distinct] node to deduplicate rows.
 //
-//	project(sort(table)) -> sort(distinct(project(table)))
-//
-// otherwise, it is:
-//
-//	project(sort(table)) -> distinct(sort(project(table)))
-//
-// With DISTINCT ON columns, we may use columns that are not referenced by the projection, and therefore it must be
-// pushed under it. This also means that the sort node has to be pushed under distinct as well.
+// When |distinctOn| is non-empty and |child| is a [plan.Project], it places
+// [plan.Distinct] below [plan.Project] so deduplication can read unprojected
+// columns, and returns [sql.ErrDistinctOnMatchOrderBy] if an underlying
+// [plan.Sort]'s leading keys do not match |distinctOn|.
 func (f *factory) buildDistinct(ctx *sql.Context, child sql.Node, refsSubquery bool, distinctOn []sql.Expression) (sql.Node, error) {
 	if len(distinctOn) > 0 {
 		if proj, isProj := child.(*plan.Project); isProj {
@@ -264,42 +266,12 @@ func (f *factory) buildDistinct(ctx *sql.Context, child sql.Node, refsSubquery b
 			proj.Child = distinct
 			return proj, nil
 		}
-	} else if proj, isProj := child.(*plan.Project); isProj {
-		// TODO: if projection columns are just primary key, distinct is no-op
-		// TODO: distinct literals are just one row
-		if sort, isSort := proj.Child.(*plan.Sort); isSort {
-			if len(distinctOn) > 0 {
-				sortMap := make(map[string]struct{})
-				for _, p := range proj.Projections {
-					sortMap[strings.ToLower(p.String())] = struct{}{}
-				}
-			}
-			projMap := make(map[string]struct{})
-			for _, p := range proj.Projections {
-				projMap[strings.ToLower(p.String())] = struct{}{}
-			}
-			hasDiff := false
-			for _, s := range sort.SortConditions {
-				if _, ok := projMap[strings.ToLower(s.Expr.String())]; !ok {
-					hasDiff = true
-					break
-				}
-			}
-			if !hasDiff {
-				proj.Child = sort.Child
-				// collapse potential redundant project->project
-				proj, err := f.buildProject(ctx, proj, refsSubquery)
-				if err != nil {
-					return nil, err
-				}
-				sort.Child = plan.NewDistinct(proj, distinctOn...)
-				return sort, nil
-			}
-		}
 	}
 	return plan.NewDistinct(child, distinctOn...), nil
 }
 
+// buildSort wraps |child| in a [plan.Sort] for |exprs|, hoisting an inner
+// [plan.Project] above the sort when |deps| does not reference its aliases.
 func (f *factory) buildSort(ctx *sql.Context, child sql.Node, exprs sql.SortConditions, deps sql.ColSet, subquery bool) (sql.Node, error) {
 	{
 		// The default binder behavior adds a projection before and after
@@ -322,8 +294,11 @@ func (f *factory) buildSort(ctx *sql.Context, child sql.Node, exprs sql.SortCond
 				}
 			}
 			if !aliasCols.Intersects(deps) {
-				newP := plan.NewProject(ctx, p.Projections, plan.NewSort(exprs, p.Child))
-				return f.buildProject(ctx, newP, subquery)
+				newP, err := p.WithChildren(ctx, plan.NewSort(exprs, p.Child))
+				if err != nil {
+					return nil, err
+				}
+				return f.buildProject(ctx, newP.(*plan.Project), subquery)
 			}
 		}
 	}

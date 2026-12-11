@@ -16,6 +16,7 @@ package queries
 
 import (
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 // OrderingScriptTests contains self-contained ordering script tests.
@@ -273,6 +274,115 @@ var OrderingScriptTests = []ScriptTest{
 					{2},
 					{3},
 				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name: "ORDER BY ordinal with DISTINCT",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, e DOUBLE);",
+			"INSERT INTO t VALUES (1, 1, 0.5), (2, 2, -1.5), (3, 4, 2.25), (4, 3, -2), (5, 1, 3.5), (6, 7, 0), (7, 2, 1e10), (8, 0, -0.25);",
+			"CREATE TABLE a (id INT PRIMARY KEY, value INT);",
+			"CREATE TABLE b (id INT PRIMARY KEY, a_id INT, value INT);",
+			"INSERT INTO a VALUES (1, 20), (2, 10);",
+			"INSERT INTO b VALUES (1, 1, 0), (2, 2, 0);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT DISTINCT CEIL(a) FROM t ORDER BY 1 LIMIT 3;",
+				Expected: []sql.Row{{0}, {1}, {2}},
+			},
+			{
+				Query:    "SELECT DISTINCT ABS(id), e FROM t ORDER BY 1, 2 LIMIT 4;",
+				Expected: []sql.Row{{1, 0.5}, {2, -1.5}, {3, 2.25}, {4, -2.0}},
+			},
+			{
+				Query:    "SELECT DISTINCT SIGN(e), a FROM t ORDER BY 1 DESC, 2 LIMIT 3;",
+				Expected: []sql.Row{{1, 1}, {1, 2}, {1, 4}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(a) AS x FROM t ORDER BY 1 LIMIT 3;",
+				Expected: []sql.Row{{0}, {1}, {2}},
+			},
+			{
+				Query:    "SELECT DISTINCT -a AS a FROM t ORDER BY 1 LIMIT 3;",
+				Expected: []sql.Row{{-7}, {-4}, {-3}},
+			},
+			{
+				Query:    "SELECT DISTINCT a.id, COALESCE(a.value, b.value) AS relevant_date FROM a LEFT JOIN b ON b.a_id = a.id ORDER BY 2 DESC;",
+				Expected: []sql.Row{{1, 20}, {2, 10}},
+			},
+			{
+				Query:    "SELECT id AS x, -id AS x FROM t ORDER BY 2 LIMIT 1;",
+				Expected: []sql.Row{{8, -8}},
+			},
+			{
+				Query:    "SELECT id AS x, -id AS x FROM t ORDER BY 1 LIMIT 1;",
+				Expected: []sql.Row{{1, -1}},
+			},
+			{
+				Query:    "SELECT DISTINCT id AS x, -id AS x FROM t ORDER BY 2 LIMIT 1;",
+				Expected: []sql.Row{{8, -8}},
+			},
+			{
+				Query:    "SELECT DISTINCT abs(t.a), t.a FROM t ORDER BY 1, 2 LIMIT 3;",
+				Expected: []sql.Row{{0, 0}, {1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT DISTINCT abs(t.a), -abs(t.a) AS `abs(t.a)` FROM t ORDER BY 1 LIMIT 3;",
+				Expected: []sql.Row{{0, 0}, {1, -1}, {2, -2}},
+			},
+			{
+				Dialect:  "mysql",
+				Query:    "SELECT DISTINCT id AS x, SHA2(REPEAT(CAST(id AS CHAR), 4), 256) AS y FROM t ORDER BY id LIMIT 2;",
+				Expected: []sql.Row{{1, "0ffe1abd1a08215353c233d6e009613e95eec4253832a761af28ff37ac5a150c"}, {2, "edee29f882543b956620b26d0ee0e7e950399b1c4222f5de05e06425b4c995e9"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name:    "ORDER BY ordinal with DISTINCT and NULLs",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE n (id INT PRIMARY KEY, a INT, e DOUBLE);",
+			"INSERT INTO n VALUES (1, 1, 0.5), (2, 2, -1.5), (3, NULL, 2.25), (4, 3, NULL), (5, 1, 3.5), (6, 7, 0), (7, 2, 1e10), (8, 0, -0.25);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT DISTINCT CEIL(a) FROM n ORDER BY 1 LIMIT 3;",
+				Expected: []sql.Row{{nil}, {0}, {1}},
+			},
+			{
+				Query:    "SELECT DISTINCT ABS(id), e FROM n ORDER BY 1, 2 LIMIT 4;",
+				Expected: []sql.Row{{1, 0.5}, {2, -1.5}, {3, 2.25}, {4, nil}},
+			},
+			{
+				Query:    "SELECT DISTINCT SIGN(e), a FROM n ORDER BY 1 DESC, 2 LIMIT 4;",
+				Expected: []sql.Row{{1, nil}, {1, 1}, {1, 2}, {0, 7}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(a) AS x FROM n ORDER BY 1 LIMIT 3;",
+				Expected: []sql.Row{{nil}, {0}, {1}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name:    "ORDER BY expression with DISTINCT preserves literal case",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE tj (id INT PRIMARY KEY, j JSON);",
+			`INSERT INTO tj VALUES (1, '{"A": 2, "a": 1}'), (2, '{"A": 1, "a": 2}');`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT DISTINCT JSON_EXTRACT(j, '$.A') AS x, JSON_EXTRACT(j, '$.a') AS y FROM tj ORDER BY JSON_EXTRACT(j, '$.A') LIMIT 1;",
+				Expected: []sql.Row{{types.MustJSON("1"), types.MustJSON("2")}},
+			},
+			{
+				Query:    "SELECT DISTINCT JSON_EXTRACT(j, '$.A') AS x, JSON_EXTRACT(j, '$.a') AS y FROM tj ORDER BY JSON_EXTRACT(j, '$.A');",
+				Expected: []sql.Row{{types.MustJSON("1"), types.MustJSON("2")}, {types.MustJSON("2"), types.MustJSON("1")}},
 			},
 		},
 	},

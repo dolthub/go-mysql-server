@@ -34,6 +34,8 @@ type Project struct {
 	ctx       *sql.Context
 	// Projections are the expressions to be projected on the row returned by the child node
 	Projections []sql.Expression
+	// colIds stores each projected expression's output column ID from binding.
+	colIds []sql.ColumnId
 	// CanDefer is true when the projection evaluation can be deferred to row spooling, which allows us to avoid a
 	// separate iterator for the project node.
 	CanDefer bool
@@ -235,5 +237,27 @@ func (p *Project) WithIncludesNestedIters(includesNestedIters bool) *Project {
 func (p *Project) WithAliasDeps(aliasDeps map[string]bool) *Project {
 	np := *p
 	np.AliasDeps = aliasDeps
+	return &np
+}
+
+// ColId returns the output [sql.ColumnId] for projected expression |i|,
+// preferring the expression's own [sql.IdExpression] ID and falling back to
+// the binding ID recorded on |p|.
+func (p *Project) ColId(i int) sql.ColumnId {
+	if i < len(p.Projections) {
+		if ide, ok := p.Projections[i].(sql.IdExpression); ok && ide.Id() != 0 {
+			return ide.Id()
+		}
+	}
+	if i < len(p.colIds) {
+		return p.colIds[i]
+	}
+	return 0
+}
+
+// WithColIds returns a copy of |p| with output column IDs set to |ids|.
+func (p *Project) WithColIds(ids []sql.ColumnId) *Project {
+	np := *p
+	np.colIds = ids
 	return &np
 }
