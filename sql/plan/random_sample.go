@@ -18,41 +18,79 @@ import (
 	"fmt"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
-// RandomSample samples random ordinal positions from a
-// [sql.OrdinalAddressableIndex] for an unseeded ORDER BY RAND() LIMIT.
+const (
+	// defaultSampleLimit caps ordinal sampling when sort_buffer_size is
+	// unavailable on the session.
+	defaultSampleLimit = 1024
+	// sampleMapEntryBytes approximates the per-entry memory footprint of
+	// the deduplication map used while drawing distinct ordinals.
+	sampleMapEntryBytes = 24
+)
+
+// RandomSample samples random ordinal positions from a [sql.OrdinalIndex]
+// for an unseeded ORDER BY RAND() LIMIT.
 //
-// It avoids a full table scan and filesort when the sample size is small.
+// It avoids a full table scan and filesort when the sample size stays
+// within MaxSampleLimit.
 type RandomSample struct {
+	// TableNode is the underlying table node for schema and fallback scans.
 	TableNode sql.TableNode
-	Table     sql.IndexAddressableTable
-	Index     sql.OrdinalAddressableIndex
-	Limit     sql.Expression
+	// Table is the index-addressable table backing ordinal lookups.
+	Table sql.IndexAddressableTable
+	// Index is the ordinal index sampled during execution.
+	Index sql.OrdinalIndex
+	// Limit is the expression yielding the maximum number of sampled rows.
+	Limit sql.Expression
+	// SortConditions preserves the original ORDER BY RAND() conditions for
+	// top-N fallback when sampling exceeds MaxSampleLimit at runtime.
+	SortConditions sql.SortConditions
 }
 
 var _ sql.Node = (*RandomSample)(nil)
 var _ sql.Expressioner = (*RandomSample)(nil)
 var _ sql.CollationCoercible = (*RandomSample)(nil)
 
-// NewRandomSample creates a new [*RandomSample] node.
+// NewRandomSample returns a new RandomSample node for |tableNode| using
+// |table|, |idx|, |limit|, and fallback |sortConds|.
 func NewRandomSample(
 	tableNode sql.TableNode,
 	table sql.IndexAddressableTable,
-	idx sql.OrdinalAddressableIndex,
+	idx sql.OrdinalIndex,
 	limit sql.Expression,
+	sortConds sql.SortConditions,
 ) *RandomSample {
 	return &RandomSample{
-		TableNode: tableNode,
-		Table:     table,
-		Index:     idx,
-		Limit:     limit,
+		TableNode:      tableNode,
+		Table:          table,
+		Index:          idx,
+		Limit:          limit,
+		SortConditions: sortConds,
 	}
+}
+
+// MaxSampleLimit returns the largest sample size eligible for ordinal
+// lookups on |idx| given |totalRows| and the session's [sort_buffer_size]
+// in |ctx|.
+//
+// [sort_buffer_size]: https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_sort_buffer_size
+func MaxSampleLimit(ctx *sql.Context, idx sql.OrdinalIndex, totalRows uint64) int64 {
+	return min(maxMemorySampleLimit(ctx), idx.MaxSampleLimit(ctx, totalRows))
 }
 
 // Resolved implements [sql.Node].
 func (r *RandomSample) Resolved() bool {
-	return r.TableNode.Resolved() && r.Limit.Resolved()
+	if !r.TableNode.Resolved() || !r.Limit.Resolved() {
+		return false
+	}
+	for _, sc := range r.SortConditions {
+		if !sc.Expr.Resolved() {
+			return false
+		}
+	}
+	return true
 }
 
 // String implements [sql.Node].
@@ -81,32 +119,63 @@ func (r *RandomSample) WithChildren(ctx *sql.Context, children ...sql.Node) (sql
 	if !ok {
 		return nil, fmt.Errorf("expected child to be sql.TableNode, got %T", children[0])
 	}
+	idxTbl, ok := tn.UnderlyingTable().(sql.IndexAddressableTable)
+	if !ok {
+		return nil, fmt.Errorf("expected underlying table to be sql.IndexAddressableTable, got %T", tn.UnderlyingTable())
+	}
 	ret := *r
 	ret.TableNode = tn
+	ret.Table = idxTbl
 	return &ret, nil
 }
 
 // Expressions implements [sql.Expressioner].
 func (r *RandomSample) Expressions() []sql.Expression {
-	return []sql.Expression{r.Limit}
+	exprs := make([]sql.Expression, 0, 1+len(r.SortConditions))
+	exprs = append(exprs, r.Limit)
+	exprs = append(exprs, r.SortConditions.ToExpressions()...)
+	return exprs
 }
 
 // WithExpressions implements [sql.Expressioner].
 func (r *RandomSample) WithExpressions(ctx *sql.Context, exprs ...sql.Expression) (sql.Node, error) {
-	if len(exprs) != 1 {
-		return nil, sql.ErrInvalidChildrenNumber.New(r, len(exprs), 1)
+	want := 1 + len(r.SortConditions)
+	if len(exprs) != want {
+		return nil, sql.ErrInvalidChildrenNumber.New(r, len(exprs), want)
 	}
 	ret := *r
 	ret.Limit = exprs[0]
+	ret.SortConditions = r.SortConditions.FromExpressions(ctx, exprs[1:]...)
 	return &ret, nil
 }
 
 // CollationCoercibility implements [sql.CollationCoercible].
 func (r *RandomSample) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.Collation_binary, 7
+	return sql.GetCoercibility(ctx, r.TableNode)
 }
 
 // IsReadOnly implements [sql.ReadOnlyNode].
 func (r *RandomSample) IsReadOnly() bool {
 	return true
+}
+
+// maxMemorySampleLimit calculates the maximum number of sampled ordinals
+// that fit within the session's sort_buffer_size in |ctx|.
+func maxMemorySampleLimit(ctx *sql.Context) int64 {
+	if ctx == nil || ctx.Session == nil {
+		return defaultSampleLimit
+	}
+	val, err := ctx.GetSessionVariable(ctx, "sort_buffer_size")
+	if err != nil || val == nil {
+		return defaultSampleLimit
+	}
+	bufSize, _, err := types.Int64.Convert(ctx, val)
+	if err != nil {
+		return defaultSampleLimit
+	}
+	bytes, ok := bufSize.(int64)
+	if !ok || bytes <= 0 {
+		return defaultSampleLimit
+	}
+	return max(1, bytes/sampleMapEntryBytes)
 }

@@ -24,9 +24,10 @@ import (
 
 const primaryIndexID = "PRIMARY"
 
-// replaceIdxOrderByRand applies a [sql.OrdinalAddressableIndex] lookup
-// when a query sorts by an unseeded RAND() with a LIMIT clause.
-func replaceIdxOrderByRand(
+// replaceOrderByRand replaces an unseeded ORDER BY RAND() LIMIT plan with
+// a [plan.RandomSample] over a [sql.OrdinalIndex] when the sample size
+// fits within [plan.MaxSampleLimit].
+func replaceOrderByRand(
 	ctx *sql.Context,
 	a *Analyzer,
 	n sql.Node,
@@ -86,18 +87,7 @@ func replaceIdxOrderByRand(
 			return nil, transform.SameTree, err
 		}
 
-		var candidate sql.OrdinalAddressableIndex
-		for _, idx := range idxs {
-			if ordIdx, ok := idx.(sql.OrdinalAddressableIndex); ok {
-				if idx.ID() == primaryIndexID {
-					candidate = ordIdx
-					break
-				}
-				if candidate == nil {
-					candidate = ordIdx
-				}
-			}
-		}
+		candidate := selectOrdinalIndex(idxs)
 		if candidate == nil {
 			return node, transform.SameTree, nil
 		}
@@ -106,12 +96,16 @@ func replaceIdxOrderByRand(
 			if k <= 0 {
 				return node, transform.SameTree, nil
 			}
-			if totalRows, err := candidate.Count(ctx); err == nil && totalRows > 0 && k > candidate.MaxOrdinalSampleLimit(ctx, totalRows) {
-				return node, transform.SameTree, nil
+			if totalRows, err := candidate.Count(ctx); err == nil && totalRows > 0 {
+				sampleSize := min(uint64(k), totalRows)
+				maxLimit := plan.MaxSampleLimit(ctx, candidate, totalRows)
+				if maxLimit <= 0 || sampleSize > uint64(maxLimit) {
+					return node, transform.SameTree, nil
+				}
 			}
 		}
 
-		var ret sql.Node = plan.NewRandomSample(resTbl, idxTbl, candidate, limit)
+		var ret sql.Node = plan.NewRandomSample(resTbl, idxTbl, candidate, limit, sortConds)
 		if alias != nil {
 			ret, err = alias.WithChildren(ctx, ret)
 			if err != nil {
@@ -126,4 +120,23 @@ func replaceIdxOrderByRand(
 		}
 		return ret, transform.NewTree, nil
 	})
+}
+
+// selectOrdinalIndex picks the preferred [sql.OrdinalIndex] from |idxs|,
+// preferring the primary index when available.
+func selectOrdinalIndex(idxs []sql.Index) sql.OrdinalIndex {
+	var candidate sql.OrdinalIndex
+	for _, idx := range idxs {
+		ordIdx, ok := idx.(sql.OrdinalIndex)
+		if !ok {
+			continue
+		}
+		if idx.ID() == primaryIndexID {
+			return ordIdx
+		}
+		if candidate == nil {
+			candidate = ordIdx
+		}
+	}
+	return candidate
 }

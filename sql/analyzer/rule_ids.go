@@ -61,7 +61,7 @@ const (
 	replaceIdxSortId             // replaceIdxSort
 	insertTopNId                 // insertTopNNodes
 	replaceIdxOrderByDistanceId  // replaceIdxOrderByDistance
-	replaceIdxOrderByRandId      // replaceIdxOrderByRand
+	replaceOrderByRandId         // replaceOrderByRand
 	applyHashInId                // applyHashIn
 	resolveInsertRowsId          // resolveInsertRows
 	applyTriggersId              // applyTriggers

@@ -360,7 +360,7 @@ func NewIndexLookup(idx Index, ranges MySQLRangeCollection, isPointLookup, isEmp
 }
 
 // NewOrdinalIndexLookup creates an IndexLookup for a set of discrete
-// 0-based ordinal offsets on an OrdinalAddressableIndex.
+// 0-based ordinal offsets on an OrdinalIndex.
 func NewOrdinalIndexLookup(idx Index, ordinals ...uint64) IndexLookup {
 	return IndexLookup{Index: idx, Ordinals: ordinals}
 }
@@ -457,16 +457,15 @@ type OpClassIndex interface {
 	OpClasses() []string
 }
 
-// OrdinalAddressableIndex extends Index to support seeking entries by
-// their 0-based ordinal rank in sorted order.
-type OrdinalAddressableIndex interface {
+// OrdinalIndex extends Index to support seeking entries by their
+// 0-based ordinal rank in sorted order.
+type OrdinalIndex interface {
 	Index
 	// Count returns the total number of entries in the index.
 	Count(ctx *Context) (uint64, error)
-	// MaxOrdinalSampleLimit returns the maximum sample size where
-	// random ordinal seeks outperform a sequential table scan of
-	// |totalRows|.
-	MaxOrdinalSampleLimit(ctx *Context, totalRows uint64) int64
+	// MaxSampleLimit returns the maximum sample size where random
+	// ordinal seeks outperform a sequential table scan of |totalRows|.
+	MaxSampleLimit(ctx *Context, totalRows uint64) int64
 }
 
 // NullsNotDistinctIndex is a unique Index that may treat NULLs as equal to each other when enforcing uniqueness.

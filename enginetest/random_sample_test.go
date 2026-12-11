@@ -165,6 +165,30 @@ func TestRandomSample(t *testing.T) {
 				},
 			},
 		},
+		{
+			Name: "small sort_buffer_size keeps topn plan",
+			SetUpScript: []string{
+				"SET @@sort_buffer_size = 32768",
+			},
+			Assertions: []queries.ScriptTestAssertion{
+				{
+					Query: "EXPLAIN FORMAT=tree SELECT id, val FROM t2000 ORDER BY RAND() LIMIT 1500",
+					Expected: planTreeRows(
+						"Limit(1500)",
+						" └─ Project",
+						"     ├─ columns: [t2000.id, t2000.val]",
+						"     └─ TopN(Limit: [1500]; rand() ASC)",
+						"         └─ Table",
+						"             ├─ name: t2000",
+						"             └─ columns: [id val]",
+					),
+				},
+				{
+					Query:    "SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM t2000 ORDER BY RAND() LIMIT 1500) s",
+					Expected: []sql.Row{{int64(1500)}},
+				},
+			},
+		},
 	}
 
 	for _, script := range scripts {
@@ -183,6 +207,7 @@ func TestRandomSample(t *testing.T) {
 			db.AddTable("tbl", newOrdinalSampleTable(t, ctx, db, "tbl", 100, 20))
 			db.AddTable("t3", newOrdinalSampleTable(t, ctx, db, "t3", 3, 20))
 			db.AddTable("t0", newOrdinalSampleTable(t, ctx, db, "t0", 0, 20))
+			db.AddTable("t2000", newOrdinalSampleTable(t, ctx, db, "t2000", 2000, 2000))
 
 			TestScriptWithEngine(t, e, harness, script)
 		})
@@ -200,7 +225,7 @@ func planTreeRows(lines ...string) []sql.Row {
 }
 
 // newOrdinalSampleTable creates an in-memory table named |name| with |count|
-// rows and a primary [sql.OrdinalAddressableIndex] capped at |maxLimit|.
+// rows and a primary [sql.OrdinalIndex] capped at |maxLimit|.
 func newOrdinalSampleTable(
 	t *testing.T,
 	ctx *sql.Context,
@@ -238,25 +263,25 @@ func newOrdinalSampleTable(
 	}
 }
 
-// ordinalSampleIndex implements [sql.OrdinalAddressableIndex] for testing.
+// ordinalSampleIndex implements [sql.OrdinalIndex] for testing.
 type ordinalSampleIndex struct {
 	// Index is the embedded memory index metadata.
 	*memory.Index
 	// count is the total number of rows in the index.
 	count uint64
-	// maxLimit is the threshold returned by MaxOrdinalSampleLimit.
+	// maxLimit is the threshold returned by MaxSampleLimit.
 	maxLimit int64
 }
 
-var _ sql.OrdinalAddressableIndex = (*ordinalSampleIndex)(nil)
+var _ sql.OrdinalIndex = (*ordinalSampleIndex)(nil)
 
-// Count implements [sql.OrdinalAddressableIndex].
+// Count implements [sql.OrdinalIndex].
 func (m *ordinalSampleIndex) Count(*sql.Context) (uint64, error) {
 	return m.count, nil
 }
 
-// MaxOrdinalSampleLimit implements [sql.OrdinalAddressableIndex].
-func (m *ordinalSampleIndex) MaxOrdinalSampleLimit(*sql.Context, uint64) int64 {
+// MaxSampleLimit implements [sql.OrdinalIndex].
+func (m *ordinalSampleIndex) MaxSampleLimit(*sql.Context, uint64) int64 {
 	return m.maxLimit
 }
 

@@ -30,7 +30,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
-func TestReplaceIdxOrderByRand(t *testing.T) {
+func TestReplaceOrderByRand(t *testing.T) {
 	// https://github.com/dolthub/dolt/issues/11900
 	ctx := sql.NewEmptyContext()
 	db := memory.NewDatabase("testdb")
@@ -76,7 +76,7 @@ func TestReplaceIdxOrderByRand(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			res, same, err := replaceIdxOrderByRand(ctx, nil, tc.inputPlan, nil, nil, nil)
+			res, same, err := replaceOrderByRand(ctx, nil, tc.inputPlan, nil, nil, nil)
 			require.NoError(t, err)
 			require.Equal(t, tc.rewritten, same == transform.NewTree)
 			if tc.rewritten {
@@ -93,7 +93,17 @@ func TestRandomSampleExecution(t *testing.T) {
 	db := memory.NewDatabase("testdb")
 	tbl, resolvedTable, idx := newMockOrdinalTable(ctx, db, 100, 20)
 
-	randSampleNode := plan.NewRandomSample(resolvedTable, tbl, idx, expression.NewLiteral(int64(5), types.Int64))
+	randFn, err := function.NewRand(ctx)
+	require.NoError(t, err)
+	sortConds := sql.SortConditions{{Expr: randFn, Order: sql.Ascending}}
+
+	randSampleNode := plan.NewRandomSample(
+		resolvedTable,
+		tbl,
+		idx,
+		expression.NewLiteral(int64(5), types.Int64),
+		sortConds,
+	)
 
 	builder := rowexec.NewBuilder(nil, sql.EngineOverrides{})
 	iter, err := builder.Build(ctx, randSampleNode, nil)
@@ -144,13 +154,13 @@ type mockOrdinalIndex struct {
 	maxLimit int64
 }
 
-var _ sql.OrdinalAddressableIndex = (*mockOrdinalIndex)(nil)
+var _ sql.OrdinalIndex = (*mockOrdinalIndex)(nil)
 
-// Count implements [sql.OrdinalAddressableIndex].
+// Count implements [sql.OrdinalIndex].
 func (m *mockOrdinalIndex) Count(*sql.Context) (uint64, error) { return m.count, nil }
 
-// MaxOrdinalSampleLimit implements [sql.OrdinalAddressableIndex].
-func (m *mockOrdinalIndex) MaxOrdinalSampleLimit(*sql.Context, uint64) int64 { return m.maxLimit }
+// MaxSampleLimit implements [sql.OrdinalIndex].
+func (m *mockOrdinalIndex) MaxSampleLimit(*sql.Context, uint64) int64 { return m.maxLimit }
 
 type mockOrdinalTable struct {
 	*memory.Table
