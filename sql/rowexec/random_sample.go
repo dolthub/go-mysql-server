@@ -22,8 +22,14 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/plan"
 )
 
-// buildRandomSample builds a [sql.RowIter] that samples random rows
-// from |n| using ordinal lookups, or falls back to a top-N sort.
+// buildRandomSample executes a [plan.RandomSample] node by drawing random
+// positions with sampleOrdinals and fetching rows via
+// [sql.NewOrdinalIndexLookup].
+//
+// It re-checks [plan.MaxSampleLimit] against the live index count because
+// dynamic limits, session sort_buffer_size changes, or uncommitted writes can
+// disqualify ordinal sampling at execution time. In those cases it delegates
+// to buildTopN using the preserved SortConditions.
 func (b *BaseBuilder) buildRandomSample(
 	ctx *sql.Context,
 	n *plan.RandomSample,
@@ -72,8 +78,12 @@ func (b *BaseBuilder) buildRandomSample(
 	return sql.NewSpanIter(span, tableIter), nil
 }
 
-// sampleOrdinals returns |size| distinct 0-based ordinals in [0, |count|)
-// in uniformly random order using Floyd's sampling algorithm.
+// sampleOrdinals returns |size| distinct 0-based ordinals in [0, |count|) in
+// uniformly random order.
+//
+// It uses Floyd's sampling algorithm to select distinct positions in O(|size|)
+// time without retry loops even when |size| approaches |count|, then shuffles
+// the result because Floyd's selection order is biased toward higher indices.
 func sampleOrdinals(count, size uint64) []uint64 {
 	selected := make(map[uint64]struct{}, size)
 	ordinals := make([]uint64, 0, size)

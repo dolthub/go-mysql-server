@@ -287,7 +287,9 @@ type IndexLookup struct {
 	Index               Index
 	Ranges              RangeCollection
 	VectorOrderAndLimit OrderAndLimit
-	Ordinals            []uint64
+	// Ordinals holds 0-based positions for OrdinalIndex lookups. When
+	// non-empty, Ranges is unused.
+	Ordinals []uint64
 	// IsPointLookup is true if the lookup will return one or zero
 	// values; the range is null safe, the index is unique, every index
 	// column has a range expression, and every range expression is an
@@ -359,8 +361,8 @@ func NewIndexLookup(idx Index, ranges MySQLRangeCollection, isPointLookup, isEmp
 	}
 }
 
-// NewOrdinalIndexLookup creates an IndexLookup for a set of discrete
-// 0-based ordinal offsets on an OrdinalIndex.
+// NewOrdinalIndexLookup returns an IndexLookup targeting discrete positions
+// on an OrdinalIndex.
 func NewOrdinalIndexLookup(idx Index, ordinals ...uint64) IndexLookup {
 	return IndexLookup{Index: idx, Ordinals: ordinals}
 }
@@ -369,19 +371,18 @@ func (il IndexLookup) IsEmpty() bool {
 	return il.Index == nil
 }
 
-// String formats |il| as a human-readable tree showing its index and
-// either ordinal offsets or key ranges.
+// String implements [fmt.Stringer].
 func (il IndexLookup) String() string {
 	return il.format(func() string { return il.Ranges.String() })
 }
 
-// DebugString formats |il| with detailed debug representations of its
-// index and either ordinal offsets or key ranges.
+// DebugString formats |il| with detailed representations of its index and
+// ranges or ordinals.
 func (il IndexLookup) DebugString(ctx *Context) string {
 	return il.format(func() string { return il.Ranges.DebugString(ctx) })
 }
 
-// format renders |il| as a tree, calling |ranges| when no ordinals are set.
+// format renders |il| as a tree, calling |ranges| only when Ordinals is empty.
 func (il IndexLookup) format(ranges func() string) string {
 	pr := NewTreePrinter()
 	_ = pr.WriteNode("IndexLookup")
@@ -455,14 +456,19 @@ type OpClassIndex interface {
 	OpClasses() []string
 }
 
-// OrdinalIndex extends Index to support seeking entries by their
-// 0-based ordinal rank in sorted order.
+// OrdinalIndex extends Index for storage engines that support O(log N) seeks
+// by 0-based ordinal position. Tree nodes track subtree counts so any entry in
+// index order can be addressed directly.
+//
+// This capability lets the query engine satisfy unseeded ORDER BY RAND() LIMIT
+// queries in O(K log N) time instead of scanning the entire table.
 type OrdinalIndex interface {
 	Index
-	// Count returns the total number of entries in the index.
+	// Count returns the exact number of entries in the index.
 	Count(ctx *Context) (uint64, error)
-	// MaxSampleLimit returns the maximum sample size where random
-	// ordinal seeks outperform a sequential table scan of |totalRows|.
+	// MaxSampleLimit returns the largest sample size for which random ordinal
+	// seeks outperform scanning |totalRows| sequentially, or 0 when ordinal
+	// lookups are unavailable (such as when uncommitted edits exist).
 	MaxSampleLimit(ctx *Context, totalRows uint64) int64
 }
 

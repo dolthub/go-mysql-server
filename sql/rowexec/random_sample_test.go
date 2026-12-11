@@ -60,8 +60,8 @@ func TestSampleOrdinalsDistribution(t *testing.T) {
 	// degrees of freedom has critical value 43.82 at significance level
 	// alpha = 0.001 (0.1% false-positive rate per check).
 	//
-	// MySQL RAND(): https://dev.mysql.com/doc/refman/8.4/en/mathematical-functions.html#function_rand
-	// Chi-square table: https://www.itl.nist.gov/div898/handbook/eda/section3/eda3674.htm
+	// https://dev.mysql.com/doc/refman/8.4/en/mathematical-functions.html#function_rand
+	// https://www.itl.nist.gov/div898/handbook/eda/section3/eda3674.htm
 	const chi2Crit = 43.82
 
 	chi2Marginal := chi2(marginal[:], float64(trials*size)/float64(count))

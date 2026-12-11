@@ -24,9 +24,14 @@ import (
 
 const primaryIndexID = "PRIMARY"
 
-// replaceOrderByRand replaces an unseeded ORDER BY RAND() LIMIT plan with
-// a [plan.RandomSample] over a [sql.OrdinalIndex] when the sample size
-// fits within [plan.MaxSampleLimit].
+// replaceOrderByRand rewrites an unseeded ORDER BY RAND() LIMIT [plan.TopN]
+// over a base table into a [plan.RandomSample] over a [sql.OrdinalIndex].
+//
+// This rule runs after insertTopNNodes, so LIMIT/ORDER BY pairs are already
+// folded into [plan.TopN]. Plans with filters, multiple sort keys, seeded
+// RAND(N), SQL_CALC_FOUND_ROWS, or a static limit exceeding
+// [plan.MaxSampleLimit] are left unchanged because ordinal seeks must sample
+// uniformly across the entire index.
 func replaceOrderByRand(
 	ctx *sql.Context,
 	a *Analyzer,
@@ -107,8 +112,9 @@ func replaceOrderByRand(
 	})
 }
 
-// selectOrdinalIndex picks the preferred [sql.OrdinalIndex] from |idxs|,
-// preferring the primary index when available.
+// selectOrdinalIndex returns the primary [sql.OrdinalIndex] from |idxs| when
+// present, or the first available one otherwise. Preferring the primary index
+// avoids secondary-to-primary key lookups during row fetches.
 func selectOrdinalIndex(idxs []sql.Index) sql.OrdinalIndex {
 	var candidate sql.OrdinalIndex
 	for _, idx := range idxs {

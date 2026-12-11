@@ -30,22 +30,23 @@ const (
 	sampleMapEntryBytes = 24
 )
 
-// RandomSample samples random ordinal positions from a [sql.OrdinalIndex]
-// for an unseeded ORDER BY RAND() LIMIT.
+// RandomSample draws a uniform random sample of rows from a [sql.OrdinalIndex]
+// to satisfy an unseeded ORDER BY RAND() LIMIT query.
 //
-// It avoids a full table scan and filesort when the sample size stays
-// within MaxSampleLimit.
+// Without ordinal sampling, ORDER BY RAND() LIMIT K must scan the full table
+// and maintain a top-K heap. When the sample size fits within MaxSampleLimit,
+// execution seeks K random positions directly. Otherwise it falls back to TopN
+// using SortConditions.
 type RandomSample struct {
-	// UnaryNode wraps the underlying table node for schema and fallback scans.
 	UnaryNode
 	// Table is the index-addressable table backing ordinal lookups.
 	Table sql.IndexAddressableTable
 	// Index is the ordinal index sampled during execution.
 	Index sql.OrdinalIndex
-	// Limit is the expression yielding the maximum number of sampled rows.
+	// Limit evaluates to the maximum number of rows to return.
 	Limit sql.Expression
-	// SortConditions preserves the original ORDER BY RAND() conditions for
-	// top-N fallback when sampling exceeds MaxSampleLimit at runtime.
+	// SortConditions preserves the original ORDER BY RAND() clause for TopN
+	// fallback.
 	SortConditions sql.SortConditions
 }
 
@@ -53,8 +54,7 @@ var _ sql.Node = (*RandomSample)(nil)
 var _ sql.Expressioner = (*RandomSample)(nil)
 var _ sql.CollationCoercible = (*RandomSample)(nil)
 
-// NewRandomSample returns a new RandomSample node for |tableNode| using
-// |table|, |idx|, |limit|, and fallback |sortConds|.
+// NewRandomSample returns a RandomSample node wrapping |tableNode|.
 func NewRandomSample(
 	tableNode sql.TableNode,
 	table sql.IndexAddressableTable,
@@ -71,11 +71,12 @@ func NewRandomSample(
 	}
 }
 
-// MaxSampleLimit returns the largest sample size eligible for ordinal
-// lookups on |idx| given |totalRows| and the session's [sort_buffer_size]
-// in |ctx|.
+// MaxSampleLimit returns the largest sample size eligible for RandomSample on
+// |idx| given |totalRows|, taking the minimum of the engine's seek threshold
+// and maxMemorySampleLimit.
 //
-// [sort_buffer_size]: https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_sort_buffer_size
+// Both the analyzer and executor call this function so planning and runtime
+// fallback decisions agree.
 func MaxSampleLimit(ctx *sql.Context, idx sql.OrdinalIndex, totalRows uint64) int64 {
 	return min(maxMemorySampleLimit(ctx), idx.MaxSampleLimit(ctx, totalRows))
 }
@@ -149,10 +150,12 @@ func (r *RandomSample) IsReadOnly() bool {
 	return true
 }
 
-// maxMemorySampleLimit derives the maximum number of sampled ordinals that fit
-// within MySQL's official [sort_buffer_size] session variable (default 256 KiB,
-// min 32 KiB). MySQL has no ordinal-sampling variable of its own, so we reuse
-// sort_buffer_size as the per-query memory budget for the deduplication map.
+// maxMemorySampleLimit computes how many deduplication-map entries fit in
+// MySQL's [sort_buffer_size] session variable (default 256 KiB, min 32 KiB).
+//
+// Because MySQL has no dedicated random-sampling variable, reusing
+// sort_buffer_size bounds per-query sampling memory with the standard sort
+// budget, falling back to defaultSampleLimit when unavailable.
 //
 // [sort_buffer_size]: https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_sort_buffer_size
 func maxMemorySampleLimit(ctx *sql.Context) int64 {
