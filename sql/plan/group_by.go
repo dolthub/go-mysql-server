@@ -32,6 +32,9 @@ type GroupBy struct {
 	UnaryNode
 	SelectDeps   []sql.Expression
 	GroupByExprs []sql.Expression
+	// Rollup is true for GROUP BY ... WITH ROLLUP: besides a row for each group, the node returns a super-aggregate
+	// row for each prefix of the grouping expressions, in which the grouping expressions left out are NULL.
+	Rollup bool
 }
 
 var _ sql.Expressioner = (*GroupBy)(nil)
@@ -50,6 +53,40 @@ func NewGroupBy(selectDeps, groupByExprs []sql.Expression, child sql.Node) *Grou
 		SelectDeps:   selectDeps,
 		GroupByExprs: groupByExprs,
 	}
+}
+
+// WithRollup returns a copy of this GroupBy with WITH ROLLUP set to |rollup|.
+func (g *GroupBy) WithRollup(rollup bool) *GroupBy {
+	ng := *g
+	ng.Rollup = rollup
+	return &ng
+}
+
+// RollupGroupingIndexes returns, for each of |selectDeps|, the index of the grouping expression in |groupByExprs| it
+// returns, or -1 when it returns none. With ROLLUP, a select dependency that returns a grouping expression is NULL
+// in the super-aggregate rows that leave that expression out.
+func RollupGroupingIndexes(selectDeps, groupByExprs []sql.Expression) []int {
+	indexes := make([]int, len(selectDeps))
+	for i, dep := range selectDeps {
+		indexes[i] = -1
+		for j, grouping := range groupByExprs {
+			if sameGroupingExpression(dep, grouping) {
+				indexes[i] = j
+				break
+			}
+		}
+	}
+	return indexes
+}
+
+// sameGroupingExpression reports whether the select dependency |dep| returns the grouping expression |grouping|.
+func sameGroupingExpression(dep, grouping sql.Expression) bool {
+	if depId, ok := dep.(sql.IdExpression); ok {
+		if groupingId, ok := grouping.(sql.IdExpression); ok && depId.Id() != 0 && depId.Id() == groupingId.Id() {
+			return true
+		}
+	}
+	return dep.String() == grouping.String()
 }
 
 // Resolved implements the Resolvable interface.
@@ -93,6 +130,15 @@ func (g *GroupBy) Schema(ctx *sql.Context) sql.Schema {
 		}
 	}
 
+	if g.Rollup {
+		// Super-aggregate rows return NULL for the grouping expressions they leave out
+		for i, j := range RollupGroupingIndexes(g.SelectDeps, g.GroupByExprs) {
+			if j >= 0 {
+				s[i].Nullable = true
+			}
+		}
+	}
+
 	return s
 }
 
@@ -102,7 +148,7 @@ func (g *GroupBy) WithChildren(ctx *sql.Context, children ...sql.Node) (sql.Node
 		return nil, sql.ErrInvalidChildrenNumber.New(g, len(children), 1)
 	}
 
-	return NewGroupBy(g.SelectDeps, g.GroupByExprs, children[0]), nil
+	return NewGroupBy(g.SelectDeps, g.GroupByExprs, children[0]).WithRollup(g.Rollup), nil
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -123,7 +169,7 @@ func (g *GroupBy) WithExpressions(ctx *sql.Context, exprs ...sql.Expression) (sq
 	grouping := make([]sql.Expression, len(g.GroupByExprs))
 	copy(grouping, exprs[len(g.SelectDeps):])
 
-	return NewGroupBy(agg, grouping, g.Child), nil
+	return NewGroupBy(agg, grouping, g.Child).WithRollup(g.Rollup), nil
 }
 
 func (g *GroupBy) String() string {
@@ -142,7 +188,7 @@ func (g *GroupBy) String() string {
 
 	_ = pr.WriteChildren(
 		fmt.Sprintf("select: %s", strings.Join(selectDeps, ", ")),
-		fmt.Sprintf("group: %s", strings.Join(grouping, ", ")),
+		fmt.Sprintf("group: %s%s", strings.Join(grouping, ", "), g.rollupString()),
 		g.Child.String(),
 	)
 	return pr.String()
@@ -164,7 +210,7 @@ func (g *GroupBy) DebugString(ctx *sql.Context) string {
 
 	_ = pr.WriteChildren(
 		fmt.Sprintf("select: %s", strings.Join(selectDeps, ", ")),
-		fmt.Sprintf("group: %s", strings.Join(grouping, ", ")),
+		fmt.Sprintf("group: %s%s", strings.Join(grouping, ", "), g.rollupString()),
 		sql.DebugString(ctx, g.Child),
 	)
 	return pr.String()
@@ -186,7 +232,7 @@ func (g *GroupBy) Describe(ctx *sql.Context, options sql.DescribeOptions) string
 
 	_ = pr.WriteChildren(
 		fmt.Sprintf("select: %s", strings.Join(selectDeps, ", ")),
-		fmt.Sprintf("group: %s", strings.Join(grouping, ", ")),
+		fmt.Sprintf("group: %s%s", strings.Join(grouping, ", "), g.rollupString()),
 		sql.Describe(ctx, g.Child, options),
 	)
 	return pr.String()
@@ -203,4 +249,12 @@ func (g *GroupBy) Expressions() []sql.Expression {
 // ProjectedExprs implements the sql.Projector interface
 func (g *GroupBy) ProjectedExprs() []sql.Expression {
 	return g.SelectDeps
+}
+
+// rollupString is the suffix the GroupBy's descriptions add to its grouping expressions for WITH ROLLUP.
+func (g *GroupBy) rollupString() string {
+	if g.Rollup {
+		return " WITH ROLLUP"
+	}
+	return ""
 }

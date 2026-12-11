@@ -772,6 +772,10 @@ func TestOrderByGroupBy(t *testing.T, harness Harness) {
 	for _, tt := range queries.GroupByScriptTests {
 		TestScript(t, harness, tt)
 	}
+	for _, tt := range queries.RollupScriptTests {
+		TestScript(t, harness, tt)
+		TestScriptPrepared(t, harness, tt)
+	}
 
 	t.Run("non-deterministic group by", func(t *testing.T) {
 		e := MustNewEngine(t, harness)
