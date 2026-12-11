@@ -362,7 +362,7 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 					}
 
 					if i.onDupWhere != nil {
-						matches, err := i.onDupWhere.Eval(ctx, existing.Append(row))
+						matches, err := sql.EvaluateCondition(ctx, i.onDupWhere, existing.Append(row))
 						if err != nil {
 							return nil, false, err
 						}
