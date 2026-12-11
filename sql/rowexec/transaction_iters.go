@@ -134,7 +134,9 @@ func (t *TransactionCommittingIter) IsValueRowIter(ctx *sql.Context) bool {
 
 // WriteNextValueRow implements the sql.ValueRowWriter interface.
 func (t *TransactionCommittingIter) WriteNextValueRow(ctx *sql.Context, row sql.ValueRow) error {
-	return t.childIter.(sql.ValueRowWriter).WriteNextValueRow(ctx, row)
+	err := t.childIter.(sql.ValueRowWriter).WriteNextValueRow(ctx, row)
+	t.noteErr(err)
+	return err
 }
 
 // IsValueRowIter implements the sql.ValueRowIter interface.

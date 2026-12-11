@@ -72,6 +72,16 @@ func (i failingIter) Next(*sql.Context) (sql.Row, error) {
 }
 func (i failingIter) Close(*sql.Context) error { return i.closeErr }
 
+func (i failingIter) IsValueRowWriter(*sql.Context) bool { return true }
+func (i failingIter) Columns() sql.ColSet                { return sql.ColSet{} }
+func (i failingIter) WriteNextValueRow(*sql.Context, sql.ValueRow) error {
+	if i.nextErr != nil {
+		return i.nextErr
+	}
+
+	return io.EOF
+}
+
 // TestTransactionCommittingIterFailedStatement checks that an autocommit statement commits its transaction only if it
 // succeeds. One that fails, while running or while closing, rolls its transaction back. In a caller's transaction, a
 // failed statement leaves the transaction open, and only a DDL statement that succeeds commits it.
@@ -159,25 +169,33 @@ func TestTransactionCommittingIterLostTransaction(t *testing.T) {
 		{name: "row lock deadlock in autocommit transaction", err: sql.ErrRowLockDeadlock.New(), lost: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			sess := &commitCountingSession{BaseSession: sql.NewBaseSession()}
-			ctx := sql.NewContext(context.Background(), sql.WithSession(sess))
-			ctx.SetTransaction(testTransaction{})
-			ctx.SetIgnoreAutoCommit(tt.explicit)
+			for _, valueRowWriter := range []bool{false, true} {
+				sess := &commitCountingSession{BaseSession: sql.NewBaseSession()}
+				ctx := sql.NewContext(context.Background(), sql.WithSession(sess))
+				ctx.SetTransaction(testTransaction{})
+				ctx.SetIgnoreAutoCommit(tt.explicit)
 
-			iter := &TransactionCommittingIter{childIter: failingIter{nextErr: tt.err}, autoCommit: true}
-			_, err := iter.Next(ctx)
-			require.Equal(t, tt.err, err)
-			require.NoError(t, iter.Close(ctx))
+				iter := &TransactionCommittingIter{childIter: failingIter{nextErr: tt.err}, autoCommit: true}
+				var err error
+				if valueRowWriter {
+					err = iter.WriteNextValueRow(ctx, nil)
+				} else {
+					_, err = iter.Next(ctx)
+				}
 
-			require.Zero(t, sess.commits)
-			if tt.lost {
-				require.Equal(t, 1, sess.rollbacks)
-				require.Nil(t, ctx.GetTransaction())
-				require.False(t, ctx.GetIgnoreAutoCommit())
-			} else {
-				require.Zero(t, sess.rollbacks)
-				require.NotNil(t, ctx.GetTransaction())
-				require.True(t, ctx.GetIgnoreAutoCommit())
+				require.Equal(t, tt.err, err)
+				require.NoError(t, iter.Close(ctx))
+
+				require.Zero(t, sess.commits)
+				if tt.lost {
+					require.Equal(t, 1, sess.rollbacks)
+					require.Nil(t, ctx.GetTransaction())
+					require.False(t, ctx.GetIgnoreAutoCommit())
+				} else {
+					require.Zero(t, sess.rollbacks)
+					require.NotNil(t, ctx.GetTransaction())
+					require.True(t, ctx.GetIgnoreAutoCommit())
+				}
 			}
 		})
 	}
