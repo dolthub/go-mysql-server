@@ -16,7 +16,6 @@ package planbuilder
 
 import (
 	"fmt"
-	"slices"
 
 	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 
@@ -67,8 +66,6 @@ func (b *Builder) buildSelectStmt(inScope *scope, s ast.SelectStatement) (outSco
 	return
 }
 
-// buildSelect binds and plans a SELECT statement |s| against |inScope| and
-// returns its output scope.
 func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 	// General order of binding:
 	// 1) Get definitions in FROM.
@@ -136,13 +133,7 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 		b.attachHaving(outScope, having)
 	}
 
-	var sortAfterDistinct bool
-	if s.QueryOpts.Distinct && len(s.QueryOpts.DistinctOn) == 0 {
-		sortAfterDistinct = bindSortToProjection(b.ctx, projScope, orderByScope, s.Limit != nil)
-	}
-	if !sortAfterDistinct {
-		b.buildOrderBy(outScope, orderByScope)
-	}
+	b.buildOrderBy(outScope, orderByScope)
 
 	// Last level projection restricts outputs to target projections.
 	b.buildProjection(outScope, projScope)
@@ -150,9 +141,6 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 
 	if err := b.buildDistinct(outScope, s.QueryOpts.Distinct, s.QueryOpts.DistinctOn); err != nil {
 		b.handleErr(err)
-	}
-	if sortAfterDistinct {
-		b.buildOrderBy(outScope, orderByScope)
 	}
 
 	// OFFSET and LIMIT are last
@@ -263,77 +251,6 @@ func (b *Builder) buildDistinct(inScope *scope, distinct bool, distinctOn ast.Ex
 	var err error
 	inScope.node, err = b.f.buildDistinct(b.ctx, inScope.node, inScope.refsSubquery, distinctOnExprs)
 	return err
-}
-
-// bindSortToProjection rebinds every sort key in |orderByScope| to an output
-// column of |projScope| so sorting can run above DISTINCT on fewer rows.
-//
-// Keys match by column ID first, then by exact (case-sensitive) deterministic
-// expression text. When |hasLimit| is true (for a LIMIT on this SELECT), it
-// declines if an unreferenced output column is computed so LIMIT keeps early
-// termination below the projection. It returns false without modifying either
-// scope when it declines.
-func bindSortToProjection(ctx *sql.Context, projScope, orderByScope *scope, hasLimit bool) bool {
-	if len(orderByScope.cols) == 0 {
-		return false
-	}
-	matched := make([]int, len(orderByScope.cols))
-	for i, oc := range orderByScope.cols {
-		matched[i] = slices.IndexFunc(projScope.cols, func(pc scopeColumn) bool {
-			return oc.id != 0 && pc.id == oc.id
-		})
-		if matched[i] >= 0 {
-			continue
-		}
-		target := unwrapAlias(oc.scalar)
-		if target == nil || expressionIsNonDeterministic(ctx, target) {
-			return false
-		}
-		key := target.String()
-		matched[i] = slices.IndexFunc(projScope.cols, func(pc scopeColumn) bool {
-			e := unwrapAlias(pc.scalar)
-			return e != nil && e.String() == key
-		})
-		if matched[i] < 0 {
-			return false
-		}
-	}
-	if hasLimit {
-		for j, pc := range projScope.cols {
-			switch unwrapAlias(pc.scalar).(type) {
-			case nil, *expression.GetField, *expression.Literal:
-			default:
-				if !slices.Contains(matched, j) {
-					return false
-				}
-			}
-		}
-	}
-	for i, j := range matched {
-		pc := &projScope.cols[j]
-		switch pc.scalar.(type) {
-		case *expression.Literal, *expression.ProcedureParam:
-			orderByScope.cols[i].scalar = pc.scalar
-			continue
-		case nil, sql.IdExpression:
-		default:
-			// Give bare expressions the column ID so execution indexing
-			// resolves the projected slot by ID.
-			alias := expression.NewAlias(ctx, pc.col, pc.scalar).AsUnreferencable().WithId(sql.ColumnId(pc.id))
-			pc.scalar = alias
-			pc.nullable = alias.IsNullable(ctx)
-		}
-		orderByScope.cols[i].scalar = pc.scalarGf()
-	}
-	return true
-}
-
-// unwrapAlias returns the child of |e| when |e| is an Alias, or |e| itself.
-func unwrapAlias(e sql.Expression) sql.Expression {
-	if a, ok := e.(*expression.Alias); ok {
-		return a.Child
-	}
-	return e
 }
 
 func (b *Builder) currentDb() sql.Database {

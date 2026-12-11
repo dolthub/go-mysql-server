@@ -87,6 +87,7 @@ var OnceAfterDefault = []Rule{
 	{Id: applyIndexesFromOuterScopeId, Apply: applyIndexesFromOuterScope},
 	{Id: replaceMinMaxId, Apply: replaceSortedMinMax},
 	{Id: replaceIdxSortId, Apply: replaceIdxSort},
+	{Id: pullUpSortId, Apply: pullUpSort},
 	{Id: eraseProjectionId, Apply: eraseProjection},
 	{Id: flattenDistinctId, Apply: flattenDistinct},
 	{Id: insertTopNId, Apply: insertTopNNodes},

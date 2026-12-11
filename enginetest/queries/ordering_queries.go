@@ -342,30 +342,26 @@ var OrderingScriptTests = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/11504
-		Name: "ORDER BY ordinal with DISTINCT and NULLs",
+		Name:    "ORDER BY ordinal with DISTINCT and NULLs",
+		Dialect: "mysql",
 		SetUpScript: []string{
 			"CREATE TABLE n (id INT PRIMARY KEY, a INT, e DOUBLE);",
 			"INSERT INTO n VALUES (1, 1, 0.5), (2, 2, -1.5), (3, NULL, 2.25), (4, 3, NULL), (5, 1, 3.5), (6, 7, 0), (7, 2, 1e10), (8, 0, -0.25);",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				// postgres sorts NULLs last
-				Dialect:  "mysql",
 				Query:    "SELECT DISTINCT CEIL(a) FROM n ORDER BY 1 LIMIT 3;",
 				Expected: []sql.Row{{nil}, {0}, {1}},
 			},
 			{
-				Dialect:  "mysql",
 				Query:    "SELECT DISTINCT ABS(id), e FROM n ORDER BY 1, 2 LIMIT 4;",
 				Expected: []sql.Row{{1, 0.5}, {2, -1.5}, {3, 2.25}, {4, nil}},
 			},
 			{
-				Dialect:  "mysql",
 				Query:    "SELECT DISTINCT SIGN(e), a FROM n ORDER BY 1 DESC, 2 LIMIT 4;",
 				Expected: []sql.Row{{1, nil}, {1, 1}, {1, 2}, {0, 7}},
 			},
 			{
-				Dialect:  "mysql",
 				Query:    "SELECT DISTINCT CEIL(a) AS x FROM n ORDER BY 1 LIMIT 3;",
 				Expected: []sql.Row{{nil}, {0}, {1}},
 			},
@@ -373,19 +369,18 @@ var OrderingScriptTests = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/11504
-		Name: "ORDER BY expression with DISTINCT preserves literal case",
+		Name:    "ORDER BY expression with DISTINCT preserves literal case",
+		Dialect: "mysql",
 		SetUpScript: []string{
 			"CREATE TABLE tj (id INT PRIMARY KEY, j JSON);",
 			`INSERT INTO tj VALUES (1, '{"A": 2, "a": 1}'), (2, '{"A": 1, "a": 2}');`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Dialect:  "mysql",
 				Query:    "SELECT DISTINCT JSON_EXTRACT(j, '$.A') AS x, JSON_EXTRACT(j, '$.a') AS y FROM tj ORDER BY JSON_EXTRACT(j, '$.A') LIMIT 1;",
 				Expected: []sql.Row{{types.MustJSON("1"), types.MustJSON("2")}},
 			},
 			{
-				Dialect:  "mysql",
 				Query:    "SELECT DISTINCT JSON_EXTRACT(j, '$.A') AS x, JSON_EXTRACT(j, '$.a') AS y FROM tj ORDER BY JSON_EXTRACT(j, '$.A');",
 				Expected: []sql.Row{{types.MustJSON("1"), types.MustJSON("2")}, {types.MustJSON("2"), types.MustJSON("1")}},
 			},

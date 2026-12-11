@@ -741,6 +741,10 @@ func (s *idxScope) finalizeSelf(ctx *sql.Context, n sql.Node) (sql.Node, error) 
 func columnIdsForNode(ctx *sql.Context, n sql.Node) []sql.ColumnId {
 	var ret []sql.ColumnId
 	switch n := n.(type) {
+	case *plan.Project:
+		for i := range n.Projections {
+			ret = append(ret, n.ColId(i))
+		}
 	case sql.Projector:
 		for _, e := range n.ProjectedExprs() {
 			if ide, ok := e.(sql.IdExpression); ok {

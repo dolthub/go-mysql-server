@@ -43,6 +43,9 @@ func (f *factory) log(ctx *sql.Context, s string) {
 	}
 }
 
+// buildProject simplifies |p| by eliminating redundant projections over a
+// [plan.SubqueryAlias] or collapsing stacked [plan.Project] nodes when
+// |subquery| is false.
 func (f *factory) buildProject(ctx *sql.Context, p *plan.Project, subquery bool) (sql.Node, error) {
 	{
 		// todo generalize this. proj->proj with subquery expression alias
@@ -77,7 +80,11 @@ func (f *factory) buildProject(ctx *sql.Context, p *plan.Project, subquery bool)
 					}
 					newP = append(newP, newE)
 				}
-				return plan.NewProject(ctx, newP, p2.Child), nil
+				np, err := p.WithExpressions(ctx, newP...)
+				if err != nil {
+					return nil, err
+				}
+				return np.WithChildren(ctx, p2.Child)
 			}
 		}
 	}
@@ -234,11 +241,12 @@ func (f *factory) buildTableAlias(name string, child sql.Node) (plan.TableIdNode
 	}
 }
 
-// buildDistinct wraps |child| in a plan.Distinct node to deduplicate rows.
+// buildDistinct wraps |child| in a [plan.Distinct] node to deduplicate rows.
 //
-// When |distinctOn| is non-empty, the distinct node is placed below Project so
-// it can read columns omitted from the output, and leading sort keys are
-// checked against |distinctOn|.
+// When |distinctOn| is non-empty and |child| is a [plan.Project], it places
+// [plan.Distinct] below [plan.Project] so deduplication can read unprojected
+// columns, and returns [sql.ErrDistinctOnMatchOrderBy] if an underlying
+// [plan.Sort]'s leading keys do not match |distinctOn|.
 func (f *factory) buildDistinct(ctx *sql.Context, child sql.Node, refsSubquery bool, distinctOn []sql.Expression) (sql.Node, error) {
 	if len(distinctOn) > 0 {
 		if proj, isProj := child.(*plan.Project); isProj {
@@ -262,6 +270,8 @@ func (f *factory) buildDistinct(ctx *sql.Context, child sql.Node, refsSubquery b
 	return plan.NewDistinct(child, distinctOn...), nil
 }
 
+// buildSort wraps |child| in a [plan.Sort] for |exprs|, hoisting an inner
+// [plan.Project] above the sort when |deps| does not reference its aliases.
 func (f *factory) buildSort(ctx *sql.Context, child sql.Node, exprs sql.SortConditions, deps sql.ColSet, subquery bool) (sql.Node, error) {
 	{
 		// The default binder behavior adds a projection before and after
@@ -284,8 +294,11 @@ func (f *factory) buildSort(ctx *sql.Context, child sql.Node, exprs sql.SortCond
 				}
 			}
 			if !aliasCols.Intersects(deps) {
-				newP := plan.NewProject(ctx, p.Projections, plan.NewSort(exprs, p.Child))
-				return f.buildProject(ctx, newP, subquery)
+				newP, err := p.WithChildren(ctx, plan.NewSort(exprs, p.Child))
+				if err != nil {
+					return nil, err
+				}
+				return f.buildProject(ctx, newP.(*plan.Project), subquery)
 			}
 		}
 	}

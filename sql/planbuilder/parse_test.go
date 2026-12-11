@@ -150,10 +150,10 @@ Project
 		{
 			Query: "select distinct abs(y) as a from xy order by abs(y)",
 			ExpectedPlan: `
-Sort(a:4!null ASC nullsFirst)
- └─ Distinct
-     └─ Project
-         ├─ columns: [abs(xy.y:2!null)->a:4]
+Distinct
+ └─ Project
+     ├─ columns: [abs(xy.y:2!null)->a:4]
+     └─ Sort(abs(xy.y:2!null) ASC nullsFirst)
          └─ Table
              ├─ name: xy
              ├─ columns: [x y z]
@@ -164,10 +164,10 @@ Sort(a:4!null ASC nullsFirst)
 		{
 			Query: "select distinct abs(y) as a from xy where x = 1 order by abs(y)",
 			ExpectedPlan: `
-Sort(a:4!null ASC nullsFirst)
- └─ Distinct
-     └─ Project
-         ├─ columns: [abs(xy.y:2!null)->a:4]
+Distinct
+ └─ Project
+     ├─ columns: [abs(xy.y:2!null)->a:4]
+     └─ Sort(abs(xy.y:2!null) ASC nullsFirst)
          └─ Filter
              ├─ Eq
              │   ├─ xy.x:1!null
@@ -182,63 +182,21 @@ Sort(a:4!null ASC nullsFirst)
 		{
 			Query: "select distinct abs(y) as a from xy where x = 1 order by a",
 			ExpectedPlan: `
-Sort(a:4!null ASC nullsFirst)
- └─ Distinct
-     └─ Project
-         ├─ columns: [abs(xy.y:2!null)->a:4]
-         └─ Filter
-             ├─ Eq
-             │   ├─ xy.x:1!null
-             │   └─ 1 (bigint)
-             └─ Table
-                 ├─ name: xy
-                 ├─ columns: [x y z]
-                 ├─ colSet: (1-3)
-                 └─ tableId: 1
-`,
-		},
-		{
-			Query: "select distinct abs(xy.y), xy.y from xy order by 1, 2 limit 3",
-			ExpectedPlan: `
-Limit(3)
- └─ Sort(abs(xy.y):4!null ASC nullsFirst, xy.y:2!null ASC nullsFirst)
-     └─ Distinct
+Distinct
+ └─ Project
+     ├─ columns: [abs(xy.y:2!null)->a:4]
+     └─ Sort(a:4!null ASC nullsFirst)
          └─ Project
-             ├─ columns: [abs(xy.y:2!null)->abs(xy.y), xy.y:2!null]
-             └─ Table
-                 ├─ name: xy
-                 ├─ columns: [x y z]
-                 ├─ colSet: (1-3)
-                 └─ tableId: 1
-`,
-		},
-		{
-			Query: "select distinct x as a, sha2(repeat(y, 128), 256) as b from xy order by x limit 3",
-			ExpectedPlan: `
-Limit(3)
- └─ Distinct
-     └─ Project
-         ├─ columns: [xy.x:1!null->a:4, sha2(repeat(xy.y, 128),256)->b:5]
-         └─ Sort(xy.x:1!null ASC nullsFirst)
-             └─ Table
-                 ├─ name: xy
-                 ├─ columns: [x y z]
-                 ├─ colSet: (1-3)
-                 └─ tableId: 1
-`,
-		},
-		{
-			Query: "select distinct concat(x, 'A') as a, concat(x, 'a') as b from xy order by concat(x, 'A')",
-			ExpectedPlan: `
-Sort(a:4!null ASC nullsFirst)
- └─ Distinct
-     └─ Project
-         ├─ columns: [concat(xy.x:1!null,A (longtext))->a:4, concat(xy.x:1!null,a (longtext))->b:5]
-         └─ Table
-             ├─ name: xy
-             ├─ columns: [x y z]
-             ├─ colSet: (1-3)
-             └─ tableId: 1
+             ├─ columns: [xy.x:1!null, xy.y:2!null, xy.z:3!null, abs(xy.y:2!null)->a:4]
+             └─ Filter
+                 ├─ Eq
+                 │   ├─ xy.x:1!null
+                 │   └─ 1 (bigint)
+                 └─ Table
+                     ├─ name: xy
+                     ├─ columns: [x y z]
+                     ├─ colSet: (1-3)
+                     └─ tableId: 1
 `,
 		},
 		{
