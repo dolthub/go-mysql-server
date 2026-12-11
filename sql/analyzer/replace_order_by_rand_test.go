@@ -31,6 +31,7 @@ import (
 )
 
 func TestReplaceIdxOrderByRand(t *testing.T) {
+	// https://github.com/dolthub/dolt/issues/11900
 	ctx := sql.NewEmptyContext()
 	db := memory.NewDatabase("testdb")
 	tbl, resolvedTable, _ := newMockOrdinalTable(ctx, db, 100, 10)
@@ -87,6 +88,7 @@ func TestReplaceIdxOrderByRand(t *testing.T) {
 }
 
 func TestRandomSampleExecution(t *testing.T) {
+	// https://github.com/dolthub/dolt/issues/11900
 	ctx := sql.NewEmptyContext()
 	db := memory.NewDatabase("testdb")
 	tbl, resolvedTable, idx := newMockOrdinalTable(ctx, db, 100, 20)
@@ -110,6 +112,8 @@ func TestRandomSampleExecution(t *testing.T) {
 	}
 }
 
+// newMockOrdinalTable builds a mock table with |count| rows and an ordinal
+// primary index capped at |maxLimit|.
 func newMockOrdinalTable(
 	ctx *sql.Context,
 	db *memory.Database,
@@ -142,7 +146,10 @@ type mockOrdinalIndex struct {
 
 var _ sql.OrdinalAddressableIndex = (*mockOrdinalIndex)(nil)
 
-func (m *mockOrdinalIndex) Count(*sql.Context) (uint64, error)               { return m.count, nil }
+// Count implements [sql.OrdinalAddressableIndex].
+func (m *mockOrdinalIndex) Count(*sql.Context) (uint64, error) { return m.count, nil }
+
+// MaxOrdinalSampleLimit implements [sql.OrdinalAddressableIndex].
 func (m *mockOrdinalIndex) MaxOrdinalSampleLimit(*sql.Context, uint64) int64 { return m.maxLimit }
 
 type mockOrdinalTable struct {
@@ -152,9 +159,12 @@ type mockOrdinalTable struct {
 
 var _ sql.IndexAddressableTable = (*mockOrdinalTable)(nil)
 
+// GetIndexes implements [sql.IndexAddressableTable].
 func (m *mockOrdinalTable) GetIndexes(*sql.Context) ([]sql.Index, error) {
 	return []sql.Index{m.idx}, nil
 }
+
+// IndexedAccess implements [sql.IndexAddressableTable].
 func (m *mockOrdinalTable) IndexedAccess(*sql.Context, sql.IndexLookup) sql.IndexedTable {
 	return &mockIndexedTable{m}
 }
@@ -165,6 +175,7 @@ type mockIndexedTable struct {
 
 var _ sql.IndexedTable = (*mockIndexedTable)(nil)
 
+// LookupPartitions implements [sql.IndexedTable].
 func (m *mockIndexedTable) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
 	rows := make([]sql.Row, len(lookup.Ordinals))
 	for i, ord := range lookup.Ordinals {
@@ -173,6 +184,7 @@ func (m *mockIndexedTable) LookupPartitions(ctx *sql.Context, lookup sql.IndexLo
 	return sql.PartitionsToPartitionIter(&mockPartition{rows: rows}), nil
 }
 
+// PartitionRows implements [sql.IndexedTable].
 func (m *mockIndexedTable) PartitionRows(ctx *sql.Context, part sql.Partition) (sql.RowIter, error) {
 	return sql.RowsToRowIter(part.(*mockPartition).rows...), nil
 }
@@ -181,6 +193,7 @@ type mockPartition struct {
 	rows []sql.Row
 }
 
+// Key implements [sql.Partition].
 func (m *mockPartition) Key() []byte { return nil }
 
 type nonAddressableTable struct {

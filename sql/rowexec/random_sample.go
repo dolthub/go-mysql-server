@@ -15,6 +15,7 @@
 package rowexec
 
 import (
+	"math"
 	mathrand "math/rand"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -24,6 +25,8 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
+// buildRandomSample builds a [sql.RowIter] that samples random rows
+// from |n| using ordinal lookups or falls back to a top-N random sort.
 func (b *BaseBuilder) buildRandomSample(
 	ctx *sql.Context,
 	n *plan.RandomSample,
@@ -32,19 +35,28 @@ func (b *BaseBuilder) buildRandomSample(
 	span, ctx := ctx.Span("plan.RandomSample")
 
 	limit, err := iters.GetInt64Value(ctx, n.Limit)
-	if err != nil || limit <= 0 {
+	if err != nil {
+		span.End()
+		return nil, err
+	}
+	if limit <= 0 {
 		span.End()
 		return sql.RowsToRowIter(), nil
 	}
 
 	count, err := n.Index.Count(ctx)
-	if err != nil || count == 0 {
+	if err != nil {
+		span.End()
+		return nil, err
+	}
+	if count == 0 {
 		span.End()
 		return sql.RowsToRowIter(), nil
 	}
 
+	sampleSize := min(uint64(limit), count)
 	maxLimit := min(maxMemorySampleLimit(ctx), n.Index.MaxOrdinalSampleLimit(ctx, count))
-	if limit > maxLimit {
+	if count > math.MaxInt64 || int64(sampleSize) > maxLimit {
 		span.End()
 		childIter, err := b.buildNodeExec(ctx, n.TableNode, row)
 		if err != nil {
@@ -65,10 +77,10 @@ func (b *BaseBuilder) buildRandomSample(
 	}
 
 	rng := mathrand.New(mathrand.NewSource(mathrand.Int63()))
-	selected := make(map[uint64]struct{}, limit)
-	ordinals := make([]uint64, 0, limit)
+	selected := make(map[uint64]struct{}, sampleSize)
+	ordinals := make([]uint64, 0, sampleSize)
 
-	for uint64(len(selected)) < uint64(limit) {
+	for uint64(len(selected)) < sampleSize {
 		r := uint64(rng.Int63n(int64(count)))
 		if _, exists := selected[r]; !exists {
 			selected[r] = struct{}{}
@@ -90,7 +102,7 @@ func (b *BaseBuilder) buildRandomSample(
 }
 
 // maxMemorySampleLimit calculates the maximum sample size that fits
-// within MySQL's [sort_buffer_size] in |ctx|.
+// within [sort_buffer_size] in |ctx|.
 //
 // Each selection map entry consumes ~24 bytes in the Go runtime.
 //

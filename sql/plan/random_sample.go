@@ -20,10 +20,10 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 )
 
-// RandomSample executes an unseeded ORDER BY RAND() LIMIT n query by
-// sampling random ordinal positions directly from an underlying
-// [sql.OrdinalAddressableIndex] rather than performing a full table
-// scan and filesort.
+// RandomSample samples random ordinal positions from a
+// [sql.OrdinalAddressableIndex] for an unseeded ORDER BY RAND() LIMIT.
+//
+// It avoids a full table scan and filesort when the sample size is small.
 type RandomSample struct {
 	TableNode sql.TableNode
 	Table     sql.IndexAddressableTable

@@ -242,8 +242,6 @@ type Index interface {
 	IsFullText() bool
 	// IsVector returns whether this index is a Full-Text index
 	IsVector() bool
-	// IsPrimary returns whether this index is a primary key index.
-	IsPrimary() bool
 	// Comment returns the comment for this index
 	Comment() string
 	// IndexType returns the type of this index, e.g. BTREE
@@ -361,8 +359,8 @@ func NewIndexLookup(idx Index, ranges MySQLRangeCollection, isPointLookup, isEmp
 	}
 }
 
-// NewOrdinalIndexLookup creates an [IndexLookup] for a set of
-// discrete 0-based ordinal offsets on an [OrdinalAddressableIndex].
+// NewOrdinalIndexLookup creates an IndexLookup for a set of discrete
+// 0-based ordinal offsets on an OrdinalAddressableIndex.
 func NewOrdinalIndexLookup(idx Index, ordinals ...uint64) IndexLookup {
 	return IndexLookup{Index: idx, Ordinals: ordinals}
 }
@@ -371,6 +369,8 @@ func (il IndexLookup) IsEmpty() bool {
 	return il.Index == nil
 }
 
+// String formats |il| as a human-readable tree showing its index and
+// either ordinal offsets or key ranges.
 func (il IndexLookup) String() string {
 	pr := NewTreePrinter()
 	_ = pr.WriteNode("IndexLookup")
@@ -382,6 +382,8 @@ func (il IndexLookup) String() string {
 	return pr.String()
 }
 
+// DebugString formats |il| with detailed debug representations of its
+// index and either ordinal offsets or key ranges.
 func (il IndexLookup) DebugString(ctx *Context) string {
 	pr := NewTreePrinter()
 	_ = pr.WriteNode("IndexLookup")
@@ -455,8 +457,8 @@ type OpClassIndex interface {
 	OpClasses() []string
 }
 
-// OrdinalAddressableIndex is an extension of [Index] that supports
-// seeking entries by their 0-based ordinal rank in sorted order.
+// OrdinalAddressableIndex extends Index to support seeking entries by
+// their 0-based ordinal rank in sorted order.
 type OrdinalAddressableIndex interface {
 	Index
 	// Count returns the total number of entries in the index.

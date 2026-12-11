@@ -22,7 +22,9 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/transform"
 )
 
-// replaceIdxOrderByRand applies an [OrdinalAddressableIndex] lookup
+const primaryIndexID = "PRIMARY"
+
+// replaceIdxOrderByRand applies a [sql.OrdinalAddressableIndex] lookup
 // when a query sorts by an unseeded RAND() with a LIMIT clause.
 func replaceIdxOrderByRand(
 	ctx *sql.Context,
@@ -87,7 +89,7 @@ func replaceIdxOrderByRand(
 		var candidate sql.OrdinalAddressableIndex
 		for _, idx := range idxs {
 			if ordIdx, ok := idx.(sql.OrdinalAddressableIndex); ok {
-				if idx.IsPrimary() {
+				if idx.ID() == primaryIndexID {
 					candidate = ordIdx
 					break
 				}
