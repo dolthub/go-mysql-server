@@ -63,6 +63,7 @@ func replaceOrderByRand(
 		if a, ok := child.(*plan.TableAlias); ok {
 			alias, child = a, a.Child
 		}
+		// TODO(dolthub/dolt#11900): Support ordinal sampling over indexed ranges.
 		resTbl, ok := child.(*plan.ResolvedTable)
 		if !ok {
 			return node, transform.SameTree, nil
