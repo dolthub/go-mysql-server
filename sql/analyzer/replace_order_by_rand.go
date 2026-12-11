@@ -36,25 +36,11 @@ func replaceOrderByRand(
 	qFlags *sql.QueryFlags,
 ) (sql.Node, transform.TreeIdentity, error) {
 	return transform.Node(ctx, n, func(ctx *sql.Context, node sql.Node) (sql.Node, transform.TreeIdentity, error) {
-		var sortConds sql.SortConditions
-		var limit sql.Expression
-		var child sql.Node
-
-		switch n := node.(type) {
-		case *plan.TopN:
-			if n.CalcFoundRows {
-				return node, transform.SameTree, nil
-			}
-			sortConds, limit, child = n.GetSortConditions(), n.Limit, n.Child
-		case *plan.Limit:
-			s, ok := n.Child.(*plan.Sort)
-			if n.CalcFoundRows || !ok {
-				return node, transform.SameTree, nil
-			}
-			sortConds, limit, child = s.SortConditions, n.Limit, s.Child
-		default:
+		topN, ok := node.(*plan.TopN)
+		if !ok || topN.CalcFoundRows {
 			return node, transform.SameTree, nil
 		}
+		sortConds, limit, child := topN.GetSortConditions(), topN.Limit, topN.Child
 
 		if len(sortConds) != 1 {
 			return node, transform.SameTree, nil

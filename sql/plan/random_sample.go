@@ -36,8 +36,8 @@ const (
 // It avoids a full table scan and filesort when the sample size stays
 // within MaxSampleLimit.
 type RandomSample struct {
-	// TableNode is the underlying table node for schema and fallback scans.
-	TableNode sql.TableNode
+	// UnaryNode wraps the underlying table node for schema and fallback scans.
+	UnaryNode
 	// Table is the index-addressable table backing ordinal lookups.
 	Table sql.IndexAddressableTable
 	// Index is the ordinal index sampled during execution.
@@ -63,7 +63,7 @@ func NewRandomSample(
 	sortConds sql.SortConditions,
 ) *RandomSample {
 	return &RandomSample{
-		TableNode:      tableNode,
+		UnaryNode:      UnaryNode{Child: tableNode},
 		Table:          table,
 		Index:          idx,
 		Limit:          limit,
@@ -82,7 +82,7 @@ func MaxSampleLimit(ctx *sql.Context, idx sql.OrdinalIndex, totalRows uint64) in
 
 // Resolved implements [sql.Node].
 func (r *RandomSample) Resolved() bool {
-	if !r.TableNode.Resolved() || !r.Limit.Resolved() {
+	if !r.UnaryNode.Resolved() || !r.Limit.Resolved() {
 		return false
 	}
 	for _, sc := range r.SortConditions {
@@ -96,18 +96,8 @@ func (r *RandomSample) Resolved() bool {
 // String implements [sql.Node].
 func (r *RandomSample) String() string {
 	pr := sql.NewTreePrinter()
-	_ = pr.WriteNode("RandomSample(%s, %s, %s)", r.TableNode.Name(), r.Index.ID(), r.Limit.String())
+	_ = pr.WriteNode("RandomSample(%s, %s, %s)", r.Table.Name(), r.Index.ID(), r.Limit.String())
 	return pr.String()
-}
-
-// Schema implements [sql.Node].
-func (r *RandomSample) Schema(ctx *sql.Context) sql.Schema {
-	return r.TableNode.Schema(ctx)
-}
-
-// Children implements [sql.Node].
-func (r *RandomSample) Children() []sql.Node {
-	return []sql.Node{r.TableNode}
 }
 
 // WithChildren implements [sql.Node].
@@ -124,7 +114,7 @@ func (r *RandomSample) WithChildren(ctx *sql.Context, children ...sql.Node) (sql
 		return nil, fmt.Errorf("expected underlying table to be sql.IndexAddressableTable, got %T", tn.UnderlyingTable())
 	}
 	ret := *r
-	ret.TableNode = tn
+	ret.Child = tn
 	ret.Table = idxTbl
 	return &ret, nil
 }
@@ -151,7 +141,7 @@ func (r *RandomSample) WithExpressions(ctx *sql.Context, exprs ...sql.Expression
 
 // CollationCoercibility implements [sql.CollationCoercible].
 func (r *RandomSample) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.GetCoercibility(ctx, r.TableNode)
+	return sql.GetCoercibility(ctx, r.Child)
 }
 
 // IsReadOnly implements [sql.ReadOnlyNode].

@@ -56,25 +56,24 @@ func TestSampleOrdinalsDistribution(t *testing.T) {
 	// value at p = 0.001 is 43.82.
 	const chi2Crit = 43.82
 
-	expMarginal := float64(trials*size) / float64(count)
-	var chi2Marginal float64
-	for _, obs := range marginal {
-		d := float64(obs) - expMarginal
-		chi2Marginal += (d * d) / expMarginal
-	}
-
-	expPos := float64(trials) / float64(count)
-	var chi2First, chi2Last float64
-	for i := range count {
-		df := float64(firstPos[i]) - expPos
-		chi2First += (df * df) / expPos
-		dl := float64(lastPos[i]) - expPos
-		chi2Last += (dl * dl) / expPos
-	}
+	chi2Marginal := chi2(marginal[:], float64(trials*size)/float64(count))
+	chi2First := chi2(firstPos[:], float64(trials)/float64(count))
+	chi2Last := chi2(lastPos[:], float64(trials)/float64(count))
 
 	t.Logf("chi2 (df=19, crit@0.001=%.2f): marginal=%.2f firstPos=%.2f lastPos=%.2f",
 		chi2Crit, chi2Marginal, chi2First, chi2Last)
 	require.Less(t, chi2Marginal, chi2Crit)
 	require.Less(t, chi2First, chi2Crit)
 	require.Less(t, chi2Last, chi2Crit)
+}
+
+// chi2 computes Pearson's chi-squared statistic for observed counts |obs|
+// against uniform expected count |exp|.
+func chi2(obs []int, exp float64) float64 {
+	var sum float64
+	for _, o := range obs {
+		d := float64(o) - exp
+		sum += (d * d) / exp
+	}
+	return sum
 }

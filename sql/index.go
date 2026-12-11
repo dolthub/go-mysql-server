@@ -372,26 +372,24 @@ func (il IndexLookup) IsEmpty() bool {
 // String formats |il| as a human-readable tree showing its index and
 // either ordinal offsets or key ranges.
 func (il IndexLookup) String() string {
-	pr := NewTreePrinter()
-	_ = pr.WriteNode("IndexLookup")
-	if len(il.Ordinals) > 0 {
-		pr.WriteChildren(fmt.Sprintf("index: %s", il.Index), fmt.Sprintf("ordinals: %v", il.Ordinals))
-		return pr.String()
-	}
-	pr.WriteChildren(fmt.Sprintf("index: %s", il.Index), fmt.Sprintf("ranges: %s", il.Ranges.String()))
-	return pr.String()
+	return il.format(func() string { return il.Ranges.String() })
 }
 
 // DebugString formats |il| with detailed debug representations of its
 // index and either ordinal offsets or key ranges.
 func (il IndexLookup) DebugString(ctx *Context) string {
+	return il.format(func() string { return il.Ranges.DebugString(ctx) })
+}
+
+// format renders |il| as a tree, calling |ranges| when no ordinals are set.
+func (il IndexLookup) format(ranges func() string) string {
 	pr := NewTreePrinter()
 	_ = pr.WriteNode("IndexLookup")
 	if len(il.Ordinals) > 0 {
 		pr.WriteChildren(fmt.Sprintf("index: %s", il.Index), fmt.Sprintf("ordinals: %v", il.Ordinals))
 		return pr.String()
 	}
-	pr.WriteChildren(fmt.Sprintf("index: %s", il.Index), fmt.Sprintf("ranges: %s", il.Ranges.DebugString(ctx)))
+	pr.WriteChildren(fmt.Sprintf("index: %s", il.Index), fmt.Sprintf("ranges: %s", ranges()))
 	return pr.String()
 }
 
