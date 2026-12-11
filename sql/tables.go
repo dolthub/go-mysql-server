@@ -298,6 +298,15 @@ type PrimaryKeyTable interface {
 	PrimaryKeySchema(ctx *Context) PrimaryKeySchema
 }
 
+// PrimaryKeyOrderedTable is a PrimaryKeyTable whose full scan yields rows in
+// ascending primary key order.
+type PrimaryKeyOrderedTable interface {
+	PrimaryKeyTable
+	// IsPrimaryKeyOrdered reports whether a full scan yields rows in ascending
+	// primary key order.
+	IsPrimaryKeyOrdered() bool
+}
+
 // PrimaryKeyAlterableTable represents a table that supports primary key changes.
 type PrimaryKeyAlterableTable interface {
 	Table

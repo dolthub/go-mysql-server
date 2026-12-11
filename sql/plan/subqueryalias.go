@@ -264,3 +264,8 @@ func (m SubqueryAliasIter) WithColumns(cols sql.ColSet) sql.ValueRowWriter {
 	m.destColumns = cols
 	return m
 }
+
+// PrimaryKeyOrder implements [sql.PrimaryKeyOrderer].
+func (sq *SubqueryAlias) PrimaryKeyOrder(ctx *sql.Context) ([]int, bool, error) {
+	return childPrimaryKeyOrder(ctx, sq.Child)
+}

@@ -176,3 +176,8 @@ func (i *FilterIter) Columns() sql.ColSet {
 func (i *FilterIter) Close(ctx *sql.Context) error {
 	return i.childIter.Close(ctx)
 }
+
+// PrimaryKeyOrder implements [sql.PrimaryKeyOrderer].
+func (p *Filter) PrimaryKeyOrder(ctx *sql.Context) ([]int, bool, error) {
+	return childPrimaryKeyOrder(ctx, p.Child)
+}

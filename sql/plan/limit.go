@@ -94,3 +94,8 @@ func (l Limit) DebugString(ctx *sql.Context) string {
 	_ = pr.WriteChildren(sql.DebugString(ctx, l.Child))
 	return pr.String()
 }
+
+// PrimaryKeyOrder implements [sql.PrimaryKeyOrderer].
+func (l *Limit) PrimaryKeyOrder(ctx *sql.Context) ([]int, bool, error) {
+	return childPrimaryKeyOrder(ctx, l.Child)
+}
