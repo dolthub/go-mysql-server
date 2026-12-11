@@ -685,6 +685,10 @@ func injectBindVarsAndPrepare(
 	var skipTypeConv bool
 	err = sqlparser.Walk(func(n sqlparser.SQLNode) (kontinue bool, err error) {
 		switch sqlVal := n.(type) {
+		case sqlparser.GroupBy, sqlparser.OrderBy:
+			// Integer literals here are column ordinals, which a bind variable can't stand in for: MySQL treats
+			// GROUP BY ? as a constant expression, and the server can't resolve an ordinal when it prepares the query.
+			return false, nil
 		case *sqlparser.UnaryExpr:
 			// Character set introducers require a literal, not a bind variable.
 			// Preserve the entire expression, including any COLLATE clause.

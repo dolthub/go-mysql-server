@@ -768,6 +768,12 @@ func TestQueryPlanScripts(t *testing.T, harness Harness) {
 	}
 }
 
+func TestOrderByGroupByPrepared(t *testing.T, harness Harness) {
+	for _, tt := range queries.GroupByScriptTests {
+		TestScriptPrepared(t, harness, tt)
+	}
+}
+
 func TestOrderByGroupBy(t *testing.T, harness Harness) {
 	for _, tt := range queries.GroupByScriptTests {
 		TestScript(t, harness, tt)

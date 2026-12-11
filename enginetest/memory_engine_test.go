@@ -487,6 +487,10 @@ func TestOrderByGroupBy(t *testing.T) {
 	enginetest.TestOrderByGroupBy(t, enginetest.NewDefaultMemoryHarness())
 }
 
+func TestOrderByGroupByPrepared(t *testing.T) {
+	enginetest.TestOrderByGroupByPrepared(t, enginetest.NewDefaultMemoryHarness())
+}
+
 // TestHavingAggregateInputs verifies HAVING references to grouping columns used as aggregate inputs.
 func TestHavingAggregateInputs(t *testing.T) {
 	// TODO: Move these fixtures to queries.AggregationScriptTests in enginetest/queries/aggregation_script_queries.go

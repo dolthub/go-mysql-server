@@ -117,7 +117,7 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 	// so we can build the FROM clause
 	needsAggregation := b.needsAggregation(fromScope, s)
 	if needsAggregation {
-		outScope = b.buildAggregation(fromScope, projScope, groupingCols, having)
+		outScope = b.buildAggregation(fromScope, projScope, groupingCols, s.GroupByRollup, having)
 	} else if fromScope.windowFuncs != nil {
 		outScope = b.buildWindow(fromScope, projScope)
 	} else {
