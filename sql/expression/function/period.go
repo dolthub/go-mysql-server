@@ -173,8 +173,7 @@ func isValidPeriod(period int64) bool {
 // periodToMonth converts a period to a count of months since year 0. Two-digit years below 70 are in the 2000s, and
 // other two-digit years are in the 1900s. Arithmetic wraps like MySQL's unsigned 64-bit math.
 func periodToMonth(period int64) uint64 {
-	year := uint64(period) / 100
-	year = expandTwoDigitPeriodYear(year)
+	year := uint64(types.TwoDigitYear(int(uint64(period) / 100)))
 	return year*12 + uint64(period)%100 - 1
 }
 
@@ -183,17 +182,6 @@ func monthToPeriod(month uint64) uint64 {
 	if month == 0 {
 		return 0
 	}
-	year := expandTwoDigitPeriodYear(month / 12)
+	year := uint64(types.TwoDigitYear(int(month / 12)))
 	return year*100 + month%12 + 1
-}
-
-func expandTwoDigitPeriodYear(year uint64) uint64 {
-	switch {
-	case year < 70:
-		return year + 2000
-	case year < 100:
-		return year + 1900
-	default:
-		return year
-	}
 }
