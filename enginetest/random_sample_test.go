@@ -134,6 +134,10 @@ func TestRandomSample(t *testing.T) {
 		{
 			// https://github.com/dolthub/dolt/issues/11900
 			Name: "ineligible order by rand queries keep topn plan",
+			SetUpScript: []string{
+				"CREATE TABLE plain (id INT PRIMARY KEY)",
+				"INSERT INTO plain VALUES (1), (2), (3)",
+			},
 			Assertions: []queries.ScriptTestAssertion{
 				{
 					Query:    "SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM tbl ORDER BY RAND() LIMIT 25) s",
@@ -214,6 +218,72 @@ func TestRandomSample(t *testing.T) {
                          └─ Table
                              ├─ name: tbl
                              └─ columns: [id val]
+`,
+				},
+				{
+					Query:    "SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM tbl ORDER BY RAND(), id LIMIT 5) s",
+					Expected: []sql.Row{{int64(5)}},
+					ExpectedPlan: `Project
+ ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]
+ └─ GroupBy
+     ├─ select: COUNT(DISTINCT s.id)
+     ├─ group: 
+     └─ SubqueryAlias
+         ├─ name: s
+         ├─ outerVisibility: false
+         ├─ isLateral: false
+         ├─ cacheable: false
+         ├─ colSet: (4,5)
+         ├─ tableId: 2
+         └─ Limit(5)
+             └─ Project
+                 ├─ columns: [tbl.id:0!null, tbl.val:1]
+                 └─ TopN(Limit: [5 (bigint)]; rand() ASC nullsFirst, tbl.id:0!null ASC nullsFirst)
+                     └─ Table
+                         ├─ name: tbl
+                         ├─ columns: [id val]
+                         ├─ colSet: (1,2)
+                         └─ tableId: 1
+`,
+				},
+				{
+					Query:            "SELECT SQL_CALC_FOUND_ROWS id FROM tbl ORDER BY RAND() LIMIT 5",
+					SkipResultsCheck: true,
+					ExpectedPlan: `Limit(5)
+ └─ Project
+     ├─ columns: [tbl.id:0!null]
+     └─ TopN(Limit: [5 (bigint)]; rand() ASC nullsFirst)
+         └─ ProcessTable
+             └─ Table
+                 ├─ name: tbl
+                 └─ columns: [id]
+`,
+				},
+				{
+					Query:    "SELECT FOUND_ROWS()",
+					Expected: []sql.Row{{int64(100)}},
+				},
+				{
+					Query:    "SELECT COUNT(DISTINCT id) FROM (SELECT id FROM plain ORDER BY RAND() LIMIT 2) s",
+					Expected: []sql.Row{{int64(2)}},
+					ExpectedPlan: `Project
+ ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]
+ └─ GroupBy
+     ├─ select: COUNT(DISTINCT s.id)
+     ├─ group: 
+     └─ SubqueryAlias
+         ├─ name: s
+         ├─ outerVisibility: false
+         ├─ isLateral: false
+         ├─ cacheable: false
+         ├─ colSet: (3)
+         ├─ tableId: 2
+         └─ TopN(Limit: [2 (bigint)]; rand() ASC nullsFirst)
+             └─ Table
+                 ├─ name: plain
+                 ├─ columns: [id]
+                 ├─ colSet: (1)
+                 └─ tableId: 1
 `,
 				},
 			},
