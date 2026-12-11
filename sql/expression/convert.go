@@ -16,11 +16,13 @@ package expression
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dolthub/vitess/go/mysql"
 	"github.com/dolthub/vitess/go/sqltypes"
-	"github.com/sirupsen/logrus"
 	"gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -65,15 +67,15 @@ const (
 type Convert struct {
 	UnaryExpressionStub
 
-	// cachedDecimalType is the cached Decimal type for this convert expression. Because new Decimal types
-	// must be created with their specific scale and precision values, unlike other types, we cache the created
-	// type to avoid re-creating it on every call to Type().
-	cachedDecimalType sql.DecimalType
-
+	// convType is the type expressions will be converted to
+	convType sql.Type
 	// castToType is a string representation of the base type to which we are casting (e.g. "char", "float", "decimal")
 	castToType string
 	// typeLength is the optional length parameter for types that support it (e.g. "char(10)")
 	typeLength int
+	// hasTypeLength is true when a length was explicitly given for a string conversion, e.g. "char(0)". When it is
+	// true, CHAR and BINARY conversions are truncated to |typeLength|.
+	hasTypeLength bool
 	// typeScale is the optional scale parameter for types that support it (e.g. "decimal(10, 2)")
 	typeScale int
 }
@@ -81,13 +83,52 @@ type Convert struct {
 var _ sql.Expression = (*Convert)(nil)
 var _ sql.CollationCoercible = (*Convert)(nil)
 
+// CreateConvertType maps the castToType string to the matching type.
+func CreateConvertType(castToType string, typeLength, typeScale int) (sql.Type, error) {
+	var res sql.Type
+	var err error
+	switch strings.ToLower(castToType) {
+	case ConvertToBinary:
+		res = types.LongBlob
+	case ConvertToChar, ConvertToNChar:
+		res = types.LongText
+	case ConvertToDate:
+		res = types.Date
+	case ConvertToDatetime:
+		res, err = types.CreateDatetimeType(sqltypes.Datetime, typeLength)
+	case ConvertToDecimal:
+		res, err = createConvertedDecimalType(typeLength, typeScale)
+	case ConvertToFloat:
+		res = types.Float32
+	case ConvertToDouble, ConvertToReal:
+		res = types.Float64
+	case ConvertToJSON:
+		res = types.JSON
+	case ConvertToSigned:
+		res = types.Int64
+	case ConvertToTime:
+		res, err = types.CreateTimespanType(typeLength)
+	case ConvertToUnsigned:
+		res = types.Uint64
+	case ConvertToYear:
+		res = types.Year
+	default:
+		res = types.Null
+	}
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
 // NewConvert creates a new Convert expression that will attempt to convert the specified expression |expr| into the
 // |castToType| type. All optional parameters (i.e. typeLength, typeScale, and charset) are omitted and initialized
 // to their zero values.
-func NewConvert(expr sql.Expression, castToType string) *Convert {
+func NewConvert(expr sql.Expression, convType sql.Type, castToType string) *Convert {
 	disableRounding(expr)
 	return &Convert{
 		UnaryExpressionStub: UnaryExpressionStub{Child: expr},
+		convType:            convType,
 		castToType:          strings.ToLower(castToType),
 	}
 }
@@ -95,14 +136,24 @@ func NewConvert(expr sql.Expression, castToType string) *Convert {
 // NewConvertWithLengthAndScale creates a new Convert expression that will attempt to convert |expr| into the
 // |castToType| type, with |typeLength| specifying a length constraint of the converted type, and |typeScale| specifying
 // a scale constraint of the converted type.
-func NewConvertWithLengthAndScale(expr sql.Expression, castToType string, typeLength, typeScale int) *Convert {
+func NewConvertWithLengthAndScale(expr sql.Expression, convType sql.Type, castToType string, typeLength, typeScale int) *Convert {
 	disableRounding(expr)
 	return &Convert{
 		UnaryExpressionStub: UnaryExpressionStub{Child: expr},
+		convType:            convType,
 		castToType:          strings.ToLower(castToType),
 		typeLength:          typeLength,
+		hasTypeLength:       typeLength > 0,
 		typeScale:           typeScale,
 	}
+}
+
+// NewConvertWithExplicitLength creates a new Convert expression like NewConvertWithLengthAndScale, but treats
+// |typeLength| as an explicitly specified length even when it is 0, e.g. "char(0)".
+func NewConvertWithExplicitLength(expr sql.Expression, convType sql.Type, castToType string, typeLength, typeScale int) *Convert {
+	c := NewConvertWithLengthAndScale(expr, convType, castToType, typeLength, typeScale)
+	c.hasTypeLength = true
+	return c
 }
 
 // GetConvertToType returns which type the both left and right values should be converted to.
@@ -155,37 +206,7 @@ func (c *Convert) IsNullable(ctx *sql.Context) bool {
 
 // Type implements the Expression interface.
 func (c *Convert) Type(ctx *sql.Context) sql.Type {
-	switch c.castToType {
-	case ConvertToBinary:
-		return types.LongBlob
-	case ConvertToChar, ConvertToNChar:
-		return types.LongText
-	case ConvertToDate:
-		return types.Date
-	case ConvertToDatetime:
-		return types.MustCreateDatetimeType(sqltypes.Datetime, c.typeLength)
-	case ConvertToDecimal:
-		if c.cachedDecimalType == nil {
-			c.cachedDecimalType = createConvertedDecimalType(c.typeLength, c.typeScale, true)
-		}
-		return c.cachedDecimalType
-	case ConvertToFloat:
-		return types.Float32
-	case ConvertToDouble, ConvertToReal:
-		return types.Float64
-	case ConvertToJSON:
-		return types.JSON
-	case ConvertToSigned:
-		return types.Int64
-	case ConvertToTime:
-		return types.MustCreateTimespanType(c.typeLength)
-	case ConvertToUnsigned:
-		return types.Uint64
-	case ConvertToYear:
-		return types.Year
-	default:
-		return types.Null
-	}
+	return c.convType
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -221,7 +242,7 @@ func (c *Convert) CollationCoercibility(ctx *sql.Context) (collation sql.Collati
 // String implements the Stringer interface.
 func (c *Convert) String() string {
 	extraTypeInfo := ""
-	if c.typeLength > 0 {
+	if c.typeLength > 0 || c.hasTypeLength {
 		if c.typeScale > 0 {
 			extraTypeInfo = fmt.Sprintf("(%d,%d)", c.typeLength, c.typeScale)
 		} else {
@@ -239,7 +260,7 @@ func (c *Convert) DebugString(ctx *sql.Context) string {
 		fmt.Sprintf("type: %v", c.castToType),
 	}
 
-	if c.typeLength > 0 {
+	if c.typeLength > 0 || c.hasTypeLength {
 		children = append(children, fmt.Sprintf("typeLength: %v", c.typeLength))
 	}
 
@@ -258,11 +279,27 @@ func (c *Convert) WithChildren(ctx *sql.Context, children ...sql.Expression) (sq
 	if len(children) != 1 {
 		return nil, sql.ErrInvalidChildrenNumber.New(c, len(children), 1)
 	}
-	return NewConvertWithLengthAndScale(children[0], c.castToType, c.typeLength, c.typeScale), nil
+	nc := *c
+	nc.Child = children[0]
+	disableRounding(nc.Child)
+	return &nc, nil
 }
 
 // Eval implements the Expression interface.
 func (c *Convert) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
+	if c.hasTypeLength && c.typeLength > 0 {
+		switch c.castToType {
+		case ConvertToBinary:
+			if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, "cast_as_binary", int64(c.typeLength), 0, 1); err != nil || exceeded {
+				return nil, err
+			}
+		case ConvertToChar, ConvertToNChar:
+			if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, "cast_as_char", int64(c.typeLength), 0, 1); err != nil || exceeded {
+				return nil, err
+			}
+		}
+	}
+
 	val, err := c.Child.Eval(ctx, row)
 	if err != nil {
 		return nil, err
@@ -276,13 +313,67 @@ func (c *Convert) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	casted, err := convertValue(ctx, val, c.castToType, c.Child.Type(ctx), c.typeLength, c.typeScale)
 	if err != nil {
 		if c.castToType == ConvertToJSON {
-			return nil, ErrConvertExpression.Wrap(err, c.String(), c.castToType)
+			return nil, JsonFunctionError("cast_as_json", 1, err)
 		}
 		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
 		return nil, nil
 	}
 
+	if c.hasTypeLength {
+		return c.truncateToTypeLength(ctx, casted), nil
+	}
+
 	return casted, nil
+}
+
+// truncateToTypeLength truncates the result of a CHAR or BINARY conversion to the explicitly specified type length,
+// measured in characters for CHAR and in bytes for BINARY, and warns when any data is truncated.
+func (c *Convert) truncateToTypeLength(ctx *sql.Context, val any) any {
+	var truncated any
+	var original string
+	switch c.castToType {
+	case ConvertToChar, ConvertToNChar:
+		var s string
+		switch v := val.(type) {
+		case string:
+			s = v
+		case []byte:
+			s = string(v)
+		default:
+			return val
+		}
+
+		if utf8.RuneCountInString(s) <= c.typeLength {
+			return val
+		}
+
+		runes := 0
+		for i := range s {
+			if runes == c.typeLength {
+				truncated = s[:i]
+				break
+			}
+			runes++
+		}
+		original = s
+	case ConvertToBinary:
+		b, ok := val.([]byte)
+		if !ok || len(b) <= c.typeLength {
+			return val
+		}
+
+		truncated = b[:c.typeLength]
+		original = string(b)
+	default:
+		return val
+	}
+
+	typeName := strings.ToUpper(c.castToType)
+	if c.castToType == ConvertToNChar {
+		typeName = strings.ToUpper(ConvertToChar)
+	}
+	ctx.Warn(mysql.ERTruncatedWrongValue, "Truncated incorrect %s(%d) value: '%s'", typeName, c.typeLength, original)
+	return truncated
 }
 
 // convertValue converts a value from its current type to the specified target type for CAST/CONVERT operations.
@@ -318,13 +409,13 @@ func convertValue(ctx *sql.Context, val any, castTo string, origType sql.Type, t
 		if bb, ok := val.([]byte); ok && len(bb) < typeLength {
 			val = append(bb, make([]byte, typeLength-len(bb))...)
 		}
-		return truncateConvertedValue(val, typeLength)
+		return val, nil
 	case ConvertToChar, ConvertToNChar:
 		val, _, err = types.TypeAwareConversion(ctx, val, origType, types.LongText)
 		if err != nil {
 			return nil, nil
 		}
-		return truncateConvertedValue(val, typeLength)
+		return val, nil
 	case ConvertToJSON:
 		val, _, err = types.JSON.Convert(ctx, val)
 		if err != nil {
@@ -333,11 +424,8 @@ func convertValue(ctx *sql.Context, val any, castTo string, origType sql.Type, t
 		return val, nil
 	case ConvertToDate:
 		val, _, err = types.Date.Convert(ctx, val)
-		if err != nil {
-			if !sql.ErrTruncatedIncorrect.Is(err) {
-				return nil, err
-			}
-			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+		if err != nil && !sql.HandleConvertWarning(ctx, err) {
+			return nil, err
 		}
 		return val, nil
 	case ConvertToDatetime:
@@ -347,11 +435,8 @@ func convertValue(ctx *sql.Context, val any, castTo string, origType sql.Type, t
 			return nil, err
 		}
 		val, _, err = dtType.Convert(ctx, val)
-		if err != nil {
-			if !sql.ErrTruncatedIncorrect.Is(err) {
-				return nil, err
-			}
-			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+		if err != nil && !sql.HandleConvertWarning(ctx, err) {
+			return nil, err
 		}
 		return val, nil
 	case ConvertToTime:
@@ -361,20 +446,42 @@ func convertValue(ctx *sql.Context, val any, castTo string, origType sql.Type, t
 			return nil, err
 		}
 		val, _, err = timeType.Convert(ctx, val)
-		if err != nil {
-			if !sql.ErrTruncatedIncorrect.Is(err) {
-				return nil, err
-			}
-			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+		if err != nil && !sql.HandleConvertWarning(ctx, err) {
+			return nil, err
 		}
 		return val, nil
 	case ConvertToDecimal:
-		convType = createConvertedDecimalType(typeLength, typeScale, false)
+		convType, err = createConvertedDecimalType(typeLength, typeScale)
+		if err != nil {
+			return nil, err
+		}
 	case ConvertToFloat:
 		convType = types.Float32
 	case ConvertToDouble, ConvertToReal:
 		convType = types.Float64
 	case ConvertToSigned:
+		if u, ok := val.(uint64); ok {
+			return int64(u), nil
+		}
+
+		if str, ok := val.(string); ok {
+			prefix, truncated := types.TruncateStringToInt(str)
+			u, parseErr := strconv.ParseUint(strings.TrimPrefix(prefix, "+"), 10, 64)
+			if u > math.MaxInt64 {
+				// ParseUint saturates at MaxUint64 on overflow. MySQL returns its
+				// signed complement with only a truncation warning in that case.
+				if truncated || parseErr != nil {
+					ctx.Warn(mysql.ERTruncatedWrongValue, "Truncated incorrect INTEGER value: '%s'", str)
+				}
+
+				if parseErr == nil {
+					ctx.Warn(1105, "Cast to signed converted positive out-of-range integer to its negative complement")
+				}
+
+				return int64(u), nil
+			}
+		}
+
 		convType = types.Int64
 	case ConvertToUnsigned:
 		convType = types.Uint64
@@ -398,47 +505,15 @@ func convertValue(ctx *sql.Context, val any, castTo string, origType sql.Type, t
 	return val, nil
 }
 
-// truncateConvertedValue truncates |val| to the specified |typeLength| if |val|
-// is a string or byte slice. If the typeLength is 0, or if it is greater than
-// the length of |val|, then |val| is simply returned as is. If |val| is not a
-// string or []byte, then an error is returned.
-func truncateConvertedValue(val any, typeLength int) (any, error) {
-	if typeLength <= 0 {
-		return val, nil
-	}
-
-	switch v := val.(type) {
-	case []byte:
-		if len(v) <= typeLength {
-			typeLength = len(v)
-		}
-		return v[:typeLength], nil
-	case string:
-		if len(v) <= typeLength {
-			typeLength = len(v)
-		}
-		return v[:typeLength], nil
-	default:
-		return nil, fmt.Errorf("unsupported type for truncation: %T", val)
-	}
-}
-
-// createConvertedDecimalType creates a new Decimal type with the specified |precision| and |scale|. If a Decimal
-// type cannot be created from the values specified, the internal Decimal type is returned. If |logErrors| is true,
-// an error will also logged to the standard logger. (Setting |logErrors| to false, allows the caller to prevent
-// spurious error message from being logged multiple times for the same error.) This function is intended to be
-// used in places where an error cannot be returned (e.g. Node.Type(ctx) implementations), hence why it logs an error
-// instead of returning one.
-func createConvertedDecimalType(length, scale int, logErrors bool) sql.DecimalType {
-	if length > 0 && scale > 0 {
+// createConvertedDecimalType creates a new Decimal type with the specified |precision| and |scale|.
+// if length and scale are zero, types.InternalDecimalType is returned
+func createConvertedDecimalType(length, scale int) (sql.DecimalType, error) {
+	if length > 0 || scale > 0 {
 		dt, err := types.CreateColumnDecimalType(uint8(length), uint8(scale))
 		if err != nil {
-			if logErrors {
-				logrus.StandardLogger().Errorf("unable to create decimal type with length %d and scale %d: %v", length, scale, err)
-			}
-			return types.InternalDecimalType
+			return nil, err
 		}
-		return dt
+		return dt, nil
 	}
-	return types.InternalDecimalType
+	return types.InternalDecimalType, nil
 }

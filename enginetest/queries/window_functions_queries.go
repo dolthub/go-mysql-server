@@ -19,11 +19,52 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/aggregation"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/testutils"
 )
 
 // WindowFunctionsScriptTests tests window function queries such as rank, dense_rank, percent_rank,
 // first_value, last_value, lead, lag, and the bitwise aggregate functions.
 var WindowFunctionsScriptTests = []ScriptTest{
+	{
+		Name: "window SUM over a DECIMAL column is exact",
+		SetUpScript: []string{
+			"CREATE TABLE decimal_windows (id int primary key, d decimal(6,2))",
+			"INSERT INTO decimal_windows VALUES (1, 0.10), (2, 0.20), (3, NULL), (4, 0.30), (5, NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, SUM(d) OVER (ORDER BY id) FROM decimal_windows ORDER BY id",
+				Expected: []sql.Row{
+					{1, "0.10"},
+					{2, "0.30"},
+					{3, "0.30"},
+					{4, "0.60"},
+					{5, "0.60"},
+				},
+			},
+			{
+				Query: "SELECT id, SUM(d) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM decimal_windows ORDER BY id",
+				Expected: []sql.Row{
+					{1, "0.30"},
+					{2, "0.30"},
+					{3, "0.50"},
+					{4, "0.30"},
+					{5, "0.30"},
+				},
+			},
+			{
+				// Frames holding only NULLs, or no rows at all, still sum to NULL.
+				Query: "SELECT id, SUM(d) OVER (ORDER BY id ROWS BETWEEN 2 FOLLOWING AND 3 FOLLOWING) FROM decimal_windows ORDER BY id",
+				Expected: []sql.Row{
+					{1, "0.30"},
+					{2, "0.30"},
+					{3, nil},
+					{4, nil},
+					{5, nil},
+				},
+			},
+		},
+	},
 	{
 		Name: "nondeterministic window expressions are evaluated independently",
 		SetUpScript: []string{
@@ -45,6 +86,47 @@ var WindowFunctionsScriptTests = []ScriptTest{
 			{
 				Query:    "SELECT COUNT(DISTINCT a), COUNT(DISTINCT b), MIN(a <> b) FROM (SELECT LAST_VALUE(UUID()) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) AS a, LAST_VALUE(UUID()) OVER (ORDER BY id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) AS b FROM nondeterministic_windows) q",
 				Expected: []sql.Row{{int64(1), int64(1), true}},
+			},
+		},
+	},
+	{
+		Name: "regexp functions inside window aggregates are evaluated in every partition",
+		SetUpScript: []string{
+			"CREATE TABLE regexp_windows (g int primary key, v int not null, s varchar(8) not null)",
+			"INSERT INTO regexp_windows VALUES (0, 10, 'a'), (1, 50, 'a'), (2, 7, 'b')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT g, SUM(CASE WHEN REGEXP_LIKE(s, 'a') THEN v ELSE 0 END) OVER (PARTITION BY g) AS total FROM regexp_windows ORDER BY g",
+				Expected: []sql.Row{
+					{0, float64(10)},
+					{1, float64(50)},
+					{2, float64(0)},
+				},
+			},
+			{
+				Query: "SELECT g, SUM(REGEXP_INSTR(s, 'a')) OVER (PARTITION BY g) AS pos FROM regexp_windows ORDER BY g",
+				Expected: []sql.Row{
+					{0, float64(1)},
+					{1, float64(1)},
+					{2, float64(0)},
+				},
+			},
+			{
+				Query: "SELECT g, MAX(REGEXP_SUBSTR(s, 'a')) OVER (PARTITION BY g) AS m FROM regexp_windows ORDER BY g",
+				Expected: []sql.Row{
+					{0, "a"},
+					{1, "a"},
+					{2, nil},
+				},
+			},
+			{
+				Query: "SELECT g, MAX(REGEXP_REPLACE(s, 'a', 'x')) OVER (PARTITION BY g) AS m FROM regexp_windows ORDER BY g",
+				Expected: []sql.Row{
+					{0, "x"},
+					{1, "x"},
+					{2, "b"},
+				},
 			},
 		},
 	},
@@ -76,6 +158,35 @@ var WindowFunctionsScriptTests = []ScriptTest{
 			{
 				Query:    "SELECT g, ROW_NUMBER() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING g = 1 ORDER BY g",
 				Expected: []sql.Row{{1, int64(1)}},
+			},
+			{
+				Query:    "SELECT g, ROW_NUMBER() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING COUNT(*) = 2 ORDER BY g",
+				Expected: []sql.Row{{0, int64(1)}},
+			},
+			{
+				// https://github.com/dolthub/dolt/issues/12283
+				Query:       "SELECT COUNT(*), v, LAG(v) OVER (ORDER BY id) AS prev FROM grouped_window HAVING prev IS NULL",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, COUNT(*) AS n, LAG(g) OVER (ORDER BY g) AS prev FROM grouped_window GROUP BY g HAVING prev IS NOT NULL",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, ROW_NUMBER() OVER (ORDER BY g) + 1 AS r FROM grouped_window GROUP BY g HAVING r > 1",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, RANK() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING COUNT(*) > 1 AND r > 1",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, SUM(v) AS s, SUM(SUM(v)) OVER (ORDER BY g) AS running FROM grouped_window GROUP BY g HAVING running > 30",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, ROW_NUMBER() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING (SELECT r) > 1",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
 			},
 			{
 				Query:    "SELECT g, COUNT(*) AS n, ROW_NUMBER() OVER (PARTITION BY g ORDER BY g) AS r FROM grouped_window GROUP BY g ORDER BY g",
@@ -1118,8 +1229,8 @@ ORDER BY id;`,
 		Dialect: "mysql",
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:          "SELECT COUNT(DISTINCT *) OVER () FROM (SELECT 1 AS v) t",
-				ExpectedErrStr: "You have an error in your SQL syntax (errno 1064) (sqlstate 42000)",
+				Query:       "SELECT COUNT(DISTINCT *) OVER () FROM (SELECT 1 AS v) t",
+				ExpectedErr: sql.ErrSyntaxError,
 			},
 			{
 				Query:          "SELECT COUNT(DISTINCT v) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM (SELECT 1 AS id, 1 AS v UNION ALL SELECT 2, 1 UNION ALL SELECT 3, 2) t",
@@ -1915,6 +2026,103 @@ ORDER BY id;`,
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/11856
+		Name: "ordered windows use the implicit RANGE peer frame",
+		SetUpScript: []string{
+			"CREATE TABLE t(id INT PRIMARY KEY, x INT, y INT, v INT, band INT, bor INT, bxor INT);",
+			"INSERT INTO t VALUES (1,1,1,10,15,1,1),(2,1,2,20,11,3,3),(3,2,1,30,6,6,6);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, x, v, LAST_VALUE(v) OVER (ORDER BY x), LAST_VALUE(v) OVER (ORDER BY x RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), LAST_VALUE(v) OVER (ORDER BY x, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t ORDER BY id;",
+				Expected: []sql.Row{
+					{1, 1, 10, 20, 20, 10},
+					{2, 1, 20, 20, 20, 20},
+					{3, 2, 30, 30, 30, 30},
+				},
+			},
+			{
+				Query: "SELECT id, LAST_VALUE(v) OVER (ORDER BY x DESC), LAST_VALUE(v) OVER (ORDER BY x DESC RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t ORDER BY id;",
+				Expected: []sql.Row{
+					{1, 20, 20},
+					{2, 20, 20},
+					{3, 30, 30},
+				},
+			},
+			{
+				Query: "SELECT id, LAST_VALUE(v) OVER (ORDER BY x, y), LAST_VALUE(v) OVER (ORDER BY x, y RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t ORDER BY id;",
+				Expected: []sql.Row{
+					{1, 10, 10},
+					{2, 20, 20},
+					{3, 30, 30},
+				},
+			},
+			{
+				Query: "SELECT id, BIT_AND(band) OVER (ORDER BY x, y), BIT_AND(band) OVER (ORDER BY x, y RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), BIT_OR(bor) OVER (ORDER BY x, y), BIT_OR(bor) OVER (ORDER BY x, y RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), BIT_XOR(bxor) OVER (ORDER BY x, y), BIT_XOR(bxor) OVER (ORDER BY x, y RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t ORDER BY id;",
+				Expected: []sql.Row{
+					{1, uint64(15), uint64(15), uint64(1), uint64(1), uint64(1), uint64(1)},
+					{2, uint64(11), uint64(11), uint64(3), uint64(3), uint64(2), uint64(2)},
+					{3, uint64(2), uint64(2), uint64(7), uint64(7), uint64(4), uint64(4)},
+				},
+			},
+			{
+				Query: "SELECT id, BIT_AND(band) OVER (ORDER BY x), BIT_AND(band) OVER (ORDER BY x RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), BIT_OR(bor) OVER (ORDER BY x), BIT_OR(bor) OVER (ORDER BY x RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), BIT_XOR(bxor) OVER (ORDER BY x), BIT_XOR(bxor) OVER (ORDER BY x RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t ORDER BY id;",
+				Expected: []sql.Row{
+					{1, uint64(11), uint64(11), uint64(3), uint64(3), uint64(2), uint64(2)},
+					{2, uint64(11), uint64(11), uint64(3), uint64(3), uint64(2), uint64(2)},
+					{3, uint64(2), uint64(2), uint64(7), uint64(7), uint64(4), uint64(4)},
+				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11857
+		Name: "ordered BIT_OR uses the implicit running RANGE frame",
+		SetUpScript: []string{
+			"CREATE TABLE t(x INT PRIMARY KEY, bor INT);",
+			"INSERT INTO t VALUES (1,1),(2,2),(3,4);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT x, BIT_OR(bor) OVER (ORDER BY x), BIT_OR(bor) OVER (ORDER BY x RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t ORDER BY x;",
+				Expected: []sql.Row{
+					{1, uint64(1), uint64(1)},
+					{2, uint64(3), uint64(3)},
+					{3, uint64(7), uint64(7)},
+				},
+			},
+		},
+	},
+	{
+		Name: "ordered RANGE peer frames handle NULLs and partition resets",
+		SetUpScript: []string{
+			"CREATE TABLE t(p INT, id INT PRIMARY KEY, x INT, v INT, bor INT);",
+			"INSERT INTO t VALUES (1,1,NULL,10,1),(1,2,NULL,20,2),(1,3,1,30,4),(2,4,NULL,40,8),(2,5,2,50,16);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, LAST_VALUE(v) OVER (PARTITION BY p ORDER BY x IS NOT NULL, x), LAST_VALUE(v) OVER (PARTITION BY p ORDER BY x IS NOT NULL, x RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), BIT_OR(bor) OVER (PARTITION BY p ORDER BY x IS NOT NULL, x), BIT_OR(bor) OVER (PARTITION BY p ORDER BY x IS NOT NULL, x RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t ORDER BY id;",
+				Expected: []sql.Row{
+					{1, 20, 20, uint64(3), uint64(3)},
+					{2, 20, 20, uint64(3), uint64(3)},
+					{3, 30, 30, uint64(7), uint64(7)},
+					{4, 40, 40, uint64(8), uint64(8)},
+					{5, 50, 50, uint64(24), uint64(24)},
+				},
+			},
+			{
+				Query: "SELECT id, LAST_VALUE(v) OVER (PARTITION BY p ORDER BY x IS NULL, x DESC), LAST_VALUE(v) OVER (PARTITION BY p ORDER BY x IS NULL, x DESC RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), BIT_OR(bor) OVER (PARTITION BY p ORDER BY x IS NULL, x DESC), BIT_OR(bor) OVER (PARTITION BY p ORDER BY x IS NULL, x DESC RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t ORDER BY id;",
+				Expected: []sql.Row{
+					{1, 20, 20, uint64(7), uint64(7)},
+					{2, 20, 20, uint64(7), uint64(7)},
+					{3, 30, 30, uint64(4), uint64(4)},
+					{4, 40, 40, uint64(24), uint64(24)},
+					{5, 50, 50, uint64(16), uint64(16)},
+				},
+			},
+		},
+	},
+	{
 		Name: "format with window function",
 		SetUpScript: []string{
 			"CREATE TABLE t(locale TINYINT);",
@@ -2003,6 +2211,39 @@ FROM (
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/11855
+		Name: "qualified window operands with colliding display strings",
+		SetUpScript: []string{
+			"CREATE TABLE t(id INT PRIMARY KEY, `a.b` INT);",
+			"CREATE TABLE u(id INT PRIMARY KEY, b INT);",
+			"INSERT INTO t VALUES (1,10),(2,10);",
+			"INSERT INTO u VALUES (1,100),(2,200);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT t.id, SUM(t.`a.b`) OVER () AS s1, SUM(`t.a`.b) OVER () AS s2 FROM t JOIN u AS `t.a` ON t.id = `t.a`.id ORDER BY t.id;",
+				Expected: []sql.Row{
+					{1, float64(20), float64(300)},
+					{2, float64(20), float64(300)},
+				},
+			},
+			{
+				Query: "SELECT t.id, SUM(t.id) OVER (PARTITION BY t.`a.b`) AS s1, SUM(t.id) OVER (PARTITION BY `t.a`.b) AS s2 FROM t JOIN u AS `t.a` ON t.id = `t.a`.id ORDER BY t.id;",
+				Expected: []sql.Row{
+					{1, float64(3), float64(1)},
+					{2, float64(3), float64(2)},
+				},
+			},
+			{
+				Query: "SELECT t.id, SUM(t.id) OVER (ORDER BY t.`a.b`) AS s1, SUM(t.id) OVER (ORDER BY `t.a`.b) AS s2 FROM t JOIN u AS `t.a` ON t.id = `t.a`.id ORDER BY t.id;",
+				Expected: []sql.Row{
+					{1, float64(3), float64(1)},
+					{2, float64(3), float64(3)},
+				},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11465
 		Name: "min window function empty leading rows",
 		SetUpScript: []string{
@@ -2068,6 +2309,39 @@ ORDER BY id;`,
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/11418
+		Name: "repeated window expression in ORDER BY",
+		SetUpScript: []string{
+			`CREATE TABLE t(id INT PRIMARY KEY, g INT, v INT NOT NULL);`,
+			`INSERT INTO t VALUES (1, 0, 10), (2, 0, -2);`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT id, g,
+       SUM(v) OVER (
+         PARTITION BY g ORDER BY id ASC
+         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+       ) AS wf
+FROM t
+ORDER BY SUM(v) OVER (
+           PARTITION BY g ORDER BY id ASC
+           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+         ), id;`,
+				Expected: []sql.Row{
+					{2, int64(0), float64(8)},
+					{1, int64(0), float64(10)},
+				},
+			},
+			{
+				// test for non-deterministic function
+				Query: `SELECT id, FIRST_VALUE(UUID()) OVER (ORDER BY id) AS f
+FROM t
+ORDER BY FIRST_VALUE(UUID()) OVER (ORDER BY id), id;`,
+				Expected: []sql.Row{{1, testutils.UUIDStringValidator{}}, {2, testutils.UUIDStringValidator{}}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11421
 		Name: "exists subquery with window function",
 		SetUpScript: []string{
@@ -2075,11 +2349,29 @@ ORDER BY id;`,
 			`CREATE TABLE u(x INT);`,
 			`INSERT INTO t VALUES (1,1),(2,2),(3,3);`,
 			`INSERT INTO u VALUES (1),(1),(2);`,
+			`CREATE TABLE u2(x INT, y INT);`,
+			`INSERT INTO u2 VALUES (1,10),(1,20),(2,30);`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
 				Query:    `SELECT id FROM t WHERE EXISTS (SELECT ROW_NUMBER() OVER () FROM u WHERE u.x = t.a) ORDER BY id;`,
 				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE NOT EXISTS (SELECT ROW_NUMBER() OVER () FROM u WHERE u.x = t.a) ORDER BY id",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE EXISTS (SELECT ROW_NUMBER() OVER (PARTITION BY u2.y), RANK() OVER (ORDER BY u2.y) FROM u2 WHERE u2.x = t.a) ORDER BY id",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE NOT EXISTS (SELECT ROW_NUMBER() OVER (PARTITION BY u2.y), RANK() OVER (ORDER BY u2.y) FROM u2 WHERE u2.x = t.a) ORDER BY id",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE NOT EXISTS (SELECT ROW_NUMBER() OVER () FROM u) ORDER BY id",
+				Expected: []sql.Row{},
 			},
 		},
 	},
@@ -2117,6 +2409,67 @@ ORDER BY id;`,
 ) sub
 WHERE total <> fourcount + twosum;`,
 				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11558
+		Name:    "default backslash escaping in LIKE expression inside window child",
+		Dialect: "mysql",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT FIRST_VALUE('a_%' LIKE 'a\\_\\%') OVER () AS default_x1, " +
+					"FIRST_VALUE('aX%' LIKE 'a\\_\\%') OVER () AS default_x2, " +
+					"FIRST_VALUE('a_%' LIKE 'a!_!%' ESCAPE '!') OVER () AS explicit_x1, " +
+					"FIRST_VALUE('aX%' LIKE 'a!_!%' ESCAPE '!') OVER () AS explicit_x2 " +
+					"FROM (SELECT 1 AS z) q;",
+				Expected: []sql.Row{
+					{true, false, true, false},
+				},
+			},
+		},
+	},
+	{
+		Name:    "window over datetime columns that are converted to number",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int primary key, d date, dt datetime(3));",
+			"insert into t values (1, '2024-01-01', '2024-01-01 12:34:56.123'), (2, '2024-01-02', '2024-01-02 21:43:55.444');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select i, first_value(d) over (order by i) + 0, first_value(dt) over (order by i) + 0 from t order by i;",
+				Expected: []sql.Row{
+					{1, 20240101, "20240101123456.123"},
+					{2, 20240101, "20240101123456.123"},
+				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12684
+		Name:    "star arguments in window functions",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int primary key);",
+			"insert into t values (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT MAX(*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT ROW_NUMBER(*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT COUNT(t.*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:    "SELECT COUNT(*) OVER () FROM t",
+				Expected: []sql.Row{{1}},
 			},
 		},
 	},
@@ -2257,6 +2610,48 @@ var WindowRangeFramesScriptTests = []ScriptTest{
 			{
 				Query:    `SELECT sum(y) over (partition by y range between current row and current row) FROM a order by x`,
 				Expected: []sql.Row{{float64(0)}, {float64(2)}, {float64(2)}, {float64(0)}, {float64(2)}, {float64(3)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11858
+		Name: "window range frames with nullable numeric bounds",
+		SetUpScript: []string{
+			"CREATE TABLE nullable_range_bounds (id INT PRIMARY KEY, k INT NULL, v INT NOT NULL)",
+			"INSERT INTO nullable_range_bounds VALUES (1,NULL,10),(2,NULL,20),(3,1,30),(4,2,40),(5,4,50)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT id, k,
+					SUM(v) OVER (
+						ORDER BY k
+						RANGE BETWEEN 1 PRECEDING AND CURRENT ROW
+					) AS total
+					FROM nullable_range_bounds
+					ORDER BY id`,
+				Expected: []sql.Row{
+					{1, nil, float64(30)},
+					{2, nil, float64(30)},
+					{3, 1, float64(30)},
+					{4, 2, float64(70)},
+					{5, 4, float64(50)},
+				},
+			},
+			{
+				Query: `SELECT id, k,
+					SUM(v) OVER (
+						ORDER BY k
+						RANGE BETWEEN CURRENT ROW AND 1 FOLLOWING
+					) AS total
+					FROM nullable_range_bounds
+					ORDER BY id`,
+				Expected: []sql.Row{
+					{1, nil, float64(30)},
+					{2, nil, float64(30)},
+					{3, 1, float64(70)},
+					{4, 2, float64(40)},
+					{5, 4, float64(50)},
+				},
 			},
 		},
 	},

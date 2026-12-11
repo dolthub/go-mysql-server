@@ -41,6 +41,38 @@ func TestJsonCompareNulls(t *testing.T) {
 	})
 }
 
+// TestJsonCompareNonJSON compares a SQL value with a JSON document in both
+// orders. The result must not depend on which side the JSON document is on.
+func TestJsonCompareNonJSON(t *testing.T) {
+	tests := []struct {
+		value interface{}
+		json  string
+		cmp   int
+	}{
+		{int64(1), `1`, 0},
+		{int8(1), `1.0`, 0},
+		{float64(2.5), `1`, 1},
+		{int64(1), `2`, -1},
+		{"x", `"x"`, 0},
+		{"a", `"b"`, -1},
+		// A number has a lower precedence than a string.
+		{int64(1), `"1"`, -1},
+	}
+	for _, test := range tests {
+		t.Run(fmt.Sprintf("%v_%s", test.value, test.json), func(t *testing.T) {
+			doc := types.MustJSON(test.json)
+
+			cmp, err := types.JSON.Compare(t.Context(), test.value, doc)
+			require.NoError(t, err)
+			assert.Equal(t, test.cmp, cmp, "value on the left")
+
+			cmp, err = types.JSON.Compare(t.Context(), doc, test.value)
+			require.NoError(t, err)
+			assert.Equal(t, -test.cmp, cmp, "value on the right")
+		})
+	}
+}
+
 func TestJsonConvert(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 	type testStruct struct {

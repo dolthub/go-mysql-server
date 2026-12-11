@@ -38,7 +38,7 @@ func assignExecIndexes(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Sc
 	}
 	switch n := n.(type) {
 	case *plan.InsertInto:
-		if n.LiteralValueSource && len(n.Checks()) == 0 && !n.OnDupExprs.HasUpdates() && len(n.Returning) == 0 {
+		if n.LiteralValueSource && len(n.Checks()) == 0 && n.OnDup == nil && len(n.Returning) == 0 {
 			return n, transform.SameTree, nil
 		}
 	case *plan.Update:
@@ -475,6 +475,15 @@ func (s *idxScope) visitSelf(ctx *sql.Context, n sql.Node) error {
 		// schema = [oldrow][newrow]
 		destSch := n.Destination.Schema(ctx)
 		srcSch := n.Source.Schema(ctx)
+		// With a table alias, duplicate-key expressions refer to the old row by the alias rather than the table name.
+		oldRowSch := destSch
+		if n.TableAlias != "" {
+			oldRowSch = make(sql.Schema, len(destSch))
+			for i, c := range destSch {
+				oldRowSch[i] = c.Copy()
+				oldRowSch[i].Source = n.TableAlias
+			}
+		}
 		rightSchema := make(sql.Schema, len(destSch)*2)
 		if values, isValues := n.Source.(*plan.Values); isValues {
 			for oldRowIdx, c := range destSch {
@@ -485,7 +494,7 @@ func (s *idxScope) visitSelf(ctx *sql.Context, n sql.Node) error {
 				}
 
 				newRowIdx := len(destSch) + oldRowIdx
-				rightSchema[oldRowIdx] = c
+				rightSchema[oldRowIdx] = oldRowSch[oldRowIdx]
 				rightSchema[newRowIdx] = newC
 			}
 		} else {
@@ -517,7 +526,7 @@ func (s *idxScope) visitSelf(ctx *sql.Context, n sql.Node) error {
 				}
 				newRowIdx := len(destSch) + oldRowIdx
 
-				rightSchema[oldRowIdx] = c
+				rightSchema[oldRowIdx] = oldRowSch[oldRowIdx]
 				rightSchema[newRowIdx] = newC
 			}
 		}
@@ -526,7 +535,12 @@ func (s *idxScope) visitSelf(ctx *sql.Context, n sql.Node) error {
 		rightScope.addSchema(rightSchema)
 		dstScope := s.childScopes[0]
 
-		for _, e := range n.OnDupExprs.AllExpressions() {
+		var onDupExprs []sql.Expression
+		if source := plan.GetOnDuplicateKeyUpdateSource(n.OnDup); source != nil {
+			onDupExprs = source.Expressions()
+		}
+
+		for _, e := range onDupExprs {
 			set, ok := e.(*expression.SetField)
 			if !ok {
 				return fmt.Errorf("on duplicate update expressions should be *expression.SetField; found %T", e)
@@ -624,6 +638,28 @@ func (s *idxScope) visitSelf(ctx *sql.Context, n sql.Node) error {
 	return nil
 }
 
+// finalizeOnDuplicateKeyUpdateSource binds the update path to the finalized destination and assignments.
+func finalizeOnDuplicateKeyUpdateSource(ctx *sql.Context, onDup, destination sql.Node, exprs []sql.Expression) (sql.Node, error) {
+	n, _, err := transform.NodeWithCtx(ctx, onDup, func(ctx *sql.Context, c transform.Context) bool {
+		_, trigger := c.Parent.(*plan.TriggerExecutor)
+		return !trigger || c.ChildNum != 1
+	}, func(ctx *sql.Context, c transform.Context) (sql.Node, transform.TreeIdentity, error) {
+		if source, ok := c.Node.(*plan.OnDuplicateKeyUpdateSource); ok {
+			// Use the finalized destination, including its foreign-key editor.
+			rebound, err := source.WithChildren(ctx, destination)
+			if err != nil {
+				return nil, transform.SameTree, err
+			}
+
+			node, err := rebound.(sql.Expressioner).WithExpressions(ctx, exprs...)
+			return node, transform.NewTree, err
+		}
+
+		return c.Node, transform.SameTree, nil
+	})
+	return n, err
+}
+
 // finalizeSelf builds the output node and fixes the return scope
 func (s *idxScope) finalizeSelf(ctx *sql.Context, n sql.Node) (sql.Node, error) {
 	var err error
@@ -634,10 +670,17 @@ func (s *idxScope) finalizeSelf(ctx *sql.Context, n sql.Node) (sql.Node, error) 
 		nn := *n
 		nn.Source = s.children[0]
 		nn.Destination = s.children[1]
-		// TODO: We could just return nn.WithExpressions if we rearranged how expressions are added to s.expressions to
-		//  match InsertInto.WithExpressions
-		onDupExprsLen := n.OnDupExprs.Length()
-		nn.OnDupExprs, err = n.OnDupExprs.WithExpressions(s.expressions[:onDupExprsLen])
+		// Duplicate assignments use the existing/proposed row scope, while the
+		// remaining insert expressions use the destination scope.
+		onDupExprsLen := 0
+		if source := plan.GetOnDuplicateKeyUpdateSource(nn.OnDup); source != nil {
+			onDupExprsLen = len(source.Expressions())
+			nn.OnDup, err = finalizeOnDuplicateKeyUpdateSource(ctx, nn.OnDup, nn.Destination, s.expressions[:onDupExprsLen])
+			if err != nil {
+				return nil, err
+			}
+		}
+
 		expressionsOffset := onDupExprsLen
 		if n.OnDupWhere != nil {
 			nn.OnDupWhere = s.expressions[expressionsOffset]
@@ -725,9 +768,9 @@ func columnIdsForNode(ctx *sql.Context, n sql.Node) []sql.ColumnId {
 		}
 	case *plan.SetOp:
 		ret = append(ret, columnIdsForNode(ctx, n.Left())...)
-	case *plan.EmptyTable:
+	case *plan.EmptyTable, *plan.ShowIndexes:
 		// ColumnIds are all zero here. The index will be determined based on the column name or by the Projector that
-		// wraps the EmptyTable.
+		// wraps the node.
 		return make([]sql.ColumnId, len(n.Schema(ctx)))
 	case plan.TableIdNode:
 		if rt, ok := n.(*plan.ResolvedTable); ok && plan.IsDualTable(rt.Table) {
@@ -736,17 +779,6 @@ func columnIdsForNode(ctx *sql.Context, n sql.Node) []sql.ColumnId {
 		}
 
 		cols := n.(plan.TableIdNode).Columns()
-		if tn, ok := n.(sql.TableNode); ok {
-			if pkt, ok := tn.UnderlyingTable().(sql.PrimaryKeyTable); ok && len(pkt.PrimaryKeySchema(ctx).Schema) != len(n.Schema(ctx)) {
-				firstcol, _ := cols.Next(1)
-				for _, c := range n.Schema(ctx) {
-					ord := pkt.PrimaryKeySchema(ctx).IndexOfColName(c.Name)
-					colId := firstcol + sql.ColumnId(ord)
-					ret = append(ret, colId)
-				}
-				break
-			}
-		}
 		// TODO: columns are appended in increasing order by ColumnId instead of how they are actually ordered. likely
 		// needs to be fixed
 		cols.ForEach(func(col sql.ColumnId) {

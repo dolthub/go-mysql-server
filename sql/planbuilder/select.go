@@ -29,12 +29,14 @@ import (
 func (b *Builder) buildSelectStmt(inScope *scope, s ast.SelectStatement) (outScope *scope) {
 	// A nested SELECT has its own context, so the defer restores the
 	// outer query's aggregate and window settings when done.
-	defer func(inAgg, inWin bool) {
+	defer func(inAgg, inWin, inAggFilter bool) {
 		b.inAgg = inAgg
 		b.inWindow = inWin
-	}(b.inAgg, b.inWindow)
+		b.inAggFilter = inAggFilter
+	}(b.inAgg, b.inWindow, b.inAggFilter)
 	b.inAgg = false
 	b.inWindow = false
+	b.inAggFilter = false
 
 	switch s := s.(type) {
 	case *ast.Select:
@@ -75,7 +77,13 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 	// 5) Build top-level scopes, replacing aggregation and aliases with
 	//    projections from (4).
 	// 6) Finish with final target projections.
+	parentQueryBlock := inScope.queryBlock
 	fromScope := b.buildFrom(inScope, s.From)
+	fromScope.queryBlock = &queryBlock{
+		source:       fromScope,
+		parent:       parentQueryBlock,
+		correlations: inScope.nearestSubquery(),
+	}
 	if cn, ok := fromScope.node.(sql.CommentedNode); ok && len(s.Comments) > 0 {
 		fromScope.node = cn.WithComment(string(s.Comments[0]))
 	}
@@ -96,15 +104,20 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 	// Find aggregations in order by
 	orderByScope := b.analyzeOrderBy(fromScope, projScope, s.OrderBy)
 
-	// Find aggregations in having
-	b.analyzeHaving(fromScope, projScope, s.Having)
+	var groupingCols []sql.Expression
+	if len(s.GroupBy) > 0 {
+		groupingCols = b.buildGroupingCols(fromScope, projScope, s.GroupBy, s.SelectExprs)
+	}
+
+	// Resolve HAVING before aggregation is finalized so its aggregate functions
+	// are registered with the query blocks that own their arguments.
+	having := b.resolveHaving(fromScope, projScope, s.Having)
 
 	// At this point we've recorded dependencies for higher-level scopes,
 	// so we can build the FROM clause
 	needsAggregation := b.needsAggregation(fromScope, s)
 	if needsAggregation {
-		groupingCols := b.buildGroupingCols(fromScope, projScope, s.GroupBy, s.SelectExprs)
-		outScope = b.buildAggregation(fromScope, projScope, groupingCols, s.Having)
+		outScope = b.buildAggregation(fromScope, projScope, groupingCols, s.GroupByRollup, having)
 	} else if fromScope.windowFuncs != nil {
 		outScope = b.buildWindow(fromScope, projScope)
 	} else {
@@ -117,7 +130,7 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 	// references.
 
 	if !needsAggregation {
-		b.buildHaving(fromScope, projScope, outScope, s.Having)
+		b.attachHaving(outScope, having)
 	}
 
 	b.buildOrderBy(outScope, orderByScope)
@@ -256,6 +269,18 @@ func (b *Builder) currentDb() sql.Database {
 		b.currentDatabase = privilegedDatabase.Unwrap()
 	}
 	return b.currentDatabase
+}
+
+// tryCurrentDb is like currentDb, but returns nil instead of an error when the current database can't be resolved.
+func (b *Builder) tryCurrentDb() sql.Database {
+	if b.currentDatabase == nil {
+		database, err := b.cat.Database(b.ctx, b.ctx.GetCurrentDatabase())
+		if err != nil {
+			return nil
+		}
+		b.currentDatabase = database
+	}
+	return b.currentDb()
 }
 
 // isSchemaDb return true if the current database is sql.SchemaDatabase,

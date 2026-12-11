@@ -82,11 +82,14 @@ func (lit *Literal) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (lit *Literal) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
+	if lit.Typ == nil || types.IsNullType(lit.Typ) {
+		return sql.Collation_binary, sql.CoercibilityIgnorable
+	}
 	if types.IsText(lit.Typ) {
 		collation, _ = lit.Typ.CollationCoercibility(ctx)
-		return collation, 4
+		return collation, sql.CoercibilityCoercible
 	}
-	return sql.Collation_binary, 5
+	return sql.Collation_binary, sql.CoercibilityNumeric
 }
 
 // Eval implements the Expression interface.

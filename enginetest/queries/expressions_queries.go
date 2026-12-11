@@ -1,0 +1,560 @@
+// Copyright 2026 Dolthub, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package queries
+
+import (
+	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/types"
+)
+
+// ExpressionsScriptTests contains self-contained expressions script tests.
+var ExpressionsScriptTests = []ScriptTest{
+
+	{
+		Name:    "coalesce tests",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table c select coalesce(NULL, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select * from c;",
+				Expected: []sql.Row{
+					{1},
+				},
+			},
+			{
+				Query: "select COLUMN_NAME, DATA_TYPE from INFORMATION_SCHEMA.COLUMNS where TABLE_NAME='c';",
+				Expected: []sql.Row{
+					{"coalesce(NULL, 1)", "int"},
+				},
+			},
+		},
+	},
+	{
+		Name: "different cases of function name should result in the same outcome",
+		SetUpScript: []string{
+			"create table t (b binary(2) primary key);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "select hex(*) from t;",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "select HEX(*) from t;",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "select HeX(*) from t;",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+		},
+	},
+	{
+		Name:    "name_const queries",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int primary key);",
+			"insert into t values (1), (2), (3);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select name_const(123, 123)",
+				ExpectedColumns: sql.Schema{
+					{Name: "123", Type: types.Int8, Nullable: false},
+				},
+				Expected: []sql.Row{
+					{123},
+				},
+			},
+			{
+				Query: "select name_const('abc', 123)",
+				ExpectedColumns: sql.Schema{
+					{Name: "abc", Type: types.Int8, Nullable: false},
+				},
+				Expected: []sql.Row{
+					{123},
+				},
+			},
+			{
+				Query: "select name_const('abc', 'abc')",
+				ExpectedColumns: sql.Schema{
+					{Name: "abc", Type: types.Text, Nullable: false},
+				},
+				Expected: []sql.Row{
+					{"abc"},
+				},
+			},
+			{
+				Query: "select name_const(date '2000-01-02', 123)",
+				ExpectedColumns: sql.Schema{
+					{Name: "2000-01-02", Type: types.Int8, Nullable: false},
+				},
+				Expected: []sql.Row{
+					{123},
+				},
+			},
+			{
+				Query: "select name_const('abc', date '2001-02-03')",
+				ExpectedColumns: sql.Schema{
+					{Name: "abc", Type: types.Text, Nullable: false},
+				},
+				Expected: []sql.Row{
+					{"2001-02-03"},
+				},
+			},
+
+			{
+				Query:          "select name_const('abc', 1+1)",
+				ExpectedErrStr: "incorrect arguments to: NAME_CONST",
+			},
+			{
+				Query:          "select name_const(1+1, 123)",
+				ExpectedErrStr: "incorrect arguments to: NAME_CONST",
+			},
+			{
+				Query:          "select name_const(i, 123) from t",
+				ExpectedErrStr: "incorrect arguments to: NAME_CONST",
+			},
+			{
+				Query:          "select name_const(123, i) from t",
+				ExpectedErrStr: "incorrect arguments to: NAME_CONST",
+			},
+			{
+				Query:          "select name_const()",
+				ExpectedErrStr: "incorrect parameter count in the call to native function NAME_CONST",
+			},
+			{
+				Query:          "select name_const(1)",
+				ExpectedErrStr: "incorrect parameter count in the call to native function NAME_CONST",
+			},
+			{
+				Query:          "select name_const(1, 2, 3)",
+				ExpectedErrStr: "incorrect parameter count in the call to native function NAME_CONST",
+			},
+		},
+	},
+	{
+		Name: "coalesce with system types",
+		SetUpScript: []string{
+			"create table t as select @@admin_port as port1, @@port as port2, COALESCE(@@admin_port, @@port) as\n port3;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "describe t;",
+				Expected: []sql.Row{
+					{"port1", "bigint", "YES", "", nil, ""},
+					{"port2", "bigint", "YES", "", nil, ""},
+					{"port3", "bigint", "YES", "", nil, ""},
+				},
+			},
+		},
+	},
+
+	{
+		Name:    "not expression optimization",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int);",
+			"insert into t values (123);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select * from t where 1 = (not(not(i)))",
+				Expected: []sql.Row{
+					{123},
+				},
+			},
+			{
+				Query: "select * from t where true = (not(not(i)))",
+				Expected: []sql.Row{
+					{123},
+				},
+			},
+			{
+				Query: "select * from t where true = (not(not(i = 123)))",
+				Expected: []sql.Row{
+					{123},
+				},
+			},
+			{
+				Query: "select * from t where false = (not(not(i != 123)))",
+				Expected: []sql.Row{
+					{123},
+				},
+			},
+			{
+				Query: "select * from t where i != (false or i);",
+				Expected: []sql.Row{
+					{123},
+				},
+			},
+			{
+				Query: "select * from t where ((true and -1) >= 0);",
+				Expected: []sql.Row{
+					{123},
+				},
+			},
+		},
+	},
+	{
+		Name: "tinyint column does not restrict IF or IFNULL output",
+		// https://github.com/dolthub/dolt/issues/9321
+		SetUpScript: []string{
+			"create table t0 (c0 tinyint);",
+			"insert into t0 values (null);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select ifnull(t0.c0, 128) as ref0 from t0",
+				Expected: []sql.Row{
+					{128},
+				},
+			},
+			{
+				Query:    "select if(t0.c0 = 1, t0.c0, 128) as ref0 from t0",
+				Expected: []sql.Row{{128}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/10243
+		Dialect: "mysql",
+		Name:    "OR filters are simplified to correct type",
+		SetUpScript: []string{
+			"create table t0(c1 boolean)",
+			"insert into t0 values (true)",
+			"create table t1(c1 int)",
+			"insert into t1 values (2)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select 1 from t0 where (19 or 's') != (7 != t0.c1);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT * FROM t1 WHERE NOT EXISTS (SELECT 1 FROM t0 WHERE ((((19)OR('s')))!=(((7)!=(t0.c1)))));",
+				Expected: []sql.Row{{2}},
+			},
+		},
+	},
+	{
+		Name: "Between filter",
+		SetUpScript: []string{
+			"create table test(x int, y int, z int);",
+			`insert into test values
+                     (null, 0, 0),
+                     (1, null, 1),
+                     (2, 2, null),
+                     (3, 2, 4),
+                     (4, 2, 3),
+                     (5, 6, 7),
+                     (6, 6, 5),
+                     (7, 8, 7),
+                     (8, 9, 7)`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `select x, y, z,
+       						(x between y and z), (x between x and z), (x between y and x), (x between y and y),
+       						(x between x and x) from test order by x`,
+				Expected: []sql.Row{
+					{nil, 0, 0, nil, nil, nil, nil, nil},
+					{1, nil, 1, nil, true, nil, nil, true},
+					{2, 2, nil, nil, nil, true, true, true},
+					{3, 2, 4, true, true, true, false, true},
+					{4, 2, 3, false, false, true, false, true},
+					{5, 6, 7, false, true, false, false, true},
+					{6, 6, 5, false, false, true, true, true},
+					{7, 8, 7, false, true, false, false, true},
+					{8, 9, 7, false, false, false, false, true},
+				},
+			},
+			{
+				Query:    "select x from test where (x between y and z) order by x",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				Query:    "select x from test where (x between x and z) order by x",
+				Expected: []sql.Row{{1}, {3}, {5}, {7}},
+			},
+			{
+				Query:    "select x from test where (x between y and x) order by x",
+				Expected: []sql.Row{{2}, {3}, {4}, {6}},
+			},
+			{
+				Query:    "select x from test where (x between y and y) order by x",
+				Expected: []sql.Row{{2}, {6}},
+			},
+			{
+				Query:    "select x from test where (x between x and x) order by x",
+				Expected: []sql.Row{{1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}},
+			},
+		},
+	},
+	{
+		Name:    "chained comparisons group left",
+		Dialect: "mysql",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT 1 < 2 = 1",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    "SELECT (1,2) < (1,3) = 1",
+				Expected: []sql.Row{{true}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12514
+		Name:    "string functions respect max_allowed_packet",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"set session max_allowed_packet = 1024;",
+			"set session sql_mode = 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION';",
+			"create table max_packet_t (pk int primary key, v text);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                           "select length(space(1024)), length(space(1025));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select space(1e308);",
+				Expected:                        []sql.Row{{nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select space(281474976710657), space(281474976710656);",
+				Expected:                        []sql.Row{{nil, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           2,
+				ExpectedWarningMessageSubstring: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(repeat('x', 1024)), length(repeat('x', 1025));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of repeat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select repeat('x', 2147483647);",
+				Expected:                        []sql.Row{{nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of repeat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(lpad('x', 1024, 'y')), length(lpad('x', 1025, 'y'));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of lpad() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select lpad('x', 1e308, 'y'), rpad('x', 1e308, 'y');",
+				Expected:                        []sql.Row{{nil, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           2,
+				ExpectedWarningMessageSubstring: "was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(rpad('x', 1024, 'y')), length(rpad('x', 1025, 'y'));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of rpad() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(cast('abc' as binary(1024))), length(cast('abc' as binary(1025)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of cast_as_binary() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(cast('abc' as binary(4294967295))), length(convert('abc', binary(4294967295)));",
+				Expected:                        []sql.Row{{nil, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           2,
+				ExpectedWarningMessageSubstring: "Result of cast_as_binary() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(cast('abc' as char(1024))), length(cast('abc' as char(1025)));",
+				Expected:                        []sql.Row{{3, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of cast_as_char() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(cast('abc' as char(1073741823))), length(cast('abc' as nchar(1431655765)));",
+				Expected:                        []sql.Row{{nil, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           2,
+				ExpectedWarningMessageSubstring: "Result of cast_as_char() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(cast('abc' as char(1073741824) character set latin1));",
+				Expected:                        []sql.Row{{nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of cast_as_char() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select cast(null as binary(1025)), cast(null as char(1025));",
+				Expected:                        []sql.Row{{nil, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           2,
+				ExpectedWarningMessageSubstring: "was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                 "select cast(v as binary(1025)) from max_packet_t;",
+				Expected:              []sql.Row{},
+				ExpectedWarningsCount: 0,
+			},
+			{
+				Query:       "select cast('abc' as binary(4294967296));",
+				ExpectedErr: sql.ErrTooBigDisplayWidth,
+			},
+			{
+				Query:       "select cast('abc' as binary(99999999999999999999));",
+				ExpectedErr: sql.ErrTooBigDisplayWidth,
+			},
+			{
+				Query:       "select cast('abc' as char(1073741824));",
+				ExpectedErr: sql.ErrIntegerOutOfRange,
+			},
+			{
+				Query:          "insert into max_packet_t values (1, cast('abc' as binary(1025)));",
+				ExpectedErrStr: "Result of cast_as_binary() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (1, cast('abc' as char(1025)));",
+				ExpectedErrStr: "Result of cast_as_char() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (1, space(1e308));",
+				ExpectedErrStr: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t select 1, space(1e308);",
+				ExpectedErrStr: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:    "select count(*) from max_packet_t;",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:                           "insert ignore into max_packet_t values (1, space(1e308));",
+				Expected:                        []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "update max_packet_t set v = space(1e308) where pk = 1;",
+				ExpectedErrStr: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "update max_packet_t set v = cast('abc' as binary(1025)) where pk = 1;",
+				ExpectedErrStr: "Result of cast_as_binary() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (1, 'ok') on duplicate key update v = space(1e308);",
+				ExpectedErrStr: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "update ignore max_packet_t set v = space(1e308) where pk = 1;",
+				Expected:                        []sql.Row{{types.OkResult{Info: plan.UpdateInfo{Matched: 1}}}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "update ignore max_packet_t set v = cast('abc' as binary(1025)) where pk = 1;",
+				Expected:                        []sql.Row{{types.OkResult{Info: plan.UpdateInfo{Matched: 1}}}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of cast_as_binary() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:    "set session sql_mode = '';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:                           "insert into max_packet_t values (2, space(1e308));",
+				Expected:                        []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "update max_packet_t set v = space(1e308) where pk = 2;",
+				Expected:                        []sql.Row{{types.OkResult{Info: plan.UpdateInfo{Matched: 1}}}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of space() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:    "select pk, v is null from max_packet_t order by pk;",
+				Expected: []sql.Row{{1, true}, {2, true}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12684
+		Name:    "star arguments in scalar function calls",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int primary key);",
+			"insert into t values (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT ABS(*)",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT LEFT(*, 1)",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT COALESCE(*)",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT ST_GEOHASH(*, 0, 0)",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT ABS(*) FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT ABS(t.*) FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+		},
+	},
+}

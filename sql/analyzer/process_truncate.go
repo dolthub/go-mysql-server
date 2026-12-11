@@ -45,7 +45,9 @@ func processTruncate(ctx *sql.Context, a *Analyzer, node sql.Node, scope *plan.S
 		}
 		var db sql.Database
 		var err error
-		if n.DatabaseName() == "" {
+		if rt, ok := n.Child.(*plan.ResolvedTable); ok && rt.SqlDatabase != nil {
+			db = rt.SqlDatabase
+		} else if n.DatabaseName() == "" {
 			db, err = a.Catalog.Database(ctx, ctx.GetCurrentDatabase())
 			if err != nil {
 				return nil, transform.SameTree, err
@@ -80,18 +82,23 @@ func deleteToTruncate(ctx *sql.Context, a *Analyzer, deletePlan *plan.DeleteFrom
 		}
 	}
 
-	currentDb, err := a.Catalog.Database(ctx, ctx.GetCurrentDatabase())
-	if err != nil {
-		return nil, transform.SameTree, err
+	targetDb := tbl.SqlDatabase
+	if targetDb == nil {
+		var err error
+		targetDb, err = a.Catalog.Database(ctx, ctx.GetCurrentDatabase())
+		if err != nil {
+			return nil, transform.SameTree, err
+		}
 	}
-	dbTblNames, err := currentDb.GetTableNames(ctx)
+
+	dbTblNames, err := targetDb.GetTableNames(ctx)
 	if err != nil {
 		return nil, transform.SameTree, err
 	}
 	tblFound := false
 	for _, dbTblName := range dbTblNames {
 		if strings.ToLower(dbTblName) == tblName {
-			if tblFound == false {
+			if !tblFound {
 				tblFound = true
 			} else {
 				return deletePlan, transform.SameTree, nil
@@ -102,7 +109,7 @@ func deleteToTruncate(ctx *sql.Context, a *Analyzer, deletePlan *plan.DeleteFrom
 		return deletePlan, transform.SameTree, nil
 	}
 
-	triggers, err := loadTriggersFromDb(ctx, a, currentDb, false)
+	triggers, err := loadTriggersFromDb(ctx, a, targetDb, false)
 	if err != nil {
 		return nil, transform.SameTree, err
 	}
@@ -125,12 +132,12 @@ func deleteToTruncate(ctx *sql.Context, a *Analyzer, deletePlan *plan.DeleteFrom
 		}
 	}
 
-	if ok, err := validateTruncate(ctx, currentDb, tbl); ok {
+	if ok, err := validateTruncate(ctx, targetDb, tbl); ok {
 		// We only check err if ok is true, as some errors won't apply to us attempting to convert from a DELETE
 		if err != nil {
 			return nil, transform.SameTree, err
 		}
-		return plan.NewTruncate(ctx.GetCurrentDatabase(), tbl), transform.NewTree, nil
+		return plan.NewTruncate(targetDb.Name(), tbl), transform.NewTree, nil
 	}
 	return deletePlan, transform.SameTree, nil
 }
@@ -146,6 +153,29 @@ func validateTruncate(ctx *sql.Context, db sql.Database, tbl sql.Node) (bool, er
 		return false, err // false as any caller besides Truncate would not care for this error
 	}
 	tableName := strings.ToLower(truncatable.Name())
+
+	if fkTable, ok := truncatable.(sql.ForeignKeyTable); ok {
+		fkChecks, err := ctx.GetSessionVariable(ctx, "foreign_key_checks")
+		if err != nil {
+			return true, err
+		}
+
+		if fkChecks.(int8) == 1 {
+			parentFks, err := fkTable.GetReferencedForeignKeys(ctx)
+			if err != nil {
+				return true, err
+			}
+
+			for _, fk := range parentFks {
+				if !fk.IsSelfReferential() {
+					return false, sql.ErrTruncateReferencedFromForeignKey.New(tableName, fk.Name, fk.Table)
+				}
+			}
+		}
+
+		//TODO: check for an active table lock and error if one is found for the target table
+		return true, nil
+	}
 
 	tableNames, err := db.GetTableNames(ctx)
 	if err != nil {

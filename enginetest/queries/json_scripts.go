@@ -15,11 +15,12 @@
 package queries
 
 import (
+	"time"
+
 	"github.com/dolthub/vitess/go/vt/sqlparser"
 
-	"github.com/dolthub/go-mysql-server/sql/plan"
-
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -148,6 +149,78 @@ var JsonScripts = []ScriptTest{
 					{"DOUBLE"},
 				},
 			},
+			{
+				Query: `select JSON_TYPE("null")`,
+				Expected: []sql.Row{
+					{"NULL"},
+				},
+			},
+			{
+				Query: `select JSON_TYPE(CAST("null" AS JSON))`,
+				Expected: []sql.Row{
+					{"NULL"},
+				},
+			},
+			{
+				Query: `select JSON_TYPE(NULL)`,
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12647
+		Name:    "comparing a non-JSON value with a JSON value does not depend on operand order",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, n INT, j JSON)",
+			`INSERT INTO t VALUES (1, 1, '{"a": 1}'), (2, 2, '{"a": 2}')`,
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(10))",
+			`INSERT INTO s VALUES (1, 'x')`,
+			"CREATE TABLE sj (id INT PRIMARY KEY, j JSON)",
+			`INSERT INTO sj VALUES (1, '{"a": "x"}')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT id, j->'$.a' = n, n = j->'$.a' FROM t ORDER BY id",
+				Expected: []sql.Row{{1, true, true}, {2, true, true}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE n IN (SELECT j->'$.a' FROM t) ORDER BY id",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT 1 = CAST('1' AS JSON), CAST('1' AS JSON) = 1",
+				Expected: []sql.Row{{true, true}},
+			},
+			{
+				Query:    "SELECT t1.id, t2.id FROM t t1 JOIN t t2 ON t1.n = t2.j->'$.a' ORDER BY t1.id",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT s.id FROM s JOIN sj ON s.v = sj.j->'$.a'",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT s.id FROM s JOIN sj ON sj.j->'$.a' = s.v",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12649
+		Name: "an array index other than 0 on JSON null matches nothing",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT JSON_EXTRACT('{"a": null}', '$.a[0]'), JSON_EXTRACT('{"a": null}', '$.a[1]'),
+       JSON_EXTRACT('{"a": null}', '$.a[1]') IS NULL, JSON_EXTRACT('{"a": 5}', '$.a[1]')`,
+				Expected: []sql.Row{{types.MustJSON("null"), nil, true, nil}},
+			},
+			{
+				Query:    `SELECT JSON_CONTAINS_PATH('{"a": null}', 'one', '$.a[1]'), JSON_CONTAINS_PATH('{"a": null}', 'one', '$.a[0]')`,
+				Expected: []sql.Row{{false, true}},
+			},
 		},
 	},
 	{
@@ -220,6 +293,155 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		// DATETIME casts and JSON_EXTRACT use MySQL-specific syntax and coercion rules.
+		Dialect: "mysql",
+		Name:    "JSON date conversion",
+		SetUpScript: []string{
+			"SET time_zone = '+00:00'",
+			"CREATE TABLE json_dates (id INT PRIMARY KEY, doc JSON)",
+			`INSERT INTO json_dates VALUES (1, '{"date":"2025-03-19 12:00:00.123456"}'), (2, '"2025-03-19 12:00:00.123456"')`,
+			"CREATE TABLE invalid_json_dates (id INT PRIMARY KEY, doc JSON)",
+			`INSERT INTO invalid_json_dates VALUES (1, 'true'), (2, 'false'), (3, '0'), (4, '["2025-03-19"]'), (5, '{"date":"2025-03-19"}'), (6, '"not a date"'), (7, '"2025-02-30"')`,
+			"CREATE TABLE json_temporal_inputs (id INT PRIMARY KEY, doc JSON)",
+			`INSERT INTO json_temporal_inputs VALUES (1, '"2025-03-19"'), (2, '"2025-03-19 12:00:00.123456"')`,
+			"CREATE TABLE json_temporal_targets (id INT PRIMARY KEY, d DATE, dt DATETIME(6), ts TIMESTAMP(6))",
+			"INSERT INTO json_temporal_targets SELECT id, doc, doc, doc FROM json_temporal_inputs",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT CAST(JSON_EXTRACT('{"date":"2025-03-19 12:00:00.123456"}', '$.date') AS DATETIME(6)), DAY(JSON_EXTRACT('{"date":"2025-03-19 12:00:00.123456"}', '$.date'))`,
+				Expected: []sql.Row{{time.Date(2025, 3, 19, 12, 0, 0, 123456000, time.UTC), int32(19)}},
+			},
+			{
+				Query:    `SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(doc, '$.date')) AS DATETIME(6)), DAY(JSON_UNQUOTE(JSON_EXTRACT(doc, '$.date'))) FROM json_dates WHERE id = 1`,
+				Expected: []sql.Row{{time.Date(2025, 3, 19, 12, 0, 0, 123456000, time.UTC), int32(19)}},
+			},
+			{
+				Query:    `SELECT CAST(JSON_EXTRACT(doc, '$.date') AS DATETIME(6)), DAY(JSON_EXTRACT(doc, '$.date')) FROM json_dates WHERE id = 1`,
+				Expected: []sql.Row{{time.Date(2025, 3, 19, 12, 0, 0, 123456000, time.UTC), int32(19)}},
+			},
+			{
+				Query:    `SELECT CAST(doc AS DATE), CAST(doc AS DATETIME(3)), DAY(doc) FROM json_dates WHERE id = 2`,
+				Expected: []sql.Row{{time.Date(2025, 3, 19, 0, 0, 0, 0, time.UTC), time.Date(2025, 3, 19, 12, 0, 0, 123000000, time.UTC), int32(19)}},
+			},
+			{
+				Query:    `SELECT CAST(NULL AS DATETIME), DAY(NULL), CAST(JSON_EXTRACT('{}', '$.date') AS DATETIME), DAY(JSON_EXTRACT('{}', '$.date'))`,
+				Expected: []sql.Row{{nil, nil, nil, nil}},
+			},
+			{
+				Query:    `SELECT CAST(CAST('null' AS JSON) AS DATETIME), DAY(CAST('null' AS JSON))`,
+				Expected: []sql.Row{{nil, nil}}, ExpectedWarning: 1292, ExpectedWarningsCount: 2,
+			},
+			{
+				Query:    `SELECT CAST(CAST('20250319' AS JSON) AS DATETIME), DAY(CAST('20250319' AS JSON))`,
+				Expected: []sql.Row{{nil, nil}}, ExpectedWarning: 1292, ExpectedWarningsCount: 2,
+			},
+			{
+				Query:    `SELECT CAST(CAST('"2025-03-19 12:00:00junk"' AS JSON) AS DATETIME), DAY(CAST('"2025-03-19 12:00:00junk"' AS JSON))`,
+				Expected: []sql.Row{{nil, nil}}, ExpectedWarning: 1292, ExpectedWarningsCount: 2,
+			},
+			{
+				Query: "SELECT id, CAST(doc AS DATETIME(6)), DAY(doc) FROM invalid_json_dates ORDER BY id",
+				Expected: []sql.Row{
+					{1, nil, nil},
+					{2, nil, nil},
+					{3, nil, nil},
+					{4, nil, nil},
+					{5, nil, nil},
+					{6, nil, nil},
+					{7, nil, nil},
+				},
+			},
+			{
+				Query: "SELECT id, d, dt, CAST(ts AS DATETIME(6)) FROM json_temporal_targets ORDER BY id",
+				Expected: []sql.Row{
+					{1, time.Date(2025, 3, 19, 0, 0, 0, 0, time.UTC), time.Date(2025, 3, 19, 0, 0, 0, 0, time.UTC), time.Date(2025, 3, 19, 0, 0, 0, 0, time.UTC)},
+					{2, time.Date(2025, 3, 19, 0, 0, 0, 0, time.UTC), time.Date(2025, 3, 19, 12, 0, 0, 123456000, time.UTC), time.Date(2025, 3, 19, 12, 0, 0, 123456000, time.UTC)},
+				},
+			},
+		},
+	},
+	{
+		// JSON_EXTRACT and DATETIME casts exercise MySQL JSON coercion rules.
+		Dialect: "mysql",
+		Name:    "JSON datetime parsing",
+		SetUpScript: []string{
+			"SET time_zone = '+00:00'",
+			"CREATE TABLE json_datetime_parsing (id INT PRIMARY KEY, doc JSON)",
+			`INSERT INTO json_datetime_parsing VALUES (1, '"2025-03-19 12:00:00.1234999"'), (2, '"2025-03-19T12:00:00+01:00"'), (3, '"2025-03-19 12:00:00 junk"'), (4, '"2025-03-19T12:00:00Z"')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT CAST(JSON_EXTRACT('{"date":"2025-03-19 12:00:00.1234567"}', '$.date') AS DATETIME(6)), CAST(JSON_EXTRACT('{"date":"2025-03-19 12:00:00.1234999"}', '$.date') AS DATETIME(3)), CAST('2025-03-19 12:00:00.1234567' AS DATETIME(6))`,
+				Expected: []sql.Row{{
+					time.Date(2025, 3, 19, 12, 0, 0, 123456000, time.UTC),
+					time.Date(2025, 3, 19, 12, 0, 0, 123000000, time.UTC),
+					time.Date(2025, 3, 19, 12, 0, 0, 123457000, time.UTC),
+				}},
+			},
+			{
+				Query: `SELECT CAST(CAST('"2025-03-19 12:00:00.4999999"' AS JSON) AS DATETIME), CAST('2025-03-19 12:00:00.4999999' AS DATETIME), CAST(CAST('"2025-03-19 12:00:00.1234999"' AS JSON) AS DATETIME(3)), CAST('2025-03-19 12:00:00.1234999' AS DATETIME(3))`,
+				Expected: []sql.Row{{
+					time.Date(2025, 3, 19, 12, 0, 0, 0, time.UTC),
+					time.Date(2025, 3, 19, 12, 0, 1, 0, time.UTC),
+					time.Date(2025, 3, 19, 12, 0, 0, 123000000, time.UTC),
+					time.Date(2025, 3, 19, 12, 0, 0, 124000000, time.UTC),
+				}},
+			},
+			{
+				Query: `SELECT CAST(JSON_EXTRACT('{"date":"2025-03-19 23:59:59.9999999"}', '$.date') AS DATETIME(6)), CAST(JSON_EXTRACT('{"date":"2025-03-19 23:59:59.9999999"}', '$.date') AS DATETIME), CAST(JSON_EXTRACT('{"date":"2025-03-19 23:59:59.9999999"}', '$.date') AS DATE), CAST(JSON_EXTRACT('{"date":"2025-03-19 23:59:59.9999999"}', '$.date') AS DATETIME(3))`,
+				Expected: []sql.Row{{
+					time.Date(2025, 3, 19, 23, 59, 59, 999999000, time.UTC),
+					time.Date(2025, 3, 20, 0, 0, 0, 0, time.UTC),
+					time.Date(2025, 3, 19, 0, 0, 0, 0, time.UTC),
+					time.Date(2025, 3, 20, 0, 0, 0, 0, time.UTC),
+				}},
+			},
+			{
+				Query: `SELECT CAST(JSON_EXTRACT('{"date":"2025-03-19T12:00:00.1234567+01:00"}', '$.date') AS DATETIME(6)), DAY(JSON_EXTRACT('{"date":"2025-03-19T12:00:00+01:00"}', '$.date')), CAST(CAST('"2025-03-19 12:00:00-01:00"' AS JSON) AS DATETIME(6))`,
+				Expected: []sql.Row{{
+					time.Date(2025, 3, 19, 12, 0, 0, 123456000, time.UTC), int32(19),
+					time.Date(2025, 3, 19, 12, 0, 0, 0, time.UTC),
+				}},
+			},
+			{
+				Query:    `SELECT CAST(JSON_EXTRACT('{"date":"2025-03-19 12:00:00 junk"}', '$.date') AS DATETIME(6)), DAY(JSON_EXTRACT('{"date":"2025-03-19 12:00:00 junk"}', '$.date')), CAST(CAST('"2025-03-19 12:00:00 +01:00"' AS JSON) AS DATETIME(6)), CAST(CAST('"2025-03-19 12:00:00+01:00junk"' AS JSON) AS DATETIME(6))`,
+				Expected: []sql.Row{{nil, nil, nil, nil}},
+			},
+			{
+				Query:    `SELECT CAST(JSON_EXTRACT('{"date":"2025-03-19T12:00:00Z"}', '$.date') AS DATETIME(6)), DAY(JSON_EXTRACT('{"date":"2025-03-19T12:00:00Z"}', '$.date')), CAST('2025-03-19T12:00:00Z' AS DATETIME(6)), DATE_FORMAT(CAST('2025-03-19T12:00:00+01:00' AS DATETIME(6)), '%Y-%m-%d %H:%i:%s')`,
+				Expected: []sql.Row{{nil, nil, time.Date(2025, 3, 19, 12, 0, 0, 0, time.UTC), "2025-03-19 11:00:00"}},
+			},
+			{
+				Query: `SELECT CAST(CAST('"2025-03-19 12:00:00+14:00"' AS JSON) AS DATETIME(6)), CAST(CAST('"2025-03-19 12:00:00-14:00"' AS JSON) AS DATETIME(6))`,
+				Expected: []sql.Row{{
+					time.Date(2025, 3, 19, 12, 0, 0, 0, time.UTC),
+					time.Date(2025, 3, 19, 12, 0, 0, 0, time.UTC),
+				}},
+			},
+			{
+				Query:    `SELECT CAST(CAST('"2025-03-19 12:00:00+14:01"' AS JSON) AS DATETIME(6)), CAST(CAST('"2025-03-19 12:00:00-00:00"' AS JSON) AS DATETIME(6)), CAST(CAST('"2025-03-19 12:00:00+0100"' AS JSON) AS DATETIME(6)), CAST(CAST('"2025-03-19 12:00:00+13:60"' AS JSON) AS DATETIME(6)), CAST(CAST('"2025-03-19 12:00+01:00"' AS JSON) AS DATETIME(6))`,
+				Expected: []sql.Row{{nil, nil, nil, nil, nil}},
+			},
+			{
+				Query: `SELECT CAST(CAST('"2025-03-19 12:00:00 "' AS JSON) AS DATETIME(6)), CAST(CAST('"2025-03-19 12:00:00+01:00 "' AS JSON) AS DATETIME(6))`,
+				Expected: []sql.Row{{
+					time.Date(2025, 3, 19, 12, 0, 0, 0, time.UTC),
+					time.Date(2025, 3, 19, 12, 0, 0, 0, time.UTC),
+				}},
+			},
+			{
+				Query: "SELECT id, CAST(doc AS DATETIME(6)), CAST(doc AS DATETIME(3)), DAY(doc) FROM json_datetime_parsing ORDER BY id",
+				Expected: []sql.Row{
+					{1, time.Date(2025, 3, 19, 12, 0, 0, 123499000, time.UTC), time.Date(2025, 3, 19, 12, 0, 0, 123000000, time.UTC), int32(19)},
+					{2, time.Date(2025, 3, 19, 12, 0, 0, 0, time.UTC), time.Date(2025, 3, 19, 12, 0, 0, 0, time.UTC), int32(19)},
+					{3, nil, nil, nil},
+					{4, nil, nil, nil},
+				},
+			},
+		},
+	},
+	{
 		Name: "json_object preserves types",
 		Assertions: []ScriptTestAssertion{
 			{
@@ -271,6 +493,23 @@ var JsonScripts = []ScriptTest{
 					{types.MustJSON(`{"first row\n\\": "first row\n\\"}`)},
 					{types.MustJSON(`{"second row\"": "second row\""}`)},
 				},
+			},
+		},
+	},
+	{
+		Name: "json_value rejects an invalid coercion type",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          `select json_value('{"a": 1}', '$.a', 'bogus')`,
+				ExpectedErrStr: "invalid type for json_value: bogus",
+			},
+			{
+				Query:          `select json_value('{"a": 1}', '$.a', NULL)`,
+				ExpectedErrStr: "invalid type for json_value: NULL",
+			},
+			{
+				Query:          `select json_value(NULL, NULL, NULL)`,
+				ExpectedErrStr: "invalid type for json_value: NULL",
 			},
 		},
 	},
@@ -331,6 +570,32 @@ var JsonScripts = []ScriptTest{
 			//		{nil},
 			//	},
 			//},
+		},
+	},
+	{
+		Dialect: "mysql",
+		Name:    "left and right convert non-string arguments to text",
+		SetUpScript: []string{
+			"CREATE TABLE r (id INT PRIMARY KEY, t TINYINT, i INT, j JSON)",
+			`INSERT INTO r VALUES (1, 127, 2147483647, '{"a": 1}'), (2, -5, -5, '[10, 20]')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `select left(105, 2), right(105, 2), left(1.5, 2), right(-123, 3)`,
+				Expected: []sql.Row{{"10", "05", "1.", "123"}},
+			},
+			{
+				Query:    `select id, left(t, 2), right(i, 2) from r order by id`,
+				Expected: []sql.Row{{1, "12", "47"}, {2, "-5", "-5"}},
+			},
+			{
+				Query:    `select id, left(j, 2), right(j, 2) from r order by id`,
+				Expected: []sql.Row{{1, `{"`, "1}"}, {2, "[1", "0]"}},
+			},
+			{
+				Query:    `select left(json_object('a', 1), 3), right(json_object('a', 1), 3)`,
+				Expected: []sql.Row{{`{"a`, ` 1}`}},
+			},
 		},
 	},
 	{
@@ -931,6 +1196,67 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		Name: "json_extract wildcard misses return sql null and preserve matched values",
+		SetUpScript: []string{
+			`CREATE TABLE wildcard_docs (id INT PRIMARY KEY, j JSON)`,
+			`INSERT INTO wildcard_docs VALUES (1, '[]'), (2, '[{}]'), (3, '[{}, {"email":"x"}]'), (4, '[{"email":null}]'), (5, '[{"email":[]}]'), (6, '[{"email":{}}]'), (7, '{"users":[]}'), (8, '{"users":[{}]}')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_EXTRACT('[]', '$[*].email')`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('[{}]', '$[*].email') AS extracted, JSON_EXTRACT('[{}]', '$[*].email') IS NULL AS is_sql_null`,
+				Expected: []sql.Row{{nil, true}},
+			},
+			{
+				Query: `SELECT id, JSON_EXTRACT(j, '$[*].email'), JSON_EXTRACT(j, '$[*].email') IS NULL FROM wildcard_docs WHERE id <= 6 ORDER BY id`,
+				Expected: []sql.Row{
+					{1, nil, true},
+					{2, nil, true},
+					{3, types.MustJSON(`["x"]`), false},
+					{4, types.MustJSON(`[null]`), false},
+					{5, types.MustJSON(`[[]]`), false},
+					{6, types.MustJSON(`[{}]`), false},
+				},
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(j, '$.users[*].email'), JSON_EXTRACT(j, '$.users[*].email') IS NULL FROM wildcard_docs WHERE id >= 7 ORDER BY id`,
+				Expected: []sql.Row{{7, nil, true}, {8, nil, true}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('[]', '$'), JSON_EXTRACT('{"email":null}', '$.email'), JSON_EXTRACT('{"email":[]}', '$.email'), JSON_EXTRACT('{"email":{}}', '$.email')`,
+				Expected: []sql.Row{{types.MustJSON(`[]`), types.MustJSON(`null`), types.MustJSON(`[]`), types.MustJSON(`{}`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('[]', '$[4]') IS NULL, JSON_EXTRACT('[{}]', '$[0].email') IS NULL`,
+				Expected: []sql.Row{{true, true}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('[{}]', '$[*].email', '$[*].name') IS NULL`,
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('[]', '$[*].email', '$')`,
+				Expected: []sql.Row{{types.MustJSON(`[[]]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('[{"email":{}}]', '$[*].email.name') IS NULL`,
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    `SELECT JSON_CONTAINS_PATH('[]', 'one', '$[*].email'), JSON_CONTAINS_PATH('[{}]', 'one', '$[*].email'), JSON_CONTAINS_PATH('[{"email":null}]', 'one', '$[*].email')`,
+				Expected: []sql.Row{{false, false, true}},
+			},
+			{
+				Query:          `SELECT JSON_EXTRACT('[]', '$[*].email[')`,
+				ExpectedErrStr: "failed to extract from expression ''[]''; Invalid JSON path expression. Missing ']'",
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12107
 		Name: "json_extract returns missing keys as sql null and handles json null literals correctly",
 		SetUpScript: []string{
 			"create table t (pk int primary key, col1 json);",
@@ -1001,6 +1327,66 @@ var JsonScripts = []ScriptTest{
 				Query:    "select pk from t where json_extract(col1, '$.items') <> null;",
 				Expected: []sql.Row{},
 			},
+			{
+				Query:    `select json_extract('{"a": 1}', '$.a', '$.nope');`,
+				Expected: []sql.Row{{types.MustJSON("[1]")}},
+			},
+			{
+				Query:    `select json_extract('{"a": 1}', '$.nope', '$.a');`,
+				Expected: []sql.Row{{types.MustJSON("[1]")}},
+			},
+			{
+				Query:    `select json_extract('{"a": null}', '$.a', '$.nope');`,
+				Expected: []sql.Row{{types.MustJSON("[null]")}},
+			},
+			{
+				Query:    `select json_extract('{"a": null}', '$.nope', '$.a');`,
+				Expected: []sql.Row{{types.MustJSON("[null]")}},
+			},
+			{
+				Query:    `select json_extract('{"a": 1}', '$.nope', '$.nope2');`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `select json_extract('{"a": 1}', '$.nope');`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `select json_extract('{"a": 1}', '$.nope', '$.nope');`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `select json_extract('{"a": 1}', '$.a', '$.a');`,
+				Expected: []sql.Row{{types.MustJSON("[1, 1]")}},
+			},
+			{
+				Query:    `select json_extract('{"a": []}', '$.nope', '$.a');`,
+				Expected: []sql.Row{{types.MustJSON("[[]]")}},
+			},
+			{
+				Query:    `select json_extract('{"a": {"b": 2}}', '$.nope', '$.a');`,
+				Expected: []sql.Row{{types.MustJSON(`[{"b": 2}]`)}},
+			},
+			{
+				Query:    `select json_extract('{"a": 1}', null, '$.a');`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `select json_extract('{"a": 1}', '$.a', null);`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `select json_extract('5', '$', '$.a');`,
+				Expected: []sql.Row{{types.MustJSON("[5]")}},
+			},
+			{
+				Query:    `select json_extract('null', '$', '$.a');`,
+				Expected: []sql.Row{{types.MustJSON("[null]")}},
+			},
+			{
+				Query:    `select json_extract('null', '$.a', '$');`,
+				Expected: []sql.Row{{types.MustJSON("[null]")}},
+			},
 		},
 	},
 	{
@@ -1041,6 +1427,49 @@ var JsonScripts = []ScriptTest{
 			},
 			// https://github.com/dolthub/dolt/issues/7905
 			{Query: "SELECT JSON_EXTRACT('[{\"a\":1},{\"a\":2}]','$.a'),JSON_VALUE('[{\"a\":1},{\"a\":2}]','$.a'),JSON_EXTRACT('[{\"a\":[{\"b\":1},{\"b\":2}]},{\"a\":[{\"b\":3},{\"b\":4}]}]','$.a.b')", Expected: []sql.Row{{nil, nil, nil}}},
+		},
+	},
+	{
+		Name: "test json search",
+		SetUpScript: []string{
+			`create table t (i int primary key, j json);`,
+			`insert into t values (0, '{"a": "abc"}'), (1, '{"b": "abc"}'), (2, '{"c": "abc"}');`,
+			`insert into t values (3, '{"d": "def"}'), (4, '{"e": "def"}'), (5, '{"f": "def"}');`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select i, json_search(j, 'all', 'abc') from t order by i",
+				Expected: []sql.Row{
+					{0, types.MustJSON(`"$.a"`)},
+					{1, types.MustJSON(`"$.b"`)},
+					{2, types.MustJSON(`"$.c"`)},
+					{3, nil},
+					{4, nil},
+					{5, nil},
+				},
+			},
+			{
+				Query: "select i, json_search(j, 'all', 'def') from t order by i",
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, nil},
+					{3, types.MustJSON(`"$.d"`)},
+					{4, types.MustJSON(`"$.e"`)},
+					{5, types.MustJSON(`"$.f"`)},
+				},
+			},
+			{
+				Query: "select i, json_search(j, 'all', 'abc', '', '$.a', '$.b') from t order by i",
+				Expected: []sql.Row{
+					{0, types.MustJSON(`"$.a"`)},
+					{1, types.MustJSON(`"$.b"`)},
+					{2, nil},
+					{3, nil},
+					{4, nil},
+					{5, nil},
+				},
+			},
 		},
 	},
 	{
@@ -1174,6 +1603,74 @@ var JsonScripts = []ScriptTest{
 			{
 				Query:    `select * from test where JSON_OBJECT("key", 2.0) > test.j;`,
 				Expected: []sql.Row{{types.MustJSON("{\"key\": 1.0}")}},
+			},
+		},
+	},
+	{
+		Name: "Strings too large to parse as numbers don't parse into JSON",
+		SetUpScript: []string{
+			"CREATE TABLE test (j json);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          `select CAST('1e1000' AS JSON);`,
+				ExpectedErrStr: "Invalid JSON text in argument 1 to function cast_as_json: \"Number too big to be stored in double.\"",
+			},
+			{
+				Query:          `insert into test values ('{"key": -1e1000}');`,
+				ExpectedErrStr: "Invalid JSON text: \"Number too big to be stored in double.\"",
+			},
+			{
+				Query:          `select JSON_LENGTH('[1e1000]');`,
+				ExpectedErrStr: "Invalid JSON text in argument 1 to function json_length: \"Number too big to be stored in double.\"",
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12626
+		Name: "json_value and json_contains with null or non-string path",
+		SetUpScript: []string{
+			"create table t (id int primary key, p json, jp varchar(10));",
+			"insert into t values (1, '{\"a\":1}', null), (2, '{\"a\":2}', '$.a');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `select json_value('{"a":1}', null);`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `select id, json_value(p, jp) from t order by id;`,
+				Expected: []sql.Row{{1, nil}, {2, "2"}},
+			},
+			{
+				Query:          `select json_value('{"a":1}', 1);`,
+				ExpectedErrStr: "Invalid JSON path expression. Path must start with '$', but received: '1'",
+			},
+			{
+				Query:          `select json_value('{"a":1}', 1+1);`,
+				ExpectedErrStr: "Invalid JSON path expression. Path must start with '$', but received: '2'",
+			},
+			{
+				Query:    `select json_contains('{"a":1}', '1', null);`,
+				Expected: []sql.Row{{nil}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12648
+		Name: "JSON_ARRAY_INSERT with member path on non-object document",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_ARRAY_INSERT('{"a": 1}', '$.b[0]', -1) AS object_doc`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": 1}`)}},
+			},
+			{
+				Query:    `SELECT JSON_ARRAY_INSERT('[1]', '$.b[0]', -1) AS array_doc`,
+				Expected: []sql.Row{{types.MustJSON(`[1]`)}},
+			},
+			{
+				Query:    `SELECT JSON_ARRAY_INSERT('1', '$.b[0]', -1) AS scalar_doc`,
+				Expected: []sql.Row{{types.MustJSON(`1`)}},
 			},
 		},
 	},

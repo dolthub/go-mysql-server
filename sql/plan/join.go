@@ -100,6 +100,21 @@ func (i JoinType) IsFullOuter() bool {
 	return i == JoinTypeFullOuter
 }
 
+// NullComplementedSides reports whether each join input can be
+// NULL-complemented when no matching row exists.
+func (i JoinType) NullComplementedSides() (left, right bool) {
+	switch {
+	case i.IsFullOuter():
+		return true, true
+	case i.IsLeftOuter() || i == JoinTypeLateralLeft:
+		return false, true
+	case i.IsRightOuter() || i == JoinTypeLateralRight:
+		return true, false
+	default:
+		return false, false
+	}
+}
+
 // IsPreservedTable reports whether the table or nest at child index
 // |childNum| is on the preserved side of this join operation.
 // In an outer join, rows from the preserved table are returned even when
@@ -404,22 +419,25 @@ func (j *JoinNode) JoinType() JoinType {
 	return j.Op
 }
 
-// Schema implements the Node interface.
+// Schema implements the [sql.Node] interface, marking columns on
+// NULL-complemented outer-join inputs as nullable.
 func (j *JoinNode) Schema(ctx *sql.Context) sql.Schema {
-	switch {
-	case j.Op.IsLeftOuter():
-		return append(j.left.Schema(ctx), makeNullable(j.right.Schema(ctx))...)
-	case j.Op.IsRightOuter():
-		return append(makeNullable(j.left.Schema(ctx)), j.right.Schema(ctx)...)
-	case j.Op.IsFullOuter():
-		return append(makeNullable(j.left.Schema(ctx)), makeNullable(j.right.Schema(ctx))...)
-	case j.Op.IsPartial():
+	if j.Op.IsPartial() {
 		return j.Left().Schema(ctx)
-	case j.Op.IsUsing():
-		panic("NaturalJoin is a placeholder, Schema called")
-	default:
-		return append(j.left.Schema(ctx), j.right.Schema(ctx)...)
 	}
+	if j.Op.IsUsing() {
+		panic("NaturalJoin is a placeholder, Schema called")
+	}
+	leftNullable, rightNullable := j.Op.NullComplementedSides()
+	left := j.left.Schema(ctx)
+	if leftNullable {
+		left = makeNullable(left)
+	}
+	right := j.right.Schema(ctx)
+	if rightNullable {
+		right = makeNullable(right)
+	}
+	return append(left, right...)
 }
 
 // makeNullable will return a copy of the received columns, but all of them

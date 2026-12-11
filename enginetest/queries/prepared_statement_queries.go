@@ -633,6 +633,14 @@ var PreparedScriptTests = []ScriptTest{
 				Query:       "prepare bad from 'create event e on schedule at current_timestamp do select 1';",
 				ExpectedErr: sql.ErrUnsupportedPreparedStatement,
 			},
+			{
+				Query:       "prepare bad from 'alter event e do select 2';",
+				ExpectedErr: sql.ErrUnsupportedPreparedStatement,
+			},
+			{
+				Query:       "prepare bad from 'drop event if exists e';",
+				ExpectedErr: sql.ErrUnsupportedPreparedStatement,
+			},
 		},
 	},
 	{
@@ -642,6 +650,280 @@ var PreparedScriptTests = []ScriptTest{
 			{
 				Query:       "prepare bad from 'create procedure p(i int) select 1';",
 				ExpectedErr: sql.ErrUnsupportedPreparedStatement,
+			},
+			{
+				Query:       "prepare bad from 'drop procedure if exists p';",
+				ExpectedErr: sql.ErrUnsupportedPreparedStatement,
+			},
+		},
+	},
+	{
+		Name: "prepare create trigger",
+		SetUpScript: []string{
+			"create table t (i int);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "prepare bad from 'create trigger tr before insert on t for each row set new.i = new.i + 1';",
+				ExpectedErr: sql.ErrUnsupportedPreparedStatement,
+			},
+			{
+				Query:       "prepare bad from 'drop trigger if exists tr';",
+				ExpectedErr: sql.ErrUnsupportedPreparedStatement,
+			},
+		},
+	},
+	{
+		Name: "prepare create view",
+		SetUpScript: []string{
+			"create table t (i int);",
+			"insert into t values (1), (2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "prepare stmt from '  create view v as select i from t order by i;  ';",
+				Expected: []sql.Row{
+					{types.OkResult{Info: plan.PrepareInfo{}}},
+				},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "execute stmt;",
+				Expected: []sql.Row{
+					{types.OkResult{}},
+				},
+			},
+			{
+				Query: "select * from v;",
+				Expected: []sql.Row{
+					{1},
+					{2},
+				},
+			},
+			{
+				Query: "prepare drop_v from 'drop view v';",
+				Expected: []sql.Row{
+					{types.OkResult{Info: plan.PrepareInfo{}}},
+				},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "execute drop_v;",
+				Expected: []sql.Row{
+					{types.OkResult{}},
+				},
+			},
+		},
+	},
+	{
+		Name: "prepare routine, trigger, and event DDL with allow_ddl_in_prepared_statements",
+		SetUpScript: []string{
+			"create table t (i int);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select @@allow_ddl_in_prepared_statements;",
+				Expected: []sql.Row{{int8(0)}},
+			},
+			{
+				Query:    "set @@allow_ddl_in_prepared_statements = 1;",
+				Expected: []sql.Row{{types.OkResult{}}},
+			},
+			{
+				Query: "prepare create_p from '  create procedure p(in x int) select x + 1;  ';",
+				Expected: []sql.Row{
+					{types.OkResult{Info: plan.PrepareInfo{}}},
+				},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "execute create_p;",
+				Expected: []sql.Row{
+					{types.OkResult{}},
+				},
+			},
+			{
+				Query:    "call p(41);",
+				Expected: []sql.Row{{42}},
+			},
+			{
+				Query: "prepare drop_p from 'drop procedure p';",
+				Expected: []sql.Row{
+					{types.OkResult{Info: plan.PrepareInfo{}}},
+				},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "execute drop_p;",
+				Expected: []sql.Row{
+					{types.OkResult{}},
+				},
+			},
+			{
+				Query: "prepare create_tr from '  create trigger tr before insert on t for each row set new.i = new.i + 1;  ';",
+				Expected: []sql.Row{
+					{types.OkResult{Info: plan.PrepareInfo{}}},
+				},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "execute create_tr;",
+				Expected: []sql.Row{
+					{types.OkResult{}},
+				},
+			},
+			{
+				Query: "insert into t values (10);",
+				Expected: []sql.Row{
+					{types.OkResult{RowsAffected: 1}},
+				},
+			},
+			{
+				Query:    "select * from t;",
+				Expected: []sql.Row{{11}},
+			},
+			{
+				Query: "prepare drop_tr from 'drop trigger tr';",
+				Expected: []sql.Row{
+					{types.OkResult{Info: plan.PrepareInfo{}}},
+				},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "execute drop_tr;",
+				Expected: []sql.Row{
+					{types.OkResult{}},
+				},
+			},
+			{
+				Query: "prepare create_ev from 'create event ev on schedule at current_timestamp + interval 1 hour do select 1';",
+				Expected: []sql.Row{
+					{types.OkResult{Info: plan.PrepareInfo{}}},
+				},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "execute create_ev;",
+				Expected: []sql.Row{
+					{types.OkResult{}},
+				},
+			},
+			{
+				Query: "prepare alter_ev from 'alter event ev do select 2';",
+				Expected: []sql.Row{
+					{types.OkResult{Info: plan.PrepareInfo{}}},
+				},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "execute alter_ev;",
+				Expected: []sql.Row{
+					{types.OkResult{}},
+				},
+			},
+			{
+				Query: "prepare drop_ev from 'drop event ev';",
+				Expected: []sql.Row{
+					{types.OkResult{Info: plan.PrepareInfo{}}},
+				},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "execute drop_ev;",
+				Expected: []sql.Row{
+					{types.OkResult{}},
+				},
+			},
+			{
+				Query:    "set @@allow_ddl_in_prepared_statements = 0;",
+				Expected: []sql.Row{{types.OkResult{}}},
+			},
+			{
+				Query:       "prepare bad from 'create procedure p2() select 1';",
+				ExpectedErr: sql.ErrUnsupportedPreparedStatement,
+			},
+		},
+	},
+	{
+		Name: "prepare DDL inside stored procedure migration runner",
+		SetUpScript: []string{
+			"create table repro_items (id int);",
+			`create procedure apply_migration(in migration_sql longtext)
+begin
+  set @migration_sql = migration_sql;
+  prepare migration_statement from @migration_sql;
+  execute migration_statement;
+  deallocate prepare migration_statement;
+end`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "call apply_migration('insert into repro_items (id) values (10)');",
+				Expected:                      []sql.Row{{types.OkResult{}}},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "call apply_migration('create view repro_view as select id from repro_items order by id');",
+				Expected:                      []sql.Row{{types.OkResult{}}},
+			},
+			{
+				Query:    "select * from repro_view;",
+				Expected: []sql.Row{{10}},
+			},
+			{
+				Query:       "call apply_migration('create procedure migrated_procedure() select 1');",
+				ExpectedErr: sql.ErrUnsupportedPreparedStatement,
+			},
+			{
+				Query:       "call apply_migration('create trigger migrated_trigger before insert on repro_items for each row set new.id = new.id + 1');",
+				ExpectedErr: sql.ErrUnsupportedPreparedStatement,
+			},
+			{
+				Query:    "set @@allow_ddl_in_prepared_statements = 1;",
+				Expected: []sql.Row{{types.OkResult{}}},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "call apply_migration('create procedure migrated_procedure() select 1');",
+				Expected:                      []sql.Row{{types.OkResult{}}},
+			},
+			{
+				Query:    "call migrated_procedure();",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "call apply_migration('create procedure multi_stmt_proc(in x int) begin insert into repro_items (id) values (x); insert into repro_items (id) values (x + 1); end;');",
+				Expected:                      []sql.Row{{types.OkResult{}}},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "call apply_migration('create trigger migrated_trigger before insert on repro_items for each row set new.id = new.id + 1');",
+				Expected:                      []sql.Row{{types.OkResult{}}},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "call multi_stmt_proc(20);",
+				Expected:                      []sql.Row{{types.OkResult{RowsAffected: 1}}},
+			},
+			{
+				Query:    "select * from repro_view;",
+				Expected: []sql.Row{{10}, {21}, {22}},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "call apply_migration('drop trigger migrated_trigger');",
+				Expected:                      []sql.Row{{types.OkResult{}}},
+			},
+			{
+				SkipResultCheckOnServerEngine: true,
+				Query:                         "call apply_migration('drop procedure migrated_procedure');",
+				Expected:                      []sql.Row{{types.OkResult{}}},
+			},
+			{
+				Query:    "set @@allow_ddl_in_prepared_statements = 0;",
+				Expected: []sql.Row{{types.OkResult{}}},
 			},
 		},
 	},
@@ -1091,6 +1373,92 @@ var PreparedScriptTests = []ScriptTest{
 					RowsAffected: 1,
 					InsertID:     1,
 				}}},
+			},
+		},
+	},
+	// https://github.com/dolthub/dolt/issues/11907
+	{
+		Name: "prepare IN predicate with parameter and collation",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, label VARCHAR(96) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci);",
+			"INSERT INTO t VALUES (1, 'café'), (2, 'cafe'), (3, 'other');",
+			"SET @val = 'cafe';",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "PREPARE stmt FROM 'SELECT id FROM t WHERE label IN (?) ORDER BY id';",
+				Expected: []sql.Row{{types.OkResult{Info: plan.PrepareInfo{}}}},
+			},
+			{
+				Query:    "EXECUTE stmt USING @val;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12794
+		Name:    "SHOW INDEX with WHERE clause and prepared parameter",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE k (id INT PRIMARY KEY, a INT, KEY ka (a));",
+			"CREATE TABLE k16 (c1 INT PRIMARY KEY, c2 INT, c3 INT, c4 INT, c5 INT, c6 INT, c7 INT, c8 INT, c9 INT, c10 INT, c11 INT, c12 INT, c13 INT, c14 INT, c15 INT, c16 INT, KEY ka (c2));",
+			"CREATE TABLE names (k VARCHAR(50));",
+			"INSERT INTO names VALUES ('ka');",
+			"SET @k1 = 'ka';",
+			"SET @k2 = 'missing';",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "PREPARE stmt FROM 'SHOW INDEX FROM k WHERE key_name = ?';",
+				Expected: []sql.Row{{types.OkResult{Info: plan.PrepareInfo{}}}},
+			},
+			{
+				Query: "EXECUTE stmt USING @k1;",
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query:    "EXECUTE stmt USING @k2;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE key_name = ?",
+				Bindings: map[string]sqlparser.Expr{
+					"v1": sqlparser.NewStrVal([]byte("KA")),
+				},
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE key_name = ?",
+				Bindings: map[string]sqlparser.Expr{
+					"v1": sqlparser.NewStrVal([]byte("missing")),
+				},
+				Expected: []sql.Row{},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE Key_name IN (SELECT k FROM names)",
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k16 WHERE Key_name IN (SELECT k FROM names)",
+				Expected: []sql.Row{
+					{"k16", 1, "ka", 1, "c2", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE EXISTS (SELECT 1 FROM names WHERE names.k = Key_name)",
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query:       "SHOW INDEX FROM k WHERE bogus = 1",
+				ExpectedErr: sql.ErrColumnNotFound,
 			},
 		},
 	},

@@ -214,7 +214,11 @@ func (r *RegexpLike) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 func (r *RegexpLike) Dispose(ctx *sql.Context) {
 	if r.re != nil {
 		_ = r.re.Close()
+		r.re = nil
 	}
+
+	r.compileOnce = sync.Once{}
+	r.compileErr = nil
 }
 
 func compileRegex(ctx *sql.Context, pattern, text, flags sql.Expression, funcName string, row sql.Row) (regex.Regex, error) {
@@ -289,7 +293,7 @@ func compileRegex(ctx *sql.Context, pattern, text, flags sql.Expression, funcNam
 	}
 
 	bufferSize := uint32(524288)
-	if _, val, ok := sql.SystemVariables.GetGlobal("regexp_buffer_size"); ok {
+	if _, val, ok := ctx.SystemVariables().GetGlobal("regexp_buffer_size"); ok {
 		bufferSize = uint32(val.(uint64))
 	} else {
 		ctx.Warn(1193, `System variable for regular expressions "regexp_buffer_size" is missing`)

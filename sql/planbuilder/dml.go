@@ -34,8 +34,19 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 	sql.IncrementStatusVariable(b.ctx, "Com_insert", 1)
 	b.qFlags.Set(sql.QFlagInsert)
 
-	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, i.Auth); err != nil && b.authEnabled {
-		b.handleErr(err)
+	resolvedAuth, checksResolvedTables := b.cat.AuthorizationHandler().(sql.ResolvedTableAuthorizationHandler)
+	updateAuth := i.Auth
+	updateAuth.AuthType = ast.AuthType_UPDATE
+	if b.authEnabled && !checksResolvedTables {
+		if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, i.Auth); err != nil {
+			b.handleErr(err)
+		}
+		// An upsert requires UPDATE even when none of its candidate rows conflict.
+		if len(i.OnDup) > 0 {
+			if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, updateAuth); err != nil {
+				b.handleErr(err)
+			}
+		}
 	}
 	if i.With != nil {
 		inScope = b.buildWith(inScope, i.With)
@@ -44,6 +55,16 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 	destScope, ok := b.buildResolvedTableForTablename(inScope, i.Table, nil)
 	if !ok {
 		b.handleErr(sql.ErrTableNotFound.New(i.Table.Name.String()))
+	}
+	if b.authEnabled && checksResolvedTables {
+		if err := resolvedAuth.HandleResolvedTableAuth(b.ctx, b.authQueryState, i.Auth, destScope.node); err != nil {
+			b.handleErr(err)
+		}
+		if len(i.OnDup) > 0 {
+			if err := resolvedAuth.HandleResolvedTableAuth(b.ctx, b.authQueryState, updateAuth, destScope.node); err != nil {
+				b.handleErr(err)
+			}
+		}
 	}
 	var db sql.Database
 	var rt *plan.ResolvedTable
@@ -128,6 +149,14 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 
 	srcScope, srcLiteralOnly := b.insertRowsToNode(inScope, insertRows, sourceColumns, i.Table.Name.String(), sch)
 
+	// rowScope names the destination's columns for the expressions that read its rows. When the destination has an
+	// alias, those expressions must refer to it by the alias rather than by the table name.
+	rowScope := destScope
+	if !i.TableAlias.IsEmpty() {
+		rowScope = destScope.copy(b.ctx)
+		rowScope.setTableAlias(i.TableAlias.String())
+	}
+
 	var onDupUpdateExprs *plan.UpdateExprs
 	var onDupWhere sql.Expression
 	if len(i.OnDup) > 0 {
@@ -136,7 +165,7 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 		combinedScope := inScope.replace()
 		combinedScope.insertTableAlias = inScope.insertTableAlias
 		combinedScope.insertColumnAliases = inScope.insertColumnAliases
-		for colIdx, c := range destScope.cols {
+		for colIdx, c := range rowScope.cols {
 			combinedScope.newColumn(c)
 			// if the srcScope is empty, it is a values statement
 			if len(srcScope.cols) == 0 {
@@ -179,9 +208,9 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 	dest := destScope.node
 
 	ins := plan.NewInsertInto(db, plan.NewInsertDestination(sch, dest), srcScope.node, isReplace, columns, onDupUpdateExprs, ignore)
+	ins.TableAlias = i.TableAlias.String()
 	ins.OnDupValuesAlias = i.OnDupValuesAlias
 	ins.OnDupWhere = onDupWhere
-	ins.CountOnDuplicateUpdateAsOneRow = i.CountOnDuplicateUpdateAsOneRow
 	ins.IgnoreMode = b.overrides.InsertIgnoreMode
 	if len(i.ConflictTarget) > 0 {
 		ins.IgnoreTarget = make([]string, len(i.ConflictTarget))
@@ -197,7 +226,7 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 	if len(i.Returning) > 0 {
 		// TODO: read returning results from outScope instead of ins.Returning so that there is no need to return list
 		// of expressions
-		ins.Returning = b.analyzeSelectList(destScope, destScope, i.Returning)
+		ins.Returning = b.analyzeSelectList(rowScope, rowScope, i.Returning)
 	}
 
 	b.validateInsert(ins)
@@ -377,7 +406,15 @@ func reorderSchema(names []string, schema sql.Schema) sql.Schema {
 	return newSch
 }
 
-func (b *Builder) assignmentExprsToUpdateExprs(inScope, destScope *scope, tableSch sql.Schema, e ast.AssignmentExprs) *plan.UpdateExprs {
+// assignmentExprsToUpdateExprs returns the update expressions for the
+// assignments in |e|, bound to the columns of |tableSch|. Each explicit
+// assignment becomes an [expression.SetField] that pairs its target column with
+// its value, so every name and value in the result is resolved.
+//
+// Columns that must change but are not named, such as generated and ON
+// UPDATE columns, are appended after the explicit assignments. The returned
+// value records how many explicit assignments it holds.
+func (b *Builder) assignmentExprsToUpdateExprs(inScope, destScope *scope, tableSch sql.Schema, e ast.AssignmentExprs) *sql.UpdateExprs {
 	// Make sure the assignment expressions don't reference hidden system columns
 	for _, expr := range e {
 		if sql.IsHiddenSystemColumn(expr.Name.Name.String()) {
@@ -395,12 +432,12 @@ func (b *Builder) assignmentExprsToUpdateExprs(inScope, destScope *scope, tableS
 		startWinCnt = len(inScope.windowFuncs)
 	}
 
-	for i, updateExpr := range e {
-		colName := b.buildScalar(destScope, updateExpr.Name)
+	for i, assignment := range e {
+		colName := b.buildScalar(destScope, assignment.Name)
 
 		var innerExpr sql.Expression
 		if gf, ok := colName.(*expression.GetField); ok {
-			colIdx := tableSch.IndexOfColName(gf.Name())
+			colIdx := tableSch.IndexOf(gf.Name(), gf.Table())
 			// TODO: during trigger parsing the table in the node is unresolved, so we need this additional bounds check
 			//  This means that trigger execution will be able to update generated columns
 
@@ -409,7 +446,7 @@ func (b *Builder) assignmentExprsToUpdateExprs(inScope, destScope *scope, tableS
 			// without knowing which column it's being assigned to, so it's resolved below instead
 			// of being passed through buildScalar. DEFAULT(other_col) is a normal, self-contained
 			// expression and is built normally.
-			astDefault, isDefaultExpr := updateExpr.Expr.(*ast.Default)
+			astDefault, isDefaultExpr := assignment.Expr.(*ast.Default)
 			isDefaultExpr = isDefaultExpr && astDefault.ColName == ""
 
 			if isDefaultExpr {
@@ -427,17 +464,23 @@ func (b *Builder) assignmentExprsToUpdateExprs(inScope, destScope *scope, tableS
 				}
 			} else {
 				if colIdx >= 0 && tableSch[colIdx].Generated != nil {
-					b.handleErr(sql.ErrGeneratedColumnValue.New(tableSch[colIdx].Name, inScope.node.(sql.NameableNode).Name()))
+					tableName := tableSch[colIdx].Source
+					// Source in an aliased target is the alias, so map to its
+					// base table, keeping Source when no qualifier is found.
+					if rt, ok := getResolvedTablesByName(b.ctx, destScope.node)[strings.ToLower(gf.Table())]; ok {
+						tableName = rt.Name()
+					}
+					b.handleErr(sql.ErrGeneratedColumnValue.New(tableSch[colIdx].Name, tableName))
 				}
-				innerExpr = b.buildScalar(inScope, updateExpr.Expr)
+				innerExpr = b.buildScalar(inScope, assignment.Expr)
 			}
 		} else {
-			b.handleErr(sql.ErrColumnNotFound.New(updateExpr.Name.Name.String()))
+			b.handleErr(sql.ErrColumnNotFound.New(assignment.Name.Name.String()))
 		}
 
 		// In the case of an unknown bindvar, give it a target type of the column it's targeting.
 		// We only do this for simple bindvars in tuples, not expressions that contain bindvars.
-		if innerSqlVal, ok := updateExpr.Expr.(*ast.SQLVal); ok && b.shouldAssignBindvarType(innerSqlVal) {
+		if innerSqlVal, ok := assignment.Expr.(*ast.SQLVal); ok && b.shouldAssignBindvarType(innerSqlVal) {
 			if typ, ok := hasColumnType(b.ctx, colName); ok {
 				rightBindVar := innerExpr.(*expression.BindVar)
 				rightBindVar.Typ = typ
@@ -460,7 +503,7 @@ func (b *Builder) assignmentExprsToUpdateExprs(inScope, destScope *scope, tableS
 		}
 	}
 
-	return plan.NewUpdateExprs(b.addDependentUpdateExprs(destScope, tableSch, updateExprs), len(e))
+	return sql.NewUpdateExprs(b.addDependentUpdateExprs(destScope, tableSch, updateExprs), len(e))
 }
 
 // addDependentUpdateExprs adds update expressions for any generated columns and ON UPDATE expressions since their
@@ -723,7 +766,20 @@ func getResolvedTable(ctx *sql.Context, node sql.Node) *plan.ResolvedTable {
 	return table
 }
 
+// checkFilePrivilege requires the global FILE privilege, which guards every statement that reads or writes files on
+// the server host.
+func (b *Builder) checkFilePrivilege() {
+	auth := ast.AuthInformation{AuthType: ast.AuthType_FILE, TargetType: ast.AuthTargetType_Global}
+	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil && b.authEnabled {
+		b.handleErr(err)
+	}
+}
+
 func (b *Builder) buildInto(inScope *scope, into *ast.Into) {
+	if into.Dumpfile != "" || into.Outfile != "" {
+		b.checkFilePrivilege()
+	}
+
 	if into.Dumpfile != "" {
 		inScope.node = plan.NewInto(inScope.node, nil, "", into.Dumpfile)
 		return
@@ -794,7 +850,7 @@ func (b *Builder) buildInto(inScope *scope, into *ast.Into) {
 
 func (b *Builder) loadChecksFromTable(inScope *scope, table sql.Table) []*sql.CheckConstraint {
 	var loadedChecks []*sql.CheckConstraint
-	if checkTable, ok := table.(sql.CheckTable); ok {
+	if checkTable, ok := sql.GetUnderlyingTable(table).(sql.CheckTable); ok {
 		checks, err := checkTable.GetChecks(b.ctx)
 		if err != nil {
 			b.handleErr(err)

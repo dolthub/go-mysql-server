@@ -19,6 +19,16 @@ import (
 	"unsafe"
 )
 
+// UCAIgnorableWeight is the zero sort weight assigned to ignorable code points
+// in Unicode Collation Algorithm (UCA) collations.
+//
+// Under [UTS #10], a zero weight marks a collation element as ignorable so it
+// is skipped during UCA comparisons, whereas non-UCA collations treat 0 as an
+// ordinary sort weight.
+//
+// [UTS #10]: https://www.unicode.org/reports/tr10/#Ignorables_Defn
+const UCAIgnorableWeight int32 = 0
+
 // Encoder is used to transcode from one encoding to another, along with handling uppercase and lowercase conversions.
 // Decoding always converts to Go's string encoding, while encoding always converts to the target encoding. Encoding and
 // decoding are bidirectional.
@@ -27,6 +37,8 @@ type Encoder interface {
 	// intended for decoding whole strings (that are represented as byte slices), to decode individual codepoints use
 	// DecodeRune. Do note that the string parameter is NOT modified in any way. Refer to IsReturnSafe to check if the
 	// returned byte slice must be copied before modifications may be made.
+	// If decoding fails, it returns the characters decoded before the first
+	// invalid one, and false.
 	Decode(str []byte) ([]byte, bool)
 	// Encode converts from Go's string encoding (utf8mb4-equivalent) to the encoding represented by this Encoder. This is
 	// intended for encoding whole strings (that are represented as byte slices), to encode individual codepoints use
@@ -62,6 +74,9 @@ type Encoder interface {
 	// utf8.DecodeRuneInString internally, therefore it is recommended that all performance-critical code handles binary
 	// strings separately, and uses utf8.DecodeRuneInString without having to go through this interface.
 	NextRune(str string) (rune, int)
+	// RuneLength returns the number of bytes required to encode the rune. It
+	// returns -1 if the rune cannot be encoded.
+	RuneLength(r rune) int
 	// IsReturnSafe returns whether it is safe to modify the byte slices returned by Decode, Encode, DecodeRune, and
 	// EncodeRune.
 	IsReturnSafe() bool

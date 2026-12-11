@@ -17,6 +17,7 @@ package function
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -93,8 +94,7 @@ func (d *DateDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 	expr1, _, err := types.Date.Convert(ctx, val1)
-	if err != nil {
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("datetime", val1).Error())
+	if err != nil && !sql.HandleConvertWarning(ctx, err) {
 		return nil, nil
 	}
 	var date1 time.Time
@@ -114,8 +114,7 @@ func (d *DateDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 	expr2, _, err := types.Date.Convert(ctx, val2)
-	if err != nil {
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("datetime", val2).Error())
+	if err != nil && !sql.HandleConvertWarning(ctx, err) {
 		return nil, nil
 	}
 	var date2 time.Time
@@ -592,6 +591,17 @@ func (t *TimestampDiff) String() string {
 	return fmt.Sprintf("TIMESTAMPDIFF(%s, %s, %s)", t.unit, t.expr1, t.expr2)
 }
 
+// quotedTimestampDiffUnit matches a TIMESTAMPDIFF unit written as a string.
+var quotedTimestampDiffUnit = regexp.MustCompile(`(?i)(\bTIMESTAMPDIFF\(\s*)'([A-Za-z_]+)'`)
+
+// init registers the stored default rewrite for TIMESTAMPDIFF, which removes
+// the quotes from the unit so a stored default with a quoted unit parses again.
+func init() {
+	sql.RegisterStoredDefaultRewrite("timestampdiff", func(text string) string {
+		return quotedTimestampDiffUnit.ReplaceAllString(text, "${1}${2}")
+	})
+}
+
 // Children implements the sql.Expression interface.
 func (t *TimestampDiff) Children() []sql.Expression {
 	return []sql.Expression{t.unit, t.expr1, t.expr2}
@@ -623,6 +633,21 @@ func (t *TimestampDiff) WithChildren(ctx *sql.Context, children ...sql.Expressio
 	return NewTimestampDiff(ctx, children[0], children[1], children[2]), nil
 }
 
+// convertTimestampDiffArg converts |val| to a datetime. If |val| is not a valid datetime, it adds an incorrect datetime
+// value warning and returns false.
+func convertTimestampDiffArg(ctx *sql.Context, val interface{}) (time.Time, bool) {
+	res, _, err := types.DatetimeMaxPrecision.Convert(ctx, val)
+	t, ok := res.(time.Time)
+	if !ok || (err != nil && !sql.IsConvertWarning(err)) {
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrIncorrectValue.New("datetime", val).Error())
+		return time.Time{}, false
+	}
+	if err != nil {
+		sql.HandleConvertWarning(ctx, err)
+	}
+	return t, true
+}
+
 // Eval implements the sql.Expression interface.
 func (t *TimestampDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if t.unit == nil {
@@ -648,14 +673,13 @@ func (t *TimestampDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error)
 		return nil, nil
 	}
 
-	expr1, _, err = types.DatetimeMaxPrecision.Convert(ctx, expr1)
-	if err != nil {
-		return nil, err
+	time1, ok := convertTimestampDiffArg(ctx, expr1)
+	if !ok {
+		return nil, nil
 	}
-
-	expr2, _, err = types.DatetimeMaxPrecision.Convert(ctx, expr2)
-	if err != nil {
-		return nil, err
+	time2, ok := convertTimestampDiffArg(ctx, expr2)
+	if !ok {
+		return nil, nil
 	}
 
 	unit, err := t.unit.Eval(ctx, row)
@@ -667,9 +691,6 @@ func (t *TimestampDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error)
 	}
 
 	unit = strings.TrimPrefix(strings.ToLower(unit.(string)), "sql_tsi_")
-
-	time1 := expr1.(time.Time)
-	time2 := expr2.(time.Time)
 
 	var res int64
 	switch unit {

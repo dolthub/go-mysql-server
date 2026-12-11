@@ -45,10 +45,22 @@ func validateCreateTrigger(ctx *sql.Context, a *Analyzer, node sql.Node, scope *
 		return node, transform.SameTree, sql.ErrIdentifierIsTooLong.New(ct.TriggerName)
 	}
 
+	// As in MySQL, a trigger body can't contain a statement that may not run as part of another statement, even one
+	// that never runs. Existing triggers that do still load; the statement fails if it runs.
+	var err error
+	transform.InspectWithOpaque(ctx, ct.Body, func(ctx *sql.Context, n sql.Node) bool {
+		if d, ok := n.(*plan.DisallowedStatement); ok {
+			err = d.Err
+		}
+		return err == nil
+	})
+	if err != nil {
+		return nil, transform.SameTree, err
+	}
+
 	// We just want to verify that the trigger is correctly defined before creating it. If it is, we replace the
 	// UnresolvedColumn expressions with placeholder expressions that say they are Resolved().
 	// TODO: this might work badly for databases with tables named new and old. Needs tests.
-	var err error
 	transform.InspectExpressions(ctx, ct.Body, func(ctx *sql.Context, e sql.Expression) bool {
 		switch e := e.(type) {
 		case *expression.UnresolvedColumn:
@@ -157,12 +169,14 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 
 	var affectedTables []string
 	var triggerEvent plan.TriggerEvent
+	var onDuplicateUpdate bool
 	db := ctx.GetCurrentDatabase()
 	transform.InspectWithOpaque(ctx, n, func(ctx *sql.Context, n sql.Node) bool {
 		switch n := n.(type) {
 		case *plan.InsertInto:
 			affectedTables = append(affectedTables, getTableName(ctx, n))
 			triggerEvent = plan.InsertTrigger
+			onDuplicateUpdate = n.OnDup != nil
 			if n.Database() != nil && n.Database().Name() != "" {
 				db = n.Database().Name()
 			}
@@ -214,10 +228,21 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 		b := planbuilder.New(ctx, a.Catalog, nil)
 		b.DisableAuth()
 
+		// fires reports whether a trigger on one of the affected tables fires for this statement
+		fires := func(event string) bool {
+			return triggerEventsMatch(triggerEvent, event) || (onDuplicateUpdate && triggerEventsMatch(plan.UpdateTrigger, event))
+		}
 		for _, trigger := range triggers {
 			var parsedTrigger sql.Node
 			sqlMode := sql.NewSqlModeFromString(trigger.SqlMode)
 			b.SetParserOptions(sqlMode.ParserOptions())
+			// Building a trigger resolves its table, which costs far more than parsing it, so the triggers of other
+			// tables and events are skipped on their parse trees. A trigger that doesn't parse is skipped, as the build
+			// below would skip it.
+			table, event, isTrigger, err := b.TriggerTarget(trigger.CreateStatement)
+			if err != nil || isTrigger && (!stringContains(affectedTables, table) || !fires(event)) {
+				continue
+			}
 			b.TriggerCtx().LoadOnly = true
 			parsedTrigger, _, _, _, err = b.Parse(trigger.CreateStatement, nil, false)
 			b.Reset()
@@ -236,7 +261,7 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 				triggerTable = t.Name()
 			default:
 			}
-			if stringContains(affectedTables, triggerTable) && triggerEventsMatch(triggerEvent, ct.TriggerEvent) {
+			if stringContains(affectedTables, triggerTable) && fires(ct.TriggerEvent) {
 				// first pass does not parse the trigger body and is only so we know whether trigger is relevant
 				b.SetParserOptions(sqlMode.ParserOptions())
 				b.TriggerCtx().Call = true
@@ -371,6 +396,12 @@ func applyTrigger(ctx *sql.Context, a *Analyzer, originalNode, n sql.Node, scope
 		}
 	}
 
+	return applyTriggerLogic(ctx, n, trigger, triggerLogic, qFlags)
+}
+
+// applyTriggerLogic places the analyzed trigger body around its write operation.
+// Duplicate-key updates use the same Update wrapping as ordinary UPDATE queries.
+func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger, triggerLogic sql.Node, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
 	canApplyTriggerExecutor := func(ctx *sql.Context, c transform.Context) bool {
 		// Don't double-apply trigger executors to the bodies of triggers. To avoid this, don't apply the trigger if the
 		// parent is a trigger body. Having this as a selector function will also prevent walking the child nodes in the
@@ -386,6 +417,16 @@ func applyTrigger(ctx *sql.Context, a *Analyzer, originalNode, n sql.Node, scope
 		switch n := c.Node.(type) {
 		case *plan.InsertInto:
 			qFlags.Set(sql.QFlagTrigger)
+			if trigger.TriggerEvent == sqlparser.UpdateStr {
+				nn := *n
+				if source, ok := nn.OnDup.(*plan.OnDuplicateKeyUpdateSource); ok {
+					update := &plan.Update{UnaryNode: plan.UnaryNode{Child: source}, Ignore: n.Ignore}
+					nn.OnDup = update.WithChecks(n.Checks())
+				}
+				var err error
+				nn.OnDup, _, err = applyTriggerLogic(ctx, nn.OnDup, trigger, triggerLogic, qFlags)
+				return &nn, transform.NewTree, err
+			}
 			if trigger.TriggerTime == sqlparser.BeforeStr {
 				triggerExecutor := plan.NewTriggerExecutor(n.Source, triggerLogic, plan.InsertTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
 					Name:            trigger.TriggerName,

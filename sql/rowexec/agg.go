@@ -45,33 +45,12 @@ func (i *groupByIter) Next(ctx *sql.Context) (sql.Row, error) {
 		return nil, io.EOF
 	}
 
-	// special case for any_value
 	var err error
-	onlyAnyValue := true
 	for j, a := range i.selectedExprs {
 		i.buf[j], err = newAggregationBuffer(ctx, a)
 		if err != nil {
 			return nil, err
 		}
-		if agg, ok := a.(sql.Aggregation); ok {
-			if _, ok = agg.(*aggregation.AnyValue); !ok {
-				onlyAnyValue = false
-			}
-		}
-	}
-
-	// if no aggregate functions other than any_value, it's just a normal select
-	if onlyAnyValue {
-		row, err := i.child.Next(ctx)
-		if err != nil {
-			i.done = true
-			return nil, err
-		}
-
-		if err := updateBuffers(ctx, i.buf, row); err != nil {
-			return nil, err
-		}
-		return evalBuffers(ctx, i.buf)
 	}
 	i.done = true
 
@@ -181,7 +160,11 @@ func (i *groupByGroupingIter) compute(ctx *sql.Context) error {
 				}
 				return err
 			}
-			rowChan <- row
+			select {
+			case rowChan <- row:
+			case <-subCtx.Done():
+				return subCtx.Err()
+			}
 		}
 	})
 
@@ -272,8 +255,10 @@ func (i *groupByGroupingIter) groupingKey(ctx *sql.Context, row sql.Row) (uint64
 		}
 
 		// TODO: this should be moved into hash.HashOf
+		// Serialized values can differ for values that compare as equal, so we only serialize values that HashOf can't
+		// hash canonically by itself.
 		typ := expr.Type(ctx)
-		if extTyp, isExtTyp := typ.(sql.ExtendedType); isExtTyp {
+		if extTyp, isExtTyp := typ.(sql.ExtendedType); isExtTyp && !hash.HashesCanonically(v) {
 			val, vErr := extTyp.SerializeValue(ctx, v)
 			if vErr != nil {
 				return 0, vErr

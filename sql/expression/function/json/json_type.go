@@ -82,10 +82,10 @@ func (j JSONType) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	doc, err := getJSONDocumentFromRow(ctx, row, j.JSON)
 	if err != nil {
-		return nil, getJsonFunctionError("json_type", 1, err)
+		return nil, expression.JsonFunctionError("json_type", 1, err)
 	}
 	if doc == nil {
-		return "NULL", nil
+		return nil, nil
 	}
 
 	if conv, ok := j.JSON.(*expression.Convert); ok {

@@ -16,6 +16,9 @@ package expression
 
 import (
 	"fmt"
+	"unicode/utf8"
+
+	"github.com/dolthub/vitess/go/mysql"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/encodings"
@@ -46,8 +49,11 @@ func (c *ConvertUsing) String() string {
 func (c *ConvertUsing) Type(ctx *sql.Context) sql.Type {
 	typ := c.Child.Type(ctx)
 	if collatedType, ok := typ.(sql.TypeWithCollation); ok {
-		newTyp, _ := collatedType.WithNewCollation(c.TargetCharSet.DefaultCollation())
-		return newTyp
+		// This fails for a character set that is not implemented yet. The result header needs a type even then,
+		// and Eval returns the error.
+		if newTyp, err := collatedType.WithNewCollation(c.TargetCharSet.DefaultCollation()); err == nil {
+			return newTyp
+		}
 	}
 	return typ
 }
@@ -68,7 +74,23 @@ func (c *ConvertUsing) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) 
 	} else if v, ok := val.(string); ok {
 		valBytes = encodings.StringToBytes(v)
 	}
-	newString := c.TargetCharSet.Encoder().EncodeReplaceUnknown(valBytes)
+
+	// Strings are stored internally as utf8mb4. A byte sequence that is not
+	// valid utf8mb4 cannot be represented in the target character set, so
+	// MySQL evaluates the conversion to NULL and issues warning 1300
+	// (ER_INVALID_CHARACTER_STRING) instead of producing a value.
+	if c.TargetCharSet == sql.CharacterSet_utf8mb4 && !utf8.Valid(valBytes) {
+		ctx.Warn(mysql.ERInvalidCharacterString, "%s", sql.ErrCharSetInvalidString.New(c.TargetCharSet.Name(), string(valBytes)))
+		return nil, nil
+	}
+
+	// Some character sets can be named in a query but have no encoder yet.
+	encoder := c.TargetCharSet.Encoder()
+	if encoder == nil {
+		return nil, sql.ErrCharSetNotYetImplementedTemp.New(c.TargetCharSet.Name())
+	}
+
+	newString := encoder.EncodeReplaceUnknown(valBytes)
 	return encodings.BytesToString(newString), nil
 }
 

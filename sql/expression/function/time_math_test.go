@@ -479,21 +479,21 @@ func TestTimeDiff(t *testing.T) {
 		{
 			"invalid type text",
 			expression.NewLiteral("hello there", types.Text),
-			expression.NewConvert(expression.NewLiteral("01:00:00", types.Text), expression.ConvertToTime),
+			expression.NewConvert(expression.NewLiteral("01:00:00", types.Text), types.Time, expression.ConvertToTime),
 			nil,
 			false,
 		},
 		{
 			"invalid type date",
-			expression.NewConvert(expression.NewLiteral("2020-01-03", types.Text), expression.ConvertToDate),
-			expression.NewConvert(expression.NewLiteral("2020-01-04", types.Text), expression.ConvertToDate),
+			expression.NewConvert(expression.NewLiteral("2020-01-03", types.Text), types.Date, expression.ConvertToDate),
+			expression.NewConvert(expression.NewLiteral("2020-01-04", types.Text), types.Date, expression.ConvertToDate),
 			toTimespan("-24:00:00"),
 			false,
 		},
 		{
 			"type mismatch 1",
 			expression.NewLiteral(time.Date(2008, time.December, 29, 1, 1, 1, 2, time.Local), types.Timestamp),
-			expression.NewConvert(expression.NewLiteral("01:00:00", types.Text), expression.ConvertToTime),
+			expression.NewConvert(expression.NewLiteral("01:00:00", types.Text), types.Time, expression.ConvertToTime),
 			nil,
 			false,
 		},
@@ -527,15 +527,15 @@ func TestTimeDiff(t *testing.T) {
 		},
 		{
 			"time types 1",
-			expression.NewConvert(expression.NewLiteral(types.Timespan(100_000), types.TimeMaxPrecision), expression.ConvertToTime),
-			expression.NewConvert(expression.NewLiteral(types.Timespan(200_000), types.TimeMaxPrecision), expression.ConvertToTime),
+			expression.NewConvert(expression.NewLiteral(types.Timespan(100_000), types.TimeMaxPrecision), types.Time, expression.ConvertToTime),
+			expression.NewConvert(expression.NewLiteral(types.Timespan(200_000), types.TimeMaxPrecision), types.Time, expression.ConvertToTime),
 			toTimespan("-00:00:00.100000"),
 			false,
 		},
 		{
 			"time types 2",
-			expression.NewConvert(expression.NewLiteral(types.Timespan(200_000), types.TimeMaxPrecision), expression.ConvertToTime),
-			expression.NewConvert(expression.NewLiteral(types.Timespan(400_000), types.TimeMaxPrecision), expression.ConvertToTime),
+			expression.NewConvert(expression.NewLiteral(types.Timespan(200_000), types.TimeMaxPrecision), types.Time, expression.ConvertToTime),
+			expression.NewConvert(expression.NewLiteral(types.Timespan(400_000), types.TimeMaxPrecision), types.Time, expression.ConvertToTime),
 			toTimespan("-00:00:00.200000"),
 			false,
 		},
@@ -690,6 +690,10 @@ func TestTimestampDiff(t *testing.T) {
 		{"first timestamp is null", types.Text, types.Text, types.Text, sql.NewRow("YEAR", nil, "2021-09-04 02:00:02"), nil, false},
 		{"second timestamp is null", types.Text, types.Text, types.Text, sql.NewRow("YEAR", "2016-09-04 00:00:01", nil), nil, false},
 		{"both timestamps are null", types.Text, types.Text, types.Text, sql.NewRow("YEAR", nil, nil), nil, false},
+		{"numeric arguments that are not datetimes", types.Text, types.Int64, types.Int64, sql.NewRow("SECOND", int64(1), int64(1)), nil, false},
+		{"first argument is not a datetime number", types.Text, types.Int64, types.Text, sql.NewRow("SECOND", int64(1), "2020-12-12"), nil, false},
+		{"second argument is not a datetime number", types.Text, types.Text, types.Int64, sql.NewRow("MICROSECOND", "2020-12-12", int64(1)), nil, false},
+		{"numeric datetime arguments", types.Text, types.Int64, types.Int64, sql.NewRow("DAY", int64(20201212), int64(20201215)), int64(3), false},
 	}
 
 	for _, tt := range testCases {

@@ -103,7 +103,6 @@ func (b *Builder) buildAlterTable(inScope *scope, query string, c *ast.AlterTabl
 	}
 	statements := make([]sql.Node, 0, len(c.Statements))
 	for i := 0; i < len(c.Statements); i++ {
-		inScope.schemaName = c.Table.SchemaQualifier.String()
 		scopes := b.buildAlterTableClause(inScope, c.Statements[i])
 		for _, scope := range scopes {
 			statements = append(statements, scope.node)
@@ -122,8 +121,11 @@ func (b *Builder) buildAlterTable(inScope *scope, query string, c *ast.AlterTabl
 }
 
 func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c *ast.DDL) (outScope *scope) {
-	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, c.Auth); err != nil && b.authEnabled {
-		b.handleErr(err)
+	_, checksResolvedTables := b.cat.AuthorizationHandler().(sql.ResolvedTableAuthorizationHandler)
+	if b.authEnabled && (c.Action != ast.TruncateStr || !checksResolvedTables) {
+		if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, c.Auth); err != nil {
+			b.handleErr(err)
+		}
 	}
 	if !c.Temporary {
 		b.qFlags.Set(sql.QFlagDDL)
@@ -231,6 +233,7 @@ func (b *Builder) buildDropView(inScope *scope, c *ast.DDL) (outScope *scope) {
 }
 
 func (b *Builder) buildDropTable(inScope *scope, c *ast.DDL) (outScope *scope) {
+	defer b.disableVirtualColumnScans()()
 	outScope = inScope.push()
 	var dropTables []sql.Node
 	dbName := c.FromTables[0].DbQualifier.String()
@@ -245,16 +248,31 @@ func (b *Builder) buildDropTable(inScope *scope, c *ast.DDL) (outScope *scope) {
 		}
 		tableName := strings.ToLower(t.Name.String())
 		if c.IfExists {
-			_, _, err := b.cat.Table(b.ctx, dbName, tableName)
-			if sql.ErrTableNotFound.Is(err) && b.ctx != nil && b.ctx.Session != nil {
-				b.ctx.Session.Warn(&sql.Warning{
-					Level:   "Note",
-					Code:    mysql.ERBadTable,
-					Message: fmt.Sprintf("Unknown table '%s'", tableName),
-				})
+			db, ok := b.resolveDbForTable(t)
+			if !ok {
+				if b.ctx != nil && b.ctx.Session != nil {
+					b.ctx.Session.Warn(&sql.Warning{
+						Level:   "Note",
+						Code:    mysql.ERBadTable,
+						Message: fmt.Sprintf("Unknown table '%s'", tableName),
+					})
+				}
 				continue
-			} else if err != nil {
+			}
+
+			_, found, err := db.GetTableInsensitive(b.ctx, tableName)
+			if err != nil {
 				b.handleErr(err)
+			}
+			if !found {
+				if b.ctx != nil && b.ctx.Session != nil {
+					b.ctx.Session.Warn(&sql.Warning{
+						Level:   "Note",
+						Code:    mysql.ERBadTable,
+						Message: fmt.Sprintf("Unknown table '%s'", tableName),
+					})
+				}
+				continue
 			}
 		}
 
@@ -299,6 +317,11 @@ func (b *Builder) buildTruncateTable(inScope *scope, c *ast.DDL) (outScope *scop
 	if !ok {
 		b.handleErr(sql.ErrTableNotFound.New(c.Table.Name.String()))
 	}
+	if resolvedAuth, ok := b.cat.AuthorizationHandler().(sql.ResolvedTableAuthorizationHandler); ok && b.authEnabled {
+		if err := resolvedAuth.HandleResolvedTableAuth(b.ctx, b.authQueryState, c.Auth, tableScope.node); err != nil {
+			b.handleErr(err)
+		}
+	}
 	outScope.node = plan.NewTruncate(
 		c.Table.DbQualifier.String(),
 		tableScope.node,
@@ -332,7 +355,7 @@ func (b *Builder) buildCreateTable(inScope *scope, c *ast.DDL) (outScope *scope)
 	idxDefs := b.buildIndexDefs(inScope, c.TableSpec)
 
 	schema, collation, tblOpts := b.tableSpecToSchema(inScope, outScope, database, strings.ToLower(c.Table.Name.String()), c.TableSpec, false)
-	fkDefs, chDefs := b.buildConstraintsDefs(outScope, c.Table, c.TableSpec)
+	fkDefs, chDefs := b.buildConstraintsDefs(outScope, database, c.Table, c.TableSpec)
 
 	schema.Schema = assignColumnIndexesInSchema(b.ctx, schema.Schema)
 	chDefs = assignColumnIndexesInCheckDefs(b.ctx, chDefs, schema.Schema)
@@ -429,11 +452,12 @@ func (b *Builder) getIndexDefs(table sql.Table) sql.IndexDefs {
 			}
 		}
 		idxDefs = append(idxDefs, &sql.IndexDef{
-			Name:       idx.ID(),
-			Storage:    sql.IndexUsing_Default,
-			Constraint: constraint,
-			Columns:    columns,
-			Comment:    idx.Comment(),
+			Name:             idx.ID(),
+			Storage:          sql.IndexUsing_Default,
+			Constraint:       constraint,
+			Columns:          columns,
+			Comment:          idx.Comment(),
+			NullsNotDistinct: sql.IndexNullsNotDistinct(idx),
 		})
 	}
 	return idxDefs
@@ -568,7 +592,16 @@ func (b *Builder) buildRenameTable(inScope *scope, ddl *ast.DDL) (outScope *scop
 		toTables = append(toTables, table.Name.String())
 	}
 
-	outScope.node = plan.NewRenameTable(b.currentDb(), fromTables, toTables, b.multiDDL)
+	db := b.currentDb()
+	if len(ddl.FromTables) > 0 && (!ddl.FromTables[0].DbQualifier.IsEmpty() || !ddl.FromTables[0].SchemaQualifier.IsEmpty()) {
+		var ok bool
+		db, ok = b.resolveDbForTable(ddl.FromTables[0])
+		if !ok {
+			b.handleErr(sql.ErrDatabaseSchemaNotFound.New(ddl.FromTables[0].SchemaQualifier.String()))
+		}
+	}
+
+	outScope.node = plan.NewRenameTable(db, fromTables, toTables, b.multiDDL)
 	return
 }
 
@@ -595,11 +628,27 @@ func (b *Builder) buildAlterTableClause(inScope *scope, ddl *ast.DDL) []*scope {
 	if ddl.Action == ast.RenameStr {
 		outScopes = append(outScopes, b.buildRenameTable(inScope, ddl))
 	} else {
-		// PostgreSQL-style DROP INDEX idx_name omits the table name. Search all tables in the current
-		// database to find which one owns the index, then use that name when resolving below.
+		if isDropColumnOrIndexClause(ddl) {
+			defer b.disableVirtualColumnScans()()
+		}
+
+		// PostgreSQL-style DROP INDEX idx_name omits the table name. Search all tables in the target
+		// database/schema to find which one owns the index, then use that name when resolving below.
 		tableName := ddl.Table
 		if tableName.Name.IsEmpty() && ddl.IndexSpec != nil && strings.ToLower(ddl.IndexSpec.Action) == ast.DropStr {
-			found, err := b.findTableForIndex(ddl.IndexSpec.ToName.String())
+			targetDb := b.currentDb()
+			if !tableName.DbQualifier.IsEmpty() || !tableName.SchemaQualifier.IsEmpty() {
+				var ok bool
+				targetDb, ok = b.resolveDbForTable(tableName)
+				if !ok {
+					if ddl.IfExists {
+						return nil
+					}
+					b.handleErr(sql.ErrDatabaseSchemaNotFound.New(tableName.SchemaQualifier.String()))
+				}
+			}
+
+			found, foundSchema, err := b.findTableForIndex(targetDb, ddl.IndexSpec.ToName.String())
 			if err != nil {
 				b.handleErr(err)
 			}
@@ -607,9 +656,13 @@ func (b *Builder) buildAlterTableClause(inScope *scope, ddl *ast.DDL) []*scope {
 				if ddl.IfExists {
 					return nil
 				}
-				b.handleErr(plan.ErrIndexNotFound.New(ddl.IndexSpec.ToName.String(), "", b.currentDb().Name()))
+				b.handleErr(plan.ErrIndexNotFound.New(ddl.IndexSpec.ToName.String(), "", targetDb.Name()))
 			}
-			tableName = ast.TableName{Name: ast.NewTableIdent(found)}
+
+			tableName.Name = ast.NewTableIdent(found)
+			if tableName.SchemaQualifier.IsEmpty() && foundSchema != "" {
+				tableName.SchemaQualifier = ast.NewTableIdent(foundSchema)
+			}
 		}
 
 		tableScope, ok := b.buildResolvedTableForTablename(inScope, tableName, nil)
@@ -718,6 +771,17 @@ func (b *Builder) buildAlterTableClause(inScope *scope, ddl *ast.DDL) []*scope {
 	return outScopes
 }
 
+// isDropColumnOrIndexClause returns whether the ALTER TABLE clause |ddl| does nothing but drop a column or an index.
+func isDropColumnOrIndexClause(ddl *ast.DDL) bool {
+	if ddl.ConstraintAction != "" || ddl.AutoIncSpec != nil || ddl.DefaultSpec != nil || ddl.AlterCollationSpec != nil ||
+		ddl.AlterCommentSpec != nil || ddl.NotNullSpec != nil || ddl.ColumnTypeSpec != nil {
+		return false
+	}
+	columnOk := ddl.ColumnAction == "" || strings.ToLower(ddl.ColumnAction) == ast.DropStr
+	indexOk := ddl.IndexSpec == nil || strings.ToLower(ddl.IndexSpec.Action) == ast.DropStr
+	return columnOk && indexOk && (ddl.ColumnAction != "" || ddl.IndexSpec != nil)
+}
+
 func (b *Builder) buildAlterTableColumnAction(inScope *scope, ddl *ast.DDL, table *plan.ResolvedTable) (outScope *scope) {
 	outScope = inScope
 	switch strings.ToLower(ddl.ColumnAction) {
@@ -727,6 +791,7 @@ func (b *Builder) buildAlterTableColumnAction(inScope *scope, ddl *ast.DDL, tabl
 	case ast.DropStr:
 		drop := plan.NewDropColumnResolved(table, ddl.Column.String())
 		drop.Cascade = ddl.Cascade
+		drop.IfExists = ddl.ColumnIfExists
 		checks := b.loadChecksFromTable(outScope, table.Table)
 		outScope.node = drop.WithChecks(checks)
 	case ast.RenameStr:
@@ -770,6 +835,9 @@ func (b *Builder) buildAlterConstraint(inScope *scope, ddl *ast.DDL, table *plan
 		case *sql.ForeignKeyConstraint:
 			database := table.SqlDatabase.Name()
 			dropFk := plan.NewAlterDropForeignKey(database, table.Name(), c.Name)
+			if ds, ok := table.SqlDatabase.(sql.DatabaseSchema); ok {
+				dropFk.SchemaName = ds.SchemaName()
+			}
 			dropFk.DbProvider = b.cat
 			outScope.node = dropFk
 		case *sql.CheckConstraint:
@@ -799,14 +867,12 @@ func (b *Builder) buildAlterConstraint(inScope *scope, ddl *ast.DDL, table *plan
 			}
 			database := table.SqlDatabase.Name()
 
-			ds, ok := table.SqlDatabase.(sql.DatabaseSchema)
-			if ok {
-				c.SchemaName = ds.SchemaName()
+			renameFk := plan.NewAlterRenameForeignKey(database, table.Name(), c.Name, cc.Name)
+			if ds, ok := table.SqlDatabase.(sql.DatabaseSchema); ok {
+				renameFk.SchemaName = ds.SchemaName()
 			}
-
-			dropFk := plan.NewAlterRenameForeignKey(database, table.Name(), c.Name, cc.Name)
-			dropFk.DbProvider = b.cat
-			outScope.node = dropFk
+			renameFk.DbProvider = b.cat
+			outScope.node = renameFk
 		default:
 			// TODO: *sql.CheckConstraint, namedConstraint
 			err := sql.ErrUnsupportedFeature.New(ast.String(ddl))
@@ -816,12 +882,12 @@ func (b *Builder) buildAlterConstraint(inScope *scope, ddl *ast.DDL, table *plan
 	return
 }
 
-func (b *Builder) buildConstraintsDefs(inScope *scope, tname ast.TableName, spec *ast.TableSpec) (fks []*sql.ForeignKeyConstraint, checks []*sql.CheckConstraint) {
+func (b *Builder) buildConstraintsDefs(inScope *scope, database sql.Database, tname ast.TableName, spec *ast.TableSpec) (fks []*sql.ForeignKeyConstraint, checks []*sql.CheckConstraint) {
 	for _, unknownConstraint := range spec.Constraints {
 		parsedConstraint := b.convertConstraintDefinition(inScope, unknownConstraint)
 		switch constraint := parsedConstraint.(type) {
 		case *sql.ForeignKeyConstraint:
-			b.bindForeignKey(constraint, tname)
+			b.bindForeignKey(constraint, database, tname)
 			fks = append(fks, constraint)
 		case *sql.CheckConstraint:
 			checks = append(checks, constraint)
@@ -839,7 +905,7 @@ func (b *Builder) buildConstraintsDefs(inScope *scope, tname ast.TableName, spec
 			continue
 		}
 		fk := b.fkConstraintFromDef(colDef.Type.ForeignKeyDef, "", []string{colDef.Name.String()})
-		b.bindForeignKey(fk, tname)
+		b.bindForeignKey(fk, database, tname)
 		fks = append(fks, fk)
 	}
 
@@ -875,12 +941,18 @@ func (b *Builder) fkConstraintFromDef(fkDef *ast.ForeignKeyDefinition, name stri
 	}
 }
 
-// bindForeignKey sets the Database and Table fields on |fk| using |tname| and validates its referential actions.
-func (b *Builder) bindForeignKey(fk *sql.ForeignKeyConstraint, tname ast.TableName) {
+// bindForeignKey sets the Database, SchemaName, and Table fields on |fk| using |database| and |tname| and validates its referential actions.
+func (b *Builder) bindForeignKey(fk *sql.ForeignKeyConstraint, database sql.Database, tname ast.TableName) {
 	fk.Database = tname.DbQualifier.String()
 	fk.Table = tname.Name.String()
 	if fk.Database == "" {
 		fk.Database = b.ctx.GetCurrentDatabase()
+	}
+	if privDb, ok := database.(mysql_db.PrivilegedDatabase); ok {
+		database = privDb.Unwrap()
+	}
+	if ds, ok := database.(sql.DatabaseSchema); ok {
+		fk.SchemaName = ds.SchemaName()
 	}
 	if err := b.validateOnUpdateOnDeleteRefActions(fk); err != nil {
 		b.handleErr(err)
@@ -926,16 +998,19 @@ func (b *Builder) buildIndexDefs(inScope *scope, spec *ast.TableSpec) (idxDefs s
 			constraint = sql.IndexConstraint_Vector
 		}
 
-		columns := b.gatherIndexColumns(inScope, idxDef.Fields)
+		columns := b.gatherIndexColumns(inScope, idxDef.Info.Name.String(), idxDef.Fields)
 
 		var comment string
 		var vectorProps sql.VectorProperties
+		var nullsNotDistinct bool
 		for _, option := range idxDef.Options {
 			optionName := strings.ToLower(option.Name)
 			if optionName == strings.ToLower(ast.KeywordString(ast.COMMENT_KEYWORD)) {
 				comment = string(option.Value.Val)
 			} else if optionName == sql.VectorDistanceTypeOptionName {
 				vectorProps.DistanceType = b.buildVectorDistanceType(string(option.Value.Val))
+			} else if optionName == sql.NullsNotDistinctOptionName {
+				nullsNotDistinct = true
 			}
 		}
 		if constraint == sql.IndexConstraint_Vector && vectorProps.DistanceType == nil {
@@ -947,6 +1022,7 @@ func (b *Builder) buildIndexDefs(inScope *scope, spec *ast.TableSpec) (idxDefs s
 			Constraint:       constraint,
 			Columns:          columns,
 			Comment:          comment,
+			NullsNotDistinct: nullsNotDistinct,
 			VectorProperties: vectorProps,
 		})
 	}
@@ -1012,10 +1088,10 @@ func (b *Builder) convertConstraintDefinition(inScope *scope, cd *ast.Constraint
 
 // findTableForIndex searches all tables in the current database for one that owns an index with the
 // given name (case-insensitive). Returns the table name, or an empty string if not found.
-func (b *Builder) findTableForIndex(indexName string) (string, error) {
+func (b *Builder) findTableForIndex(db sql.Database, indexName string) (string, string, error) {
 	indexName = strings.ToLower(indexName)
-	var found string
-	err := sql.DBTableIter(b.ctx, b.currentDb(), func(tbl sql.Table) (bool, error) {
+	var found, foundSchema string
+	err := sql.DBTableIter(b.ctx, db, func(tbl sql.Table) (bool, error) {
 		idxTbl, isIdxTbl := tbl.(sql.IndexAddressable)
 		if !isIdxTbl {
 			return true, nil
@@ -1027,12 +1103,15 @@ func (b *Builder) findTableForIndex(indexName string) (string, error) {
 		for _, idx := range idxs {
 			if strings.ToLower(idx.ID()) == indexName {
 				found = tbl.Name()
+				if dst, ok := tbl.(sql.DatabaseSchemaTable); ok {
+					foundSchema = dst.DatabaseSchema().SchemaName()
+				}
 				return false, nil
 			}
 		}
 		return true, nil
 	})
-	return found, err
+	return found, foundSchema, err
 }
 
 func (b *Builder) buildReferentialAction(action ast.ReferenceAction) sql.ForeignKeyReferentialAction {
@@ -1082,11 +1161,12 @@ func (b *Builder) buildAlterIndex(inScope *scope, ddl *ast.DDL, table *plan.Reso
 			constraint = sql.IndexConstraint_None
 		}
 
-		columns := b.gatherIndexColumns(inScope, ddl.IndexSpec.Fields)
+		columns := b.gatherIndexColumns(inScope, ddl.IndexSpec.ToName.String(), ddl.IndexSpec.Fields)
 
 		var comment string
 		var vectorProps sql.VectorProperties
 		var vectorAccessMethod, vectorOpClass string
+		var nullsNotDistinct bool
 		for _, option := range ddl.IndexSpec.Options {
 			optionName := strings.ToLower(option.Name)
 			if optionName == strings.ToLower(ast.KeywordString(ast.COMMENT_KEYWORD)) {
@@ -1097,6 +1177,8 @@ func (b *Builder) buildAlterIndex(inScope *scope, ddl *ast.DDL, table *plan.Reso
 				vectorAccessMethod = string(option.Value.Val)
 			} else if optionName == sql.VectorOpClassOptionName {
 				vectorOpClass = string(option.Value.Val)
+			} else if optionName == sql.NullsNotDistinctOptionName {
+				nullsNotDistinct = true
 			}
 		}
 		if constraint == sql.IndexConstraint_Vector && vectorProps.DistanceType == nil {
@@ -1130,6 +1212,7 @@ func (b *Builder) buildAlterIndex(inScope *scope, ddl *ast.DDL, table *plan.Reso
 			comment,
 			predicate,
 		)
+		createIndex.NullsNotDistinct = nullsNotDistinct
 		createIndex.VectorProperties = vectorProps
 		createIndex.VectorAccessMethod = vectorAccessMethod
 		createIndex.VectorOpClass = vectorOpClass
@@ -1182,7 +1265,7 @@ func (b *Builder) buildVectorDistanceType(name string) sql.DistanceType {
 // scalar expression using inScope for name resolution. Plain column references
 // carry only a name and an optional length; expression columns carry only the
 // built sql.Expression.
-func (b *Builder) gatherIndexColumns(inScope *scope, idxFields []*ast.IndexField) []sql.IndexColumn {
+func (b *Builder) gatherIndexColumns(inScope *scope, indexName string, idxFields []*ast.IndexField) []sql.IndexColumn {
 	out := make([]sql.IndexColumn, len(idxFields))
 	for i, col := range idxFields {
 		var length int64
@@ -1201,6 +1284,7 @@ func (b *Builder) gatherIndexColumns(inScope *scope, idxFields []*ast.IndexField
 		var expr sql.Expression
 		if col.Expression != nil {
 			expr = b.buildScalar(inScope, col.Expression)
+			b.validateFunctionalIndexExpression(indexName, expr)
 		}
 
 		var order *sql.IndexColumnOrder
@@ -1220,6 +1304,27 @@ func (b *Builder) gatherIndexColumns(inScope *scope, idxFields []*ast.IndexField
 		}
 	}
 	return out
+}
+
+// validateFunctionalIndexExpression rejects functional index expressions that MySQL disallows: subqueries, user and
+// system variables, and non-deterministic functions. Besides matching MySQL, this is required for correctness: a
+// functional index is stored as a hidden generated column, and a subquery in it that reads the indexed table would
+// recurse without bound every time the table's virtual columns are resolved.
+func (b *Builder) validateFunctionalIndexExpression(indexName string, expr sql.Expression) {
+	disallowed := false
+	sql.Inspect(b.ctx, expr, func(ctx *sql.Context, e sql.Expression) bool {
+		switch e := e.(type) {
+		case *plan.Subquery, *expression.UserVar, *expression.SystemVar,
+			*function.GetLock, *function.IsUsedLock, *function.IsFreeLock, function.ReleaseAllLocks, *function.ReleaseLock:
+			disallowed = true
+		case sql.NonDeterministicExpression:
+			disallowed = e.IsNonDeterministic()
+		}
+		return !disallowed
+	})
+	if disallowed {
+		b.handleErr(sql.ErrFunctionalIndexFunctionNotAllowed.New(indexName))
+	}
 }
 
 func (b *Builder) buildAlterAutoIncrement(inScope *scope, ddl *ast.DDL, table *plan.ResolvedTable) (outScope *scope) {
@@ -1316,7 +1421,7 @@ func (b *Builder) buildAlterDefault(inScope *scope, ddl *ast.DDL, table *plan.Re
 	case ast.SetStr:
 		for _, c := range table.Schema(b.ctx) {
 			if strings.EqualFold(c.Name, ddl.DefaultSpec.Column.String()) {
-				defaultExpr := b.convertDefaultExpression(inScope, ddl.DefaultSpec.Value, c.Type, c.Nullable)
+				defaultExpr := b.convertDefaultExpression(inScope, ddl.DefaultSpec.Value, c.Name, c.Type, c.Nullable)
 				defSet := plan.NewAlterDefaultSet(table.Database(), table, ddl.DefaultSpec.Column.String(), defaultExpr)
 				outScope.node = b.modifySchemaTarget(inScope, defSet, table.Schema(b.ctx))
 				return
@@ -1609,7 +1714,7 @@ func (b *Builder) tableSpecToSchema(inScope, outScope *scope, db sql.Database, t
 			}
 		}
 
-		schema[i].Default = b.convertDefaultExpression(outScope, def, schema[i].Type, schema[i].Nullable)
+		schema[i].Default = b.convertDefaultExpression(outScope, def, schema[i].Name, schema[i].Type, schema[i].Nullable)
 		err := validateDefaultExprs(schema[i])
 		if err != nil {
 			b.handleErr(err)
@@ -1622,7 +1727,7 @@ func (b *Builder) tableSpecToSchema(inScope, outScope *scope, db sql.Database, t
 	for i, gen := range generated {
 		if gen != nil {
 			virtual := !bool(tableSpec.Columns[i].Type.Stored)
-			schema[i].Generated = b.convertDefaultExpression(outScope, gen, schema[i].Type, schema[i].Nullable)
+			schema[i].Generated = b.convertDefaultExpression(outScope, gen, schema[i].Name, schema[i].Type, schema[i].Nullable)
 			// generated expressions are always parenthesized, but we don't record this in the parser
 			schema[i].Generated.Parenthesized = true
 			schema[i].Generated.Literal = false
@@ -1631,7 +1736,7 @@ func (b *Builder) tableSpecToSchema(inScope, outScope *scope, db sql.Database, t
 	}
 
 	for i, onUpdateExpr := range updates {
-		schema[i].OnUpdate = b.convertDefaultExpression(outScope, onUpdateExpr, schema[i].Type, schema[i].Nullable)
+		schema[i].OnUpdate = b.convertDefaultExpression(outScope, onUpdateExpr, schema[i].Name, schema[i].Type, schema[i].Nullable)
 		err := validateOnUpdateExprs(schema[i])
 		if err != nil {
 			b.handleErr(err)
@@ -1780,9 +1885,21 @@ func (b *Builder) modifySchemaTarget(inScope *scope, n sql.SchemaTarget, sch sql
 }
 
 // ResolveSchemaDefaults resolves any column default value expressions for the specified |schema|, for the table
-// named |tableName| and returns the schema with the default value expressions resolved. Note that any GetField
-// expressions in the column default value expressions have not had their indexes corrected yet.
-func (b *Builder) ResolveSchemaDefaults(db string, tableName string, schema sql.Schema) sql.Schema {
+// named |tableName| and returns the schema with the default value expressions resolved, or an error if any of them
+// can't be resolved. Note that any GetField expressions in the column default value expressions have not had their
+// indexes corrected yet.
+func (b *Builder) ResolveSchemaDefaults(db string, tableName string, schema sql.Schema) (ret sql.Schema, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			switch r := r.(type) {
+			case parseErr:
+				err = r.err
+			default:
+				panic(r)
+			}
+		}
+	}()
+
 	tableScope := b.newScope()
 	for _, c := range schema {
 		tableScope.newColumn(scopeColumn{
@@ -1794,8 +1911,7 @@ func (b *Builder) ResolveSchemaDefaults(db string, tableName string, schema sql.
 			nullable:    c.Nullable,
 		})
 	}
-
-	return b.resolveSchemaDefaults(tableScope, schema)
+	return b.resolveSchemaDefaults(tableScope, schema), nil
 }
 
 // validateOnUpdateOnDeleteRefActions validates that the specified |constraint| is using referential actions
@@ -1896,10 +2012,13 @@ func (b *Builder) resolveColumnDefaultExpression(inScope *scope, columnDef *sql.
 	// TODO: why isn't this serialized as ''
 	defStr := def.String()
 	if defStr == "" {
-		return b.convertDefaultExpression(inScope, &ast.SQLVal{Val: []byte{}, Type: ast.StrVal}, columnDef.Type, columnDef.Nullable)
+		return b.convertDefaultExpression(inScope, &ast.SQLVal{Val: []byte{}, Type: ast.StrVal}, columnDef.Name, columnDef.Type, columnDef.Nullable)
 	}
 
 	parsed, err := b.parser.ParseSimple("SELECT " + defStr)
+	if err != nil {
+		parsed, err = b.parser.ParseSimple("SELECT " + sql.RepairStoredDefault(defStr))
+	}
 	if err != nil {
 		err := sql.ErrInvalidColumnDefaultValue.Wrap(err, def)
 		b.handleErr(err)
@@ -1930,13 +2049,14 @@ func (b *Builder) resolveColumnDefaultExpression(inScope *scope, columnDef *sql.
 			Literal:       false,
 			ReturnNil:     columnDef.Nullable,
 			Parenthesized: true,
+			ColName:       columnDef.Name,
 		}
 	}
 
-	return b.convertDefaultExpression(inScope, ae.Expr, columnDef.Type, columnDef.Nullable)
+	return b.convertDefaultExpression(inScope, ae.Expr, columnDef.Name, columnDef.Type, columnDef.Nullable)
 }
 
-func (b *Builder) convertDefaultExpression(inScope *scope, defaultExpr ast.Expr, typ sql.Type, nullable bool) *sql.ColumnDefaultValue {
+func (b *Builder) convertDefaultExpression(inScope *scope, defaultExpr ast.Expr, colName string, typ sql.Type, nullable bool) *sql.ColumnDefaultValue {
 	if defaultExpr == nil {
 		return nil
 	}
@@ -1987,6 +2107,7 @@ func (b *Builder) convertDefaultExpression(inScope *scope, defaultExpr ast.Expr,
 		Literal:       isLiteral,
 		ReturnNil:     nullable,
 		Parenthesized: isParenthesized,
+		ColName:       colName,
 	}
 }
 

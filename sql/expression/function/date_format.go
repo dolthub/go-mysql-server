@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/dolthub/vitess/go/mysql"
 	"github.com/lestrrat-go/strftime"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -287,18 +288,23 @@ func (f *DateFormat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	if left == nil {
 		return nil, nil
 	}
 
 	timeVal, _, err := types.DatetimeMaxPrecision.Convert(ctx, left)
-
 	if err != nil {
 		return nil, err
 	}
 
-	t := timeVal.(time.Time)
+	t, ok := timeVal.(time.Time)
+	if !ok || t.Equal(types.ZeroTime) {
+		if _, isTime := left.(time.Time); isTime {
+			left = types.ZeroDateStr
+		}
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrIncorrectValue.New(types.Datetime.String(), left).Error())
+		return nil, nil
+	}
 
 	right, err := f.RightChild.Eval(ctx, row)
 	if err != nil {

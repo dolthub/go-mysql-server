@@ -238,22 +238,34 @@ func getCostedIndexScan(
 	if schTab, ok := tbl.(sql.DatabaseSchemaTable); ok {
 		schName = schTab.DatabaseSchema().SchemaName()
 	}
-	var dbName string
+	var tableDbName string
 	switch t := tbl.(type) {
 	case sql.Databaseable:
-		dbName = t.Database()
+		tableDbName = t.Database()
 	case sql.Databaser:
-		dbName = t.Database().Name()
+		if db := t.Database(); db != nil {
+			tableDbName = db.Name()
+		}
 	}
 
-	statistics, err := statsProvider.GetTableStats(ctx, schName, dbName, tbl)
+	// A resolved database may identify a specific revision. The provider uses
+	// that name for lookups but may store qualifiers under the base database name.
+	lookupDbName := tableDbName
+	if db := tblNode.Database(); db != nil {
+		lookupDbName = db.Name()
+	}
+	statistics, err := statsProvider.GetTableStats(ctx, schName, lookupDbName, tbl)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 
+	qual := sql.NewStatQualifier(tableDbName, schName, tblName, "")
 	qualToStat := make(map[sql.StatQualifier]sql.Statistic)
 	for _, stat := range statistics {
 		statQual := stat.Qualifier()
+		if strings.EqualFold(statQual.Db(), lookupDbName) {
+			statQual.Database = qual.Db()
+		}
 		if prev, ok := qualToStat[statQual]; !ok || (len(stat.Columns()) > len(prev.Columns())) {
 			qualToStat[statQual] = stat
 		}
@@ -277,8 +289,6 @@ func getCostedIndexScan(
 		return nil, nil, nil, err
 	}
 
-	// reuse stat qualifier to save memory
-	qual := sql.NewStatQualifier(dbName, schName, tblName, "")
 	if len(qualToStat) > 0 {
 		// don't mix and match real and default stats
 		for _, idx := range indexes {
@@ -294,7 +304,7 @@ func getCostedIndexScan(
 	qual.Idx = ""
 	tblScanStat, hasStat := qualToStat[qual]
 	if !hasStat {
-		tblScanStat, err = uniformDistStatsticForTableScan(ctx, statsProvider, qual, idxTbl)
+		tblScanStat, err = uniformDistStatisticForTableScan(ctx, statsProvider, lookupDbName, qual, idxTbl)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -320,7 +330,7 @@ func getCostedIndexScan(
 		stat, ok := qualToStat[qual]
 		if !ok {
 			// create statistic if the table is missing a statsProvider
-			stat, err = uniformDistStatisticsForIndex(ctx, statsProvider, idxTbl, idx)
+			stat, err = uniformDistStatisticsForIndex(ctx, tblScanStat, idxTbl, idx)
 		}
 		if err != nil {
 			return nil, nil, nil, err
@@ -409,7 +419,7 @@ func getCostedIndexScan(
 		ma := c.idToExpr[indexScanId(id)]
 		matchAgainst, ok := ma.(*expression.MatchAgainst)
 		if !ok {
-			return nil, nil, nil, fmt.Errorf("Full-Text index found in filter with unknown expression: %T", ma)
+			return nil, nil, nil, nil
 		}
 		if matchAgainst.KeyCols.Type == fulltext.KeyType_None {
 			return nil, nil, nil, err
@@ -635,7 +645,7 @@ func (c *indexCoster) cost(ctx *sql.Context, f indexFilter, stat sql.Statistic, 
 		}
 
 	default:
-		panic("unreachable")
+		return fmt.Errorf("unhandled indexCoster type %T", f)
 	}
 
 	if newFds == nil {
@@ -1345,6 +1355,7 @@ func (b *indexScanRangeBuilder) rangeBuildDefaultLeaf(bb *sql.MySQLIndexBuilder,
 			bb.Equals(b.ctx, name, f.litType, f.litValue)
 		}
 	default:
+		// TODO: replace panic with error
 		panic(fmt.Sprintf("unknown IndexScanOp: %d", f.Op()))
 	}
 }
@@ -1519,6 +1530,7 @@ func formatIndexFilterRec(b *strings.Builder, nesting int, f indexFilter) {
 		}
 
 	default:
+		// TODO: replace panic with error
 		panic(fmt.Sprintf("unknown indexFilter type :%T", f))
 	}
 }
@@ -1653,6 +1665,11 @@ func (c *indexCoster) costIndexScanLeaf(ctx *sql.Context, filter *iScanLeaf, s s
 	key := strings.ToLower(filter.name)
 	ord, ok := ordinals[key]
 	if !ok {
+		return nil, nil, false, 0, nil
+	}
+
+	// TODO: Handle spatial indexes as well here?
+	if idx.IsFullText() && filter.op != sql.IndexScanOpFulltextEq {
 		return nil, nil, false, 0, nil
 	}
 
@@ -2081,9 +2098,11 @@ func IndexLeafChildren(e sql.Expression) (sql.IndexScanOp, sql.Expression, sql.E
 const dummyNotUniqueDistinct = .90
 const dummyNotUniqueNull = .03
 
-func uniformDistStatsticForTableScan(
+// uniformDistStatisticForTableScan estimates a scan using the row count of the resolved database.
+func uniformDistStatisticForTableScan(
 	ctx *sql.Context,
 	statsProv sql.StatsProvider,
+	lookupDbName string,
 	qual sql.StatQualifier,
 	idxTbl sql.IndexAddressableTable,
 ) (sql.Statistic, error) {
@@ -2091,7 +2110,7 @@ func uniformDistStatsticForTableScan(
 	qual.Idx = ""
 
 	var avgSize uint64
-	rowCnt, _ := statsProv.RowCount(ctx, qual.Schema(), qual.Db(), idxTbl)
+	rowCnt, _ := statsProv.RowCount(ctx, qual.Schema(), lookupDbName, idxTbl)
 	if st, ok := idxTbl.(sql.StatisticsTable); ok {
 		rCnt, _, err := st.RowCount(ctx)
 		if err != nil {
@@ -2119,39 +2138,8 @@ func uniformDistStatsticForTableScan(
 	return stat, nil
 }
 
-func uniformDistStatisticsForIndex(ctx *sql.Context, statsProv sql.StatsProvider, iat sql.IndexAddressableTable, idx sql.Index) (sql.Statistic, error) {
-	var rowCount uint64
-	var avgSize uint64
-
-	var dbName string
-	if dbTable, ok := iat.(sql.Databaseable); ok {
-		dbName = strings.ToLower(dbTable.Database())
-	}
-	var schemaName string
-	if schTab, ok := iat.(sql.DatabaseSchemaTable); ok {
-		schemaName = strings.ToLower(schTab.DatabaseSchema().SchemaName())
-	}
-	tableName := strings.ToLower(iat.Name())
-
-	rowCount, _ = statsProv.RowCount(ctx, schemaName, idx.Database(), iat)
-
-	if st, ok := iat.(sql.StatisticsTable); ok {
-		rCnt, _, err := st.RowCount(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if rowCount == 0 {
-			rowCount = rCnt
-		}
-		if rowCount > 0 {
-			dataSize, err := st.DataLength(ctx)
-			if err != nil {
-				return nil, err
-			}
-			avgSize = dataSize / rowCount
-		}
-	}
-
+// uniformDistStatisticsForIndex estimates an index from the same table statistics as its competing scan.
+func uniformDistStatisticsForIndex(ctx *sql.Context, tableScan sql.Statistic, iat sql.IndexAddressableTable, idx sql.Index) (sql.Statistic, error) {
 	var sch sql.Schema
 	if pkt, ok := iat.(sql.PrimaryKeyTable); ok {
 		sch = pkt.PrimaryKeySchema(ctx).Schema
@@ -2159,7 +2147,8 @@ func uniformDistStatisticsForIndex(ctx *sql.Context, statsProv sql.StatsProvider
 		sch = iat.Schema(ctx)
 	}
 
-	return newUniformDistStatistic(ctx, dbName, schemaName, tableName, sch, idx, rowCount, avgSize)
+	qual := tableScan.Qualifier()
+	return newUniformDistStatistic(ctx, qual.Db(), qual.Schema(), qual.Table(), sch, idx, tableScan.RowCount(), tableScan.AvgSize())
 }
 
 func indexFds(ctx *sql.Context, tableName string, sch sql.Schema, idx sql.Index) (*sql.FuncDepSet, sql.ColSet, error) {

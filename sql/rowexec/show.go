@@ -440,6 +440,12 @@ func (b *BaseBuilder) buildShowCreateTrigger(ctx *sql.Context, n *plan.ShowCreat
 	return nil, sql.ErrTriggerDoesNotExist.New(n.TriggerName)
 }
 
+// buildShowColumns constructs the column-metadata iterator for SHOW COLUMNS,
+// SHOW FULL COLUMNS, and DESCRIBE statements.
+//
+// Column defaults and EXTRA flags delegate to [sql.SchemaFormatter] and
+// [sql.FormatColumnExtra] so dialect-specific display rules stay aligned with
+// catalog metadata tables.
 func (b *BaseBuilder) buildShowColumns(ctx *sql.Context, n *plan.ShowColumns, row sql.Row) (sql.RowIter, error) {
 	span, _ := ctx.Span("plan.ShowColumns")
 
@@ -452,8 +458,10 @@ func (b *BaseBuilder) buildShowColumns(ctx *sql.Context, n *plan.ShowColumns, ro
 
 		var row sql.Row
 		var collation interface{}
-		if types.IsTextOnly(col.Type) {
-			collation = sql.Collation_Default.String()
+		if twc, ok := col.Type.(sql.TypeWithCollation); ok && !types.IsBinaryType(col.Type) {
+			if colCollation := twc.Collation(); colCollation != sql.Collation_binary {
+				collation = colCollation.String()
+			}
 		}
 
 		var null = "NO"
@@ -480,13 +488,8 @@ func (b *BaseBuilder) buildShowColumns(ctx *sql.Context, n *plan.ShowColumns, ro
 		}
 
 		var defaultVal interface{}
-		if col.Default != nil {
-			defaultVal = col.Default.String()
-		} else {
-			// From: https://dev.mysql.com/doc/refman/8.0/en/show-columns.html
-			// The default value for the column. This is NULL if the column has an explicit default of NULL,
-			// or if the column definition includes no DEFAULT clause.
-			defaultVal = nil
+		if formatted, ok := b.schemaFormatter.FormatColumnDefault(ctx, col.Default); ok {
+			defaultVal = formatted
 		}
 
 		extra := sql.FormatColumnExtra(col)
@@ -525,23 +528,18 @@ func (b *BaseBuilder) buildShowVariables(ctx *sql.Context, n *plan.ShowVariables
 	var sysVars map[string]interface{}
 
 	if n.Global {
-		sysVars = sql.SystemVariables.GetAllGlobalVariables()
+		sysVars = ctx.SystemVariables().GetAllGlobalVariables()
 	} else {
 		sysVars = ctx.GetAllSessionVariables()
 	}
 
 	for k, v := range sysVars {
 		if n.Filter != nil {
-			res, err := n.Filter.Eval(ctx, sql.Row{strings.ToLower(k)})
+			res, err := sql.EvaluateCondition(ctx, n.Filter, sql.Row{strings.ToLower(k)})
 			if err != nil {
 				return nil, err
 			}
-			res, _, err = types.Boolean.Convert(ctx, res)
-			if err != nil {
-				ctx.Warn(1292, "%s", err.Error())
-				continue
-			}
-			if res.(int8) == 0 {
+			if !sql.IsTrue(res) {
 				continue
 			}
 		}

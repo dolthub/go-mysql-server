@@ -16,7 +16,9 @@ package function
 
 import (
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dolthub/vitess/go/mysql"
 
@@ -55,7 +57,42 @@ func (t *Time) String() string {
 
 // Type implements the Expression interface.
 func (t *Time) Type(ctx *sql.Context) sql.Type {
-	return types.TimeMaxPrecision
+	if t.Child == nil {
+		return types.TimeMaxPrecision
+	}
+
+	var prec int
+	var ok bool
+	if prec, ok = timeFuncPrecFromType(t.Child.Type(ctx)); !ok {
+		if lit, isLit := t.Child.(*expression.Literal); isLit {
+			switch val := lit.Val.(type) {
+			case string:
+				prec = inferTimePrecisionFromString(val)
+			case []byte:
+				prec = inferTimePrecisionFromString(string(val))
+			default:
+			}
+		} else {
+			prec = types.MaxDatetimePrecision
+		}
+	}
+	prec = min(prec, types.MaxDatetimePrecision)
+	return types.MustCreateTimespanType(prec)
+}
+
+func inferTimePrecisionFromString(str string) int {
+	lastDot := strings.LastIndex(str, ".")
+	if lastDot == -1 {
+		return 0
+	}
+	frac := str[lastDot+1:]
+	digits := strings.IndexFunc(frac, func(r rune) bool {
+		return !unicode.IsDigit(r)
+	})
+	if digits == -1 {
+		digits = len(frac)
+	}
+	return digits
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.

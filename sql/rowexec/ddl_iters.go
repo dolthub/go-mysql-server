@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -518,7 +519,24 @@ func handleFkColumnRename(ctx *sql.Context, fkTable sql.ForeignKeyTable, db sql.
 				}
 			}
 			if shouldUpdate {
-				childTable, ok, err := db.GetTableInsensitive(ctx, parentFk.Table)
+				childDb := db
+				if parentFk.SchemaName != "" {
+					if pdb, ok := childDb.(mysql_db.PrivilegedDatabase); ok {
+						childDb = pdb.Unwrap()
+					}
+					if sdb, ok := childDb.(sql.SchemaDatabase); ok && sdb.SupportsDatabaseSchemas() {
+						sch, found, err := sdb.GetSchema(ctx, parentFk.SchemaName)
+						if err != nil {
+							return err
+						}
+						if !found {
+							return sql.ErrDatabaseSchemaNotFound.New(parentFk.SchemaName)
+						}
+						childDb = sch
+					}
+				}
+
+				childTable, ok, err := childDb.GetTableInsensitive(ctx, parentFk.Table)
 				if err != nil {
 					return err
 				}
@@ -609,7 +627,14 @@ func (i *modifyColumnIter) Close(context *sql.Context) error {
 
 // rewriteTable rewrites the table given if required or requested, and returns whether it was rewritten
 func (i *modifyColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) (bool, error) {
-	targetSchema := resolveGeneratedColumns(ctx, i.overrides, i.m.Db.Name(), rwt.Name(), i.m.TargetSchema())
+	// Earlier clauses in a multi-column ALTER may already have rewritten the table.
+	// Start from its current schema so their renamed columns and expressions survive.
+	// Persisted defaults also need resolving to preserve their literal classification.
+	b := planbuilder.NewBuilderForColumnDefaultResolution(ctx, i.overrides)
+	targetSchema, err := b.ResolveSchemaDefaults(i.m.Db.Name(), rwt.Name(), rwt.Schema(ctx))
+	if err != nil {
+		return false, err
+	}
 	oldColName := i.m.Column()
 	oldColIdx := targetSchema.IndexOfColName(oldColName)
 	if oldColIdx == -1 {
@@ -645,15 +670,19 @@ func (i *modifyColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTabl
 	oldPkSchema := sql.SchemaToPrimaryKeySchema(ctx, rwt, rwt.Schema(ctx))
 	newPkSchema := sql.SchemaToPrimaryKeySchema(ctx, rwt, newSch, renames...)
 
-	rewriteRequired := false
+	// Modifying a stored generated column can change its expression without changing
+	// its type. Recompute its values and rebuild indexes even if the storage engine
+	// would otherwise consider this a schema-only change.
+	recomputeGenerated := newCol.Generated != nil && !newCol.Virtual
+	rewriteRequired := recomputeGenerated
 	if oldCol.Nullable && !newCol.Nullable {
 		rewriteRequired = true
 	}
 
-	oldEnum, isOldEnum := oldCol.Type.(sql.EnumType)
-	newEnum, isNewEnum := newCol.Type.(sql.EnumType)
-	if isOldEnum && isNewEnum && !oldEnum.IsSubsetOf(newEnum) {
-		rewriteRequired = true
+	var reencoder sql.Reencoder
+	if r, ok := oldCol.Type.(sql.TypeReencoder); ok && !recomputeGenerated {
+		reencoder, ok = r.NewReencoder(newCol.Type)
+		rewriteRequired = rewriteRequired || ok
 	}
 
 	// TODO: codify rewrite requirements
@@ -669,54 +698,51 @@ func (i *modifyColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTabl
 
 	partitions, err := rwt.Partitions(ctx)
 	if err != nil {
-		return false, err
+		return false, discardAndClose(ctx, inserter, err)
 	}
 
-	var rowIter sql.RowIter = sql.NewTableRowIter(ctx, rwt, partitions)
-	rowIter = withSafepointPeriodicallyIter(rowIter)
+	rowIter := withSafepointPeriodicallyIter(sql.NewTableRowIter(ctx, rwt, partitions))
+	defer rowIter.Close(ctx)
+
+	var rowBuf sql.Row
 	for {
 		r, err := rowIter.Next(ctx)
 		if err == io.EOF {
 			break
 		} else if err != nil {
-			_ = inserter.DiscardChanges(ctx, err)
-			_ = inserter.Close(ctx)
-			return false, err
+			return false, discardAndClose(ctx, inserter, err)
 		}
 
-		// remap old enum values to new enum values
-		if isOldEnum && isNewEnum && r[oldColIdx] != nil {
-			oldIdx := int(r[oldColIdx].(uint16))
-			// 0 values in enums are error values. They are preserved during remapping.
-			if oldIdx != 0 {
-				oldStr, _ := oldEnum.At(oldIdx)
-				newIdx := newEnum.IndexOf(oldStr)
-				if newIdx == -1 {
-					return false, types.ErrDataTruncatedForColumn.New(newCol.Name)
+		if reencoder != nil && r[oldColIdx] != nil {
+			reencoded, truncated, err := reencoder.Reencode(ctx, r[oldColIdx])
+			if err != nil {
+				return false, discardAndClose(ctx, inserter, err)
+			}
+			if truncated {
+				if err := sql.StrictError(ctx, types.ErrDataTruncatedForColumn.New(newCol.Name)); err != nil {
+					return false, discardAndClose(ctx, inserter, err)
 				}
-				r[oldColIdx] = uint16(newIdx)
+			}
+			// Copy into a reusable buffer instead of mutating r in place because
+			// engines share the row slices yielded by RowIter.
+			rowBuf = append(rowBuf[:0], r...)
+			rowBuf[oldColIdx] = reencoded
+			r = rowBuf
+		}
+
+		newRow, err := projectRowWithTypes(ctx, newSch, projections, r)
+		if err != nil {
+			return false, discardAndClose(ctx, inserter, err)
+		}
+
+		for idx, col := range newSch {
+			if !col.Nullable && newRow[idx] == nil {
+				return false, discardAndClose(ctx, inserter, sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name))
 			}
 		}
 
-		newRow, err := projectRowWithTypes(ctx, targetSchema, newSch, projections, r)
-		if err != nil {
-			_ = inserter.DiscardChanges(ctx, err)
-			_ = inserter.Close(ctx)
-			return false, err
-		}
-
-		err = i.validateNullability(ctx, newSch, newRow)
-		if err != nil {
-			_ = inserter.DiscardChanges(ctx, err)
-			_ = inserter.Close(ctx)
-			return false, err
-		}
-
-		err = inserter.Insert(ctx, newRow)
-		if err != nil {
-			_ = inserter.DiscardChanges(ctx, err)
-			_ = inserter.Close(ctx)
-			return false, err
+		if err = inserter.Insert(ctx, newRow); err != nil {
+			return false, discardAndClose(ctx, inserter, err)
 		}
 	}
 
@@ -738,6 +764,7 @@ func modifyColumnInSchema(ctx *sql.Context, schema sql.Schema, name string, colu
 		// Should be checked in the analyzer already
 		return nil, nil, sql.ErrTableColumnNotFound.New(column.Source, name)
 	}
+	recomputeGenerated := column.Generated != nil && !column.Virtual
 
 	// Primary key-ness isn't included in the column description as part of the ALTER statement, preserve it
 	if schema[currIdx].PrimaryKey {
@@ -759,106 +786,83 @@ func modifyColumnInSchema(ctx *sql.Context, schema sql.Schema, name string, colu
 		newIdx = 0
 	}
 
-	// establish a map from old column index to new column index
-	oldToNewIdxMapping := make(map[int]int)
-	var i, j int
-	for j < len(schema) || i < len(schema) {
-		if i == currIdx {
-			oldToNewIdxMapping[i] = newIdx
-			i++
-		} else if j == newIdx {
-			j++
-		} else {
-			oldToNewIdxMapping[i] = j
-			i, j = i+1, j+1
+	// newToOld[j] is the old-schema index of the column at new position j.
+	newToOld := make([]int, 0, len(schema))
+	for i := range schema {
+		if i != currIdx {
+			newToOld = append(newToOld, i)
 		}
 	}
+	newToOld = slices.Insert(newToOld, newIdx, currIdx)
 
-	// Now build the new schema, keeping track of:
-	// 1) The new result schema
-	// 2) A set of projections to translate rows in the old schema to rows in the new schema
 	newSch := make(sql.Schema, len(schema))
 	projections := make([]sql.Expression, len(schema))
-
-	for i := range schema {
-		j := oldToNewIdxMapping[i]
-		oldCol := schema[i]
-		c := oldCol
-		if j == newIdx {
-			c = column
-		}
-		newSch[j] = c
-		projections[j] = getColumnExpression(i, oldCol)
+	for j, i := range newToOld {
+		newSch[j] = schema[i]
+		projections[j] = getColumnExpression(i, schema[i])
 	}
+	newSch[newIdx] = column
 
-	// If a column was renamed or moved, we need to update any column defaults or generated
-	// expressions that refer to it.
-	remapFieldRef := func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
-		gf, ok := e.(*expression.GetField)
-		if !ok {
-			return e, transform.SameTree, nil
-		}
+	// recomputed[j] is true when column j's values change type or expression.
+	// Generated columns can only depend on earlier generated columns, so one
+	// forward pass over newSch propagates recomputation.
+	recomputed := make([]bool, len(newSch))
+	recomputed[newIdx] = recomputeGenerated || !schema[currIdx].Type.Equals(column.Type)
 
-		colName := gf.Name()
-		// handle column renames
-		if strings.ToLower(colName) == strings.ToLower(name) {
-			colName = column.Name
-		}
-
-		newSchemaIdx := newSch.IndexOfColName(colName)
-		if newSchemaIdx == -1 {
-			return nil, transform.SameTree, sql.ErrColumnNotFound.New(colName)
-		}
-		return expression.NewGetFieldWithTable(newSchemaIdx, int(gf.TableId()), gf.Type(ctx), gf.Database(), gf.Table(), colName, gf.IsNullable(ctx)), transform.NewTree, nil
-	}
-	for i := range newSch {
-		newCol := newSch[oldToNewIdxMapping[i]]
-
-		if newCol.Default != nil {
-			newDefault, _, err := transform.Expr(ctx, newCol.Default.Expr, remapFieldRef)
+	for j, col := range newSch {
+		switch {
+		case col.Default != nil:
+			def, _, err := rebindColumnDefault(ctx, col.Default, newSch, name, column.Name, recomputed)
 			if err != nil {
 				return nil, nil, err
 			}
-
-			newDefault, err = newCol.Default.WithChildren(ctx, newDefault)
+			col.Default = def
+		case col.Generated != nil:
+			gen, dirty, err := rebindColumnDefault(ctx, col.Generated, newSch, name, column.Name, recomputed)
 			if err != nil {
 				return nil, nil, err
 			}
-
-			newCol.Default = newDefault.(*sql.ColumnDefaultValue)
-		} else if newCol.Generated != nil {
-			newGenerated, _, err := transform.Expr(ctx, newCol.Generated.Expr, remapFieldRef)
-			if err != nil {
-				return nil, nil, err
+			col.Generated = gen
+			recomputed[j] = j == newIdx || dirty
+			if recomputed[j] || col.Virtual {
+				// Dependent and virtual generated columns must evaluate against
+				// new-schema field positions.
+				projections[j] = gen
 			}
-
-			newGenerated, err = newCol.Generated.WithChildren(ctx, newGenerated)
-			if err != nil {
-				return nil, nil, err
-			}
-
-			newCol.Generated = newGenerated.(*sql.ColumnDefaultValue)
 		}
-	}
-
-	// The projections computed above may also reference columns whose position shifted because of
-	// the drop/reorder; point those references at the new schema's layout too.
-	if err := updateExpressionFieldRefs(ctx, newSch, projections); err != nil {
-		return nil, nil, err
 	}
 
 	// TODO: do we need col defaults here? probably when changing a column to be non-null?
 	return newSch, projections, nil
 }
 
-// TODO: this shares logic with insert
-func (i *modifyColumnIter) validateNullability(ctx *sql.Context, dstSchema sql.Schema, row sql.Row) error {
-	for count, col := range dstSchema {
-		if !col.Nullable && row[count] == nil {
-			return sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)
+// rebindColumnDefault rebinds GetField nodes in |cdv| to |newSch| positions,
+// renaming |oldName| to |newName| and refreshing types for |recomputed|
+// columns. It reports whether |cdv| depends on any recomputed column.
+func rebindColumnDefault(ctx *sql.Context, cdv *sql.ColumnDefaultValue, newSch sql.Schema, oldName, newName string, recomputed []bool) (*sql.ColumnDefaultValue, bool, error) {
+	var dirty bool
+	out, _, err := transform.Expr(ctx, cdv, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+		gf, ok := e.(*expression.GetField)
+		if !ok {
+			return e, transform.SameTree, nil
 		}
+		if strings.EqualFold(gf.Name(), oldName) {
+			gf = gf.WithName(newName)
+		}
+		idx := newSch.IndexOfColName(gf.Name())
+		if idx < 0 {
+			return nil, transform.SameTree, sql.ErrColumnNotFound.New(gf.Name())
+		}
+		if recomputed[idx] {
+			dirty = true
+			gf = gf.WithType(newSch[idx].Type).WithNullable(newSch[idx].Nullable)
+		}
+		return gf.WithIndex(idx).(*expression.GetField).WithId(sql.ColumnId(idx)), transform.NewTree, nil
+	})
+	if err != nil {
+		return nil, false, err
 	}
-	return nil
+	return out.(*sql.ColumnDefaultValue), dirty, nil
 }
 
 func createIndex(
@@ -1053,14 +1057,16 @@ func (i *loggingKeyValueIter) Close(ctx *sql.Context) error {
 
 // projectRowWithTypes projects the row given with the projections given and additionally converts them to the
 // corresponding types found in the schema given, using the standard type conversion logic.
-func projectRowWithTypes(ctx *sql.Context, oldSchema, newSchema sql.Schema, projections []sql.Expression, r sql.Row) (sql.Row, error) {
+func projectRowWithTypes(ctx *sql.Context, newSchema sql.Schema, projections []sql.Expression, r sql.Row) (sql.Row, error) {
 	newRow, err := ProjectRow(ctx, projections, r)
 	if err != nil {
 		return nil, err
 	}
 
 	for i := range newRow {
-		converted, inRange, err := types.TypeAwareConversion(ctx, newRow[i], oldSchema[i].Type, newSchema[i].Type)
+		// Generated projections already produce values in the new type; ordinary
+		// field projections retain their source type, even when columns move.
+		converted, inRange, err := types.TypeAwareConversion(ctx, newRow[i], projections[i].Type(ctx), newSchema[i].Type)
 		if err != nil {
 			if sql.ErrNotMatchingSRID.Is(err) {
 				err = sql.ErrNotMatchingSRIDWithColName.New(newSchema[i].Name, err)
@@ -1226,7 +1232,10 @@ func (c createPkIter) Close(context *sql.Context) error {
 }
 
 func (c *createPkIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) error {
-	targetSchema := resolveGeneratedColumns(ctx, c.overrides, c.db.Name(), rwt.Name(), c.targetSchema)
+	targetSchema, err := resolveGeneratedColumns(ctx, c.overrides, c.db.Name(), rwt.Name(), c.targetSchema)
+	if err != nil {
+		return err
+	}
 	newSchema := addKeyToSchema(rwt.Name(), targetSchema, c.columns)
 
 	oldPkSchema, newPkSchema := sql.SchemaToPrimaryKeySchema(ctx, rwt, rwt.Schema(ctx)), newSchema
@@ -1238,7 +1247,7 @@ func (c *createPkIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) e
 
 	partitions, err := rwt.Partitions(ctx)
 	if err != nil {
-		return err
+		return discardAndClose(ctx, inserter, err)
 	}
 
 	var rowIter sql.RowIter = sql.NewTableRowIter(ctx, rwt, partitions)
@@ -1276,7 +1285,7 @@ func (c *createPkIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) e
 		// check for null values in the primary key insert
 		for _, i := range newSchema.PkOrdinals {
 			if r[i] == nil {
-				return sql.ErrInsertIntoNonNullableProvidedNull.New(newSchema.Schema[i].Name)
+				return discardAndClose(ctx, inserter, sql.ErrInsertIntoNonNullableProvidedNull.New(newSchema.Schema[i].Name))
 			}
 		}
 
@@ -1352,7 +1361,10 @@ func (d *dropPkIter) Close(context *sql.Context) error {
 }
 
 func (d *dropPkIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) error {
-	targetSchema := resolveGeneratedColumns(ctx, d.overrides, d.db.Name(), rwt.Name(), d.targetSchema)
+	targetSchema, err := resolveGeneratedColumns(ctx, d.overrides, d.db.Name(), rwt.Name(), d.targetSchema)
+	if err != nil {
+		return err
+	}
 	newSchema := dropKeyFromSchema(targetSchema)
 
 	oldPkSchema, newPkSchema := sql.SchemaToPrimaryKeySchema(ctx, rwt, rwt.Schema(ctx)), newSchema
@@ -1364,7 +1376,7 @@ func (d *dropPkIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) err
 
 	partitions, err := rwt.Partitions(ctx)
 	if err != nil {
-		return err
+		return discardAndClose(ctx, inserter, err)
 	}
 
 	var rowIter sql.RowIter = sql.NewTableRowIter(ctx, rwt, partitions)
@@ -1535,11 +1547,13 @@ func (i *addColumnIter) UpdateRowsWithDefaults(ctx *sql.Context, table sql.Table
 
 		updatedRow, err := applyDefaults(ctx, schema, idx, r, i.a.Column().Default)
 		if err != nil {
+			_ = updater.Close(ctx)
 			return err
 		}
 
 		err = updater.Update(ctx, r, updatedRow)
 		if err != nil {
+			_ = updater.Close(ctx)
 			return err
 		}
 	}
@@ -1614,7 +1628,11 @@ func (i *addColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) 
 		// generated columns, the generated expression must be resolved.
 		if col.Virtual && col.Generated != nil && !col.Generated.Resolved() {
 			b := planbuilder.NewBuilderForColumnDefaultResolution(ctx, i.b.EngineOverrides)
-			targetSch = stripTableNamesFromGeneratedColumns(ctx, b.ResolveSchemaDefaults(i.a.Db.Name(), rwt.Name(), targetSch))
+			resolved, err := b.ResolveSchemaDefaults(i.a.Db.Name(), rwt.Name(), targetSch)
+			if err != nil {
+				return false, err
+			}
+			targetSch = stripTableNamesFromGeneratedColumns(ctx, resolved)
 			break
 		}
 	}
@@ -1641,7 +1659,7 @@ func (i *addColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) 
 
 	partitions, err := rwt.Partitions(ctx)
 	if err != nil {
-		return false, err
+		return false, discardAndClose(ctx, inserter, err)
 	}
 
 	var rowIter sql.RowIter = sql.NewTableRowIter(ctx, rwt, partitions)
@@ -1653,11 +1671,11 @@ func (i *addColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) 
 	if newSch.HasAutoIncrement() && !i.a.TargetSchema().HasAutoIncrement() {
 		var ok bool
 		if autoTbl, ok = rwt.(sql.AutoIncrementTable); !ok {
-			return false, plan.ErrAutoIncrementNotSupported.New()
+			return false, discardAndClose(ctx, inserter, plan.ErrAutoIncrementNotSupported.New())
 		}
 		autoIncColIdx = newSch.IndexOf(i.a.Column().Name, i.a.Column().Source)
 		if val, err = autoTbl.GetNextAutoIncrementValue(ctx, 1); err != nil {
-			return false, err
+			return false, discardAndClose(ctx, inserter, err)
 		}
 	}
 
@@ -1681,12 +1699,12 @@ func (i *addColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) 
 		if autoIncColIdx != -1 {
 			v, _, err := i.a.Column().Type.Convert(ctx, val)
 			if err != nil {
-				return false, err
+				return false, discardAndClose(ctx, inserter, err)
 			}
 			newRow[autoIncColIdx] = v
 			val, err = autoTbl.GetNextAutoIncrementValue(ctx, val)
 			if err != nil {
-				return false, err
+				return false, discardAndClose(ctx, inserter, err)
 			}
 			val++
 		}
@@ -1709,18 +1727,18 @@ func (i *addColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) 
 }
 
 // resolveGeneratedColumns resolves any not-yet-resolved generated column expressions for
-// virtual columns in |schema|, so that a table rewrite (see getColumnExpression) can evaluate
-// them. A virtual column's expression may still be an *sql.UnresolvedColumnDefault placeholder
+// columns in |schema|, so that a table rewrite can evaluate them. A generated
+// column's expression may still be an *sql.UnresolvedColumnDefault placeholder
 // (parsed from persisted metadata rather than a bound expression tree) at this point. Returns
 // |schema| unmodified if nothing needs resolving.
-func resolveGeneratedColumns(ctx *sql.Context, overrides sql.EngineOverrides, dbName, tableName string, schema sql.Schema) sql.Schema {
+func resolveGeneratedColumns(ctx *sql.Context, overrides sql.EngineOverrides, dbName, tableName string, schema sql.Schema) (sql.Schema, error) {
 	for _, col := range schema {
-		if col.Virtual && col.Generated != nil && !col.Generated.Resolved() {
+		if col.Generated != nil && !col.Generated.Resolved() {
 			b := planbuilder.NewBuilderForColumnDefaultResolution(ctx, overrides)
 			return b.ResolveSchemaDefaults(dbName, tableName, schema)
 		}
 	}
-	return schema
+	return schema, nil
 }
 
 // getColumnExpression returns the expression to use to access |col|, found at position |idx| in the
@@ -1969,7 +1987,18 @@ func (i *dropColumnIter) Next(ctx *sql.Context) (sql.Row, error) {
 
 // rewriteTable rewrites the table given if required or requested, and returns whether it was rewritten
 func (i *dropColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) (bool, error) {
-	targetSchema := resolveGeneratedColumns(ctx, i.overrides, i.d.Db.Name(), i.alterable.Name(), i.d.TargetSchema())
+	// The dropped column's generated expression is never evaluated, so don't resolve it. It may not be resolvable, e.g.
+	// a functional index expression stored before subqueries were rejected, and dropping it is how such a table is
+	// repaired.
+	targetSchema := i.d.TargetSchema()
+	if idx := targetSchema.IndexOfColName(i.d.Column); idx >= 0 && targetSchema[idx].Generated != nil {
+		targetSchema = targetSchema.Copy()
+		targetSchema[idx].Generated = nil
+	}
+	targetSchema, err := resolveGeneratedColumns(ctx, i.overrides, i.d.Db.Name(), i.alterable.Name(), targetSchema)
+	if err != nil {
+		return false, err
+	}
 	newSch, projections, err := dropColumnFromSchema(ctx, targetSchema, i.d.Column, i.alterable.Name())
 	if err != nil {
 		return false, err
@@ -1990,7 +2019,7 @@ func (i *dropColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable)
 
 	partitions, err := rwt.Partitions(ctx)
 	if err != nil {
-		return false, err
+		return false, discardAndClose(ctx, inserter, err)
 	}
 
 	var rowIter sql.RowIter = sql.NewTableRowIter(ctx, rwt, partitions)
@@ -2277,6 +2306,7 @@ func (b *BaseBuilder) executeAlterIndex(ctx *sql.Context, n *plan.AlterIndex) er
 			Storage:          n.Using,
 			Comment:          n.Comment,
 			Predicate:        n.Predicate,
+			NullsNotDistinct: n.NullsNotDistinct,
 			VectorProperties: n.VectorProperties,
 		}
 		if len(indexName) == 0 {
@@ -2351,7 +2381,7 @@ func (b *BaseBuilder) executeAlterIndex(ctx *sql.Context, n *plan.AlterIndex) er
 			}
 
 			if shouldRebuild || indexCreateRequiresBuild(n) {
-				return buildIndex(ctx, n, ibt, indexDef)
+				return buildIndex(ctx, b.EngineOverrides, n, ibt, indexDef)
 			}
 		}
 
@@ -2636,7 +2666,20 @@ func warnOnDuplicateSecondaryIndex(ctx *sql.Context, newIndexName string, idxAlt
 }
 
 // buildIndex builds an index on a table, as a less expensive alternative to doing a complete table rewrite.
-func buildIndex(ctx *sql.Context, n *plan.AlterIndex, ibt sql.IndexBuildingTable, indexDef sql.IndexDef) error {
+func buildIndex(ctx *sql.Context, overrides sql.EngineOverrides, n *plan.AlterIndex, ibt sql.IndexBuildingTable, indexDef sql.IndexDef) error {
+	// Our table scan needs to include projections for virtual columns if there are any.
+	// Use n.TargetSchema() instead of ibt.Schema(ctx) because the target schema includes virtual columns
+	// added during this ALTER TABLE execution (e.g., hidden system columns for functional indexes),
+	// which may not yet be reflected in the table's base schema.
+	var projections []sql.Expression
+	if n.TargetSchema().HasVirtualColumns() {
+		targetSchema, err := resolveGeneratedColumns(ctx, overrides, n.Db.Name(), ibt.Name(), n.TargetSchema())
+		if err != nil {
+			return err
+		}
+		projections = virtualTableProjections(ctx, targetSchema, ibt.Name())
+	}
+
 	inserter, err := ibt.BuildIndex(ctx, indexDef)
 	if err != nil {
 		return err
@@ -2650,16 +2693,6 @@ func buildIndex(ctx *sql.Context, n *plan.AlterIndex, ibt sql.IndexBuildingTable
 	var rowIter sql.RowIter = sql.NewTableRowIter(ctx, ibt, partitions)
 	rowIter = withSafepointPeriodicallyIter(rowIter)
 
-	// Our table scan needs to include projections for virtual columns if there are any.
-	// Use n.TargetSchema() instead of ibt.Schema(ctx) because the target schema includes virtual columns
-	// added during this ALTER TABLE execution (e.g., hidden system columns for functional indexes),
-	// which may not yet be reflected in the table's base schema.
-	isVirtual := n.TargetSchema().HasVirtualColumns()
-	var projections []sql.Expression
-	if isVirtual {
-		projections = virtualTableProjections(ctx, n.TargetSchema(), ibt.Name())
-	}
-
 	for {
 		r, err := rowIter.Next(ctx)
 		if err == io.EOF {
@@ -2670,7 +2703,7 @@ func buildIndex(ctx *sql.Context, n *plan.AlterIndex, ibt sql.IndexBuildingTable
 			return err
 		}
 
-		if isVirtual {
+		if projections != nil {
 			r, err = ProjectRow(ctx, projections, r)
 			if err != nil {
 				return err
@@ -2731,7 +2764,11 @@ func rewriteTableForIndexCreate(ctx *sql.Context, overrides sql.EngineOverrides,
 	isVirtual := table.Schema(ctx).HasVirtualColumns()
 	resolvedTargetSchema := targetSchema
 	if isVirtual {
-		resolvedTargetSchema = resolveGeneratedColumns(ctx, overrides, n.Db.Name(), table.Name(), targetSchema)
+		var err error
+		resolvedTargetSchema, err = resolveGeneratedColumns(ctx, overrides, n.Db.Name(), table.Name(), targetSchema)
+		if err != nil {
+			return err
+		}
 	}
 	sch := sql.SchemaToPrimaryKeySchema(ctx, table, targetSchema)
 	inserter, err := rwt.RewriteInserter(ctx, sch, sch, nil, nil, n.Columns)
@@ -2741,7 +2778,7 @@ func rewriteTableForIndexCreate(ctx *sql.Context, overrides sql.EngineOverrides,
 
 	partitions, err := rwt.Partitions(ctx)
 	if err != nil {
-		return err
+		return discardAndClose(ctx, inserter, err)
 	}
 
 	var rowIter sql.RowIter = sql.NewTableRowIter(ctx, rwt, partitions)
@@ -2765,7 +2802,7 @@ func rewriteTableForIndexCreate(ctx *sql.Context, overrides sql.EngineOverrides,
 		if isVirtual {
 			r, err = ProjectRow(ctx, projections, r)
 			if err != nil {
-				return err
+				return discardAndClose(ctx, inserter, err)
 			}
 		}
 
@@ -2829,6 +2866,7 @@ func (b *BaseBuilder) executeAlterAutoInc(ctx *sql.Context, n *plan.AlterAutoInc
 	setter := autoTbl.AutoIncrementSetter(ctx)
 	err = setter.SetAutoIncrementValue(ctx, n.AutoVal)
 	if err != nil {
+		_ = setter.Close(ctx)
 		return err
 	}
 
@@ -2864,4 +2902,11 @@ func rebuildFullText(ctx *sql.Context, tblName string, db sql.Database) error {
 		return fmt.Errorf("cannot find newly updated table `%s`", tblName)
 	}
 	return fulltext.RebuildTables(ctx, updatedTable.(sql.IndexAddressableTable), db.(fulltext.Database))
+}
+
+// discardAndClose discards a failed rewrite's changes, closes its inserter, and returns |err|.
+func discardAndClose(ctx *sql.Context, inserter sql.RowInserter, err error) error {
+	_ = inserter.DiscardChanges(ctx, err)
+	_ = inserter.Close(ctx)
+	return err
 }

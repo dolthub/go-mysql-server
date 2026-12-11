@@ -15,6 +15,7 @@
 package function
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/sql/variables"
 )
 
 func TestUnixTimestamp(t *testing.T) {
@@ -187,6 +189,30 @@ func TestUnixTimestamp(t *testing.T) {
 			exp:  int64(0),
 		},
 
+		// Binary string types (BINARY/VARBINARY/BLOB) satisfy types.IsText but evaluate to
+		// []byte rather than string. Before the []byte handling in NewUnixTimestamp, any of
+		// these arguments panicked at plan-build time (e.g. SELECT UNIX_TIMESTAMP(x'32303030')).
+		{
+			name:     "binary non-date gives 0",
+			args:     []sql.Expression{expression.NewLiteral([]byte("d0lthub"), types.Blob)},
+			typ:      types.Int64,
+			exp:      int64(0),
+			warnCode: 1292,
+			warnMsg:  "Incorrect datetime value: 0x64306C74687562",
+		},
+		{
+			name: "binary date",
+			args: []sql.Expression{expression.NewLiteral([]byte("2018-05-02 12:34:56"), types.Blob)},
+			typ:  types.Int64,
+			exp:  time.Date(2018, 5, 2, 12, 34, 56, 0, time.UTC).Unix(),
+		},
+		{
+			name: "binary date with fractional seconds preserves scale",
+			args: []sql.Expression{expression.NewLiteral([]byte("2018-05-02 12:34:56.123"), types.Blob)},
+			typ:  types.MustCreateDecimalType(19, 3),
+			exp:  apd.New(1525264496123, -3),
+		},
+
 		{
 			skip: true, // there are timezone conversion issues
 			name: "now()",
@@ -212,7 +238,7 @@ func TestUnixTimestamp(t *testing.T) {
 
 	for _, test := range tests {
 		require := require.New(t)
-		ctx := sql.NewEmptyContext()
+		ctx := sql.NewContextWithVariables(context.Background(), variables.NewEngineVariables())
 		ctx.SetQueryTime(currTime)
 		ctx.SetSessionVariable(ctx, "time_zone", "UTC")
 		t.Run(test.name, func(t *testing.T) {

@@ -17,9 +17,13 @@ package plan
 import (
 	"fmt"
 
+	"github.com/dolthub/vitess/go/sqltypes"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
+
+var showIndexesTextType = types.MustCreateString(sqltypes.Text, types.LongTextBlobMax, sql.Collation_Information_Schema_Default)
 
 // ShowIndexes is a node that shows the indexes on a table.
 type ShowIndexes struct {
@@ -66,20 +70,20 @@ func (n *ShowIndexes) IsReadOnly() bool {
 // Schema implements the Node interface.
 func (n *ShowIndexes) Schema(ctx *sql.Context) sql.Schema {
 	return sql.Schema{
-		&sql.Column{Name: "Table", Type: types.LongText},
+		&sql.Column{Name: "Table", Type: showIndexesTextType},
 		&sql.Column{Name: "Non_unique", Type: types.Int32},
-		&sql.Column{Name: "Key_name", Type: types.LongText},
+		&sql.Column{Name: "Key_name", Type: showIndexesTextType},
 		&sql.Column{Name: "Seq_in_index", Type: types.Uint32},
-		&sql.Column{Name: "Column_name", Type: types.LongText, Nullable: true},
-		&sql.Column{Name: "Collation", Type: types.LongText, Nullable: true},
+		&sql.Column{Name: "Column_name", Type: showIndexesTextType, Nullable: true},
+		&sql.Column{Name: "Collation", Type: showIndexesTextType, Nullable: true},
 		&sql.Column{Name: "Cardinality", Type: types.Int64},
 		&sql.Column{Name: "Sub_part", Type: types.Int64, Nullable: true},
-		&sql.Column{Name: "Packed", Type: types.LongText, Nullable: true},
-		&sql.Column{Name: "Null", Type: types.LongText},
-		&sql.Column{Name: "Index_type", Type: types.LongText},
-		&sql.Column{Name: "Comment", Type: types.LongText},
-		&sql.Column{Name: "Index_comment", Type: types.LongText},
-		&sql.Column{Name: "Visible", Type: types.LongText},
-		&sql.Column{Name: "Expression", Type: types.LongText, Nullable: true},
+		&sql.Column{Name: "Packed", Type: showIndexesTextType, Nullable: true},
+		&sql.Column{Name: "Null", Type: showIndexesTextType},
+		&sql.Column{Name: "Index_type", Type: showIndexesTextType},
+		&sql.Column{Name: "Comment", Type: showIndexesTextType},
+		&sql.Column{Name: "Index_comment", Type: showIndexesTextType},
+		&sql.Column{Name: "Visible", Type: showIndexesTextType},
+		&sql.Column{Name: "Expression", Type: showIndexesTextType, Nullable: true},
 	}
 }

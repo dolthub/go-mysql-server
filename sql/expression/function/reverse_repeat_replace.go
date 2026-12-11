@@ -95,7 +95,7 @@ func (r *Reverse) WithChildren(ctx *sql.Context, children ...sql.Expression) (sq
 
 // Type implements the Expression interface.
 func (r *Reverse) Type(ctx *sql.Context) sql.Type {
-	return r.Child.Type(ctx)
+	return types.LongTextForType(r.Child.Type(ctx))
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -186,7 +186,17 @@ func (r *Repeat) Eval(
 	if count.(int32) < 0 {
 		return nil, ErrNegativeRepeatCount.New(count)
 	}
-	return strings.Repeat(str.(string), int(count.(int32))), nil
+
+	result := str.(string)
+	repeatCount := int(count.(int32))
+	if repeatCount == 0 || len(result) == 0 {
+		return "", nil
+	}
+
+	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, r.FunctionName(), 0, int64(repeatCount), int64(len(result))); err != nil || exceeded {
+		return nil, err
+	}
+	return strings.Repeat(result, repeatCount), nil
 }
 
 // Replace is a function that returns a string with all occurrences of fromStr replaced by the
@@ -241,7 +251,7 @@ func (r *Replace) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (r *Replace) CollationCoercibility(ctx *sql.Context) (sql.CollationID, byte) {
-	return sql.ResolveCoercibilityExpressions(ctx, r.str, r.fromStr, r.toStr)
+	return sql.ResolveCoercibilityExpressions(ctx, sql.CollationAllowNumericConv, r.str, r.fromStr, r.toStr)
 }
 
 // WithChildren implements the Expression interface.

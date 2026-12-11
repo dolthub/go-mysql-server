@@ -17,6 +17,7 @@ package function
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"net"
 	"reflect"
 	"strings"
@@ -80,17 +81,25 @@ func (i *InetAton) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	// Expect to receive an IP address, so convert val into string
-	ipstr, err := types.ConvertToString(ctx, val, types.LongText, nil)
-	if err != nil {
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(val).String())
+	// Expect to receive an IP address, so convert val into string. A binary string is read byte for byte, because
+	// its bytes don't have to be valid text.
+	var ipstr string
+	if b, ok := val.([]byte); ok {
+		ipstr = string(b)
+	} else {
+		ipstr, _, err = types.ConvertToString(ctx, val, types.LongText, nil)
+		if err != nil {
+			// A value that can't be read as text is not an address
+			i.warnIncorrectValue(ctx, fmt.Sprintf("%s", val))
+			return nil, nil
+		}
 	}
 
 	// Parse IP address
 	ip := net.ParseIP(ipstr)
 	if ip == nil {
 		// Failed to Parse IP correctly
-		ctx.Warn(1411, "Incorrect string value: ''%s'' for function %s", ipstr, i.FunctionName())
+		i.warnIncorrectValue(ctx, ipstr)
 		return nil, nil
 	}
 
@@ -98,13 +107,17 @@ func (i *InetAton) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	ipv4 := ip.To4()
 	if ipv4 == nil {
 		// Received invalid IPv4 address (IPv6 address are invalid)
-		ctx.Warn(1411, "Incorrect string value: ''%s'' for function %s", ipstr, i.FunctionName())
+		i.warnIncorrectValue(ctx, ipstr)
 		return nil, nil
 	}
 
 	// Return IPv4 address as uint32
 	ipv4int := binary.BigEndian.Uint32(ipv4)
 	return ipv4int, nil
+}
+
+func (i *InetAton) warnIncorrectValue(ctx *sql.Context, val string) {
+	ctx.Warn(1411, "Incorrect string value: ''%s'' for function %s", strings.ToValidUTF8(val, "?"), i.FunctionName())
 }
 
 type Inet6Aton struct {
@@ -245,9 +258,11 @@ func (i *InetNtoa) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	// Convert val into an unsigned int. IPv4 addresses use the full 32-bit
-	// range, so signed conversion corrupts addresses above 127.255.255.255.
-	ipv4int, _, err := types.Uint32.Convert(ctx, val)
+	// Convert val into int. This has to be a signed 64-bit conversion: the
+	// whole IPv4 space is 0 - 4294967295, so converting to int32 clamped every
+	// address above 127.255.255.255 down to 127.255.255.255, including
+	// anything INET_ATON produced for a normal public address.
+	ipv4int, _, err := types.Int64.Convert(ctx, val)
 	if ipv4int != nil && err != nil && !sql.ErrTruncatedIncorrect.Is(err) {
 		return nil, sql.ErrInvalidType.New(reflect.TypeOf(val).String())
 	}
@@ -259,9 +274,17 @@ func (i *InetNtoa) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return ipv4.String(), nil
 	}
 
+	// Values outside the unsigned 32-bit range are not addresses; MySQL
+	// returns NULL for them rather than wrapping or clamping.
+	addr := ipv4int.(int64)
+	if addr < 0 || addr > math.MaxUint32 {
+		ctx.Warn(1411, "Incorrect integer value: '%v' for function inet_ntoa", val)
+		return nil, nil
+	}
+
 	// Create new IPv4, and fill with val
 	ipv4 := make(net.IP, 4)
-	binary.BigEndian.PutUint32(ipv4, ipv4int.(uint32))
+	binary.BigEndian.PutUint32(ipv4, uint32(addr))
 
 	return ipv4.String(), nil
 }

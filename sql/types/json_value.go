@@ -265,9 +265,9 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 		return nil, nil
 	}
 
-	// The jsonpath library treats a member access against an array as a search
-	// of its elements, but MySQL treats it as no match and returns SQL NULL.
-	if memberAccessOnNonObject(j, path) {
+	// The jsonpath library has different behavior for key lookups on arrays and array indexes on non-arrays.
+	// jsonpath allows paths that MySQL doesn't. We must detect those here.
+	if pathCannotMatch(j, path) {
 		return nil, nil
 	}
 
@@ -297,15 +297,13 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 	return JSONDocument{Val: val}, nil
 }
 
-// memberAccessOnNonObject reports whether evaluating |path| against |document|
-// would apply a member access, .key or .*, to a value that is not an object.
-// MySQL matches a member access only against objects and returns SQL NULL
-// otherwise, while the jsonpath library would instead search the elements of an
-// array.
+// pathCannotMatch reports whether evaluating |path| against |document| certainly
+// matches nothing in MySQL. That is the case when the path applies a member
+// access to a non-object, or an nonzero index to a non-array.
 //
 // It walks only the legs whose result is a single value, namely member accesses,
 // the member wildcard, and non-negative array indices, and reports true only
-// when it is certain a member access lands on a non-object. Any other leg, such
+// when it is certain the path cannot match. Any other leg, such
 // as an array-cell wildcard, a range, or the ** ellipsis, stops the walk and
 // reports false so the caller falls back to the jsonpath library.
 //
@@ -314,7 +312,7 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 //
 // [Allocating on the Stack]: https://go.dev/blog/allocation-optimizations
 // [MySQL JSON path syntax]: https://dev.mysql.com/doc/refman/8.4/en/json.html#json-path-syntax
-func memberAccessOnNonObject(document interface{}, path string) bool {
+func pathCannotMatch(document interface{}, path string) bool {
 	if !strings.HasPrefix(path, "$") {
 		return false
 	}
@@ -344,7 +342,7 @@ func memberAccessOnNonObject(document interface{}, path string) bool {
 				// MySQL auto-wraps a non-array as a single-element array, so only
 				// index 0 selects the value and any other index misses.
 				if leg.index != 0 {
-					return false
+					return true
 				}
 				continue
 			}
@@ -525,13 +523,19 @@ func (doc JSONDocument) Value() (driver.Value, error) {
 }
 
 func ConcatenateJSONValues(ctx *sql.Context, vals ...sql.JSONWrapper) (sql.JSONWrapper, error) {
-	var err error
-	arr := make(JsonArray, len(vals))
-	for i, v := range vals {
-		arr[i], err = v.ToInterface(ctx)
+	arr := make(JsonArray, 0, len(vals))
+	for _, v := range vals {
+		if v == nil {
+			continue
+		}
+		elem, err := v.ToInterface(ctx)
 		if err != nil {
 			return nil, err
 		}
+		arr = append(arr, elem)
+	}
+	if len(arr) == 0 {
+		return nil, nil
 	}
 	return JSONDocument{Val: arr}, nil
 }
@@ -740,6 +744,15 @@ func CompareJSON(ctx context.Context, a, b interface{}) (int, error) {
 		return -result, err
 	}
 
+	// Unwrap a JSON document on the right, so that the cases below compare the
+	// same values whichever side of the comparison it is on.
+	if jw, ok := b.(sql.JSONWrapper); ok {
+		b, err = jw.ToInterface(ctx)
+		if err != nil {
+			return 0, err
+		}
+	}
+
 	switch a := a.(type) {
 	case bool:
 		return compareJSONBool(a, b)
@@ -755,12 +768,6 @@ func CompareJSON(ctx context.Context, a, b interface{}) (int, error) {
 		af, _ := a.Float64()
 		return compareJSONNumber(af, b)
 	case sql.JSONWrapper:
-		if jw, ok := b.(sql.JSONWrapper); ok {
-			b, err = jw.ToInterface(ctx)
-			if err != nil {
-				return 0, err
-			}
-		}
 		aVal, err := a.ToInterface(ctx)
 		if err != nil {
 			return 0, err
@@ -1037,10 +1044,21 @@ func walkPathAndUpdate(path string, doc interface{}, val interface{}, mode int, 
 		*cursor = *cursor + 1
 		strMap, ok := doc.(JsonObject)
 		if !ok {
-			// json_array_insert is the only function that produces an error when the path is to an object which
-			// lookup fails in this way. All other functions return the document unchanged. Go figure.
 			if mode == ARRAY_INSERT {
-				return nil, false, &parseErr{msg: "A path expression is not a path to a cell in an array", character: *cursor}
+				// JSON_ARRAY_INSERT still requires the path to end at an array cell even when an intermediate
+				// document is not an object; if it does, missing/non-object intermediates are a no-op.
+				errCursor := *cursor
+				_, remainingPath, err := parseNameAfterDot(path, cursor)
+				if err != nil {
+					return nil, false, err
+				}
+				if remainingPath == "" {
+					return nil, false, &parseErr{msg: "A path expression is not a path to a cell in an array", character: errCursor}
+				}
+				if _, _, err := walkPathAndUpdate(remainingPath, nil, val, mode, cursor); err != nil {
+					return nil, false, err
+				}
+				return doc, false, nil
 			}
 			// not a map, can't do anything. NoOp
 			return doc, false, nil
@@ -1059,7 +1077,7 @@ func walkPathAndUpdate(path string, doc interface{}, val interface{}, mode int, 
 		if arr, ok := doc.(JsonArray); ok {
 			return updateArray(indexString, remaining, arr, val, mode, cursor)
 		} else {
-			return updateObjectTreatAsArray(indexString, doc, val, mode, cursor)
+			return updateObjectTreatAsArray(indexString, remaining, doc, val, mode, cursor)
 		}
 	} else {
 		return nil, false, &parseErr{msg: "Invalid JSON path expression. Expected '.' or '['", character: *cursor}
@@ -1231,10 +1249,18 @@ func updateArray(indexString string, remaining string, arr JsonArray, val interf
 // is a little nutty, but we try to match it as closely as possible. In particular, each mode has a different behavior,
 // and the behavior defies logic. This is  mimicking MySQL because it's not dangerous, and there may be some crazy
 // use case which expects this behavior.
-func updateObjectTreatAsArray(indexString string, doc interface{}, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
+func updateObjectTreatAsArray(indexString string, remaining string, doc interface{}, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
 	parsedIndex, err := parseIndex(indexString, 0, cursor)
 	if err != nil {
 		return nil, false, err
+	}
+
+	if mode == ARRAY_INSERT && remaining != "" {
+		*cursor = *cursor + len(indexString) + 1
+		if _, _, err := walkPathAndUpdate(remaining, nil, val, mode, cursor); err != nil {
+			return nil, false, err
+		}
+		return doc, false, nil
 	}
 
 	if parsedIndex.underflow {

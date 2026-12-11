@@ -87,10 +87,10 @@ func CreateColumnDecimalType(precision uint8, scale uint8) (sql.DecimalType, err
 func createDecimalType(precision uint8, scale uint8, definesColumn bool) (sql.DecimalType, error) {
 	// check for limits for column defined types only
 	if scale > DecimalTypeMaxScale {
-		return nil, fmt.Errorf("Too big scale %v specified. Maximum is %v.", scale, DecimalTypeMaxScale)
+		return nil, sql.ErrTooBigScale.New(scale, DecimalTypeMaxScale)
 	}
 	if precision > DecimalTypeMaxPrecision {
-		return nil, fmt.Errorf("Too big precision %v specified. Maximum is %v.", precision, DecimalTypeMaxPrecision)
+		return nil, sql.ErrTooBigPrecision.New(precision, DecimalTypeMaxPrecision)
 	}
 	if scale > precision {
 		return nil, fmt.Errorf("Scale %v cannot be larger than the precision %v", scale, precision)
@@ -247,7 +247,7 @@ func (t DecimalType_) ConvertToDecimal(v interface{}) (*apd.Decimal, error) {
 		return t.ConvertToDecimal(new(big.Float).SetRat(value))
 	case *apd.Decimal:
 		newVal := new(*value)
-		if t.definesColumn && value.Exponent != int32(t.scale) {
+		if t.definesColumn && value.Exponent != -int32(t.scale) {
 			var err error
 			newVal, err = sql.DecimalRound(value, int32(t.scale))
 			if err != nil {
@@ -331,9 +331,9 @@ func (t DecimalType_) SQLValue(ctx *sql.Context, v sql.Value, dest []byte) (sqlt
 	if v.IsNull() {
 		return sqltypes.NULL, nil
 	}
-	d := values.ReadDecimal(v.Val)
-	// TODO: reslice?
-	dest = t.AppendStringFixedDecimal(dest, d)
+	var buf apd.Decimal
+	values.ReadDecimalInto(v.Val, &buf)
+	dest = t.AppendStringFixedDecimal(dest, &buf)
 	return sqltypes.MakeTrusted(sqltypes.Decimal, dest), nil
 }
 
@@ -386,7 +386,7 @@ func (t DecimalType_) Scale() uint8 {
 // Otherwise, the result value should use its own precision and scale.
 func (t DecimalType_) DecimalValueStringFixed(v *apd.Decimal) string {
 	if t.definesColumn {
-		if int32(t.scale) != v.Exponent {
+		if -int32(t.scale) != v.Exponent {
 			v, _ = sql.DecimalRound(v, int32(t.scale))
 		}
 	}
@@ -398,7 +398,7 @@ func (t DecimalType_) DecimalValueStringFixed(v *apd.Decimal) string {
 // Otherwise, the result value should use its own precision and scale.
 func (t DecimalType_) AppendStringFixedDecimal(dest []byte, v *apd.Decimal) []byte {
 	if t.definesColumn {
-		if int32(t.scale) != v.Exponent {
+		if -int32(t.scale) != v.Exponent {
 			v, _ = sql.DecimalRound(v, int32(t.scale))
 		}
 	}
@@ -598,6 +598,10 @@ func DecimalMod(a, b *apd.Decimal) (*apd.Decimal, error) {
 	}
 	// need to set precision for decimal context because it does division operation.
 	_, err := sql.DecimalCtx.WithPrecision(uint32(p)).Rem(res, a, b)
+	// apd keeps the sign of the dividend for a zero remainder (e.g. -5 % 5 = -0), but MySQL has no negative zero
+	if res.IsZero() {
+		res.Negative = false
+	}
 	return res, err
 }
 
@@ -624,6 +628,14 @@ func DecimalTruncate(val *apd.Decimal, scale int32) *apd.Decimal {
 		return newVal
 	}
 	return val
+}
+
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (DecimalType_) FormatColumnDefault(val interface{}) (string, bool) {
+	if d, ok := val.(*apd.Decimal); ok {
+		return d.Text('f'), true
+	}
+	return "", false
 }
 
 func DateToNumber(t time.Time) (res int) {

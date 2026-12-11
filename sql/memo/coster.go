@@ -63,6 +63,9 @@ func (c *coster) costRel(ctx *sql.Context, n RelExpr, s sql.StatsProvider) (floa
 		return float64(n.Child.RelProps.GetStats().RowCount()) * (cpuCostFactor + .75*memCostFactor), nil
 	case *Filter:
 		return float64(n.Child.RelProps.GetStats().RowCount()) * cpuCostFactor * float64(len(n.Filters)), nil
+	case *Max1Row:
+		// Max1Row reads at most two rows from its child, and caches its result for repeated reads
+		return 2 * cpuCostFactor, nil
 	case JoinRel:
 		jp := n.JoinPrivate()
 		lBest := math.Max(1, float64(jp.Left.RelProps.GetStats().RowCount()))
@@ -250,7 +253,7 @@ func lookupJoinSelectivity(ctx *sql.Context, l *IndexScan, joinBase *JoinBase) f
 // isInjectiveLookup returns whether every lookup with the given key expressions is guarenteed to return
 // at most one row.
 func isInjectiveLookup(ctx *sql.Context, idx *Index, joinBase *JoinBase, keyExprs []sql.Expression, nullMask []bool) bool {
-	if !idx.SqlIdx().IsUnique() {
+	if !idx.IsUnique() {
 		return false
 	}
 
