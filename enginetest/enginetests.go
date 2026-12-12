@@ -4118,6 +4118,21 @@ func TestPreparedInsert(t *testing.T, harness Harness) {
 		TestScript(t, harness, tt)
 	}
 	TestScriptPrepared(t, harness, queries.ScriptTest{
+		Name:        "Boolean YEAR, ENUM and SET inputs",
+		Dialect:     "mysql",
+		SetUpScript: []string{"CREATE TABLE y (y YEAR,e ENUM('x','y'),s SET('x','y'))"},
+		Assertions: []queries.ScriptTestAssertion{
+			{
+				Query:    "INSERT INTO y VALUES (TRUE,TRUE,TRUE),(FALSE,TRUE,FALSE)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT CAST(y AS CHAR),CAST(e AS CHAR),CAST(s AS CHAR) FROM y ORDER BY y",
+				Expected: []sql.Row{{"0", "x", ""}, {"2001", "x", "x"}},
+			},
+		},
+	})
+	TestScriptPrepared(t, harness, queries.ScriptTest{
 		Name:    "multi-row empty insert",
 		Dialect: "mysql",
 		SetUpScript: []string{
