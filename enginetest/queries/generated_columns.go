@@ -2695,6 +2695,58 @@ var GeneratedColumnTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12237
+		Name: "ALTER COLUMN SET DEFAULT is rejected on generated columns",
+		SetUpScript: []string{
+			"CREATE TABLE t (b0 INT, v INT GENERATED ALWAYS AS (b0 + 1) VIRTUAL, s INT GENERATED ALWAYS AS (b0 + 1) STORED);",
+			"CREATE TABLE m (a INT, b INT);",
+			"INSERT INTO t (b0) VALUES (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "ALTER TABLE t ALTER COLUMN v SET DEFAULT 5;",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				Query:       "ALTER TABLE t ALTER COLUMN s SET DEFAULT 5;",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				Query:       "ALTER TABLE t ALTER COLUMN V SET DEFAULT 5;",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				Query:       "ALTER TABLE t ALTER COLUMN v SET DEFAULT (b0 + 2);",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				Query:       "ALTER TABLE t ALTER COLUMN s SET DEFAULT (5);",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				Query:       "ALTER TABLE m MODIFY COLUMN b INT AS (a + 1) STORED, ALTER COLUMN b SET DEFAULT 5;",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				// DROP DEFAULT on generated columns is a no-op in MySQL and preserves the generation expression.
+				Query:    "ALTER TABLE t ALTER COLUMN v DROP DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "ALTER TABLE t ALTER COLUMN S DROP DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "INSERT INTO t (b0) VALUES (2);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT * FROM t ORDER BY b0;",
+				Expected: []sql.Row{{1, 2, 2}, {2, 3, 3}},
+			},
+		},
+	},
 }
 
 var BrokenGeneratedColumnTests = []ScriptTest{
