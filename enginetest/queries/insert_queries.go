@@ -1036,6 +1036,133 @@ var InsertScripts = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/11608
+		Name: "explicit DEFAULT for a NOT NULL column without a default value",
+		// The expected errors are MySQL's, and the trigger uses MySQL syntax.
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (pk int primary key, v int not null, n int, d int not null default 7)",
+			"create table types (pk int primary key, vc varchar(10) not null, dt datetime not null, j json not null, b blob not null)",
+			"create table tg (pk int primary key, v int not null)",
+			"create trigger trg before insert on tg for each row set new.v = coalesce(new.v, 42)",
+			"create table te (pk int primary key, e enum('p','q') not null)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "insert into t values (1, default, 1, 1)",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:       "insert into t (v, pk) values (default, 1)",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:       "insert into t set pk = 1, v = default",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:       "replace into t values (1, default, 1, 1)",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:       "insert into t values (1, default(v), 1, 1)",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:       "insert into t values (1, 1, 1, 1), (2, default, 2, 2)",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:       "insert into t values (1, default, 1, 1), (2, null, 2, 2)",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				// MySQL checks the rows in order and reports the NULL in the first row, but all VALUES rows are
+				// evaluated before the first is inserted, so the missing default value in the second row is reported.
+				Skip:        true,
+				Query:       "insert into t values (1, null, 1, 1), (2, default, 2, 2)",
+				ExpectedErr: sql.ErrInsertIntoNonNullableProvidedNull,
+			},
+			{
+				// guard
+				Query:       "insert into t values (1, null, 1, 1)",
+				ExpectedErr: sql.ErrInsertIntoNonNullableProvidedNull,
+			},
+			{
+				// guard
+				Query:       "insert into t (pk) values (1)",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				// guard
+				Query:    "select * from t",
+				Expected: []sql.Row{},
+			},
+			{
+				// guard: nullable and defaulted columns
+				Query:    "insert into t values (1, 1, default, default)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				// guard
+				Query:    "insert ignore into t values (2, default, 2, 2)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				// guard
+				Query:    "select * from t order by pk",
+				Expected: []sql.Row{{1, 1, nil, 7}, {2, 0, 2, 2}},
+			},
+			{
+				// guard
+				Query:       "update t set v = default where pk = 1",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:       "insert into types values (1, default, '2020-01-01', '{}', 'x')",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:       "insert into types values (1, 'x', default, '{}', 'x')",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:       "insert into types values (1, 'x', '2020-01-01', default, 'x')",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:       "insert into types values (1, 'x', '2020-01-01', '{}', default)",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				// An explicit DEFAULT is checked before triggers run, unlike an omitted column.
+				Query:       "insert into tg values (1, default)",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				// guard
+				Query:    "insert into tg (pk) values (2)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				// guard
+				Query:    "select * from tg",
+				Expected: []sql.Row{{2, 42}},
+			},
+			{
+				// MySQL inserts the first element of a NOT NULL enum here, which GMS does not do yet.
+				Skip:     true,
+				Query:    "insert into te values (1, default)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				// guard: a NOT NULL enum is not reported as missing a default value
+				Query:       "insert into te values (1, default)",
+				ExpectedErr: sql.ErrInsertIntoNonNullableProvidedNull,
+			},
+		},
+	},
+	{
 		Name: "values and rows",
 		SetUpScript: []string{
 			"CREATE TABLE xy (x INT PRIMARY KEY, y INT)",

@@ -409,14 +409,13 @@ var SetsScriptTests = []ScriptTest{
 				},
 			},
 			{
-				Skip:        true,
 				Query:       "insert into t values ();",
-				ExpectedErr: sql.ErrFieldNoDefaultValue, // wrong error https://github.com/dolthub/dolt/issues/11608
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
 			},
 			{
-				Skip:        true,
+				// https://github.com/dolthub/dolt/issues/11608
 				Query:       "insert into t values (default);",
-				ExpectedErr: sql.ErrFieldNoDefaultValue, // wrong error https://github.com/dolthub/dolt/issues/11608
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
 			},
 		},
 	},
