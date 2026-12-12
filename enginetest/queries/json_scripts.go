@@ -1473,6 +1473,38 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		Name: "json search with wildcard and ellipsis paths",
+		SetUpScript: []string{
+			`create table t (id int primary key, j json);`,
+			`insert into t values (1, '{"a":"x"}'), (2, '[{"a":"x"},{"a":"z"}]'), (3, '{"b":"x","a":"x","aa":"x"}');`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// https://github.com/dolthub/dolt/issues/12601
+				Query:    `select json_search('["abc",[{"k":"10"},"def"],{"x":"abc"}]', 'all', '10', null, '$[*][0].k')`,
+				Expected: []sql.Row{{types.MustJSON(`"$[1][0].k"`)}},
+			},
+			{
+				// https://github.com/dolthub/dolt/issues/12599
+				Query:    `select json_search('["abc",[{"k":"10"},"def"],{"x":"abc"}]', 'all', '10', null, '$**.k')`,
+				Expected: []sql.Row{{types.MustJSON(`"$[1][0].k"`)}},
+			},
+			{
+				// https://github.com/dolthub/dolt/issues/12807
+				Query:    `select id, json_extract(j, '$.a'), json_search(j, 'all', '%', null, '$.a') from t where id < 3 order by id`,
+				Expected: []sql.Row{{1, types.MustJSON(`"x"`), types.MustJSON(`"$.a"`)}, {2, nil, nil}},
+			},
+			{
+				Query:    `select json_search(j, 'all', 'x', null, '$[*].a'), json_search(j, 'all', 'x', null, '$**.a') from t where id = 2`,
+				Expected: []sql.Row{{types.MustJSON(`"$[0].a"`), types.MustJSON(`"$[0].a"`)}},
+			},
+			{
+				Query:    `select json_search(j, 'one', 'x'), json_search(j, 'all', 'x'), json_search(j, 'all', 'x', null, '$.*') from t where id = 3`,
+				Expected: []sql.Row{{types.MustJSON(`"$.a"`), types.MustJSON(`["$.a", "$.b", "$.aa"]`), types.MustJSON(`["$.a", "$.b", "$.aa"]`)}},
+			},
+		},
+	},
+	{
 		Name: "json_contains_path returns true if the path exists",
 		SetUpScript: []string{
 			`create table t (pk int primary key, col1 json);`,
