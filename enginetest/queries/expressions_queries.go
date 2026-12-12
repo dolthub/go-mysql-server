@@ -387,6 +387,35 @@ var ExpressionsScriptTests = []ScriptTest{
 				ExpectedWarningMessageSubstring: "Result of rpad() was larger than max_allowed_packet (1024) - truncated",
 			},
 			{
+				Query:                           "select length(concat(repeat('x', 1000), repeat('y', 24))), length(concat(repeat('x', 1000), repeat('y', 25)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(concat(repeat('é', 500), repeat('é', 12))), length(concat(repeat('é', 512), 'x'));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(concat_ws(',', repeat('x', 511), repeat('y', 512))), length(concat_ws(',', repeat('x', 512), repeat('y', 512)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat_ws() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:    "select length(concat_ws(',', repeat('x', 512), null, repeat('y', 511))), concat(repeat('x', 2000), null), concat_ws(null, repeat('x', 2000));",
+				Expected: []sql.Row{{1024, nil, nil}},
+			},
+			{
+				Query:          "insert into max_packet_t values (3, concat(repeat('x', 1000), repeat('y', 25)));",
+				ExpectedErrStr: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
 				Query:                           "select length(cast('abc' as binary(1024))), length(cast('abc' as binary(1025)));",
 				Expected:                        []sql.Row{{1024, nil}},
 				ExpectedWarning:                 1301,

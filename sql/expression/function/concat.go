@@ -104,6 +104,7 @@ func (c *Concat) Children() []sql.Expression { return c.args }
 // Eval implements the Expression interface.
 func (c *Concat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	var parts []string
+	var size int64
 
 	for _, arg := range c.args {
 		val, err := arg.Eval(ctx, row)
@@ -122,7 +123,11 @@ func (c *Concat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 
 		parts = append(parts, content)
+		size += int64(len(content))
 	}
 
+	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, c.FunctionName(), size, 0, 1); err != nil || exceeded {
+		return nil, err
+	}
 	return strings.Join(parts, ""), nil
 }
