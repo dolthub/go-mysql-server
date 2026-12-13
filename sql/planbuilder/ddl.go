@@ -2072,7 +2072,8 @@ func (b *Builder) convertDefaultExpression(inScope *scope, defaultExpr ast.Expr,
 			isLiteral = true
 		}
 	} else if !isParenthesized {
-		if _, ok := resExpr.(sql.FunctionExpression); ok {
+		switch resExpr.(type) {
+		case sql.FunctionExpression:
 			isLiteral = false
 			switch resExpr.(type) {
 			case *function.Now:
@@ -2084,6 +2085,11 @@ func (b *Builder) convertDefaultExpression(inScope *scope, defaultExpr ast.Expr,
 				// so that dumps can be imported to MySQL.
 				isParenthesized = true
 			}
+		case *plan.Subquery:
+			// Scalar subqueries parse as *ast.Subquery rather than *ast.ParenExpr,
+			// so mark them as non-literal parenthesized expressions.
+			isLiteral = false
+			isParenthesized = true
 		}
 	}
 

@@ -202,6 +202,12 @@ func (e *ColumnDefaultValue) String() string {
 		return "CURRENT_TIMESTAMP(6)"
 	}
 
+	// Subquery expressions (the only ExpressionWithNodes) already wrap their
+	// SQL string in parentheses, so avoid double-parenthesizing them.
+	if _, ok := e.Expr.(ExpressionWithNodes); ok {
+		return str
+	}
+
 	// Non-literal expressions are enclosed in parentheses
 	return fmt.Sprintf("(%s)", str)
 }

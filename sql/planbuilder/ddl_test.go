@@ -23,6 +23,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/memory"
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/types"
 	"github.com/dolthub/go-mysql-server/sql/variables"
 )
@@ -102,4 +103,63 @@ func newGeneratedColumnCatalog(db *memory.Database, generated string) *sql.MapCa
 	cat.Tables["gen"] = gen
 	db.AddTable("gen", gen)
 	return cat
+}
+
+func TestResolveSubqueryGeneratedColumn(t *testing.T) {
+	tests := []struct {
+		name           string
+		generated      string
+		wantString     string
+		wantInfoSchema string
+		wantSubquery   bool
+	}{
+		{
+			name:           "single-parenthesized subquery",
+			generated:      "(select 1 from gen sq)",
+			wantString:     "(select 1 from gen as sq)",
+			wantInfoSchema: "(select 1 from gen as sq)",
+			wantSubquery:   true,
+		},
+		{
+			name:           "double-parenthesized subquery",
+			generated:      "((select 1 from gen sq))",
+			wantString:     "(select 1 from gen as sq)",
+			wantInfoSchema: "(select 1 from gen as sq)",
+			wantSubquery:   true,
+		},
+		{
+			name:           "normal binary expression keeps double parens in DDL",
+			generated:      "((id + 1))",
+			wantString:     "((id + 1))",
+			wantInfoSchema: "(id + 1)",
+			wantSubquery:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := newGeneratedColumnBuilder(tt.generated)
+			defer b.Reset()
+
+			query := "show create table gen"
+			stmt, err := sqlparser.Parse(query)
+			require.NoError(t, err)
+
+			node, _, err := b.BindOnly(stmt, query, nil)
+			require.NoError(t, err)
+
+			showCreate := node.(*plan.ShowCreateTable)
+			col := showCreate.TargetSchema()[3]
+			require.NotNil(t, col.Generated)
+			require.False(t, col.Generated.IsLiteral())
+			require.True(t, col.Generated.IsParenthesized())
+			_, isSq := col.Generated.Expr.(*plan.Subquery)
+			require.Equal(t, tt.wantSubquery, isSq)
+			require.Equal(t, tt.wantString, col.Generated.String())
+
+			formatted, ok := sql.DefaultMySQLSchemaFormatter.FormatColumnDefault(b.ctx, col.Generated)
+			require.True(t, ok)
+			require.Equal(t, tt.wantInfoSchema, formatted)
+		})
+	}
 }

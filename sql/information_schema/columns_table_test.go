@@ -22,6 +22,7 @@ import (
 	"github.com/dolthub/go-mysql-server/memory"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -129,5 +130,38 @@ func TestColumnsRowIter(t *testing.T) {
 			require.Nil(t, rows[1][5])
 			require.Equal(t, tt.wantGen, rows[1][20])
 		})
+	}
+}
+
+func TestColumnsRowIterSubqueryGeneratedColumn(t *testing.T) {
+	t.Parallel()
+
+	sq := plan.NewSubquery(nil, "select 1 from t as sq")
+	genParen, err := sql.NewColumnDefaultValue(sq, types.Int64, false, true, true)
+	require.NoError(t, err)
+	genUnparen, err := sql.NewColumnDefaultValue(sq, types.Int64, false, false, true)
+	require.NoError(t, err)
+
+	allCols := sql.Schema{
+		{Name: "c_paren", Type: types.Int64, Generated: genParen, Virtual: true, Nullable: true, Source: "t", DatabaseSource: "testdb"},
+		{Name: "c_unparen", Type: types.Int64, Generated: genUnparen, Virtual: true, Nullable: true, Source: "t", DatabaseSource: "testdb"},
+	}
+
+	db := memory.NewDatabase("testdb")
+	tbl := memory.NewLocalTable(sql.NewEmptyContext(), db.BaseDatabase, "t", sql.NewPrimaryKeySchema(allCols), db.GetForeignKeyCollection())
+	db.AddTable("t", tbl)
+
+	ctx := sql.NewEmptyContext()
+	cat := overrideCatalog{dbs: []sql.Database{db}}
+	iter, err := columnsRowIter(ctx, cat, allCols)
+	require.NoError(t, err)
+	rows, err := sql.RowIterToRows(ctx, iter)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+
+	for i, name := range []string{"c_paren", "c_unparen"} {
+		require.Equal(t, name, rows[i][3])
+		require.Nil(t, rows[i][5])
+		require.Equal(t, "(select 1 from t as sq)", rows[i][20])
 	}
 }
