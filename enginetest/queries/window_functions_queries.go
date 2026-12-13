@@ -2893,11 +2893,11 @@ var NamedWindowsScriptTests = []ScriptTest{
 		},
 	},
 	{
-		// A named window with only a PARTITION BY (no ORDER BY) gets a full-partition default frame
-		// baked in when it's built on its own. If a second window inherits from it and adds an ORDER
+		// A named window with only a PARTITION BY (no ORDER BY) would get a full-partition default
+		// frame if it were used on its own. If a second window inherits from it and adds an ORDER
 		// BY -- either through another named window (w2 AS (w1 ORDER BY id)) or an inline override
-		// (OVER (w1 ORDER BY id)) -- that stale full-partition frame must not survive the merge; the
-		// running sum implied by the newly-added ORDER BY has to win.
+		// (OVER (w1 ORDER BY id)) -- that full-partition frame must not carry over; the running sum
+		// implied by the newly-added ORDER BY has to win.
 		Name: "named windows, inherited partition with added order by",
 		SetUpScript: []string{
 			"CREATE TABLE b (id INTEGER PRIMARY KEY, grp INTEGER, amt INTEGER)",
@@ -2911,6 +2911,56 @@ var NamedWindowsScriptTests = []ScriptTest{
 			{
 				Query:    `SELECT sum(amt) over (w1 order by id) FROM b WINDOW w1 as (partition by grp) order by id`,
 				Expected: []sql.Row{{float64(10)}, {float64(30)}, {float64(60)}, {float64(5)}, {float64(20)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11458
+		// An explicit ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING frame must be kept when
+		// the window is used with OVER w, or when a window adds it on top of the window it inherits from,
+		// even when an ORDER BY is present.
+		Name: "named windows keep an explicit full partition frame",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, g INT, a INT)",
+			"INSERT INTO t VALUES (1,0,-6), (2,0,8), (3,1,-9)",
+			"CREATE TABLE b (id INTEGER PRIMARY KEY, grp INTEGER, amt INTEGER)",
+			"INSERT INTO b VALUES (1,1,10), (2,1,20), (3,1,30), (4,2,5), (5,2,15)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT id, MAX(a) OVER w AS x FROM t
+WINDOW base AS (PARTITION BY g),
+       w AS (base ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+ORDER BY id`,
+				Expected: []sql.Row{{1, 8}, {2, 8}, {3, -9}},
+			},
+			{
+				Query:    `SELECT sum(amt) over w FROM b WINDOW w as (partition by grp order by id rows between unbounded preceding and unbounded following) order by id`,
+				Expected: []sql.Row{{float64(60)}, {float64(60)}, {float64(60)}, {float64(20)}, {float64(20)}},
+			},
+			{
+				Query:    `SELECT last_value(amt) over w FROM b WINDOW w as (partition by grp order by id rows between unbounded preceding and unbounded following) order by id`,
+				Expected: []sql.Row{{int32(30)}, {int32(30)}, {int32(30)}, {int32(15)}, {int32(15)}},
+			},
+			{
+				Query:    `SELECT sum(amt) over w2 FROM b WINDOW w1 as (partition by grp), w2 as (w1 order by id rows between unbounded preceding and unbounded following) order by id`,
+				Expected: []sql.Row{{float64(60)}, {float64(60)}, {float64(60)}, {float64(20)}, {float64(20)}},
+			},
+			{
+				Query:    `SELECT sum(amt) over (w1 rows between unbounded preceding and unbounded following) FROM b WINDOW w1 as (partition by grp order by id) order by id`,
+				Expected: []sql.Row{{float64(60)}, {float64(60)}, {float64(60)}, {float64(20)}, {float64(20)}},
+			},
+			{
+				Query:    `SELECT sum(amt) over w FROM b WINDOW w as (order by id rows between unbounded preceding and unbounded following) order by id`,
+				Expected: []sql.Row{{float64(80)}, {float64(80)}, {float64(80)}, {float64(80)}, {float64(80)}},
+			},
+			{
+				Query:       `SELECT sum(amt) over (w1 rows between 1 preceding and current row) FROM b WINDOW w1 as (partition by grp order by id rows between unbounded preceding and unbounded following) order by id`,
+				ExpectedErr: sql.ErrInvalidWindowInheritance,
+			},
+			{
+				Query:       `SELECT sum(amt) over (w1 rows between unbounded preceding and unbounded following) FROM b WINDOW w1 as (partition by grp order by id rows between 1 preceding and current row) order by id`,
+				ExpectedErr: sql.ErrInvalidWindowInheritance,
 			},
 		},
 	},

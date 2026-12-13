@@ -1052,7 +1052,9 @@ func (b *Builder) buildWindowDef(fromScope *scope, def *ast.WindowDef) *sql.Wind
 	// "If OVER() is empty, the window consists of all query rows and the window function computes a result using all rows."
 	// This must be evaluated after merging with any referenced named window (OVER w), since the
 	// referenced window's ORDER BY determines the correct default frame, not this def's own (possibly empty) ORDER BY.
-	if len(windowDef.OrderBy) == 0 && windowDef.Frame == nil {
+	// Windows defined in a WINDOW clause are skipped: a default frame stored on them would look the same as an
+	// explicit ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING frame to any window that inherits from them.
+	if windowDef.Name == "" && len(windowDef.OrderBy) == 0 && windowDef.Frame == nil {
 		windowDef.Frame = plan.NewRowsUnboundedPrecedingToUnboundedFollowingFrame()
 	}
 
@@ -1119,33 +1121,19 @@ func (b *Builder) mergeWindowDefs(def, ref *sql.WindowDefinition) *sql.WindowDef
 		partitionBy = []sql.Expression{}
 	}
 
-	_, isDefDefaultFrame := def.Frame.(*plan.RowsUnboundedPrecedingToUnboundedFollowingFrame)
-	_, isRefDefaultFrame := ref.Frame.(*plan.RowsUnboundedPrecedingToUnboundedFollowingFrame)
-
+	// Neither side carries a default frame here (see buildWindowDef), so a frame on either side was
+	// written in the query. Keep it, and reject two different frames.
 	var frame sql.WindowFrame
 	switch {
 	case def.Frame != nil && ref.Frame != nil:
-		// if both frames are set and one is RowsUnboundedPrecedingToUnboundedFollowingFrame (default),
-		// we should use the other frame
-		if isDefDefaultFrame {
-			frame = ref.Frame
-		} else if isRefDefaultFrame {
-			frame = def.Frame
-		} else {
-			// if both frames have identical string representations, use either one
-			df := def.Frame.String()
-			rf := ref.Frame.String()
-			if df != rf {
-				err := sql.ErrInvalidWindowInheritance.New(windowDisplayName(def), def.Ref, "both contain different frame clauses")
-				b.handleErr(err)
-			}
-			frame = def.Frame
+		// if both frames have identical string representations, use either one
+		df := def.Frame.String()
+		rf := ref.Frame.String()
+		if df != rf {
+			err := sql.ErrInvalidWindowInheritance.New(windowDisplayName(def), def.Ref, "both contain different frame clauses")
+			b.handleErr(err)
 		}
-	case isDefDefaultFrame, isRefDefaultFrame:
-		// The default frame was only correct in the context of the (partial) window definition
-		// that computed it, which may not have known about an ORDER BY contributed by the other
-		// side of this merge. Leave frame unset so the caller re-derives the correct default from
-		// the fully merged ORDER BY, rather than blindly propagating a stale sentinel value.
+		frame = def.Frame
 	case def.Frame != nil:
 		frame = def.Frame
 	case ref.Frame != nil:
