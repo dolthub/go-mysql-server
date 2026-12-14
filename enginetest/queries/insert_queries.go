@@ -990,6 +990,14 @@ var InsertScripts = []ScriptTest{
 				Query:       "INSERT INTO s VALUES (9, 'abcdefgh', 'x', 'x');",
 				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
+			{
+				Query:    "SET @@session.sql_mode = 'STRICT_ALL_TABLES';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "INSERT INTO s VALUES (9, 'abcdefgh', 'x', 'x');",
+				ExpectedErr: sql.ErrDataTooLongForColumn,
+			},
 		},
 	},
 	{
@@ -1029,6 +1037,14 @@ var InsertScripts = []ScriptTest{
 			},
 			{
 				Query:    "SET @@session.sql_mode = 'STRICT_TRANS_TABLES';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "INSERT INTO c (id, name) VALUES (3, 'c');",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:    "SET @@session.sql_mode = 'STRICT_ALL_TABLES';",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
