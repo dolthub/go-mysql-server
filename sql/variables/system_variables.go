@@ -1099,6 +1099,14 @@ func newSystemVars(startTime time.Time) map[string]sql.SystemVariable {
 			Type:              types.NewSystemBoolType(sql.DisableMergeJoin),
 			Default:           int8(0),
 		},
+		"innodb_adaptive_hash_index": &sql.MysqlSystemVariable{
+			Name:              "innodb_adaptive_hash_index",
+			Scope:             sql.GetMysqlScope(sql.SystemVariableScope_Global),
+			Dynamic:           true,
+			SetVarHintApplies: false,
+			Type:              types.NewSystemBoolType("innodb_adaptive_hash_index"),
+			Default:           int8(0),
+		},
 		"innodb_autoinc_lock_mode": &sql.MysqlSystemVariable{
 			Name:              "innodb_autoinc_lock_mode",
 			Scope:             sql.GetMysqlScope(sql.SystemVariableScope_Global),
@@ -1562,6 +1570,15 @@ func newSystemVars(startTime time.Time) map[string]sql.SystemVariable {
 			SetVarHintApplies: true,
 			Type:              types.NewSystemIntType("max_execution_time", -9223372036854775808, 9223372036854775807, false),
 			Default:           int64(0),
+		},
+		// MAX_STATEMENT_TIME is the MariaDB equivalent of MySQL's MAX_EXECUTION_TIME
+		"max_statement_time": &sql.MysqlSystemVariable{
+			Name:              "max_statement_time",
+			Scope:             sql.GetMysqlScope(sql.SystemVariableScope_Both),
+			Dynamic:           true,
+			SetVarHintApplies: true,
+			Type:              types.NewSystemDoubleType("max_statement_time", 0, 31536000),
+			Default:           float64(0),
 		},
 		"max_heap_table_size": &sql.MysqlSystemVariable{
 			Name:              "max_heap_table_size",

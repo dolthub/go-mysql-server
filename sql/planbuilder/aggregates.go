@@ -244,7 +244,7 @@ func (b *Builder) buildNameConst(fromScope *scope, f *ast.FuncExpr) sql.Expressi
 	return expression.NewAlias(b.ctx, aliasStr, vLit)
 }
 
-func (b *Builder) buildAggregation(fromScope, projScope *scope, groupingCols []sql.Expression, having sql.Expression) *scope {
+func (b *Builder) buildAggregation(fromScope, projScope *scope, groupingCols []sql.Expression, rollup bool, having sql.Expression) *scope {
 	b.qFlags.Set(sql.QFlagAggregation)
 
 	// GROUP_BY consists of:
@@ -307,9 +307,16 @@ func (b *Builder) buildAggregation(fromScope, projScope *scope, groupingCols []s
 	for _, col := range fromScope.windowFuncs {
 		inspectSelectDeps(col.scalar, false)
 	}
+	if rollup && len(fromScope.windowFuncs) > 0 {
+		b.handleErr(sql.ErrUnsupportedFeature.New("window functions with GROUP BY ... WITH ROLLUP"))
+	}
+	var rollupAliases map[string]bool
+	if rollup {
+		rollupAliases = b.rollupGroupingAliases(groupingCols)
+	}
 	var aliases []sql.Expression
 	windowAliases := make(map[columnId]string)
-	for _, col := range projScope.cols {
+	for colIdx, col := range projScope.cols {
 		inAlias := false
 		// eval aliases in project scope
 		switch e := col.scalar.(type) {
@@ -325,7 +332,19 @@ func (b *Builder) buildAggregation(fromScope, projScope *scope, groupingCols []s
 			windowAliases[col.id] = col.col
 		}
 		if inAlias && !hasWindowDep {
-			aliases = append(aliases, col.scalar.(*expression.Alias).WithId(sql.ColumnId(col.id)).(*expression.Alias))
+			alias := col.scalar.(*expression.Alias).WithId(sql.ColumnId(col.id)).(*expression.Alias)
+			if rollupAliases[strings.ToLower(alias.String())] {
+				// With ROLLUP, an alias the query groups by is computed by the GroupBy, which sets it to NULL in the
+				// super-aggregate rows; the projection above only passes it on.
+				if !selectStr[strings.ToLower(alias.String())] {
+					selectDeps = append(selectDeps, alias)
+					selectGfs = append(selectGfs, col.scalarGf())
+					selectStr[strings.ToLower(alias.String())] = true
+				}
+				projScope.cols[colIdx].scalar = col.scalarGf()
+				continue
+			}
+			aliases = append(aliases, alias)
 		}
 	}
 	for _, e := range fromScope.extraCols {
@@ -337,7 +356,7 @@ func (b *Builder) buildAggregation(fromScope, projScope *scope, groupingCols []s
 			selectStr[e.String()] = true
 		}
 	}
-	gb := plan.NewGroupBy(selectDeps, groupingCols, fromScope.node)
+	gb := plan.NewGroupBy(selectDeps, groupingCols, fromScope.node).WithRollup(rollup)
 	outScope.node = gb
 
 	if len(aliases) > 0 {
@@ -353,6 +372,27 @@ func (b *Builder) buildAggregation(fromScope, projScope *scope, groupingCols []s
 		outScope = b.buildWindow(outScope, projScope)
 	}
 	return outScope
+}
+
+// rollupGroupingAliases returns the select list aliases, by their lowercase String(), that a GROUP BY ... WITH ROLLUP
+// groups by. With ROLLUP, each grouping expression must be one the GroupBy returns, so super-aggregate rows can set it
+// to NULL: a column, or an alias from the select list (also when grouped by position). Other expressions are not
+// supported yet.
+func (b *Builder) rollupGroupingAliases(groupingCols []sql.Expression) map[string]bool {
+	aliases := make(map[string]bool)
+	for _, col := range groupingCols {
+		switch col := col.(type) {
+		case *expression.GetField:
+		case *expression.Alias:
+			if col.Unreferencable() {
+				b.handleErr(sql.ErrUnsupportedFeature.New(fmt.Sprintf("GROUP BY expression %s WITH ROLLUP; group by a column or a select list alias", col.Child)))
+			}
+			aliases[strings.ToLower(col.String())] = true
+		default:
+			b.handleErr(sql.ErrUnsupportedFeature.New(fmt.Sprintf("GROUP BY expression %s WITH ROLLUP; group by a column or a select list alias", col)))
+		}
+	}
+	return aliases
 }
 
 // findWindowAliasRef returns the name of the first alias in |windowAliases| that |expr| references, including through

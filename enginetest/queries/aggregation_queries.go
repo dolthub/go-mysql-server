@@ -1520,6 +1520,9 @@ var GroupByScriptTests = []ScriptTest{
 	},
 	{
 		Name: "Group by with decimal columns",
+		// The server engine harness sends bind variables as strings, so the integer literals lose the type that
+		// makes column_0 a decimal.
+		SkipPrepared: true,
 		Assertions: []ScriptTestAssertion{
 			{
 				Query:    "SELECT column_0, sum(column_1) FROM (values row(1.00,1), row(1.00,3), row(2,2), row(2,5), row(3,9)) a group by 1 order by 1;",
@@ -2014,6 +2017,80 @@ var GroupByScriptTests = []ScriptTest{
 			{
 				Query:       "select t.name, count(*), (select count(*) from members where team_id = t.id) from teams t group by t.name",
 				ExpectedErr: analyzererrors.ErrValidationGroupBy,
+			},
+		},
+	},
+	{
+		Name: "group by with rollup",
+		// Postgres has no WITH ROLLUP modifier; it spells this GROUP BY ROLLUP (...).
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table r (id int primary key, a int, b int, c varchar(5));",
+			"insert into r values (1,1,1,'x'),(2,1,2,'y'),(3,2,3,'x'),(4,null,4,'z'),(5,2,5,null);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// The NULL group comes first and the super-aggregate row, also NULL, comes last.
+				Query:    "select a, sum(b) from r group by a with rollup;",
+				Expected: []sql.Row{{nil, float64(4)}, {1, float64(3)}, {2, float64(8)}, {nil, float64(15)}},
+			},
+			{
+				Query: "select a, c, count(*) from r group by a, c with rollup;",
+				Expected: []sql.Row{
+					{nil, "z", 1},
+					{nil, nil, 1},
+					{1, "x", 1},
+					{1, "y", 1},
+					{1, nil, 2},
+					{2, nil, 1},
+					{2, "x", 1},
+					{2, nil, 2},
+					{nil, nil, 5},
+				},
+			},
+			{
+				// Super-aggregate rows are computed from the input rows, so aggregates that can't be combined from
+				// sub-totals are right too.
+				Query: "select coalesce(cast(a as char), concat('c:', c)) as k, count(distinct c) n, group_concat(distinct c order by c) g from r group by k with rollup;",
+				Expected: []sql.Row{
+					{"1", 2, "x,y"},
+					{"2", 1, "x"},
+					{"c:z", 1, "z"},
+					{nil, 3, "x,y,z"},
+				},
+			},
+			{
+				Query:    "select a, sum(b) s from r group by a with rollup having s > 4;",
+				Expected: []sql.Row{{2, float64(8)}, {nil, float64(15)}},
+			},
+			{
+				Query:    "select a, sum(b) s from r group by 1 with rollup order by s desc;",
+				Expected: []sql.Row{{nil, float64(15)}, {2, float64(8)}, {nil, float64(4)}, {1, float64(3)}},
+			},
+			{
+				// A filter on a grouping column must not be pushed below the rollup.
+				Query:    "select * from (select a, sum(b) s from r group by a with rollup) t where a is null;",
+				Expected: []sql.Row{{nil, float64(4)}, {nil, float64(15)}},
+			},
+			{
+				Query:    "select * from (select a, sum(b) s from r group by a with rollup) t where s > 5;",
+				Expected: []sql.Row{{2, float64(8)}, {nil, float64(15)}},
+			},
+			{
+				Query:    "select a, count(*) from r where id > 100 group by a with rollup;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "select count(*) from r group by a with rollup;",
+				Expected: []sql.Row{{1}, {2}, {2}, {5}},
+			},
+			{
+				Query:    "select a, sum(b) from r group by a with rollup limit 2;",
+				Expected: []sql.Row{{nil, float64(4)}, {1, float64(3)}},
+			},
+			{
+				Query:       "select a + 1, count(*) from r group by a + 1 with rollup;",
+				ExpectedErr: sql.ErrUnsupportedFeature,
 			},
 		},
 	},

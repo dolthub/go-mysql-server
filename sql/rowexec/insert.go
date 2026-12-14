@@ -362,7 +362,7 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 					}
 
 					if i.onDupWhere != nil {
-						matches, err := i.onDupWhere.Eval(ctx, existing.Append(row))
+						matches, err := sql.EvaluateCondition(ctx, i.onDupWhere, existing.Append(row))
 						if err != nil {
 							return nil, false, err
 						}
@@ -415,7 +415,8 @@ func applyInsertUpdates(ctx *sql.Context, schema sql.Schema, ignore bool, update
 		val, err := updateExpr.Eval(ctx, updateAccumulator)
 		if err != nil {
 			wtce, ok := err.(sql.WrappedTypeConversionError)
-			if !ignore || !ok {
+			// MySQL always errors on invalid JSON text even under IGNORE rather than substituting a zero value.
+			if !ignore || !ok || schema[wtce.OffendingIdx].Type.Type() == query.Type_JSON {
 				return nil, err
 			}
 			val = convertDataAndWarn(ctx, schema, updateAccumulator.Copy(), wtce.OffendingIdx, wtce.OffendingVal, wtce.Err)

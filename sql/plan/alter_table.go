@@ -93,7 +93,21 @@ func (r *RenameTable) RenameTable(ctx *sql.Context, renamer sql.TableRenamer, tb
 				return fmt.Errorf("updating foreign key table names across databases is not yet supported")
 			}
 			parentFk.ParentTable = newName
-			childTbl, ok, err := r.Db.GetTableInsensitive(ctx, parentFk.Table)
+			childDb := r.Db
+			if parentFk.SchemaName != "" {
+				if sdb, ok := r.Db.(sql.SchemaDatabase); ok && sdb.SupportsDatabaseSchemas() {
+					sch, found, err := sdb.GetSchema(ctx, parentFk.SchemaName)
+					if err != nil {
+						return err
+					}
+					if !found {
+						return sql.ErrDatabaseSchemaNotFound.New(parentFk.SchemaName)
+					}
+					childDb = sch
+				}
+			}
+
+			childTbl, ok, err := childDb.GetTableInsensitive(ctx, parentFk.Table)
 			if err != nil {
 				return err
 			}

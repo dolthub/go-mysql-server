@@ -7,6 +7,35 @@ import (
 
 var SpatialScriptTests = []ScriptTest{
 	{
+		Name: "spatial constructors reject null arguments",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT LINESTRING(NULL, POINT(1, 1))",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+			{
+				Query:       "SELECT POLYGON(NULL)",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+			{
+				Query:       "SELECT MULTIPOINT(NULL)",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+			{
+				Query:       "SELECT MULTILINESTRING(NULL)",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+			{
+				Query:       "SELECT MULTIPOLYGON(NULL)",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+			{
+				Query:       "SELECT GEOMETRYCOLLECTION(NULL, POINT(1, 1))",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+		},
+	},
+	{
 		Name: "create table using default point value",
 		SetUpScript: []string{
 			"CREATE TABLE test (i int primary key, p point default (point(123.456, 7.89)));",

@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/dolthub/vitess/go/mysql"
@@ -54,6 +55,9 @@ type BaseSession struct {
 	currentDB        string
 	addr             string
 	client           Client
+	// warningMu guards warnings, warningCount and warningLock, which the row iterator and deferred projections
+	// can update concurrently while a result is spooled.
+	warningMu        sync.Mutex
 	warnings         []*Warning
 	privSetCounter   uint64
 	id               uint32
@@ -515,6 +519,8 @@ func (s *BaseSession) SetConnectionId(id uint32) {
 
 // Warn stores the warning in the session.
 func (s *BaseSession) Warn(warn *Warning) {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warnings = append(s.warnings, warn)
 	s.warningCount = uint16(len(s.warnings))
 }
@@ -522,6 +528,8 @@ func (s *BaseSession) Warn(warn *Warning) {
 // Warnings returns a copy of session warnings (from the most recent - the last one)
 // The function implements sql.Session interface
 func (s *BaseSession) Warnings() []*Warning {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	n := len(s.warnings)
 	warns := make([]*Warning, n)
 	for i := 0; i < n; i++ {
@@ -532,32 +540,42 @@ func (s *BaseSession) Warnings() []*Warning {
 
 // LockWarnings locks the session warnings so that they can't be cleared
 func (s *BaseSession) LockWarnings() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warningLock = true
 }
 
 // UnlockWarnings locks the session warnings so that they can be cleared
 func (s *BaseSession) UnlockWarnings() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warningLock = false
 }
 
 // ClearWarningCount cleans up session warnings
 func (s *BaseSession) ClearWarningCount() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warningCount = 0
 }
 
 // ClearWarnings cleans up session warnings
 func (s *BaseSession) ClearWarnings() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	if s.warningLock {
 		return
 	}
 	if s.warnings != nil {
 		s.warnings = s.warnings[:0]
 	}
-	s.ClearWarningCount()
+	s.warningCount = 0
 }
 
 // WarningCount returns a number of session warnings
 func (s *BaseSession) WarningCount() uint16 {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	return s.warningCount
 }
 

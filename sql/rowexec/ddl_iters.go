@@ -519,7 +519,24 @@ func handleFkColumnRename(ctx *sql.Context, fkTable sql.ForeignKeyTable, db sql.
 				}
 			}
 			if shouldUpdate {
-				childTable, ok, err := db.GetTableInsensitive(ctx, parentFk.Table)
+				childDb := db
+				if parentFk.SchemaName != "" {
+					if pdb, ok := childDb.(mysql_db.PrivilegedDatabase); ok {
+						childDb = pdb.Unwrap()
+					}
+					if sdb, ok := childDb.(sql.SchemaDatabase); ok && sdb.SupportsDatabaseSchemas() {
+						sch, found, err := sdb.GetSchema(ctx, parentFk.SchemaName)
+						if err != nil {
+							return err
+						}
+						if !found {
+							return sql.ErrDatabaseSchemaNotFound.New(parentFk.SchemaName)
+						}
+						childDb = sch
+					}
+				}
+
+				childTable, ok, err := childDb.GetTableInsensitive(ctx, parentFk.Table)
 				if err != nil {
 					return err
 				}

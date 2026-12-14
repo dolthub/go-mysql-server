@@ -961,6 +961,364 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12792
+		// Expected values were verified against MySQL 8.4.
+		Dialect: "mysql",
+		Name:    "PERIOD_ADD and PERIOD_DIFF",
+		SetUpScript: []string{
+			"CREATE TABLE period_orders (id INT PRIMARY KEY, d DATE)",
+			"INSERT INTO period_orders VALUES (1, '2026-01-05'), (2, '2026-03-10'), (3, '2026-12-31'), (4, NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT id, PERIOD_DIFF(DATE_FORMAT(d, '%Y%m'), 202601), PERIOD_ADD(202601, id) FROM period_orders ORDER BY id",
+				Expected: []sql.Row{{1, int64(0), int64(202602)}, {2, int64(2), int64(202603)}, {3, int64(11), int64(202604)}, {4, nil, int64(202605)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(DATE_FORMAT(d, '%Y%m'), 202601) AS m, COUNT(*) FROM period_orders GROUP BY m ORDER BY m",
+				Expected: []sql.Row{{nil, 1}, {int64(0), 1}, {int64(2), 1}, {int64(11), 1}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, 3) = 202604, PERIOD_DIFF(202612, 202601) + 1",
+				Expected: []sql.Row{{true, int64(12)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, 3)",
+				Expected: []sql.Row{{int64(202604)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202612, 1)",
+				Expected: []sql.Row{{int64(202701)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, -1)",
+				Expected: []sql.Row{{int64(202512)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(2601, 3)",
+				Expected: []sql.Row{{int64(202604)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(6912, 1)",
+				Expected: []sql.Row{{int64(207001)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(7001, 1)",
+				Expected: []sql.Row{{int64(197002)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(101, -2)",
+				Expected: []sql.Row{{int64(200011)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(1, 1)",
+				Expected: []sql.Row{{int64(200002)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(12, 1)",
+				Expected: []sql.Row{{int64(200101)}},
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(13, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(0, 5)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(0, 0)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(202613, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(202600, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(-202601, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601.6, 1)",
+				Expected: []sql.Row{{int64(202603)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601.4, 1)",
+				Expected: []sql.Row{{int64(202602)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, 1.5)",
+				Expected: []sql.Row{{int64(202603)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, 1.4)",
+				Expected: []sql.Row{{int64(202602)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD('202601', '3')",
+				Expected: []sql.Row{{int64(202604)}},
+			},
+			{
+				Query:       "SELECT PERIOD_ADD('2026-01', 3)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_ADD('abc', 3)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:                 "SELECT PERIOD_ADD(202601, 'abc')",
+				Expected:              []sql.Row{{int64(202601)}},
+				ExpectedWarning:       1292,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(NULL, 3)",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, NULL)",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(199901, 12000)",
+				Expected: []sql.Row{{int64(299901)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, -2026*12)",
+				Expected: []sql.Row{{int64(0)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, -2025*12-1)",
+				Expected: []sql.Row{{int64(200012)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, -30000)",
+				Expected: []sql.Row{{int64(6148914691236469777)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(99999912, 1)",
+				Expected: []sql.Row{{int64(100000001)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(9999912, 1)",
+				Expected: []sql.Row{{int64(10000001)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(100001, 1)",
+				Expected: []sql.Row{{int64(100002)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(10001, 1)",
+				Expected: []sql.Row{{int64(10002)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(999912, 1)",
+				Expected: []sql.Row{{int64(1000001)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(1000001, 1)",
+				Expected: []sql.Row{{int64(1000002)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, 9223372036854775807)",
+				Expected: []sql.Row{{int64(3074457345618461144)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(9223372036854775807, 1)",
+				Expected: []sql.Row{{int64(-9223372036854775808)}},
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(18446744073709551615, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, 18446744073709551615)",
+				Expected: []sql.Row{{int64(202512)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, -9223372036854775808)",
+				Expected: []sql.Row{{int64(3074457345618461145)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(TRUE, 1)",
+				Expected: []sql.Row{{int64(200002)}},
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(20260115, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(DATE '2026-01-15', 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(1e10, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(4294967295, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_ADD(4294967296, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(429496729512, 1)",
+				Expected: []sql.Row{{int64(429496729601)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, 4294967296)",
+				Expected: []sql.Row{{int64(35791596705)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, 4294967295)",
+				Expected: []sql.Row{{int64(35791596704)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, 2147483648)",
+				Expected: []sql.Row{{int64(17895899609)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, -2147483649)",
+				Expected: []sql.Row{{int64(6148914673341022680)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(202601, 0)",
+				Expected: []sql.Row{{int64(202601)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(7012, 0)",
+				Expected: []sql.Row{{int64(197012)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(6912, 0)",
+				Expected: []sql.Row{{int64(206912)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(1212, 0)",
+				Expected: []sql.Row{{int64(201212)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(100012, 0)",
+				Expected: []sql.Row{{int64(100012)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(202612, 202601)",
+				Expected: []sql.Row{{int64(11)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(202601, 202612)",
+				Expected: []sql.Row{{int64(-11)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(2612, 2601)",
+				Expected: []sql.Row{{int64(11)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(2612, 202601)",
+				Expected: []sql.Row{{int64(11)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(7001, 6912)",
+				Expected: []sql.Row{{int64(-1199)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(6912, 7001)",
+				Expected: []sql.Row{{int64(1199)}},
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF(0, 202601)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF(202601, 0)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF(0, 0)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF(202613, 202601)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF(202601, 202600)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF(-202601, 202601)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(202601.6, 202601)",
+				Expected: []sql.Row{{int64(1)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF('202612', '202601')",
+				Expected: []sql.Row{{int64(11)}},
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF('abc', 202601)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(NULL, 202601)",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(202601, NULL)",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(1, 1)",
+				Expected: []sql.Row{{int64(0)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(99999912, 1)",
+				Expected: []sql.Row{{int64(11975999)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(9223372036854775807, 1)",
+				Expected: []sql.Row{{int64(1106804644422549102)}},
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF(18446744073709551615, 1)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF(4294967296, 202601)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF(DATE '2026-01-15', 202601)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       "SELECT PERIOD_DIFF(20260115, 202601)",
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(1.5, 1)",
+				Expected: []sql.Row{{int64(1)}},
+			},
+			{
+				Query:    "SELECT PERIOD_DIFF(TRUE, 1)",
+				Expected: []sql.Row{{int64(0)}},
+			},
+			{
+				Query:    "SELECT PERIOD_ADD(1.5, 1)",
+				Expected: []sql.Row{{int64(200003)}},
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{

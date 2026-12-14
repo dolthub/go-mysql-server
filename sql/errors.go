@@ -572,6 +572,10 @@ var (
 	// such as an out of range options argument to ST_ASGEOJSON. Matches MySQL's ER_WRONG_VALUE_FOR_TYPE.
 	ErrWrongValueForFunction = newMySQLKind("Incorrect %s value: '%v' for function %s", mysql.ErrWrongValueForType, mysql.SSUnknownSQLState)
 
+	// ErrWrongArguments is returned when a function receives arguments it cannot operate on.
+	// Matches MySQL's ER_WRONG_ARGUMENTS.
+	ErrWrongArguments = newMySQLKind("Incorrect arguments to %s", mysql.ERWrongArguments, mysql.SSUnknownSQLState)
+
 	// ErrSavepointDoesNotExist is returned when a RELEASE SAVEPOINT or ROLLBACK TO SAVEPOINT statement references a
 	// non-existent savepoint identifier
 	ErrSavepointDoesNotExist = errors.NewKind("SAVEPOINT %s does not exist")
@@ -700,13 +704,13 @@ var (
 	ErrSystemVariableCannotBeSetLocal = errors.NewKind("system variable %s cannot be set with transaction-local scope")
 
 	// ErrInvalidGISData is thrown when a "ST_<spatial_type>FromText" function receives a malformed string
-	ErrInvalidGISData = errors.NewKind("invalid GIS data provided to function %s")
+	ErrInvalidGISData = errors.NewKind("Invalid GIS data provided to function %s")
 
 	// ErrInvalidKeyPair is thrown when a function receives an invalid key-pair option
 	ErrInvalidKeyPair = errors.NewKind("the string '%v' is not a valid key paid for function %s")
 
 	// ErrIllegalGISValue is thrown when a spatial type constructor receives a non-geometric when one should be provided
-	ErrIllegalGISValue = errors.NewKind("illegal non geometric '%v' value found during parsing")
+	ErrIllegalGISValue = newMySQLKind("illegal non geometric '%v' value found during parsing", mysql.ERIllegalValueForType, "22007")
 
 	// ErrDiffSRIDs is thrown when comparing two spatial types that have different SRIDs when they should be the same
 	ErrDiffSRIDs = errors.NewKind("binary geometry function %s given two geometries of different srids: %v and %v, which should have been identical")
@@ -800,6 +804,10 @@ var (
 
 	// ErrPrivilegeCheckFailed is returned when a user does not have the correct privileges to perform an operation.
 	ErrPrivilegeCheckFailed = newMySQLKind("command denied to user %s", 1142, "42000")
+
+	// ErrNonUpdatableTable is returned when the target of an UPDATE or DELETE is not a base table, such as a derived
+	// table, CTE or view.
+	ErrNonUpdatableTable = newMySQLKind("The target table %s of the %s is not updatable", mysql.ERNonUpdateableTable, mysql.SSUnknownSQLState)
 
 	// ErrSpecificAccessDenied is returned when a user lacks a privilege that a
 	// statement requires.

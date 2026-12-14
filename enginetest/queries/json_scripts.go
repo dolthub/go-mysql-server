@@ -573,6 +573,32 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		Dialect: "mysql",
+		Name:    "left and right convert non-string arguments to text",
+		SetUpScript: []string{
+			"CREATE TABLE r (id INT PRIMARY KEY, t TINYINT, i INT, j JSON)",
+			`INSERT INTO r VALUES (1, 127, 2147483647, '{"a": 1}'), (2, -5, -5, '[10, 20]')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `select left(105, 2), right(105, 2), left(1.5, 2), right(-123, 3)`,
+				Expected: []sql.Row{{"10", "05", "1.", "123"}},
+			},
+			{
+				Query:    `select id, left(t, 2), right(i, 2) from r order by id`,
+				Expected: []sql.Row{{1, "12", "47"}, {2, "-5", "-5"}},
+			},
+			{
+				Query:    `select id, left(j, 2), right(j, 2) from r order by id`,
+				Expected: []sql.Row{{1, `{"`, "1}"}, {2, "[1", "0]"}},
+			},
+			{
+				Query:    `select left(json_object('a', 1), 3), right(json_object('a', 1), 3)`,
+				Expected: []sql.Row{{`{"a`, ` 1}`}},
+			},
+		},
+	},
+	{
 		Name: "json_length",
 		SetUpScript: []string{
 			"CREATE TABLE xy (x bigint primary key, y JSON)",

@@ -436,6 +436,7 @@ func TestLiteralStringRoundTrips(t *testing.T) {
 		literal  *expression.Literal
 		expected string
 	}{
+		{"string with quote and backslash", expression.NewLiteral(`it's a\b`, types.Text), `'it''s a\\b'`},
 		{"binary string", expression.NewLiteral("a\x00", types.MustCreateBinary(query.Type_VARBINARY, 2)), "0x6100"},
 		{"date", expression.NewLiteral(time.Date(2026, time.September, 4, 0, 0, 0, 0, time.UTC), types.Date), "'2026-09-04'"},
 		{"datetime", expression.NewLiteral(time.Date(2026, time.September, 4, 1, 2, 3, 456000000, time.UTC), types.DatetimeMaxPrecision), "'2026-09-04 01:02:03.456'"},
@@ -450,6 +451,14 @@ func TestLiteralStringRoundTrips(t *testing.T) {
 			assertLiteralRoundTrip(t, tt.literal)
 		})
 	}
+}
+
+func TestLiteralStringWithReplacedQuoting(t *testing.T) {
+	defer func(original func(string) string) { expression.QuoteStringLiteral = original }(expression.QuoteStringLiteral)
+	expression.QuoteStringLiteral = func(value string) string {
+		return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+	}
+	require.Equal(t, `'it''s a\b'`, expression.NewLiteral(`it's a\b`, types.Text).String())
 }
 
 func TestMaxString(t *testing.T) {

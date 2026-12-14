@@ -525,7 +525,9 @@ func (b *Builder) buildShowTableStatus(inScope *scope, s *ast.Show) (outScope *s
 }
 
 func (b *Builder) buildShowIndex(inScope *scope, s *ast.Show) (outScope *scope) {
-	defer b.disableVirtualColumnScans()()
+	// The WHERE filter below may read tables, so only the target table skips virtual column scans.
+	restoreVirtualColumnScans := b.disableVirtualColumnScans()
+	defer restoreVirtualColumnScans()
 	outScope = inScope.push()
 
 	db := b.ctx.GetCurrentDatabase()
@@ -551,7 +553,25 @@ func (b *Builder) buildShowIndex(inScope *scope, s *ast.Show) (outScope *scope) 
 		err := sql.ErrTableNotFound.New(s.Table.Name.String())
 		b.handleErr(err)
 	}
-	outScope.node = showIdx
+
+	for _, c := range showIdx.Schema(b.ctx) {
+		outScope.newColumn(scopeColumn{
+			db:       strings.ToLower(c.DatabaseSource),
+			table:    strings.ToLower(c.Source),
+			col:      strings.ToLower(c.Name),
+			typ:      c.Type,
+			nullable: c.Nullable,
+		})
+	}
+	restoreVirtualColumnScans()
+
+	var node sql.Node = showIdx
+	if s.ShowIndexFilterOpt != nil {
+		filter := b.buildScalar(outScope, s.ShowIndexFilterOpt)
+		node = plan.NewFilter(b.ctx, filter, node)
+	}
+
+	outScope.node = node
 	return
 }
 

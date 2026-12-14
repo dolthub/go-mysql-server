@@ -15,7 +15,6 @@
 package spatial
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -154,7 +153,7 @@ func (p *Polygon) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		// Must be of type linestring, throw error otherwise
 		gv, err := types.UnwrapGeometry(ctx, val)
 		if err != nil {
-			return nil, sql.ErrIllegalGISValue.New(val)
+			return nil, newIllegalGISValueError(val)
 		}
 		switch v := gv.(type) {
 		case types.LineString:
@@ -162,12 +161,12 @@ func (p *Polygon) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			if isLinearRing(v) {
 				lines[i] = v
 			} else {
-				return nil, errors.New("Invalid GIS data provided to function polygon.")
+				return nil, sql.ErrInvalidGISData.New(p.FunctionName())
 			}
 		case types.GeometryValue:
 			return nil, sql.ErrInvalidArgumentDetails.New(p.FunctionName(), v)
 		default:
-			return nil, sql.ErrIllegalGISValue.New(v)
+			return nil, newIllegalGISValueError(v)
 		}
 	}
 

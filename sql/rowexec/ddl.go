@@ -813,6 +813,32 @@ func (b *BaseBuilder) buildDropIndex(ctx *sql.Context, n *plan.DropIndex, row sq
 		return nil, err
 	}
 
+	schemaName := n.SchemaName
+	if schemaName == "" {
+		if rt, ok := n.Table.(*plan.ResolvedTable); ok {
+			if ds, ok := rt.SqlDatabase.(sql.DatabaseSchema); ok {
+				schemaName = ds.SchemaName()
+			}
+		}
+	}
+
+	if schemaName != "" {
+		sdb, ok := db.(sql.SchemaDatabase)
+		if !ok {
+			return nil, sql.ErrDatabaseSchemasNotSupported.New(n.CurrentDatabase)
+		}
+
+		sch, schemaExists, err := sdb.GetSchema(ctx, schemaName)
+		if err != nil {
+			return nil, err
+		}
+		if !schemaExists {
+			return nil, sql.ErrDatabaseSchemaNotFound.New(schemaName)
+		}
+
+		db = sch
+	}
+
 	tableNode, ok := n.Table.(sql.TableNode)
 	if !ok {
 		return nil, fmt.Errorf("expected sql.TableNode, but found: %T", n.Table)

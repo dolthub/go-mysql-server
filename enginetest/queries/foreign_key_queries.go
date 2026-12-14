@@ -348,6 +348,80 @@ var ForeignKeyTests = []ScriptTest{
 				Query:    "DROP TABLE grandparent1, parent1, parent2, selfref, child1;",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
+			{
+				Query:    "SHOW TABLES;",
+				Expected: []sql.Row{{"child"}, {"parent"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12861
+		Name: "DROP TABLE with multiple tables does not skip tables before FK parent",
+		SetUpScript: []string{
+			"CREATE TABLE a (id INT PRIMARY KEY);",
+			"CREATE TABLE p1 (id INT PRIMARY KEY);",
+			"CREATE TABLE c1 (id INT PRIMARY KEY, pid INT, FOREIGN KEY (pid) REFERENCES p1(id));",
+			"CREATE TABLE a2 (id INT PRIMARY KEY);",
+			"CREATE TABLE GP (id INT PRIMARY KEY);",
+			"CREATE TABLE mid (id INT PRIMARY KEY, gpid INT, FOREIGN KEY (gpid) REFERENCES gp(id));",
+			"CREATE TABLE gc (id INT PRIMARY KEY, midid INT, FOREIGN KEY (midid) REFERENCES MID(id));",
+			"CREATE TABLE cyc1 (id INT PRIMARY KEY, other INT);",
+			"CREATE TABLE cyc2 (id INT PRIMARY KEY, other INT, FOREIGN KEY (other) REFERENCES cyc1(id));",
+			"ALTER TABLE cyc1 ADD FOREIGN KEY (other) REFERENCES cyc2(id);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "DROP TABLE cyc1, cyc2;",
+				ExpectedErr: sql.ErrForeignKeyDropTable,
+			},
+			{
+				Query:    "DROP TABLE a, p1, c1;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "DROP TABLE a2, GP, gc, mid;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SHOW TABLES;",
+				Expected: []sql.Row{{"child"}, {"cyc1"}, {"cyc2"}, {"parent"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12861
+		Name:    "DROP TABLE with multiple tables and foreign_key_checks = 0",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE a (id INT PRIMARY KEY);",
+			"CREATE TABLE p1 (id INT PRIMARY KEY);",
+			"CREATE TABLE c1 (id INT PRIMARY KEY, pid INT, FOREIGN KEY (pid) REFERENCES p1(id));",
+			"CREATE TABLE a2 (id INT PRIMARY KEY);",
+			"CREATE TABLE cyc1 (id INT PRIMARY KEY, other INT);",
+			"CREATE TABLE cyc2 (id INT PRIMARY KEY, other INT, FOREIGN KEY (other) REFERENCES cyc1(id));",
+			"ALTER TABLE cyc1 ADD FOREIGN KEY (other) REFERENCES cyc2(id);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SET foreign_key_checks = 0;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "DROP TABLE a, p1, c1;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "DROP TABLE a2, cyc1, cyc2;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SET foreign_key_checks = 1;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SHOW TABLES;",
+				Expected: []sql.Row{{"child"}, {"parent"}},
+			},
 		},
 	},
 	{
