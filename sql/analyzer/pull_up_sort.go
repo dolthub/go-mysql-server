@@ -91,14 +91,14 @@ func pullUpSortAboveDistinct(ctx *sql.Context, d *plan.Distinct, parent sql.Node
 			j, found = byId[ide.Id()]
 		}
 		if !found {
-			key, ok := exprKey(ctx, unwrapAliasExpr(sc.Expr))
+			key, ok := boundExprKey(ctx, unwrapAliasExpr(sc.Expr))
 			if !ok {
 				return nil, false, nil
 			}
 			if byExpr == nil {
 				byExpr = make(map[string]int, len(proj.Projections))
 				for k, pe := range slices.Backward(proj.Projections) {
-					if pk, ok := exprKey(ctx, unwrapAliasExpr(pe)); ok {
+					if pk, ok := boundExprKey(ctx, unwrapAliasExpr(pe)); ok {
 						byExpr[pk] = k
 					}
 				}
@@ -137,10 +137,11 @@ func pullUpSortAboveDistinct(ctx *sql.Context, d *plan.Distinct, parent sql.Node
 	return plan.NewSort(newConds, plan.NewDistinct(newProj)), true, nil
 }
 
-// exprKey builds a canonical key for |e| from its string form and every bound
-// [expression.GetField] ID in traversal order. It returns false when |e| is
-// nil, non-deterministic, contains a subquery, or has an unbound field ID.
-func exprKey(ctx *sql.Context, e sql.Expression) (string, bool) {
+// boundExprKey builds a canonical lookup key for |e| from its string form and
+// every bound [expression.GetField] ID in traversal order. It returns false
+// when |e| is nil, non-deterministic, contains a subquery, or has an unbound
+// field ID.
+func boundExprKey(ctx *sql.Context, e sql.Expression) (string, bool) {
 	if e == nil {
 		return "", false
 	}
