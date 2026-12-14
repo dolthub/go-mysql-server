@@ -1401,65 +1401,67 @@ func CallFunction(
 		return nil, err
 	}
 
-	// Unqualified table and routine references inside the function resolve against its defining database.
-	prevDb := ctx.GetCurrentDatabase()
-	if dbName != "" && !strings.EqualFold(prevDb, dbName) {
-		ctx.SetCurrentDatabase(dbName)
-		defer ctx.SetCurrentDatabase(prevDb)
-	}
-
-	stack := NewInterpreterStack()
-	if dbName != "" {
-		stack.SetDatabase(dbName)
-	}
-	for _, p := range params {
-		stack.NewVariableWithValue(p.Name, p.Type, p.Value)
-	}
-
-	counter := -1
-	for {
-		counter++
-		if counter < 0 {
-			panic("negative function counter")
-		}
-		if counter >= len(statements) {
-			break
+	return sql.RunInterpreted(ctx, func(ctx *sql.Context) (any, error) {
+		// Unqualified table and routine references inside the function resolve against its defining database.
+		prevDb := ctx.GetCurrentDatabase()
+		if dbName != "" && !strings.EqualFold(prevDb, dbName) {
+			ctx.SetCurrentDatabase(dbName)
+			defer ctx.SetCurrentDatabase(prevDb)
 		}
 
-		subCtx := sql.NewContext(activeCtx, sql.WithSession(ctx.Session)).WithSubStatement()
-		operation := statements[counter]
-
-		if operation.OpCode == OpCode_Return {
-			return evalReturnOp(subCtx, runner, stack, operation, returnType)
+		stack := NewInterpreterStack()
+		if dbName != "" {
+			stack.SetDatabase(dbName)
+		}
+		for _, p := range params {
+			stack.NewVariableWithValue(p.Name, p.Type, p.Value)
 		}
 
-		if operation.OpCode == OpCode_Select {
-			if selStmt, ok := operation.PrimaryData.(*ast.Select); ok && selStmt.Into == nil {
-				return nil, sql.ErrFunctionResultSetNotAllowed.New()
+		counter := -1
+		for {
+			counter++
+			if counter < 0 {
+				panic("negative function counter")
 			}
+			if counter >= len(statements) {
+				break
+			}
+
+			subCtx := ctx.WithContext(activeCtx).WithSubStatement()
+			operation := statements[counter]
+
+			if operation.OpCode == OpCode_Return {
+				return evalReturnOp(subCtx, runner, stack, operation, returnType)
+			}
+
+			if operation.OpCode == OpCode_Select {
+				if selStmt, ok := operation.PrimaryData.(*ast.Select); ok && selStmt.Into == nil {
+					return nil, sql.ErrFunctionResultSetNotAllowed.New()
+				}
+			}
+
+			newCounter, _, _, rowIter, err := execOp(subCtx, runner, stack, operation, statements, nil, counter)
+			if rowIter != nil {
+				if drainErr := drainRowIter(subCtx, rowIter); drainErr != nil && err == nil {
+					err = drainErr
+				}
+			}
+			if err != nil {
+				hCounter, hErr := handleError(subCtx, runner, stack, statements, counter, err)
+				if hErr != nil && hErr != io.EOF {
+					return nil, hErr
+				}
+				if hErr == io.EOF {
+					newCounter = hCounter
+				} else {
+					newCounter = counter
+				}
+			}
+			counter = newCounter
 		}
 
-		newCounter, _, _, rowIter, err := execOp(subCtx, runner, stack, operation, statements, nil, counter)
-		if rowIter != nil {
-			if drainErr := drainRowIter(subCtx, rowIter); drainErr != nil && err == nil {
-				err = drainErr
-			}
-		}
-		if err != nil {
-			hCounter, hErr := handleError(subCtx, runner, stack, statements, counter, err)
-			if hErr != nil && hErr != io.EOF {
-				return nil, hErr
-			}
-			if hErr == io.EOF {
-				newCounter = hCounter
-			} else {
-				newCounter = counter
-			}
-		}
-		counter = newCounter
-	}
-
-	return nil, sql.ErrStoredFunctionEndedWithoutReturn.New(fnName)
+		return nil, sql.ErrStoredFunctionEndedWithoutReturn.New(fnName)
+	})
 }
 
 func evalReturnOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, operation *InterpreterOperation, returnType sql.Type) (any, error) {
