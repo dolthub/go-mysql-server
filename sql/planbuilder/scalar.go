@@ -248,24 +248,29 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			}
 			return args
 		}
-		if name == "name_const" {
+		if schemaName == "" && name == "name_const" {
 			return b.buildNameConst(inScope, v)
-		} else if name == "icu_version" {
+		} else if schemaName == "" && name == "icu_version" {
 			return expression.NewLiteral(icuVersion, types.MustCreateString(query.Type_VARCHAR, int64(len(icuVersion)), sql.Collation_Default))
-		} else if isAggregate, err := IsAggregateFunc(b.ctx, name); err != nil {
-			b.handleErr(err)
-		} else if v.Over == nil && isAggregate && b.callsAggregate(schemaName, name, buildArgs) {
-			// TODO this assumes aggregate is in the same scope
-			// also need to avoid nested aggregates
-			return b.buildAggregateFunc(inScope, name, v)
-		} else if isWindow, err := IsWindowFunc(b.ctx, name); err != nil {
-			b.handleErr(err)
-		} else if isWindow && (v.Over != nil || !isAggregate) {
-			return b.buildWindowFunc(inScope, name, v, (*ast.WindowDef)(v.Over))
+		} else if schemaName == "" || b.overrides.FunctionProvider != nil {
+			if isAggregate, err := IsAggregateFunc(b.ctx, name); err != nil {
+				b.handleErr(err)
+			} else if v.Over == nil && isAggregate && b.callsAggregate(schemaName, name, buildArgs) {
+				// TODO this assumes aggregate is in the same scope
+				// also need to avoid nested aggregates
+				return b.buildAggregateFunc(inScope, name, v)
+			} else if isWindow, err := IsWindowFunc(b.ctx, name); err != nil {
+				b.handleErr(err)
+			} else if isWindow && (v.Over != nil || !isAggregate) {
+				return b.buildWindowFunc(inScope, name, v, (*ast.WindowDef)(v.Over))
+			}
 		}
 
 		f, ok := b.cat.Function(b.ctx, schemaName, name)
 		if !ok {
+			if schemaName != "" && b.overrides.FunctionProvider == nil {
+				b.handleErr(sql.ErrStoredFunctionDoesNotExist.New(fmt.Sprintf("%s.%s", schemaName, name)))
+			}
 			// check if this a table function accidentally used in a scalar context
 			_, ok := b.cat.TableFunction(b.ctx, name)
 			if ok {
@@ -298,9 +303,13 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			b.validateDistinctWindow(v, name, rf)
 		}
 
-		switch rf.(type) {
-		case *function.Sleep, sql.NonDeterministicExpression:
+		switch nd := rf.(type) {
+		case *function.Sleep:
 			b.qFlags.Set(sql.QFlagUndeferrableExprs)
+		case sql.NonDeterministicExpression:
+			if nd.IsNonDeterministic() {
+				b.qFlags.Set(sql.QFlagUndeferrableExprs)
+			}
 		}
 		if _, ok := rf.(*function.LoadFile); ok {
 			b.checkFilePrivilege()
@@ -315,7 +324,7 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			args[0] = expression.NewDistinctExpression(args[0])
 		}
 
-		if _, ok := rf.(sql.NonDeterministicExpression); ok && inScope.nearestSubquery() != nil {
+		if nd, ok := rf.(sql.NonDeterministicExpression); ok && nd.IsNonDeterministic() && inScope.nearestSubquery() != nil {
 			inScope.nearestSubquery().markVolatile()
 		}
 

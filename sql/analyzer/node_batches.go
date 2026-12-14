@@ -75,6 +75,10 @@ func getBatchesForNode(scope *plan.Scope, node sql.Node, qFlags *sql.QueryFlags)
 					Iterations: 1,
 					Rules: []Rule{
 						{
+							Id:    interpreterId,
+							Apply: interpreter,
+						},
+						{
 							Id:    validateReadOnlyDatabaseId,
 							Apply: validateReadOnlyDatabase,
 						},
@@ -115,6 +119,10 @@ func getBatchesForNode(scope *plan.Scope, node sql.Node, qFlags *sql.QueryFlags)
 					Desc:       "simpleDelete",
 					Iterations: 1,
 					Rules: []Rule{
+						{
+							Id:    interpreterId,
+							Apply: interpreter,
+						},
 						{
 							Id:    validateReadOnlyDatabaseId,
 							Apply: validateReadOnlyDatabase,
@@ -160,6 +168,10 @@ func getBatchesForNode(scope *plan.Scope, node sql.Node, qFlags *sql.QueryFlags)
 					Desc:       "onceBeforeDefault",
 					Iterations: 1,
 					Rules: []Rule{
+						{
+							Id:    interpreterId,
+							Apply: interpreter,
+						},
 						{
 							Id:    applyDefaultSelectLimitId,
 							Apply: applyDefaultSelectLimit,

@@ -56,6 +56,7 @@ const (
 	QFlagCreateEvent
 	QFlagCreateTrigger
 	QFlagCreateProcedure
+	QFlagCreateFunction
 	QFlagAnalyzeProcedure
 )
 

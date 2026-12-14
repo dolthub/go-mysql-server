@@ -2624,6 +2624,12 @@ func TestStoredProcedures(t *testing.T, harness Harness) {
 	})
 }
 
+func TestStoredFunctions(t *testing.T, harness Harness) {
+	for _, script := range queries.StoredFunctionTests {
+		TestScript(t, harness, script)
+	}
+}
+
 func TestEvents(t *testing.T, h Harness) {
 	for _, script := range queries.EventTests {
 		TestScript(t, h, script)

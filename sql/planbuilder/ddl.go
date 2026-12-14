@@ -29,6 +29,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression/function/vector"
 	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/procedures"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -140,6 +141,9 @@ func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c 
 		if c.ProcedureSpec != nil {
 			return b.buildCreateProcedure(inScope, subQuery, fullQuery, c)
 		}
+		if c.FunctionSpec != nil {
+			return b.buildCreateFunction(inScope, subQuery, fullQuery, c)
+		}
 		if c.EventSpec != nil {
 			return b.buildCreateEvent(inScope, subQuery, fullQuery, c)
 		}
@@ -165,6 +169,15 @@ func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c 
 			}
 			procName := c.ProcedureSpec.ProcName.Name.String()
 			outScope.node = plan.NewDropProcedure(b.resolveDb(dbName), procName, c.IfExists)
+			return
+		}
+		if c.FunctionSpec != nil {
+			dbName := c.FunctionSpec.FuncName.Qualifier.String()
+			if dbName == "" {
+				dbName = b.ctx.GetCurrentDatabase()
+			}
+			funcName := c.FunctionSpec.FuncName.Name.String()
+			outScope.node = plan.NewDropFunction(b.resolveDb(dbName), funcName, c.IfExists)
 			return
 		}
 		if c.EventSpec != nil {
@@ -1314,7 +1327,7 @@ func (b *Builder) validateFunctionalIndexExpression(indexName string, expr sql.E
 	disallowed := false
 	sql.Inspect(b.ctx, expr, func(ctx *sql.Context, e sql.Expression) bool {
 		switch e := e.(type) {
-		case *plan.Subquery, *expression.UserVar, *expression.SystemVar,
+		case *plan.Subquery, *expression.UserVar, *expression.SystemVar, *procedures.StoredFunctionCall,
 			*function.GetLock, *function.IsUsedLock, *function.IsFreeLock, function.ReleaseAllLocks, *function.ReleaseLock:
 			disallowed = true
 		case sql.NonDeterministicExpression:

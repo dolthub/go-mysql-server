@@ -390,8 +390,8 @@ CREATE TABLE tab1 (
 				Expected: []sql.Row{{uint64(10)}},
 			},
 			{
-				Query:    "SELECT v.abs(1) FROM v;",
-				Expected: []sql.Row{{1}},
+				Query:       "SELECT v.abs(1) FROM v;",
+				ExpectedErr: sql.ErrStoredFunctionDoesNotExist,
 			},
 			{
 				Query:    "SELECT v.`abs(1)` FROM v;",

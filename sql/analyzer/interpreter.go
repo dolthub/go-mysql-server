@@ -21,11 +21,15 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/transform"
 )
 
-// interpreter hands the engine to any interpreter expressions.
+// interpreter hands the engine to any interpreter nodes and expressions, including inside subqueries.
 func interpreter(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope, sel RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
+	return applyInterpreter(ctx, a.Runner, n)
+}
+
+func applyInterpreter(ctx *sql.Context, runner sql.StatementRunner, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
 	newNode, sameNode, err := transform.Node(ctx, n, func(ctx *sql.Context, node sql.Node) (sql.Node, transform.TreeIdentity, error) {
 		if interp, ok := node.(procedures.InterpreterNode); ok {
-			return interp.SetStatementRunner(ctx, a.Runner), transform.NewTree, nil
+			return interp.SetStatementRunner(ctx, runner), transform.NewTree, nil
 		}
 		return node, transform.SameTree, nil
 	})
@@ -34,10 +38,21 @@ func interpreter(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope, s
 	}
 
 	newNode, sameExpr, err := transform.NodeExprs(ctx, newNode, func(ctx *sql.Context, expr sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
-		if interp, ok := expr.(procedures.InterpreterExpr); ok {
-			return interp.SetStatementRunner(ctx, a.Runner), transform.NewTree, nil
+		switch e := expr.(type) {
+		case procedures.InterpreterExpr:
+			return e.SetStatementRunner(ctx, runner), transform.NewTree, nil
+		case *plan.Subquery:
+			newQuery, sameQuery, err := applyInterpreter(ctx, runner, e.Query)
+			if err != nil {
+				return nil, transform.SameTree, err
+			}
+			if sameQuery {
+				return e, transform.SameTree, nil
+			}
+			return e.WithQuery(newQuery), transform.NewTree, nil
+		default:
+			return expr, transform.SameTree, nil
 		}
-		return expr, transform.SameTree, nil
 	})
 	if err != nil {
 		return nil, transform.SameTree, err

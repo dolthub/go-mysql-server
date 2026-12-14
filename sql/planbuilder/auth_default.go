@@ -206,7 +206,7 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 		privilegeTypes = []sql.PrivilegeType{sql.PrivilegeType_Select}
 	case ast.AuthType_SHOW:
 		// This a placeholder for some of the SHOW commands, as we don't yet know what permissions they should have
-	case ast.AuthType_SHOW_CREATE_PROCEDURE:
+	case ast.AuthType_SHOW_CREATE_PROCEDURE, ast.AuthType_SHOW_CREATE_FUNCTION:
 		subject := sql.PrivilegeCheckSubject{
 			Database: h.authDatabaseName(ctx, auth.TargetNames[0]),
 		}

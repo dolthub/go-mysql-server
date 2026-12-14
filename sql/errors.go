@@ -234,6 +234,36 @@ var (
 	// ErrProcedureCreateStatementInvalid is returned when a StoredProcedureDatabase returns a CREATE PROCEDURE statement that is invalid.
 	ErrProcedureCreateStatementInvalid = errors.NewKind(`Invalid CREATE PROCEDURE statement: %s`)
 
+	// ErrStoredFunctionsNotSupported is returned when attempting to create a stored function on a database that doesn't support them.
+	ErrStoredFunctionsNotSupported = errors.NewKind(`database "%s" doesn't support stored functions`)
+
+	// ErrStoredFunctionAlreadyExists is returned when a stored function already exists.
+	ErrStoredFunctionAlreadyExists = newMySQLKind("FUNCTION %s already exists", 1304, "42000")
+
+	// ErrStoredFunctionDoesNotExist is returned when a stored function does not exist.
+	ErrStoredFunctionDoesNotExist = newMySQLKind("FUNCTION %s does not exist", 1305, "42000")
+
+	// ErrFunctionCreateStatementInvalid is returned when a StoredFunctionDatabase returns a CREATE FUNCTION statement that is invalid.
+	ErrFunctionCreateStatementInvalid = errors.NewKind(`Invalid CREATE FUNCTION statement: %s`)
+
+	// ErrStoredFunctionNoReturn is returned when a CREATE FUNCTION body contains no RETURN statement.
+	ErrStoredFunctionNoReturn = newMySQLKind("No RETURN found in FUNCTION %s", 1320, "42000")
+
+	// ErrStoredFunctionEndedWithoutReturn is returned when a stored function finishes execution without hitting a RETURN statement.
+	ErrStoredFunctionEndedWithoutReturn = newMySQLKind("FUNCTION %s ended without RETURN", 1321, "2F005")
+
+	// ErrReturnOnlyAllowedInFunction is returned when a RETURN statement is used outside of a stored function.
+	ErrReturnOnlyAllowedInFunction = newMySQLKind("RETURN is only allowed in a FUNCTION", 1313, "42000")
+
+	// ErrFunctionResultSetNotAllowed is returned when a stored function attempts to return a result set.
+	ErrFunctionResultSetNotAllowed = newMySQLKind("Not allowed to return a result set from a function", 1415, "0A000")
+
+	// ErrStoredFunctionIncorrectArgs is returned when a stored function is called with the wrong number of arguments.
+	ErrStoredFunctionIncorrectArgs = newMySQLKind("Incorrect number of arguments for FUNCTION %s; expected %d, got %d", 1318, "42000")
+
+	// ErrStoredFunctionRecursion is returned when a stored function calls itself recursively.
+	ErrStoredFunctionRecursion = newMySQLKind("Recursive stored functions and triggers are not allowed.", 1424, "HY000")
+
 	// ErrProcedureRecursiveCall is returned when a stored procedure has a CALL statement that refers to itself.
 	ErrProcedureRecursiveCall = errors.NewKind("recursive CALL on stored procedure `%s`")
 

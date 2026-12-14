@@ -546,7 +546,7 @@ func (b *Builder) buildBodyStatement(inScope *scope, stmt ast.Statement, subQuer
 // reports that routines can't be nested instead of that it commits.
 func createsRoutine(stmt ast.Statement) bool {
 	ddl, ok := stmt.(*ast.DDL)
-	return ok && ddl.Action == ast.CreateStr && (ddl.ProcedureSpec != nil || ddl.EventSpec != nil)
+	return ok && ddl.Action == ast.CreateStr && (ddl.ProcedureSpec != nil || ddl.FunctionSpec != nil || ddl.EventSpec != nil)
 }
 
 func (b *Builder) buildFetchCursor(inScope *scope, fetchCursor *ast.FetchCursor) (outScope *scope) {
