@@ -942,7 +942,8 @@ var InsertScripts = []ScriptTest{
 				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
-				Query:    "SET @@session.sql_mode = 'NO_ENGINE_SUBSTITUTION';",
+				// WordPress removes the strict modes from the default sql_mode for its sessions.
+				Query:    "SET @@session.sql_mode = 'NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
@@ -1013,7 +1014,8 @@ var InsertScripts = []ScriptTest{
 				ExpectedErr: sql.ErrFieldNoDefaultValue,
 			},
 			{
-				Query:    "SET @@session.sql_mode = 'NO_ENGINE_SUBSTITUTION';",
+				// WordPress removes the strict modes from the default sql_mode for its sessions.
+				Query:    "SET @@session.sql_mode = 'NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
