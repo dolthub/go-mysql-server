@@ -216,6 +216,13 @@ func (b *Builder) BindCtx() *BindvarContext {
 	return b.bindCtx
 }
 
+// SetCurrentDatabase makes |db| the database that unqualified names resolve in, in place of the session's current
+// database, until the next Reset. A stored definition is bound in the database that owns it.
+func (b *Builder) SetCurrentDatabase(db sql.Database) {
+	b.currentDatabase = db
+	b.ViewCtx().DbName = db.Name()
+}
+
 func (b *Builder) ViewCtx() *ViewContext {
 	if b.viewCtx == nil {
 		b.viewCtx = &ViewContext{}
