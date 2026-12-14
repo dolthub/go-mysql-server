@@ -1099,6 +1099,14 @@ func newSystemVars(startTime time.Time) map[string]sql.SystemVariable {
 			Type:              types.NewSystemBoolType(sql.DisableMergeJoin),
 			Default:           int8(0),
 		},
+		"innodb_adaptive_hash_index": &sql.MysqlSystemVariable{
+			Name:              "innodb_adaptive_hash_index",
+			Scope:             sql.GetMysqlScope(sql.SystemVariableScope_Global),
+			Dynamic:           true,
+			SetVarHintApplies: false,
+			Type:              types.NewSystemBoolType("innodb_adaptive_hash_index"),
+			Default:           int8(0),
+		},
 		"innodb_autoinc_lock_mode": &sql.MysqlSystemVariable{
 			Name:              "innodb_autoinc_lock_mode",
 			Scope:             sql.GetMysqlScope(sql.SystemVariableScope_Global),
