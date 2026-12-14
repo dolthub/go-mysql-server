@@ -330,12 +330,12 @@ func (b *BaseBuilder) buildShowCreateFunction(ctx *sql.Context, n *plan.ShowCrea
 	}
 
 	return sql.RowsToRowIter(sql.Row{
-		fn.Name,            // Function
-		fn.SqlMode,         // sql_mode
-		fn.CreateStatement, // Create Function
-		characterSetClient, // character_set_client
+		fn.Name,             // Function
+		fn.SqlMode,          // sql_mode
+		fn.CreateStatement,  // Create Function
+		characterSetClient,  // character_set_client
 		collationConnection, // collation_connection
-		collationServer,    // Database Collation
+		collationServer,     // Database Collation
 	}), nil
 }
 
