@@ -147,6 +147,12 @@ func (t JsonType) Promote() sql.Type {
 
 // SQL implements Type interface.
 func (t JsonType) SQL(ctx *sql.Context, dest []byte, v interface{}) (sqltypes.Value, error) {
+	return t.SQLWithBuffer(ctx, nil, v)
+}
+
+// SQLWithBuffer formats |v| as a JSON sqltypes.Value, unwrapping wrapped values
+// into |buf| when supported to avoid per-row heap allocations.
+func (t JsonType) SQLWithBuffer(ctx *sql.Context, buf *sql.ByteBuffer, v interface{}) (sqltypes.Value, error) {
 	if v == nil {
 		return sqltypes.NULL, nil
 	}
@@ -156,7 +162,13 @@ func (t JsonType) SQL(ctx *sql.Context, dest []byte, v interface{}) (sqltypes.Va
 	// If we read the JSON from a table, pass through the bytes to avoid a deserialization and reserialization round-trip.
 	// This is kind of a hack, and it means that reading JSON from tables no longer matches MySQL byte-for-byte.
 	// But its worth it to avoid the round-trip, which can be very slow.
-	if j, ok := v.(JSONBytes); ok {
+	if bu, ok := v.(sql.BufferedBytesUnwrapper); ok && buf != nil {
+		raw, err := bu.UnwrapBytesInto(ctx, buf)
+		if err != nil {
+			return sqltypes.NULL, err
+		}
+		val = raw
+	} else if j, ok := v.(JSONBytes); ok {
 		str, err := MarshallJson(ctx, j)
 		if err != nil {
 			return sqltypes.NULL, err

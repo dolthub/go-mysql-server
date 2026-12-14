@@ -70,3 +70,50 @@ func TestGrowByteBuffer(t *testing.T) {
 	require.Equal(t, 40, len(b.buf))
 	require.Equal(t, 0, b.i)
 }
+
+func TestByteBufferCommitAndReserve(t *testing.T) {
+	b := NewByteBuffer(16)
+
+	// Commit advances cursor when slice points into b.buf.
+	dst := b.Get()
+	s1 := append(dst, "hello"...)
+	b.Commit(s1)
+	require.Equal(t, 5, b.i)
+
+	// Commit ignores slices allocated outside b.buf (e.g. zero-copy strings/blobs).
+	external := []byte("0123456789abcdef0123456789abcdef")
+	b.Commit(external)
+	require.Equal(t, 5, b.i)
+	require.Equal(t, 16, len(b.buf))
+
+	// Commit handles 1-byte offset (e.g. float "-0" trimming leading '-').
+	dst2 := b.Get()
+	raw := append(dst2, "-0"...)
+	b.Commit(raw[1:])
+	require.Equal(t, 7, b.i)
+
+	// Reserve allocates a fresh backing slice when remaining capacity is insufficient,
+	// preserving previously written slices in the old backing array.
+	r1 := b.Reserve(20)
+	require.Equal(t, 20, len(r1))
+	require.Equal(t, 20, cap(r1))
+	copy(r1, "abcdefghijklmnopqrst")
+	require.Equal(t, []byte("hello"), s1)
+	require.Equal(t, []byte("0"), raw[1:])
+
+	// Oversized Reserve returns a standalone slice without growing b.buf.
+	capBefore := len(b.buf)
+	big := b.Reserve(maxBatchByteBuffCap + 1024)
+	require.Equal(t, maxBatchByteBuffCap+1024, len(big))
+	require.Equal(t, capBefore, len(b.buf))
+
+	// PutByteBuffer resets small buffers and does not panic on nil or large buffers.
+	PutByteBuffer(nil)
+	PutByteBuffer(b)
+	require.Equal(t, 0, b.i)
+
+	large := NewByteBuffer(maxPooledByteBuffCap + 1)
+	large.Reserve(10)
+	PutByteBuffer(large)
+	require.Equal(t, 0, large.i)
+}

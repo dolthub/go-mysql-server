@@ -436,7 +436,7 @@ func ConvertToBytes(ctx context.Context, v interface{}, t sql.StringType, dest [
 		if err != nil {
 			return nil, sql.Overflow, err
 		}
-		val = append(val, unwrapped...)
+		val = append(dest, unwrapped...)
 	case sql.Wrapper[[]byte]:
 		var err error
 		val, err = s.Unwrap(ctx)
@@ -703,6 +703,27 @@ func (t StringType) Promote() sql.Type {
 
 // SQL implements Type interface.
 func (t StringType) SQL(ctx *sql.Context, dest []byte, v interface{}) (sqltypes.Value, error) {
+	return t.sqlWithBuffer(ctx, dest, nil, v)
+}
+
+// SQLWithBuffer formats |v| as a sqltypes.Value, using |buf| for temporary or
+// multi-chunk unwrapping without unnecessary copies.
+func (t StringType) SQLWithBuffer(ctx *sql.Context, buf *sql.ByteBuffer, v interface{}) (sqltypes.Value, error) {
+	var dest []byte
+	if buf != nil {
+		buf.EnsureFree(64)
+		dest = buf.Get()
+	}
+
+	ret, err := t.sqlWithBuffer(ctx, dest, buf, v)
+	if err == nil && buf != nil {
+		buf.Commit(ret.Raw())
+	}
+
+	return ret, err
+}
+
+func (t StringType) sqlWithBuffer(ctx *sql.Context, dest []byte, buf *sql.ByteBuffer, v interface{}) (sqltypes.Value, error) {
 	var err error
 	if v == nil {
 		return sqltypes.NULL, nil
@@ -711,9 +732,52 @@ func (t StringType) SQL(ctx *sql.Context, dest []byte, v interface{}) (sqltypes.
 	start := len(dest)
 	var val []byte
 	if IsBinaryType(t) {
-		val, _, err = ConvertToBytes(ctx, v, t, dest)
-		if err != nil {
-			return sqltypes.Value{}, err
+		if t.baseType != sqltypes.Binary {
+			switch vv := v.(type) {
+			case []byte:
+				if int64(len(vv)) <= t.maxByteLength {
+					val = vv
+				}
+			case sql.BytesWrapper:
+				if bu, ok := vv.(sql.BufferedBytesUnwrapper); ok && buf != nil {
+					val, err = bu.UnwrapBytesInto(ctx, buf)
+				} else {
+					val, err = vv.Unwrap(ctx)
+				}
+				if err != nil {
+					return sqltypes.Value{}, err
+				}
+				if int64(len(val)) > t.maxByteLength {
+					val = nil
+				}
+			case string:
+				if int64(len(vv)) <= t.maxByteLength {
+					val = encodings.StringToBytes(vv)
+				}
+			case sql.StringWrapper:
+				if bu, ok := vv.(sql.BufferedBytesUnwrapper); ok && buf != nil {
+					val, err = bu.UnwrapBytesInto(ctx, buf)
+				} else {
+					var s string
+					s, err = vv.Unwrap(ctx)
+					if err == nil {
+						val = encodings.StringToBytes(s)
+					}
+				}
+				if err != nil {
+					return sqltypes.Value{}, err
+				}
+				if int64(len(val)) > t.maxByteLength {
+					val = nil
+				}
+			}
+		}
+
+		if val == nil {
+			val, _, err = ConvertToBytes(ctx, v, t, dest)
+			if err != nil {
+				return sqltypes.Value{}, err
+			}
 		}
 	} else {
 		var valueBytes []byte
@@ -726,8 +790,29 @@ func (t StringType) SQL(ctx *sql.Context, dest []byte, v interface{}) (sqltypes.
 		case []byte:
 			valueBytes = v
 		case string:
-			dest = append(dest, v...)
-			valueBytes = dest[start:]
+			valueBytes = encodings.StringToBytes(v)
+		case sql.StringWrapper:
+			if bu, ok := v.(sql.BufferedBytesUnwrapper); ok && buf != nil {
+				valueBytes, err = bu.UnwrapBytesInto(ctx, buf)
+			} else {
+				var s string
+				s, err = v.Unwrap(ctx)
+				if err == nil {
+					valueBytes = encodings.StringToBytes(s)
+				}
+			}
+			if err != nil {
+				return sqltypes.Value{}, err
+			}
+		case sql.BytesWrapper:
+			if bu, ok := v.(sql.BufferedBytesUnwrapper); ok && buf != nil {
+				valueBytes, err = bu.UnwrapBytesInto(ctx, buf)
+			} else {
+				valueBytes, err = v.Unwrap(ctx)
+			}
+			if err != nil {
+				return sqltypes.Value{}, err
+			}
 		case int, int8, int16, int32, int64:
 			num, _, err := convertToInt64(Int64.(NumberTypeImpl_), v, false)
 			if err != nil {
@@ -763,9 +848,7 @@ func (t StringType) SQL(ctx *sql.Context, dest []byte, v interface{}) (sqltypes.
 				return sqltypes.Value{}, err
 			}
 		}
-		if t.baseType == sqltypes.Binary {
-			val = append(val, make([]byte, int(t.maxCharLength)-len(val))...)
-		}
+
 		// Note: MySQL does not validate charset when returning query results.
 		// It returns whatever data is stored, allowing users to query and clean up
 		// invalid data that may have been inserted through various means.
@@ -775,6 +858,7 @@ func (t StringType) SQL(ctx *sql.Context, dest []byte, v interface{}) (sqltypes.
 		if resultCharset == sql.CharacterSet_Unspecified || resultCharset == sql.CharacterSet_binary {
 			resultCharset = t.collation.CharacterSet()
 		}
+
 		encodedBytes, ok := resultCharset.Encoder().Encode(valueBytes)
 		if !ok {
 			snippet := valueBytes
@@ -792,6 +876,12 @@ func (t StringType) SQL(ctx *sql.Context, dest []byte, v interface{}) (sqltypes.
 
 // SQLValue implements ValueType interface.
 func (t StringType) SQLValue(ctx *sql.Context, v sql.Value, dest []byte) (sqltypes.Value, error) {
+	return t.SQLValueWithBuffer(ctx, v, nil)
+}
+
+// SQLValueWithBuffer formats |v| as a sqltypes.Value, unwrapping wrapped values
+// into |buf| when supported to avoid per-row heap allocations.
+func (t StringType) SQLValueWithBuffer(ctx *sql.Context, v sql.Value, buf *sql.ByteBuffer) (sqltypes.Value, error) {
 	if v.IsNull() {
 		return sqltypes.NULL, nil
 	}
@@ -800,15 +890,21 @@ func (t StringType) SQLValue(ctx *sql.Context, v sql.Value, dest []byte) (sqltyp
 	// No need to use dest buffer as we have already allocated []byte
 	var err error
 	if v.Val == nil && v.WrappedVal != nil {
-		v.Val, err = v.WrappedVal.Unwrap(ctx)
+		if bu, ok := v.WrappedVal.(sql.BufferedBytesUnwrapper); ok && buf != nil {
+			v.Val, err = bu.UnwrapBytesInto(ctx, buf)
+		} else {
+			v.Val, err = v.WrappedVal.Unwrap(ctx)
+		}
 		if err != nil {
 			return sqltypes.Value{}, err
 		}
 	}
+
 	charset := ctx.GetCharacterSetResults()
 	if charset == sql.CharacterSet_Unspecified || charset == sql.CharacterSet_binary {
 		charset = t.collation.CharacterSet()
 	}
+
 	res, ok := charset.Encoder().Encode(v.Val)
 	if !ok {
 		if len(v.Val) > 50 {

@@ -61,6 +61,15 @@ type Wrapper[T any] interface {
 type StringWrapper = Wrapper[string]
 type BytesWrapper = Wrapper[[]byte]
 
+// BufferedBytesUnwrapper is an optional interface that value wrappers can implement
+// to materialize their raw bytes into a reusable ByteBuffer instead of allocating a
+// fresh heap slice per value. Implementations may return a zero-copy slice directly
+// without touching |buf| when the bytes are already contiguous in memory, and must
+// not retain a reference to slices backed by |buf| after returning.
+type BufferedBytesUnwrapper interface {
+	UnwrapBytesInto(ctx context.Context, buf *ByteBuffer) ([]byte, error)
+}
+
 // UnwrapAny takes a possibly-wrapped value and unwraps it. If the input isn't a wrapper, the input is returned unmodified.
 func UnwrapAny(ctx context.Context, v interface{}) (result interface{}, err error) {
 	switch vv := v.(type) {
