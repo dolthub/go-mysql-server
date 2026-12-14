@@ -930,6 +930,51 @@ var SpatialInsertQueries = []WriteQueryTest{
 
 var InsertScripts = []ScriptTest{
 	{
+		// https://github.com/dolthub/dolt/issues/2172
+		Name:    "non-strict sql_mode stores implicit defaults for omitted columns with no default",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE c (id INT PRIMARY KEY, name VARCHAR(10) NOT NULL, notes LONGTEXT NOT NULL, n INT NOT NULL);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "INSERT INTO c (id, name) VALUES (1, 'a');",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:    "SET @@session.sql_mode = 'NO_ENGINE_SUBSTITUTION';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "INSERT INTO c (id, name) VALUES (1, 'a');",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query: "SHOW WARNINGS;",
+				Expected: []sql.Row{
+					{"Warning", 1364, "Field 'notes' doesn't have a default value"},
+					{"Warning", 1364, "Field 'n' doesn't have a default value"},
+				},
+			},
+			{
+				Query:    "INSERT INTO c (id, name) SELECT 2, 'b';",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT * FROM c ORDER BY id;",
+				Expected: []sql.Row{{1, "a", "", 0}, {2, "b", "", 0}},
+			},
+			{
+				Query:    "SET @@session.sql_mode = 'STRICT_TRANS_TABLES';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "INSERT INTO c (id, name) VALUES (3, 'c');",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11918
 		Name:    "insert strings with dangling exponent into integer columns",
 		Dialect: "mysql",

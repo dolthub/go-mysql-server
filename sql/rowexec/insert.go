@@ -720,7 +720,12 @@ func (i *insertIter) validateNullability(ctx *sql.Context, dstSchema sql.Schema,
 			// In the case of an IGNORE we set the nil value to a default and add a warning
 			if !i.ignore || i.ignoreMode == sql.InsertIgnoreModeDuplicateKeysOnly {
 				if i.deferredDefaults.Contains(count) {
-					return sql.ErrFieldNoDefaultValue.New(col.Name)
+					// Non-strict mode stores the type's implicit default for an omitted column with no default.
+					if err := sql.StrictError(ctx, sql.ErrFieldNoDefaultValue.New(col.Name)); err != nil {
+						return err
+					}
+					row[count] = col.Type.Zero()
+					continue
 				}
 				return sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)
 			}
