@@ -15,6 +15,7 @@
 package queries
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -404,6 +405,7 @@ var VariableQueries = []ScriptTest{
 			},
 		},
 	},
+	newGlobalBooleanSystemVariableTest("innodb_adaptive_hash_index", false),
 	// User variables
 	{
 		Name: "set user var",
@@ -1175,4 +1177,65 @@ var VariablesScriptTests = []ScriptTest{
 			},
 		},
 	},
+}
+
+// newGlobalBooleanSystemVariableTest builds a script test covering the default
+// value, global-only scope enforcement, invalid-value rejection, and SET GLOBAL
+// updates for a dynamic global boolean system variable.
+func newGlobalBooleanSystemVariableTest(name string, defaultValue bool) ScriptTest {
+	defaultInt, toggledInt := 0, 1
+	defaultStr, toggledStr := "OFF", "ON"
+	if defaultValue {
+		defaultInt, toggledInt = 1, 0
+		defaultStr, toggledStr = "ON", "OFF"
+	}
+	return ScriptTest{
+		Name: name,
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    fmt.Sprintf("SELECT @@%s;", name),
+				Expected: []sql.Row{{defaultInt}},
+			},
+			{
+				Query:    fmt.Sprintf("SHOW GLOBAL VARIABLES WHERE Variable_name = '%s';", name),
+				Expected: []sql.Row{{name, defaultStr}},
+			},
+			{
+				Query:       fmt.Sprintf("SELECT @@SESSION.%s;", name),
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       fmt.Sprintf("SET SESSION %s = %s;", name, toggledStr),
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       fmt.Sprintf("SET %s = %s;", name, toggledStr),
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       fmt.Sprintf("SET GLOBAL %s = 'invalid';", name),
+				ExpectedErr: sql.ErrInvalidSystemVariableValue,
+			},
+			{
+				Query:    fmt.Sprintf("SET GLOBAL %s = %s;", name, toggledStr),
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    fmt.Sprintf("SELECT @@GLOBAL.%s;", name),
+				Expected: []sql.Row{{toggledInt}},
+			},
+			{
+				Query:    fmt.Sprintf("SHOW GLOBAL VARIABLES WHERE Variable_name = '%s';", name),
+				Expected: []sql.Row{{name, toggledStr}},
+			},
+			{
+				Query:    fmt.Sprintf("SET GLOBAL %s = DEFAULT;", name),
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    fmt.Sprintf("SELECT @@GLOBAL.%s;", name),
+				Expected: []sql.Row{{defaultInt}},
+			},
+		},
+	}
 }
