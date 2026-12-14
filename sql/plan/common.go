@@ -168,21 +168,36 @@ func getTableName(nodeToSearch sql.Node) string {
 	return ""
 }
 
-// GetTablesToBeUpdated takes a node and looks for the tables modified by a SetField.
-func GetTablesToBeUpdated(ctx *sql.Context, node sql.Node) map[string]struct{} {
-	ret := make(map[string]struct{})
+// GetUpdateTargetIds takes a node and returns the id of each table modified by a SetField, keyed by the lowercased
+// table name or alias that the SetField uses.
+func GetUpdateTargetIds(ctx *sql.Context, node sql.Node) map[string]sql.TableId {
+	ret := make(map[string]sql.TableId)
 
 	transform.InspectExpressions(ctx, node, func(ctx *sql.Context, e sql.Expression) bool {
 		switch e := e.(type) {
 		case *expression.SetField:
 			gf := e.LeftChild.(*expression.GetField)
-			ret[strings.ToLower(gf.Table())] = struct{}{}
+			ret[strings.ToLower(gf.Table())] = gf.TableId()
 			return false
 		}
 
 		return true
 	})
 
+	return ret
+}
+
+// GetTableSourcesById returns the table sources of |node|, such as the tables and derived tables of a FROM clause, by
+// table id. It does not look inside derived tables, CTEs or views, whose tables are not sources of |node|.
+func GetTableSourcesById(node sql.Node) map[sql.TableId]sql.Node {
+	ret := make(map[sql.TableId]sql.Node)
+	transform.Inspect(node, func(n sql.Node) bool {
+		if tn, ok := n.(TableIdNode); ok {
+			ret[tn.Id()] = n
+			return false
+		}
+		return true
+	})
 	return ret
 }
 

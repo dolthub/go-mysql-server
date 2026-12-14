@@ -108,6 +108,132 @@ type ServerAuthenticationTestAssertion struct {
 // UserPrivTests test the user and privilege systems. These tests always have the root account available, and the root
 // account is used with any queries in the SetUpScript.
 var UserPrivTests = []UserPrivilegeTest{
+	{
+		// A derived table or CTE that selects every column of a table must not let a user write that table without the
+		// UPDATE privilege on it.
+		Name: "UPDATE through a derived table or CTE does not bypass table privileges",
+		SetUpScript: []string{
+			"CREATE DATABASE o;",
+			"CREATE TABLE w (id INT PRIMARY KEY, v VARCHAR(20));",
+			"CREATE TABLE p (id INT PRIMARY KEY, secretish VARCHAR(20));",
+			"CREATE TABLE o.p (id INT PRIMARY KEY, secretish VARCHAR(20));",
+			"INSERT INTO w VALUES (1, 'w0');",
+			"INSERT INTO p VALUES (1, 'p0');",
+			"INSERT INTO o.p VALUES (1, 'op0');",
+			"CREATE VIEW vp AS SELECT * FROM p;",
+			"CREATE USER r_user@localhost;",
+			"GRANT SELECT ON mydb.* TO r_user@localhost;",
+			"GRANT SELECT ON o.* TO r_user@localhost;",
+			"GRANT INSERT, UPDATE, DELETE ON mydb.w TO r_user@localhost;",
+			"CREATE USER ro_user@localhost;",
+			"GRANT SELECT ON mydb.* TO ro_user@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE p SET secretish = 'x' WHERE id = 1;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'j';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a, (SELECT * FROM p) AS p SET p.secretish = 'c' WHERE p.id = 1;",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "WITH w2 AS (SELECT * FROM p) UPDATE w a JOIN w2 AS p ON TRUE SET p.secretish = 't';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN LATERAL (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'l';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM (SELECT * FROM p) AS p) AS p ON TRUE SET p.secretish = 'n';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM o.p) AS p ON TRUE SET p.secretish = 'o';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				// The derived table's alias shadows w, which r_user may update.
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM p) AS w ON TRUE SET w.secretish = 'V1';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN vp AS p ON TRUE SET p.secretish = 'VW1';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM vp) AS p ON TRUE SET p.secretish = 'VW2';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "DELETE p FROM w a JOIN (SELECT * FROM p) AS p ON TRUE;",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "ro_user",
+				Host:        "localhost",
+				Query:       "UPDATE w SET v = 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "ro_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'r';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "ro_user",
+				Host:        "localhost",
+				Query:       "UPDATE (SELECT * FROM w) AS w JOIN (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'b';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM w;",
+				Expected: []sql.Row{{1, "w0"}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM p;",
+				Expected: []sql.Row{{1, "p0"}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM o.p;",
+				Expected: []sql.Row{{1, "op0"}},
+			},
+		},
+	},
 	// https://github.com/dolthub/dolt/issues/10083
 	{
 		Name: "Selecting a view only needs SELECT grants",

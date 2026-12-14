@@ -577,7 +577,7 @@ var ChecksOnUpdateScriptTests = []ScriptTest{
 			},
 			{
 				Query:       "UPDATE sales as s1 JOIN (SELECT year_built FROM sales) AS t SET t.year_built = 1903;",
-				ExpectedErr: plan.ErrUpdateForTableNotSupported,
+				ExpectedErr: sql.ErrNonUpdatableTable,
 			},
 			{
 				Query:       "UPDATE sales JOIN (SELECT year_built FROM sales) AS t SET sales.year_built = 2030;",
@@ -589,7 +589,7 @@ var ChecksOnUpdateScriptTests = []ScriptTest{
 			},
 			{
 				Query:       "UPDATE sales as s1 JOIN (SELECT year_built FROM sales) AS t SET t.year_built = 2030;",
-				ExpectedErr: plan.ErrUpdateForTableNotSupported,
+				ExpectedErr: sql.ErrNonUpdatableTable,
 			},
 		},
 	},
