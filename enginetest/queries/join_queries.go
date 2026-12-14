@@ -2751,6 +2751,51 @@ WHERE (NOT EXISTS (
 			},
 		},
 	},
+	{
+		// Rewriting this many semi joins creates more than 65,535 memo groups.
+		Name: "many IN and EXISTS subqueries",
+		SetUpScript: []string{
+			"CREATE TABLE e (a INT PRIMARY KEY);",
+			"CREATE TABLE p (a INT PRIMARY KEY);",
+			"CREATE TABLE q (a INT PRIMARY KEY);",
+			"INSERT INTO p VALUES (1), (2), (3), (4);",
+			"INSERT INTO q VALUES (2), (3), (4), (5);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    inSubqueriesQuery("e", "e", 12),
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    inSubqueriesQuery("e", "e", 14),
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    inSubqueriesQuery("p", "q", 12),
+				Expected: []sql.Row{{2}, {3}, {4}},
+			},
+			{
+				Query:    inSubqueriesQuery("p", "q", 14),
+				Expected: []sql.Row{{2}, {3}, {4}},
+			},
+			{
+				Query:    existsSubqueriesQuery("e", "e", 12),
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    existsSubqueriesQuery("p", "q", 12),
+				Expected: []sql.Row{{2}, {3}, {4}},
+			},
+			{
+				Query:    existsSubqueriesQuery("p", "q", 14),
+				Expected: []sql.Row{{2}, {3}, {4}},
+			},
+			{
+				Query:            "EXPLAIN " + inSubqueriesQuery("p", "q", 12),
+				SkipResultsCheck: true,
+			},
+		},
+	},
 }
 
 func chainedJoinQuery(n int) string {
@@ -2768,5 +2813,31 @@ func commaJoinQuery(n int) string {
 	for i := 1; i < n; i++ {
 		fmt.Fprintf(&b, ", t t%d", i)
 	}
+	return b.String()
+}
+
+func inSubqueriesQuery(outer, inner string, n int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "SELECT a FROM %s WHERE", outer)
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			b.WriteString(" AND")
+		}
+		fmt.Fprintf(&b, " a IN (SELECT a FROM %s)", inner)
+	}
+	b.WriteString(" ORDER BY a")
+	return b.String()
+}
+
+func existsSubqueriesQuery(outer, inner string, n int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "SELECT x.a FROM %s x WHERE", outer)
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			b.WriteString(" AND")
+		}
+		fmt.Fprintf(&b, " EXISTS (SELECT 1 FROM %s y%d WHERE y%d.a = x.a)", inner, i, i)
+	}
+	b.WriteString(" ORDER BY x.a")
 	return b.String()
 }
