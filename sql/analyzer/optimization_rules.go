@@ -220,17 +220,13 @@ func simplifyExpression(ctx *sql.Context, a *Analyzer, scope *plan.Scope, sel Ru
 					return expression.NewFalse(), transform.NewTree, nil
 				}
 				// if left side is false, the value of the OR expression is determined by the right side
-				// TODO If RightChild is not a boolean type, it can be returned if converted to a boolean. Nil values
-				//  must be preserved
-				if types.IsBoolean(e.RightChild.Type(ctx)) {
+				if isBooleanValuedExpr(e.RightChild) {
 					return e.RightChild, transform.NewTree, nil
 				}
 			}
 
 			// if right side is false, the value of the OR expression is determined by the left side
-			// TODO If LeftChild is not a boolean type, it can be returned if converted to a boolean. Nil values must be
-			//  preserved
-			if rightIsFalse && types.IsBoolean(e.LeftChild.Type(ctx)) {
+			if rightIsFalse && isBooleanValuedExpr(e.LeftChild) {
 				return e.LeftChild, transform.NewTree, nil
 			}
 
@@ -254,17 +250,13 @@ func simplifyExpression(ctx *sql.Context, a *Analyzer, scope *plan.Scope, sel Ru
 					return expression.NewTrue(), transform.NewTree, nil
 				}
 				// if left side is true, the value of the AND expression is determined by the right side
-				// TODO If RightChild is not a boolean type, it can be returned if converted to a boolean. Nil values
-				//  must be preserved
-				if types.IsBoolean(e.RightChild.Type(ctx)) {
+				if isBooleanValuedExpr(e.RightChild) {
 					return e.RightChild, transform.NewTree, nil
 				}
 			}
 
 			// if right side is true, the value of the AND expression is determined by the left side
-			// TODO If LeftChild is not a boolean type, it can be returned if converted to a boolean. Nil values must be
-			//  preserved
-			if rightIsTrue && types.IsBoolean(e.LeftChild.Type(ctx)) {
+			if rightIsTrue && isBooleanValuedExpr(e.LeftChild) {
 				return e.LeftChild, transform.NewTree, nil
 			}
 
@@ -413,12 +405,27 @@ func pushNotFilters(ctx *sql.Context, _ *Analyzer, n sql.Node, _ *plan.Scope, _ 
 	})
 }
 
+// isBooleanValuedExpr returns whether |e| is guaranteed to evaluate to a boolean value: 0, 1, or NULL.
+// A column of type BOOLEAN (TINYINT(1)) does not qualify, since TINYINT(1) can store values other than
+// 0 and 1, such as -128. Replacing an expression with such a column would change the value of
+// expressions that compare the result to a number.
+func isBooleanValuedExpr(e sql.Expression) bool {
+	switch e.(type) {
+	case expression.Comparer, *expression.Not, *expression.And, *expression.Or,
+		*expression.IsNull, *expression.IsTrue, *expression.Between, *expression.Like,
+		*plan.InSubquery, *plan.ExistsSubquery:
+		return true
+	default:
+		return false
+	}
+}
+
 // TODO maybe: NOT(INTUPLE(c...)), NOT(EQ(c))=>OR(LT(c), GT(c))
 func pushNotFiltersHelper(ctx *sql.Context, e sql.Expression) (sql.Expression, error) {
 	// NOT(NOT(c))=>c
 	if not, _ := e.(*expression.Not); not != nil {
 		if f, _ := not.Child.(*expression.Not); f != nil {
-			if types.IsBoolean(f.Child.Type(ctx)) {
+			if isBooleanValuedExpr(f.Child) {
 				return pushNotFiltersHelper(ctx, f.Child)
 			}
 		}

@@ -253,6 +253,29 @@ var ExpressionsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12919
+		Dialect: "mysql",
+		Name:    "NOT and boolean column filters are simplified to correct type",
+		SetUpScript: []string{
+			"create table t0(c0 boolean)",
+			"insert into t0 values (-128)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select c0 from t0 where ((not (not c0)) = 1)",
+				Expected: []sql.Row{{int8(-128)}},
+			},
+			{
+				Query:    "select c0 from t0 where ((false or c0) = 1)",
+				Expected: []sql.Row{{int8(-128)}},
+			},
+			{
+				Query:    "select c0 from t0 where ((true and c0) = 1)",
+				Expected: []sql.Row{{int8(-128)}},
+			},
+		},
+	},
+	{
 		Name: "Between filter",
 		SetUpScript: []string{
 			"create table test(x int, y int, z int);",
