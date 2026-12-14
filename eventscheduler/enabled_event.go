@@ -108,6 +108,8 @@ func (e *enabledEvent) updateEventAfterExecution(ctx *sql.Context, edb sql.Event
 	var nextExecutionAt time.Time
 	var ended, overflowed bool
 	var err error
+	// The next run is scheduled from this execution, not the previous one.
+	e.event.LastExecuted = executionTime
 	if e.event.HasExecuteAt {
 		// one-time event is ended after one execution
 		ended = true
@@ -133,7 +135,6 @@ func (e *enabledEvent) updateEventAfterExecution(ctx *sql.Context, edb sql.Event
 		e.nextExecutionAt = nextExecutionAt
 	}
 
-	e.event.LastExecuted = executionTime
 	// update the database stored event with LastExecuted and Status metadata update if applicable.
 	_, err = edb.UpdateEvent(ctx, e.event.Name, e.event)
 	if err != nil {
