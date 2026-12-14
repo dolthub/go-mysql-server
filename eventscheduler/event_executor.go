@@ -17,6 +17,7 @@ package eventscheduler
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -38,6 +39,11 @@ type eventExecutor struct {
 	tokenTracker        *tokenTracker
 	period              int
 	wake                chan struct{}
+
+	// runMu guards running. An event run starts only while running is true, so once setRunning(false) returns, no
+	// new event run starts.
+	runMu   sync.Mutex
+	running bool
 }
 
 // newEventExecutor returns a new eventExecutor instance with an empty enabled events list.
@@ -334,8 +340,8 @@ func (ee *eventExecutor) clear() {
 // executeEventAndUpdateList executes the given event and updates the event's last executed time in the database.
 // If the event is not ended, then it updates the enabled event and re-adds it back to the list.
 func (ee *eventExecutor) executeEventAndUpdateList(ctx *sql.Context, event *enabledEvent, executionTime time.Time) error {
-	reAdd, err := ee.executeEvent(event)
-	if err != nil {
+	reAdd, started, err := ee.executeEvent(event)
+	if err != nil || !started {
 		return err
 	}
 
@@ -350,10 +356,24 @@ func (ee *eventExecutor) executeEventAndUpdateList(ctx *sql.Context, event *enab
 	return nil
 }
 
+// setRunning sets whether event runs may start. Once setRunning(false) returns, no new event run starts.
+func (ee *eventExecutor) setRunning(running bool) {
+	ee.runMu.Lock()
+	defer ee.runMu.Unlock()
+	ee.running = running
+}
+
 // executeEvent executes given event by adding a thread to background threads to run the given event's definition.
-// This function returns whether the event needs to be added back into the enabled events list, as well as any
-// error if a background thread was not able to be started up to execute the event.
-func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
+// This function returns whether the event needs to be added back into the enabled events list, whether the run
+// started, and any error if a background thread was not able to be started up to execute the event. The run does not
+// start if the executor has been stopped.
+func (ee *eventExecutor) executeEvent(event *enabledEvent) (reAdd bool, started bool, err error) {
+	ee.runMu.Lock()
+	defer ee.runMu.Unlock()
+	if !ee.running {
+		return false, false, nil
+	}
+
 	ee.runningEventsStatus.update(event.name(), true, true)
 	defer ee.runningEventsStatus.remove(event.name())
 
@@ -405,7 +425,7 @@ func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
 		}
 	})
 
-	return reAdd, addThreadErr
+	return reAdd, addThreadErr == nil, addThreadErr
 }
 
 // reevaluateEvent evaluates an event from enabled events list, but its execution time passed the current time.
