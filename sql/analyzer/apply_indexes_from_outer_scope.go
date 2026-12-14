@@ -138,10 +138,12 @@ func getOuterScopeIndexes(
 	var err error
 	transform.InspectWithOpaque(ctx, node, func(ctx *sql.Context, node sql.Node) bool {
 		if filter, ok := node.(*plan.Filter); ok {
-			lookups, err = filterOuterScopeLookups(ctx, a, filter, scope, tableAliases)
+			var filterLookups []subqueryIndexLookup
+			filterLookups, err = filterOuterScopeLookups(ctx, a, filter, scope, tableAliases)
 			if err != nil {
 				return false
 			}
+			lookups = append(lookups, filterLookups...)
 		}
 		return true
 	})
@@ -196,23 +198,33 @@ func filterOuterScopeLookups(ctx *sql.Context, a *Analyzer, filter *plan.Filter,
 func prefixLookup(ctx *sql.Context, ia *indexAnalyzer, scope *plan.Scope, table string, exprs []*joinColExpr, tableAliases TableAliases) (sql.Index, []sql.Expression, []bool) {
 	corr := scope.Correlated()
 	outerOnly := func(e sql.Expression) bool {
-		found, inner := false, false
+		found, invalid := false, false
 		sql.Inspect(ctx, e, func(ctx *sql.Context, e sql.Expression) bool {
-			if gf, ok := e.(*expression.GetField); ok {
-				if corr.Contains(sql.ColumnId(gf.Id())) {
+			switch e := e.(type) {
+			case *expression.GetField:
+				if corr.Contains(sql.ColumnId(e.Id())) {
 					found = true
 				} else {
-					inner = true
+					invalid = true
+				}
+			case *plan.Subquery, sql.NonDeterministicExpression, sql.Aggregation, sql.WindowAggregation:
+				invalid = true
+			case sql.RowIterExpression:
+				if e.ReturnsRowIter() {
+					invalid = true
 				}
 			}
-			return !inner
+			return !invalid
 		})
-		return found && !inner
+		return found && !invalid
 	}
 	var usable []*joinColExpr
 	var names []string
 	for _, e := range exprs {
 		if corr.Contains(sql.ColumnId(e.col.Id())) || !outerOnly(e.comparand) {
+			continue
+		}
+		if !sql.IsConvertibleKeyType(e.colExpr.Type(ctx), e.comparand.Type(ctx)) {
 			continue
 		}
 		usable = append(usable, e)
