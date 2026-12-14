@@ -1747,6 +1747,13 @@ WHERE sub.region = 'West';`,
 					"                     └─ tableId: 2\n" +
 					"",
 			},
+			{
+				Query: `select x, y from (select mid as x, mid as y from mm union all select id, conv from cm) d where y = 'c1' order by x;`,
+				Expected: []sql.Row{
+					sql.Row{"x", "c1"},
+					sql.Row{"z", "c1"},
+				},
+			},
 		},
 	},
 }

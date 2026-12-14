@@ -468,6 +468,10 @@ func pushdownFilterIntoUnion(ctx *sql.Context, u *plan.SetOp, filter sql.Express
 				}
 				return e, transform.SameTree, nil
 			}
+			if at < 0 {
+				ok = false
+				return e, transform.SameTree, nil
+			}
 			l, lok := leftColumns[at].(*expression.GetField)
 			r, rok := rightColumns[at].(*expression.GetField)
 			if !lok || !rok || !l.Type(ctx).Equals(r.Type(ctx)) {
@@ -502,9 +506,9 @@ func pushdownFilterIntoUnion(ctx *sql.Context, u *plan.SetOp, filter sql.Express
 
 // branchColumns follows a union branch's projections down to the node below the last of them (a branch may project
 // twice, once more to convert its columns to the union's types). It returns each output column as an expression of
-// that node's columns, the column ids that name the outputs at any of those projections (by ordinal), and a function
-// that rebuilds the branch with a filter placed under its projections. It returns nil for a branch that is not a
-// projection.
+// that node's columns, the column ids that name the outputs at any of those projections (by top-level ordinal, or -1
+// when a column id maps to more than one output ordinal), and a function that rebuilds the branch with a filter placed
+// under its projections. It returns nil for a branch that is not a projection.
 func branchColumns(branch sql.Node) ([]sql.Expression, map[sql.ColumnId]int, func(ctx *sql.Context, filter sql.Expression) (sql.Node, error)) {
 	top, ok := branch.(*plan.Project)
 	if !ok {
@@ -518,19 +522,26 @@ func branchColumns(branch sql.Node) ([]sql.Expression, map[sql.ColumnId]int, fun
 		chain = append(chain, p)
 	}
 	ids := make(map[sql.ColumnId]int)
+	recordId := func(colId sql.ColumnId, ordinal int) {
+		if prev, seen := ids[colId]; !seen {
+			ids[colId] = ordinal
+		} else if prev != ordinal {
+			ids[colId] = -1
+		}
+	}
 	columns := make([]sql.Expression, len(top.Projections))
 	for i := range columns {
 		columns[i] = top.Projections[i]
+		if id, ok := top.Projections[i].(sql.IdExpression); ok {
+			recordId(id.Id(), i)
+		}
 	}
 	// substitute each projection's definitions into the columns above it, from the top down
 	for depth, p := range chain {
 		defined := make(map[sql.ColumnId]sql.Expression, len(p.Projections))
-		for i, e := range p.Projections {
+		for _, e := range p.Projections {
 			if id, ok := e.(sql.IdExpression); ok {
 				defined[id.Id()] = unaliased(e)
-				if _, seen := ids[id.Id()]; !seen {
-					ids[id.Id()] = i
-				}
 			}
 		}
 		for i, c := range columns {
@@ -539,6 +550,7 @@ func branchColumns(branch sql.Node) ([]sql.Expression, map[sql.ColumnId]int, fun
 				continue
 			}
 			if gf, ok := c.(*expression.GetField); ok {
+				recordId(gf.Id(), i)
 				if d, ok := defined[gf.Id()]; ok {
 					columns[i] = d
 				}
