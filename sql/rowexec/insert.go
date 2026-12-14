@@ -291,6 +291,10 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 						row = convertDataAndWarn(ctx, i.schema, row, idx, converted, cErr)
 					}
 					continue
+				} else if sql.ErrLengthBeyondLimit.Is(cErr) && !sql.LoadSqlMode(ctx).Strict() {
+					row[idx] = converted
+					ctx.Warn(mysql.ERWarnDataTruncated, "%s", types.ErrDataTruncatedForColumnAtRow.New(col.Name, i.rowNumber).Error())
+					continue
 				} else {
 					// Fill in error with information
 					switch {

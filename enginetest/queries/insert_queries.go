@@ -931,6 +931,69 @@ var SpatialInsertQueries = []WriteQueryTest{
 var InsertScripts = []ScriptTest{
 	{
 		// https://github.com/dolthub/dolt/issues/2172
+		Name:    "non-strict sql_mode truncates strings that are too long",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(5), c CHAR(3), b VARBINARY(4));",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "INSERT INTO s VALUES (1, 'abcdefgh', 'xyz', 'ab');",
+				ExpectedErr: sql.ErrDataTooLongForColumn,
+			},
+			{
+				Query:    "SET @@session.sql_mode = 'NO_ENGINE_SUBSTITUTION';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "INSERT INTO s VALUES (1, 'abcdefgh', 'wxyz', 'abcdef');",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query: "SHOW WARNINGS;",
+				Expected: []sql.Row{
+					{"Warning", 1265, "Data truncated for column 'v' at row 1"},
+					{"Warning", 1265, "Data truncated for column 'c' at row 1"},
+					{"Warning", 1265, "Data truncated for column 'b' at row 1"},
+				},
+			},
+			{
+				Query:    "INSERT INTO s VALUES (2, 'ok', 'ok', 'ok'), (3, 'toolongvalue', 'ok', 'ok');",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SHOW WARNINGS;",
+				Expected: []sql.Row{{"Warning", 1265, "Data truncated for column 'v' at row 2"}},
+			},
+			{
+				Query:    "INSERT INTO s (id, v) SELECT 4, 'selected long';",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SHOW WARNINGS;",
+				Expected: []sql.Row{{"Warning", 1265, "Data truncated for column 'v' at row 1"}},
+			},
+			{
+				Query: "SELECT * FROM s ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "abcde", "wxy", []byte("abcd")},
+					{2, "ok", "ok", []byte("ok")},
+					{3, "toolo", "ok", []byte("ok")},
+					{4, "selec", nil, nil},
+				},
+			},
+			{
+				Query:    "SET @@session.sql_mode = 'STRICT_TRANS_TABLES';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "INSERT INTO s VALUES (9, 'abcdefgh', 'x', 'x');",
+				ExpectedErr: sql.ErrDataTooLongForColumn,
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/2172
 		Name:    "non-strict sql_mode stores implicit defaults for omitted columns with no default",
 		Dialect: "mysql",
 		SetUpScript: []string{
