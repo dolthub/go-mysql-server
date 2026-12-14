@@ -805,6 +805,10 @@ var (
 	// ErrPrivilegeCheckFailed is returned when a user does not have the correct privileges to perform an operation.
 	ErrPrivilegeCheckFailed = newMySQLKind("command denied to user %s", 1142, "42000")
 
+	// ErrNonUpdatableTable is returned when the target of an UPDATE or DELETE is not a base table, such as a derived
+	// table, CTE or view.
+	ErrNonUpdatableTable = newMySQLKind("The target table %s of the %s is not updatable", mysql.ERNonUpdateableTable, mysql.SSUnknownSQLState)
+
 	// ErrSpecificAccessDenied is returned when a user lacks a privilege that a
 	// statement requires.
 	ErrSpecificAccessDenied = newMySQLKind("Access denied; you need (at least one of) the %s privilege(s) for this operation", mysql.ERSpecifiedAccessDenied, mysql.SSClientError)

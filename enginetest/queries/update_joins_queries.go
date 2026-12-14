@@ -681,4 +681,32 @@ t1.oid = t2.pid;`,
 			},
 		},
 	},
+	{
+		Dialect: "mysql",
+		Name:    "UPDATE join - alias reuses the name of another table",
+		SetUpScript: []string{
+			"CREATE TABLE w (id INT PRIMARY KEY, v VARCHAR(20))",
+			"CREATE TABLE p (id INT PRIMARY KEY, secretish VARCHAR(20))",
+			"INSERT INTO w VALUES (1, 'w0')",
+			"INSERT INTO p VALUES (1, 'p0')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "UPDATE w AS a JOIN p AS w ON a.id = w.id SET w.secretish = 'p1'",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "UPDATE p AS w JOIN w AS a ON a.id = w.id SET w.secretish = 'p2', a.v = 'w1'",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 2, Info: plan.UpdateInfo{Matched: 2, Updated: 2}}}},
+			},
+			{
+				Query:    "SELECT * FROM w",
+				Expected: []sql.Row{{1, "w1"}},
+			},
+			{
+				Query:    "SELECT * FROM p",
+				Expected: []sql.Row{{1, "p2"}},
+			},
+		},
+	},
 }
