@@ -237,7 +237,8 @@ func (a *AlterEvent) RowIter(ctx *sql.Context, row sql.Row) (sql.RowIter, error)
 	}
 	var err error
 	ed := a.Event
-	eventAlteredTime := ctx.QueryTime().Truncate(time.Second)
+	// Event times are stored in UTC, including the alteration time that a missing STARTS defaults to.
+	eventAlteredTime := ctx.QueryTime().Truncate(time.Second).UTC()
 	sysTz := sql.SystemTimezoneOffset()
 	ed.LastAltered = eventAlteredTime
 	ed.Definer = a.Definer

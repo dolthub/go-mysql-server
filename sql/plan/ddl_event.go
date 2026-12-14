@@ -231,7 +231,8 @@ func (c *CreateEvent) WithExpressions(ctx *sql.Context, exprs ...sql.Expression)
 // RowIter implements the sql.Node interface.
 func (c *CreateEvent) RowIter(ctx *sql.Context, _ sql.Row) (sql.RowIter, error) {
 	// TODO: event time values are evaluated in 'SYSTEM' TZ for now (should be session TZ)
-	eventCreationTime := ctx.QueryTime().Truncate(time.Second)
+	// Event times are stored in UTC, including the creation time that a missing STARTS defaults to.
+	eventCreationTime := ctx.QueryTime().Truncate(time.Second).UTC()
 	eventDefinition, err := c.GetEventDefinition(ctx, eventCreationTime, eventCreationTime, time.Time{}, sql.SystemTimezoneOffset())
 	if err != nil {
 		return nil, err
