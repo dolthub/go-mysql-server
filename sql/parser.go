@@ -280,7 +280,7 @@ func (m *MySqlSchemaFormatter) GenerateCreateTableIndexDefinition(isUnique, isSp
 
 	key := fmt.Sprintf("  %s%s%s%sKEY %s (%s)", unique, spatial, fulltext, vector, m.QuoteIdentifier(indexID), strings.Join(indexCols, ","))
 	if comment != "" {
-		key = fmt.Sprintf("%s COMMENT '%s'", key, comment)
+		key = fmt.Sprintf("%s COMMENT '%s'", key, EscapeSpecialCharactersInComment(comment))
 	}
 	return key, true
 }
@@ -346,6 +346,11 @@ func (m *MySqlSchemaFormatter) FormatColumnDefault(ctx *Context, def *ColumnDefa
 // QuoteIdentifier wraps the specified identifier in backticks and escapes all occurrences of backticks in the
 // identifier by replacing them with double backticks.
 func (m *MySqlSchemaFormatter) QuoteIdentifier(id string) string {
+	return QuoteIdentifier(id)
+}
+
+// QuoteIdentifier quotes |id| with backticks, doubling any backticks inside it.
+func QuoteIdentifier(id string) string {
 	return fmt.Sprintf("`%s`", strings.ReplaceAll(id, "`", "``"))
 }
 
