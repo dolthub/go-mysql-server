@@ -405,7 +405,7 @@ var VariableQueries = []ScriptTest{
 			},
 		},
 	},
-	newGlobalBooleanSystemVariableTest("innodb_adaptive_hash_index", false),
+	newGlobalBooleanSystemVariableScriptTest("innodb_adaptive_hash_index", false),
 	// User variables
 	{
 		Name: "set user var",
@@ -1179,10 +1179,10 @@ var VariablesScriptTests = []ScriptTest{
 	},
 }
 
-// newGlobalBooleanSystemVariableTest builds a script test covering the default
-// value, global-only scope enforcement, invalid-value rejection, and SET GLOBAL
-// updates for a dynamic global boolean system variable.
-func newGlobalBooleanSystemVariableTest(name string, defaultValue bool) ScriptTest {
+// newGlobalBooleanSystemVariableScriptTest builds a ScriptTest covering the
+// default value, global-only scope enforcement, invalid-value rejection, and
+// SET GLOBAL updates for a dynamic global boolean system variable.
+func newGlobalBooleanSystemVariableScriptTest(name string, defaultValue bool) ScriptTest {
 	defaultInt, toggledInt := 0, 1
 	defaultStr, toggledStr := "OFF", "ON"
 	if defaultValue {
