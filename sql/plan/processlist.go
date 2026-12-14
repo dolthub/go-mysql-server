@@ -33,13 +33,15 @@ var processListSchema = sql.Schema{
 // ShowProcessList shows a list of all current running processes.
 type ShowProcessList struct {
 	Database string
+	// ShowAll is true when the caller has PROCESS and may see every user's threads.
+	ShowAll bool
 }
 
 var _ sql.Node = (*ShowProcessList)(nil)
 var _ sql.CollationCoercible = (*ShowProcessList)(nil)
 
 // NewShowProcessList creates a new ProcessList node.
-func NewShowProcessList() *ShowProcessList { return new(ShowProcessList) }
+func NewShowProcessList(showAll bool) *ShowProcessList { return &ShowProcessList{ShowAll: showAll} }
 
 // Children implements the Node interface.
 func (p *ShowProcessList) Children() []sql.Node { return nil }

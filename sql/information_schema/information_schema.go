@@ -1204,7 +1204,17 @@ func keywordsRowIter(ctx *Context, cat Catalog) (RowIter, error) {
 
 // processListRowIter implements the sql.RowIter for the information_schema.PROCESSLIST table.
 func processListRowIter(ctx *Context, c Catalog) (RowIter, error) {
-	processes := ctx.ProcessList.Processes()
+	// Without PROCESS, a user sees only their own threads.
+	showAll := c.AuthorizationHandler().HandleAuth(ctx, nil, sqlparser.AuthInformation{
+		AuthType:   sqlparser.AuthType_PROCESS,
+		TargetType: sqlparser.AuthTargetType_Global,
+	}) == nil
+	var processes []Process
+	for _, proc := range ctx.ProcessList.Processes() {
+		if showAll || ProcessOwnedBy(ctx, proc) {
+			processes = append(processes, proc)
+		}
+	}
 	var rows = make([]Row, len(processes))
 
 	for i, proc := range processes {

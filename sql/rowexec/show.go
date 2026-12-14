@@ -111,7 +111,12 @@ func (b *BaseBuilder) buildShowWarnings(ctx *sql.Context, n plan.ShowWarnings, r
 }
 
 func (b *BaseBuilder) buildShowProcessList(ctx *sql.Context, n *plan.ShowProcessList, row sql.Row) (sql.RowIter, error) {
-	processes := ctx.ProcessList.Processes()
+	var processes []sql.Process
+	for _, proc := range ctx.ProcessList.Processes() {
+		if n.ShowAll || sql.ProcessOwnedBy(ctx, proc) {
+			processes = append(processes, proc)
+		}
+	}
 	var rows = make([]sql.Row, len(processes))
 
 	for i, proc := range processes {
