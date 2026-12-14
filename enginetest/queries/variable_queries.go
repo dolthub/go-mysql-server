@@ -405,6 +405,7 @@ var VariableQueries = []ScriptTest{
 			},
 		},
 	},
+	// https://github.com/dolthub/dolt/issues/11272
 	newGlobalBooleanSystemVariableScriptTest("innodb_adaptive_hash_index", false),
 	// User variables
 	{
@@ -1179,9 +1180,11 @@ var VariablesScriptTests = []ScriptTest{
 	},
 }
 
-// newGlobalBooleanSystemVariableScriptTest builds a ScriptTest covering the
-// default value, global-only scope enforcement, invalid-value rejection, and
-// SET GLOBAL updates for a dynamic global boolean system variable.
+// newGlobalBooleanSystemVariableScriptTest returns a ScriptTest for the
+// global-only boolean system variable |name| with default |defaultValue|.
+//
+// The test checks default reads, session-scope errors, invalid-value
+// rejection, SET GLOBAL updates, and DEFAULT resets.
 func newGlobalBooleanSystemVariableScriptTest(name string, defaultValue bool) ScriptTest {
 	defaultInt, toggledInt := 0, 1
 	defaultStr, toggledStr := "OFF", "ON"
