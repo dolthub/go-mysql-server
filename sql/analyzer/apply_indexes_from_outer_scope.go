@@ -165,7 +165,14 @@ func correlatedLookup(
 			if tbl == nil {
 				return nil, nil
 			}
-			rows, ok, err := rowsPerKey(ctx, a.Catalog, tbl, idx, len(keyExpr))
+			var tblNode sql.TableNode
+			switch n := tableNode.(type) {
+			case sql.TableNode:
+				tblNode = n
+			case *plan.TableAlias:
+				tblNode, _ = n.Child.(sql.TableNode)
+			}
+			rows, ok, err := rowsPerKey(ctx, a.Catalog, tblNode, tbl, idx, len(keyExpr))
 			if err != nil {
 				return nil, err
 			}
@@ -184,8 +191,13 @@ func correlatedLookup(
 
 // rowsPerKey estimates the rows of |tbl| that share one value of the first |prefix| columns of |idx|, from the
 // statistic of that prefix, or of the whole index when there is none (which can only underestimate).
-func rowsPerKey(ctx *sql.Context, statsProvider sql.StatsProvider, tbl sql.Table, idx sql.Index, prefix int) (float64, bool, error) {
+func rowsPerKey(ctx *sql.Context, statsProvider sql.StatsProvider, tblNode sql.TableNode, tbl sql.Table, idx sql.Index, prefix int) (float64, bool, error) {
 	schName, dbName := tableStatNames(tbl)
+	if tblNode != nil {
+		if db := tblNode.Database(); db != nil {
+			dbName = db.Name()
+		}
+	}
 	statistics, err := statsProvider.GetTableStats(ctx, schName, dbName, tbl)
 	if err != nil {
 		return 0, false, err

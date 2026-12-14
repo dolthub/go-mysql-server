@@ -1534,7 +1534,7 @@ WHERE sub.region = 'West';`,
 					" │   ├─ cacheable: false\n" +
 					" │   ├─ alias-string: select max(m.sent) from mail as m where m.sender = p.address and m.mine = 0\n" +
 					" │   └─ Project\n" +
-					" │       ├─ columns: [max(m.sent):3!null]\n" +
+					" │       ├─ columns: [max(m.sent):3]\n" +
 					" │       └─ GroupBy\n" +
 					" │           ├─ select: MAX(m.sent:5!null)\n" +
 					" │           ├─ group: \n" +
@@ -1561,7 +1561,7 @@ WHERE sub.region = 'West';`,
 					"     │   ├─ cacheable: false\n" +
 					"     │   ├─ alias-string: select max(m.sent) from mail as m where m.sender = p.address and m.mine = 0\n" +
 					"     │   └─ Project\n" +
-					"     │       ├─ columns: [max(m.sent):2!null]\n" +
+					"     │       ├─ columns: [max(m.sent):2]\n" +
 					"     │       └─ GroupBy\n" +
 					"     │           ├─ select: MAX(m.sent:4!null)\n" +
 					"     │           ├─ group: \n" +
@@ -1734,7 +1734,7 @@ WHERE sub.region = 'West';`,
 					" │   ├─ cacheable: false\n" +
 					" │   ├─ alias-string: select max(m.sent) from mail as m where m.id = 2 and m.sender = p.address\n" +
 					" │   └─ Project\n" +
-					" │       ├─ columns: [max(m.sent):3!null]\n" +
+					" │       ├─ columns: [max(m.sent):3]\n" +
 					" │       └─ GroupBy\n" +
 					" │           ├─ select: MAX(m.sent:5!null)\n" +
 					" │           ├─ group: \n" +
@@ -1757,7 +1757,7 @@ WHERE sub.region = 'West';`,
 					"     │   ├─ cacheable: false\n" +
 					"     │   ├─ alias-string: select max(m.sent) from mail as m where m.id = 2 and m.sender = p.address\n" +
 					"     │   └─ Project\n" +
-					"     │       ├─ columns: [max(m.sent):2!null]\n" +
+					"     │       ├─ columns: [max(m.sent):2]\n" +
 					"     │       └─ GroupBy\n" +
 					"     │           ├─ select: MAX(m.sent:4!null)\n" +
 					"     │           ├─ group: \n" +
