@@ -525,7 +525,7 @@ func unionLookupsFor(ctx *sql.Context, inner sql.Node, filters []sql.Expression)
 				continue
 			}
 			filter := expression.NewEquals(child, pair[1])
-			if pushed, ok := pushdownFilterIntoUnion(ctx, u, filter, keyCols); ok && unionBranchesIndexed(ctx, pushed, filter) {
+			if pushed, ok := pushdownFilterIntoUnion(ctx, u, filter, keyCols); ok && unionBranchesIndexed(ctx, pushed) {
 				return true
 			}
 		}

@@ -184,10 +184,10 @@ func pushdownSubqueryAliasFilters(ctx *sql.Context, a *Analyzer, n sql.Node, sco
 
 // unionBranchesIndexed reports whether, in each branch of |u|, the filter placed under the branch's projections
 // equates a column with the outer key and that column's table has an index starting with it.
-func unionBranchesIndexed(ctx *sql.Context, u *plan.SetOp, filter sql.Expression) bool {
+func unionBranchesIndexed(ctx *sql.Context, u *plan.SetOp) bool {
 	for _, branch := range []sql.Node{u.Left(), u.Right()} {
 		if s, ok := branch.(*plan.SetOp); ok {
-			if !unionBranchesIndexed(ctx, s, filter) {
+			if !unionBranchesIndexed(ctx, s) {
 				return false
 			}
 			continue
@@ -233,6 +233,12 @@ func unionBranchesIndexed(ctx *sql.Context, u *plan.SetOp, filter sql.Expression
 		}
 		found := false
 		for _, idx := range indexes {
+			if idx.IsSpatial() || idx.IsFullText() || idx.IsVector() {
+				continue
+			}
+			if partial, ok := idx.(sql.PartialIndex); ok && partial.Predicate() != "" {
+				continue
+			}
 			if exprs := idx.Expressions(); len(exprs) > 0 && strings.EqualFold(exprs[0], table.Name()+"."+col.Name()) {
 				found = true
 				break
