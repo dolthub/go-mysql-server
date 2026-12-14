@@ -15,7 +15,6 @@
 package queries
 
 import (
-	"fmt"
 	"math"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -405,8 +404,56 @@ var VariableQueries = []ScriptTest{
 			},
 		},
 	},
-	// https://github.com/dolthub/dolt/issues/11272
-	newGlobalBooleanSystemVariableScriptTest("innodb_adaptive_hash_index", false),
+	{
+		// https://github.com/dolthub/dolt/issues/11272
+		Name: "innodb_adaptive_hash_index",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT @@innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "SHOW GLOBAL VARIABLES WHERE Variable_name = 'innodb_adaptive_hash_index';",
+				Expected: []sql.Row{{"innodb_adaptive_hash_index", "OFF"}},
+			},
+			{
+				Query:       "SELECT @@SESSION.innodb_adaptive_hash_index;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET SESSION innodb_adaptive_hash_index = ON;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET innodb_adaptive_hash_index = ON;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET GLOBAL innodb_adaptive_hash_index = 'invalid';",
+				ExpectedErr: sql.ErrInvalidSystemVariableValue,
+			},
+			{
+				Query:    "SET GLOBAL innodb_adaptive_hash_index = ON;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT @@GLOBAL.innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SHOW GLOBAL VARIABLES WHERE Variable_name = 'innodb_adaptive_hash_index';",
+				Expected: []sql.Row{{"innodb_adaptive_hash_index", "ON"}},
+			},
+			{
+				Query:    "SET GLOBAL innodb_adaptive_hash_index = DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT @@GLOBAL.innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{0}},
+			},
+		},
+	},
 	// User variables
 	{
 		Name: "set user var",
@@ -1178,67 +1225,4 @@ var VariablesScriptTests = []ScriptTest{
 			},
 		},
 	},
-}
-
-// newGlobalBooleanSystemVariableScriptTest returns a ScriptTest for the
-// global-only boolean system variable |name| with default |defaultValue|.
-//
-// The test checks default reads, session-scope errors, invalid-value
-// rejection, SET GLOBAL updates, and DEFAULT resets.
-func newGlobalBooleanSystemVariableScriptTest(name string, defaultValue bool) ScriptTest {
-	defaultInt, toggledInt := 0, 1
-	defaultStr, toggledStr := "OFF", "ON"
-	if defaultValue {
-		defaultInt, toggledInt = 1, 0
-		defaultStr, toggledStr = "ON", "OFF"
-	}
-	return ScriptTest{
-		Name: name,
-		Assertions: []ScriptTestAssertion{
-			{
-				Query:    fmt.Sprintf("SELECT @@%s;", name),
-				Expected: []sql.Row{{defaultInt}},
-			},
-			{
-				Query:    fmt.Sprintf("SHOW GLOBAL VARIABLES WHERE Variable_name = '%s';", name),
-				Expected: []sql.Row{{name, defaultStr}},
-			},
-			{
-				Query:       fmt.Sprintf("SELECT @@SESSION.%s;", name),
-				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
-			},
-			{
-				Query:       fmt.Sprintf("SET SESSION %s = %s;", name, toggledStr),
-				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
-			},
-			{
-				Query:       fmt.Sprintf("SET %s = %s;", name, toggledStr),
-				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
-			},
-			{
-				Query:       fmt.Sprintf("SET GLOBAL %s = 'invalid';", name),
-				ExpectedErr: sql.ErrInvalidSystemVariableValue,
-			},
-			{
-				Query:    fmt.Sprintf("SET GLOBAL %s = %s;", name, toggledStr),
-				Expected: []sql.Row{{types.NewOkResult(0)}},
-			},
-			{
-				Query:    fmt.Sprintf("SELECT @@GLOBAL.%s;", name),
-				Expected: []sql.Row{{toggledInt}},
-			},
-			{
-				Query:    fmt.Sprintf("SHOW GLOBAL VARIABLES WHERE Variable_name = '%s';", name),
-				Expected: []sql.Row{{name, toggledStr}},
-			},
-			{
-				Query:    fmt.Sprintf("SET GLOBAL %s = DEFAULT;", name),
-				Expected: []sql.Row{{types.NewOkResult(0)}},
-			},
-			{
-				Query:    fmt.Sprintf("SELECT @@GLOBAL.%s;", name),
-				Expected: []sql.Row{{defaultInt}},
-			},
-		},
-	}
 }
