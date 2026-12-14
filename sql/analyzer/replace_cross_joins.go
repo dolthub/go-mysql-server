@@ -60,6 +60,10 @@ func joinSideOf(ctx *sql.Context, e sql.Expression, lCols, rCols sql.Schema) (le
 			}
 		case *plan.Subquery, sql.Aggregation, sql.WindowAggregation, sql.NonDeterministicExpression:
 			other = true
+		case sql.RowIterExpression:
+			if e.ReturnsRowIter() {
+				other = true
+			}
 		}
 		return !other
 	})
