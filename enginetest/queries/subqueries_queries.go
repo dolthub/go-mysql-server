@@ -804,6 +804,36 @@ AND id NOT IN (SELECT item_id FROM tags WHERE tag = 'x')`,
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name: "ORDER BY with DISTINCT on scalar subqueries and derived tables",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT);",
+			"INSERT INTO t VALUES (1, 1), (2, 2), (3, 4), (4, 3), (5, 1), (6, 7), (7, 2), (8, 0);",
+			"CREATE TABLE w (id INT PRIMARY KEY, g INT NOT NULL, k INT NOT NULL);",
+			"INSERT INTO w VALUES (1, 0, 0), (2, 0, 1), (3, 0, 2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Dialect:  "mysql",
+				Query:    "SELECT DISTINCT (SELECT MAX(k) FROM w WHERE w.g = t.a) FROM t ORDER BY 1;",
+				Expected: []sql.Row{{nil}, {2}},
+			},
+			{
+				Dialect:  "mysql",
+				Query:    "SELECT DISTINCT (SELECT MAX(k) FROM w WHERE w.g = t.a) AS mk FROM t ORDER BY 1;",
+				Expected: []sql.Row{{nil}, {2}},
+			},
+			{
+				Query:    "SELECT d.id AS x FROM (SELECT id FROM t) d ORDER BY 1 LIMIT 3;",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT DISTINCT d.id AS x FROM (SELECT id FROM t) d ORDER BY d.id LIMIT 3;",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+		},
+	},
 }
 
 // SQLLogicSubqueryTests is a list of all the logic tests that are run against the sql engine.
