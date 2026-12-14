@@ -386,4 +386,42 @@ var OrderingScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name:    "ORDER BY expression with DISTINCT distinguishes cross-database tables",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE DATABASE db1;",
+			"CREATE DATABASE db2;",
+			"CREATE TABLE db1.t (id INT PRIMARY KEY, a INT);",
+			"CREATE TABLE db2.t (id INT PRIMARY KEY, a INT);",
+			"INSERT INTO db1.t VALUES (1, 2), (2, 1);",
+			"INSERT INTO db2.t VALUES (1, 1), (2, 2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT DISTINCT ABS(db1.t.a) AS x, ABS(db2.t.a) AS y FROM db1.t JOIN db2.t ON db1.t.id = db2.t.id ORDER BY ABS(db2.t.a);",
+				Expected: []sql.Row{{2, 1}, {1, 2}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name:    "SQL_CALC_FOUND_ROWS with DISTINCT and ORDER BY LIMIT 1",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE counts (a INT);",
+			"INSERT INTO counts VALUES (1), (1), (2), (3);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT SQL_CALC_FOUND_ROWS DISTINCT a AS x FROM counts ORDER BY a LIMIT 1;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT FOUND_ROWS();",
+				Expected: []sql.Row{{3}},
+			},
+		},
+	},
 }

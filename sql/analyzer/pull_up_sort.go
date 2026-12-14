@@ -2,6 +2,8 @@ package analyzer
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
@@ -89,22 +91,19 @@ func pullUpSortAboveDistinct(ctx *sql.Context, d *plan.Distinct, parent sql.Node
 			j, found = byId[ide.Id()]
 		}
 		if !found {
-			target := unwrapAliasExpr(sc.Expr)
-			if target == nil || transform.InspectExpr(ctx, target, func(ctx *sql.Context, child sql.Expression) bool {
-				nd, ok := child.(sql.NonDeterministicExpression)
-				return ok && nd.IsNonDeterministic()
-			}) {
+			key, ok := exprKey(ctx, unwrapAliasExpr(sc.Expr))
+			if !ok {
 				return nil, false, nil
 			}
 			if byExpr == nil {
 				byExpr = make(map[string]int, len(proj.Projections))
 				for k, pe := range slices.Backward(proj.Projections) {
-					if e := unwrapAliasExpr(pe); e != nil {
-						byExpr[e.String()] = k
+					if pk, ok := exprKey(ctx, unwrapAliasExpr(pe)); ok {
+						byExpr[pk] = k
 					}
 				}
 			}
-			if j, found = byExpr[target.String()]; !found {
+			if j, found = byExpr[key]; !found {
 				return nil, false, nil
 			}
 		}
@@ -136,6 +135,36 @@ func pullUpSortAboveDistinct(ctx *sql.Context, d *plan.Distinct, parent sql.Node
 		return nil, false, err
 	}
 	return plan.NewSort(newConds, plan.NewDistinct(newProj)), true, nil
+}
+
+// exprKey builds a canonical key for |e| from its string form and every bound
+// [expression.GetField] ID in traversal order. It returns false when |e| is
+// nil, non-deterministic, contains a subquery, or has an unbound field ID.
+func exprKey(ctx *sql.Context, e sql.Expression) (string, bool) {
+	if e == nil {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString(e.String())
+	if transform.InspectExpr(ctx, e, func(_ *sql.Context, child sql.Expression) bool {
+		if nd, ok := child.(sql.NonDeterministicExpression); ok && nd.IsNonDeterministic() {
+			return true
+		}
+		switch c := child.(type) {
+		case *plan.Subquery:
+			return true
+		case *expression.GetField:
+			if c.Id() == 0 {
+				return true
+			}
+			b.WriteByte(0)
+			b.WriteString(strconv.Itoa(int(c.Id())))
+		}
+		return false
+	}) {
+		return "", false
+	}
+	return b.String(), true
 }
 
 // unwrapAliasExpr returns the child expression of |e| when |e| is an
