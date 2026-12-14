@@ -259,7 +259,7 @@ func isInjectiveLookup(ctx *sql.Context, idx *Index, joinBase *JoinBase, keyExpr
 	}
 	// A key for every column of a unique index finds at most one row for each left row, whatever expressions of the
 	// left row the key values are, unless a null-safe key column can match several NULLs.
-	if len(keyExprs) == len(idx.Cols()) && !slices.Contains(nullMask, true) {
+	if len(keyExprs) > 0 && len(keyExprs) == len(idx.Cols()) && !slices.Contains(nullMask, true) {
 		return true
 	}
 
