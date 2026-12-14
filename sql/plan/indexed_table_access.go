@@ -747,6 +747,26 @@ func (lb *LookupBuilder) GetZeroKey(ctx *sql.Context) lookupBuilderKey {
 	return key
 }
 
+// primaryIndexID is the index identifier used for primary key indexes.
+const primaryIndexID = "PRIMARY"
+
+// PrimaryKeyOrder implements [sql.PrimaryKeyOrderer].
+func (i *IndexedTableAccess) PrimaryKeyOrder(ctx *sql.Context) ([]int, bool, error) {
+	if !i.IsStatic() {
+		return nil, false, nil
+	}
+	lookup, ok, err := i.GetLookup(ctx, nil)
+	if err != nil || !ok || lookup.IsReverse {
+		return nil, false, err
+	}
+	idx := i.Index()
+	if idx == nil || !strings.EqualFold(idx.ID(), primaryIndexID) {
+		return nil, false, nil
+	}
+	keys, ok := tablePrimaryKeyOrder(ctx, i)
+	return keys, ok, nil
+}
+
 func (lb *LookupBuilder) Index() sql.Index {
 	return lb.index
 }

@@ -76,3 +76,8 @@ func (o Offset) String() string {
 	_ = pr.WriteChildren(o.Child.String())
 	return pr.String()
 }
+
+// PrimaryKeyOrder implements [sql.PrimaryKeyOrderer].
+func (o *Offset) PrimaryKeyOrder(ctx *sql.Context) ([]int, bool, error) {
+	return childPrimaryKeyOrder(ctx, o.Child)
+}

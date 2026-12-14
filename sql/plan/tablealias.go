@@ -157,3 +157,8 @@ func (t *TableAlias) WithName(name string) sql.Node {
 	nt.name = name
 	return &nt
 }
+
+// PrimaryKeyOrder implements [sql.PrimaryKeyOrderer].
+func (t *TableAlias) PrimaryKeyOrder(ctx *sql.Context) ([]int, bool, error) {
+	return childPrimaryKeyOrder(ctx, t.Child)
+}
