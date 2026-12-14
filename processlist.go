@@ -133,8 +133,6 @@ func (pl *ProcessList) BeginQuery(
 	pl.mu.Lock()
 	defer pl.mu.Unlock()
 
-	pl.statusVariables().IncrementGlobal("Threads_running", 1)
-
 	id := ctx.Session.ID()
 	pid := ctx.Pid()
 	p := pl.procs[id]
@@ -144,6 +142,12 @@ func (pl *ProcessList) BeginQuery(
 	if _, ok := pl.byQueryPid[pid]; ok {
 		return nil, sql.ErrPidAlreadyUsed.New(pid)
 	}
+	// A session runs one statement at a time.
+	if p.QueryPid != 0 {
+		return nil, errors.New("internal error: attempt to begin query on connection which was already running one")
+	}
+
+	pl.statusVariables().IncrementGlobal("Threads_running", 1)
 
 	newCtx, cancel := context.WithCancel(ctx)
 	ctx = ctx.WithContext(newCtx)
