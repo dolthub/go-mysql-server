@@ -265,6 +265,15 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 		return nil, nil
 	}
 
+	// The jsonpath library mishandles a member wildcard followed by more legs: it
+	// reads $.*[0] as a lookup of a member literally named "*", and $.*.* as a
+	// single .*. Evaluate such paths here.
+	if strings.Contains(path, "*") {
+		if result, handled, err := lookupMemberWildcard(j, path); handled {
+			return result, err
+		}
+	}
+
 	// The jsonpath library has different behavior for key lookups on arrays and array indexes on non-arrays.
 	// jsonpath allows paths that MySQL doesn't. We must detect those here.
 	if pathCannotMatch(j, path) {
@@ -356,6 +365,139 @@ func pathCannotMatch(document interface{}, path string) bool {
 			return false
 		}
 	}
+}
+
+// lookupMemberWildcard evaluates a path in which the member wildcard .* is
+// followed by more legs. MySQL applies the legs after the wildcard to every
+// member, in its member order (see [sortKeys]), and returns all matches as one
+// array, or SQL NULL when nothing matches. handled is false when the path has no
+// such wildcard, or when a leg before it is one the scanner does not model; the
+// caller then evaluates the path as before.
+func lookupMemberWildcard(document interface{}, path string) (result SearchableJSON, handled bool, err error) {
+	if !strings.HasPrefix(path, "$") {
+		return nil, false, nil
+	}
+	scanner := jsonPathScanner{path: path, position: 1}
+	current := document
+	for {
+		switch leg := scanner.next(); leg.kind {
+		case legMember:
+			object, isObject := current.(JsonObject)
+			if !isObject {
+				return nil, true, nil
+			}
+			child, exists := object[leg.member]
+			if !exists {
+				return nil, true, nil
+			}
+			current = child
+		case legIndex:
+			array, isArray := current.(JsonArray)
+			if !isArray {
+				// MySQL auto-wraps a non-array, so only index 0 selects the value.
+				if leg.index != 0 {
+					return nil, true, nil
+				}
+				continue
+			}
+			if leg.index >= len(array) {
+				return nil, true, nil
+			}
+			current = array[leg.index]
+		case legMemberWildcard:
+			rest := path[scanner.position:]
+			if rest == "" || (rest[0] != '.' && rest[0] != '[') {
+				// A trailing .* is left to the jsonpath library, and so is
+				// anything that is not a well-formed leg after it.
+				return nil, false, nil
+			}
+			object, isObject := current.(JsonObject)
+			if !isObject {
+				return nil, true, nil
+			}
+			matches := JsonArray{}
+			for _, key := range sortKeys(object) {
+				matches, err = appendMatches(matches, object[key], scanner)
+				if err != nil {
+					return nil, true, err
+				}
+			}
+			if len(matches) == 0 {
+				return nil, true, nil
+			}
+			return JSONDocument{Val: matches}, true, nil
+		default:
+			return nil, false, nil
+		}
+	}
+}
+
+// appendMatches applies the legs that |scanner| has not read yet to |value| and
+// appends every match to |matches|, in MySQL's order. Member accesses, indices
+// and member wildcards are walked here; the first leg the scanner does not
+// model, such as [*] or a range, hands the remaining path to lookupJson.
+func appendMatches(matches JsonArray, value interface{}, scanner jsonPathScanner) (JsonArray, error) {
+	for {
+		rest := scanner.path[scanner.position:]
+		switch leg := scanner.next(); leg.kind {
+		case legEnd:
+			return append(matches, value), nil
+		case legMember:
+			object, isObject := value.(JsonObject)
+			if !isObject {
+				return matches, nil
+			}
+			child, exists := object[leg.member]
+			if !exists {
+				return matches, nil
+			}
+			value = child
+		case legIndex:
+			array, isArray := value.(JsonArray)
+			if !isArray {
+				// MySQL auto-wraps a non-array, so index 0 selects the value itself.
+				if leg.index != 0 {
+					return matches, nil
+				}
+				continue
+			}
+			if leg.index >= len(array) {
+				return matches, nil
+			}
+			value = array[leg.index]
+		case legMemberWildcard:
+			object, isObject := value.(JsonObject)
+			if !isObject {
+				return matches, nil
+			}
+			var err error
+			for _, key := range sortKeys(object) {
+				matches, err = appendMatches(matches, object[key], scanner)
+				if err != nil {
+					return nil, err
+				}
+			}
+			return matches, nil
+		default:
+			document, err := lookupJson(value, "$"+rest)
+			if err != nil || document == nil {
+				return matches, err
+			}
+			found := document.(JSONDocument).Val
+			if multiple, isArray := found.(JsonArray); isArray && pathIsMultiValued(rest) {
+				return append(matches, multiple...), nil
+			}
+			return append(matches, found), nil
+		}
+	}
+}
+
+// pathIsMultiValued reports whether |rest| contains a leg that can select more
+// than one value: an array-cell or member wildcard, the ** ellipsis, or a range.
+// lookupJson returns the matches of such a path as an array, which the caller
+// flattens into its own.
+func pathIsMultiValued(rest string) bool {
+	return strings.Contains(rest, "*") || strings.Contains(rest, " to ")
 }
 
 // jsonPathLegKind classifies one leg of a JSON path. See [jsonPathScanner].
