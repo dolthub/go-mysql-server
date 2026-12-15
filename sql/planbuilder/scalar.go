@@ -139,6 +139,9 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 		dbName := strings.ToLower(v.Qualifier.DbQualifier.String())
 		tblName := strings.ToLower(v.Qualifier.Name.String())
 		colName := strings.ToLower(v.Name.String())
+		if colName == "j" {
+			print()
+		}
 		c, ok := inScope.resolveColumn(dbName, tblName, colName, true, false)
 		if !ok {
 			if aliasedExpr, ok := inScope.selectAliases[colName]; ok {
@@ -225,6 +228,9 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 				err := sql.ErrColumnNotFound.New(v)
 				b.handleErr(err)
 			}
+		}
+		if c.table == "t1" && c.col == "j" {
+			print()
 		}
 
 		origTbl := b.getOrigTblName(inScope.node, c.table)

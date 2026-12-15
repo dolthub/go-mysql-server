@@ -193,29 +193,30 @@ func TestSingleQueryPrepared(t *testing.T) {
 
 // Convenience test for debugging a single query. Unskip and set to the desired query.
 func TestSingleScript(t *testing.T) {
-	t.Skip()
+	//t.Skip()
 	var scripts = []queries.ScriptTest{
 		{
 			Name: "Parse table name as column",
 			SetUpScript: []string{
-				`CREATE TABLE test (pk INT PRIMARY KEY, v1 VARCHAR(255));`,
-				`INSERT INTO test VALUES (1, 'a'), (2, 'b');`,
+				"create table t1 (id int primary key, i int, j int, constraint chk check (j is null));",
+				"insert into t1 values (1, 10, null);",
+				"create table t2 (id int primary key, i int);",
+				"insert into t2 values (1, 1);",
 			},
 			Assertions: []queries.ScriptTestAssertion{
 				{
-					Query:    "SELECT temporarytesting(t) FROM test AS t;",
+					Skip:     true,
+					Query:    "update t1 join t2 on t1.id = t2.id set t1.i = t2.i",
 					Expected: []sql.Row{},
 				},
 				{
-					Query:    "SELECT temporarytesting(test) FROM test;",
+					//Skip:     true,
+					Query:    "update t1 tt join t2 on tt.id = t2.id set tt.i = t2.i",
 					Expected: []sql.Row{},
 				},
 				{
-					Query:    "SELECT temporarytesting(pk, test) FROM test;",
-					Expected: []sql.Row{},
-				},
-				{
-					Query:    "SELECT temporarytesting(v1, test, pk) FROM test;",
+					Skip:     true,
+					Query:    "update t1 tt set tt.i = 1",
 					Expected: []sql.Row{},
 				},
 			},

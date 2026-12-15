@@ -569,6 +569,7 @@ func (s *idxScope) visitSelf(ctx *sql.Context, n sql.Node) error {
 		srcScope := s.childScopes[0]
 		// schema is |old_row|-|new_row|; checks only receive half
 		newScope.columns = append(newScope.columns, srcScope.columns[:len(srcScope.columns)/2]...)
+		newScope.ids = append(newScope.ids, srcScope.ids...) // TODO: like this?
 		for _, c := range n.Checks() {
 			newE := fixExprToScope(ctx, c.Expr, newScope)
 			newCheck := *c
@@ -822,6 +823,13 @@ func fixExprToScope(ctx *sql.Context, e sql.Expression, scopes ...*idxScope) sql
 			//  don't have the destination schema, and column references in default values are determined in the build phase)
 
 			// TODO: If we don't find a valid index for a field, we should report an error
+			if e.String() == "t1.j" {
+				print() // TODO: we can't find a match for this column in the expression; it should be 2
+			}
+			if e.String() == "tt.j" {
+				print()
+			}
+
 			idx, _ := newScope.getIdxId(e.Id(), e.String())
 			if idx >= 0 {
 				return e.WithIndex(idx), transform.NewTree, nil
