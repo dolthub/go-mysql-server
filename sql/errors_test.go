@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	"github.com/dolthub/vitess/go/mysql"
-
-	"github.com/dolthub/go-mysql-server/internal/regex"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dolthub/go-mysql-server/internal/regex"
 )
 
 func TestSQLErrorCast(t *testing.T) {
