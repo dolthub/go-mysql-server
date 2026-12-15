@@ -150,8 +150,7 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			innerObj = c.data[c.pos]
 		}
 
-		// A path that matched nothing leaves one row whose columns are all NULL (MySQL's NESTED PATH without a match),
-		// ordinality included, unlike a matched JSON null.
+		// A path that matched nothing leaves one row whose NESTED columns are all NULL
 		noMatch := c.err != nil
 		var row sql.Row
 		for i, col := range c.Cols {
@@ -167,7 +166,7 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			return row, nil
 		}
 
-		if c.NextSibling() {
+		if noMatch || c.NextSibling() {
 			for _, col := range c.Cols {
 				col.Reset()
 			}
