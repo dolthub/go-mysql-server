@@ -291,6 +291,10 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 						row = convertDataAndWarn(ctx, i.schema, row, idx, converted, cErr)
 					}
 					continue
+				} else if sql.ErrLengthBeyondLimit.Is(cErr) && !sql.LoadSqlMode(ctx).Strict() {
+					row[idx] = converted
+					ctx.Warn(mysql.ERWarnDataTruncated, "%s", types.ErrDataTruncatedForColumnAtRow.New(col.Name, i.rowNumber).Error())
+					continue
 				} else {
 					// Fill in error with information
 					switch {
@@ -720,7 +724,12 @@ func (i *insertIter) validateNullability(ctx *sql.Context, dstSchema sql.Schema,
 			// In the case of an IGNORE we set the nil value to a default and add a warning
 			if !i.ignore || i.ignoreMode == sql.InsertIgnoreModeDuplicateKeysOnly {
 				if i.deferredDefaults.Contains(count) {
-					return sql.ErrFieldNoDefaultValue.New(col.Name)
+					// Non-strict mode stores the type's implicit default for an omitted column with no default.
+					if err := sql.StrictError(ctx, sql.ErrFieldNoDefaultValue.New(col.Name)); err != nil {
+						return err
+					}
+					row[count] = col.Type.Zero()
+					continue
 				}
 				return sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)
 			}

@@ -305,8 +305,36 @@ func TestStringCreateStringInvalidBaseTypes(t *testing.T) {
 	}
 }
 
+// sqlModeSession reports a fixed sql_mode, since this package cannot import the system variable registry.
+type sqlModeSession struct {
+	*sql.BaseSession
+	sqlMode string
+}
+
+func (s sqlModeSession) GetSessionVariable(ctx *sql.Context, name string) (interface{}, error) {
+	if strings.EqualFold(name, sql.SqlModeSessionVar) {
+		return s.sqlMode, nil
+	}
+	return s.BaseSession.GetSessionVariable(ctx, name)
+}
+
+func newContextWithSqlMode(sqlMode string) *sql.Context {
+	return sql.NewContext(context.Background(), sql.WithSession(sqlModeSession{BaseSession: sql.NewBaseSession(), sqlMode: sqlMode}))
+}
+
+func TestStringConvertInvalidUTF8IsStrictByDefault(t *testing.T) {
+	invalidUTF8 := []byte{0x98, 0x76, 0x54}
+	_, _, err := MustCreateStringWithDefaults(sqltypes.VarChar, 10).Convert(sql.NewEmptyContext(), invalidUTF8)
+	require.Error(t, err)
+
+	val, _, err := MustCreateStringWithDefaults(sqltypes.VarChar, 10).Convert(newContextWithSqlMode(""), invalidUTF8)
+	require.NoError(t, err)
+	assert.Equal(t, "", val)
+}
+
 func TestStringConvert(t *testing.T) {
-	ctx := sql.NewEmptyContext()
+	// The invalid UTF-8 cases below expect non-strict truncation.
+	ctx := newContextWithSqlMode("")
 	tests := []struct {
 		typ         sql.StringType
 		val         interface{}
