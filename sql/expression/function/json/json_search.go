@@ -18,9 +18,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dolthub/jsonpath"
-	"gopkg.in/src-d/go-errors.v1"
-
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -284,9 +281,16 @@ func (j *JSONSearch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	seen := make(map[string]struct{})
 	var results []string
 	for _, path := range paths {
-		js, err := jsonpath.JsonPathLookup(val, path)
-		if err != nil && !errors.Is(err, jsonpath.ErrKeyError) {
+		resWrapper, err := types.LookupJSONValue(ctx, types.JSONDocument{Val: val}, path)
+		if err != nil {
 			return nil, err
+		}
+		var js interface{}
+		if resWrapper != nil {
+			js, err = resWrapper.ToInterface(ctx)
+			if err != nil {
+				return nil, err
+			}
 		}
 
 		// Special Case: drop $[*] from path
@@ -309,13 +313,10 @@ func (j *JSONSearch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	}
 
 	// Need to format single results as JSON strings, and multiple results as JSON arrays of strings
-	var finalResults interface{}
 	if len(results) == 1 {
-		finalResults = fmt.Sprintf(`"%s"`, results[0])
-	} else {
-		finalResults = results
+		return types.JSONDocument{Val: results[0]}, nil
 	}
-	finalResults, _, err = types.JSON.Convert(ctx, finalResults)
+	finalResults, _, err := types.JSON.Convert(ctx, results)
 	if err != nil {
 		return nil, err
 	}
