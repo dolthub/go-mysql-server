@@ -908,6 +908,142 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
+		Name: "Database and table visibility in SHOW and information_schema",
+		SetUpScript: []string{
+			"CREATE DATABASE secretdb;",
+			"CREATE TABLE secretdb.secret_tbl (pk BIGINT PRIMARY KEY);",
+			"CREATE TABLE mydb.visible (pk BIGINT PRIMARY KEY, v INT, INDEX idx_v (v), CONSTRAINT chk_v CHECK (v > 0));",
+			"CREATE TABLE mydb.hidden (pk BIGINT PRIMARY KEY, h INT, INDEX idx_h (h), CONSTRAINT chk_h CHECK (h > 0));",
+			"CREATE USER tester@localhost;",
+			"GRANT SELECT ON mydb.visible TO tester@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SHOW DATABASES;",
+				Expected: []sql.Row{
+					{"information_schema"},
+					{"mydb"},
+					{"mysql"},
+				},
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "USE secretdb;",
+				ExpectedErr: sql.ErrDatabaseAccessDeniedForUser,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "SHOW TABLES FROM secretdb;",
+				ExpectedErr: sql.ErrDatabaseAccessDeniedForUser,
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SHOW TABLES FROM mydb;",
+				Expected: []sql.Row{
+					{"visible"},
+				},
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "SHOW CREATE TABLE mydb.hidden;",
+				ExpectedErr: sql.ErrTableAccessDeniedForUser,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "DESCRIBE mydb.hidden;",
+				ExpectedErr: sql.ErrTableAccessDeniedForUser,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "SHOW INDEX FROM mydb.hidden;",
+				ExpectedErr: sql.ErrTableAccessDeniedForUser,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "SHOW CREATE TABLE mysql.user;",
+				ExpectedErr: sql.ErrDatabaseAccessDeniedForUser,
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT schema_name FROM information_schema.schemata ORDER BY schema_name;",
+				Expected: []sql.Row{
+					{"information_schema"},
+					{"mydb"},
+				},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT table_name FROM information_schema.tables WHERE table_schema = 'mydb';",
+				Expected: []sql.Row{
+					{"visible"},
+				},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'secretdb';",
+				Expected: []sql.Row{},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema = 'mydb';",
+				Expected: []sql.Row{
+					{"visible"},
+				},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT DISTINCT table_name FROM information_schema.statistics WHERE table_schema = 'mydb';",
+				Expected: []sql.Row{
+					{"visible"},
+				},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT DISTINCT table_name FROM information_schema.table_constraints WHERE table_schema = 'mydb';",
+				Expected: []sql.Row{
+					{"visible"},
+				},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT DISTINCT table_name FROM information_schema.key_column_usage WHERE table_schema = 'mydb';",
+				Expected: []sql.Row{
+					{"visible"},
+				},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT constraint_name FROM information_schema.check_constraints WHERE constraint_schema = 'mydb';",
+				Expected: []sql.Row{
+					{"chk_v"},
+				},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "SHOW TABLE STATUS FROM mydb LIKE 'hidden';",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
 		Name: "Basic user creation",
 		SetUpScript: []string{
 			"CREATE USER testuser@`127.0.0.1`;",

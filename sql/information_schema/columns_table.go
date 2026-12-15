@@ -149,13 +149,13 @@ func (c *ColumnsTable) AllColumns(ctx *sql.Context) (sql.Schema, error) {
 
 	var allColumns sql.Schema
 
-	databases, err := AllDatabasesWithNames(ctx, c.catalog, false)
+	databases, err := AllDatabasesWithNames(ctx, c.catalog)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, db := range databases {
-		err := sql.DBTableIter(ctx, db.Database, func(t sql.Table) (cont bool, err error) {
+		err := authorizedDBTableIter(ctx, c.catalog, db.Database, func(t sql.Table) (cont bool, err error) {
 			tableSch := t.Schema(ctx)
 			for i := range tableSch {
 				newCol := tableSch[i].Copy()
@@ -221,7 +221,7 @@ func columnsRowIter(ctx *sql.Context, catalog sql.Catalog, allColsWithDefaultVal
 	}
 	globalPrivSetMap = getCurrentPrivSetMapForColumn(privSet.ToSlice(), globalPrivSetMap)
 
-	databases, err := AllDatabasesWithNames(ctx, catalog, false)
+	databases, err := AllDatabasesWithNames(ctx, catalog)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +229,7 @@ func columnsRowIter(ctx *sql.Context, catalog sql.Catalog, allColsWithDefaultVal
 	schemaFormatter := sql.GetSchemaFormatter(catalog.Overrides())
 
 	for _, db := range databases {
-		rs, err := getRowsFromDatabase(ctx, db, privSet, globalPrivSetMap, allColsWithDefaultValue, schemaFormatter)
+		rs, err := getRowsFromDatabase(ctx, catalog, db, privSet, globalPrivSetMap, allColsWithDefaultValue, schemaFormatter)
 		if err != nil {
 			return nil, err
 		}
@@ -384,7 +384,7 @@ func getRowsFromTable(ctx *sql.Context, db DbWithNames, t sql.Table, privSetDb s
 // getRowsFromViews returns array or rows for columns for all views for given database.
 func getRowsFromViews(ctx *sql.Context, catalog sql.Catalog, db DbWithNames, privSet sql.PrivilegeSet, privSetMap map[string]struct{}, schemaFormatter sql.SchemaFormatter) ([]sql.Row, error) {
 	var rows []sql.Row
-	views, err := ViewsInDatabase(ctx, db.Database)
+	views, err := getAuthorizedViews(ctx, catalog, db.Database)
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +414,7 @@ func getRowsFromViews(ctx *sql.Context, catalog sql.Catalog, db DbWithNames, pri
 }
 
 // getRowsFromDatabase returns array of rows for all accessible columns of accessible table of the given database.
-func getRowsFromDatabase(ctx *sql.Context, db DbWithNames, privSet sql.PrivilegeSet, privSetMap map[string]struct{}, allColsWithDefaultValue sql.Schema, schemaFormatter sql.SchemaFormatter) ([]sql.Row, error) {
+func getRowsFromDatabase(ctx *sql.Context, catalog sql.Catalog, db DbWithNames, privSet sql.PrivilegeSet, privSetMap map[string]struct{}, allColsWithDefaultValue sql.Schema, schemaFormatter sql.SchemaFormatter) ([]sql.Row, error) {
 	var rows []sql.Row
 	dbName := db.Database.Name()
 
@@ -424,7 +424,7 @@ func getRowsFromDatabase(ctx *sql.Context, db DbWithNames, privSet sql.Privilege
 		curPrivSetMap["select"] = struct{}{}
 	}
 
-	err := sql.DBTableIter(ctx, db.Database, func(t sql.Table) (cont bool, err error) {
+	err := authorizedDBTableIter(ctx, catalog, db.Database, func(t sql.Table) (cont bool, err error) {
 		rs, err := getRowsFromTable(ctx, db, t, privSetDb, curPrivSetMap, allColsWithDefaultValue, schemaFormatter)
 		if err != nil {
 			return false, err

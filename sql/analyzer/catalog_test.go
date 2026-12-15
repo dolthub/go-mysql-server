@@ -105,6 +105,81 @@ func TestCatalogUnlockTables(t *testing.T) {
 	require.Equal(1, t2.unlocks)
 }
 
+func TestCatalogReturnsUnwrappedDatabaseWithAuthEnabled(t *testing.T) {
+	require := require.New(t)
+
+	db1 := memory.NewDatabase("db1")
+	db2 := memory.NewDatabase("db2")
+	pro := memory.NewDBProvider(db1, db2)
+	c := NewCatalog(pro, sql.EngineOverrides{})
+	c.MySQLDb.AddRootAccount()
+
+	c.AuthHandler = &testAuthHandler{
+		allowedDbs:    map[string]bool{"db1": true},
+		allowedTables: map[string]bool{"db1.visible": true},
+	}
+
+	ctx := newContext(pro)
+	visibleTbl := memory.NewTable(ctx, db1, "visible", sql.PrimaryKeySchema{}, db1.GetForeignKeyCollection())
+	hiddenTbl := memory.NewTable(ctx, db1, "hiddentbl", sql.PrimaryKeySchema{}, db1.GetForeignKeyCollection())
+	db1.AddTable("visible", visibleTbl)
+	db1.AddTable("hiddentbl", hiddenTbl)
+
+	// Authorized database is returned directly without any wrapper.
+	gotDb, err := c.Database(ctx, "db1")
+	require.NoError(err)
+	require.Same(db1, gotDb)
+
+	// Unauthorized database is rejected.
+	_, err = c.Database(ctx, "db2")
+	require.True(sql.ErrDatabaseAccessDeniedForUser.Is(err))
+	require.False(c.HasDatabase(ctx, "db2"))
+	require.True(c.HasDatabase(ctx, "db1"))
+
+	// AllDatabases returns only authorized databases, unwrapped.
+	allDbs := c.AllDatabases(ctx)
+	require.Len(allDbs, 2)
+	require.Equal("information_schema", allDbs[0].Name())
+	require.Same(db1, allDbs[1])
+
+	// Authorized table succeeds; unauthorized table fails.
+	gotTbl, gotTblDb, err := c.Table(ctx, "db1", "visible")
+	require.NoError(err)
+	require.Equal("visible", gotTbl.Name())
+	require.Same(db1, gotTblDb)
+
+	_, _, err = c.Table(ctx, "db1", "hiddentbl")
+	require.True(sql.ErrTableAccessDeniedForUser.Is(err))
+
+	// Similar table suggestion does not leak unauthorized tables.
+	c.AuthHandler = &testAuthHandler{
+		allowedDbs:    map[string]bool{"db1": true},
+		allowedTables: map[string]bool{"db1.visible": true, "db1.hiddentb": true},
+	}
+	_, _, err = c.Table(ctx, "db1", "hiddentb")
+	require.EqualError(err, "table not found: hiddentb")
+}
+
+type testAuthHandler struct {
+	sql.NoopAuthorizationHandler
+	allowedDbs    map[string]bool
+	allowedTables map[string]bool
+}
+
+func (h *testAuthHandler) CheckDatabase(ctx *sql.Context, state sql.AuthorizationQueryState, dbName string) error {
+	if !h.allowedDbs[dbName] {
+		return sql.ErrDatabaseAccessDeniedForUser.New("tester", dbName)
+	}
+	return nil
+}
+
+func (h *testAuthHandler) CheckTable(ctx *sql.Context, state sql.AuthorizationQueryState, dbName string, schemaName string, tableName string) error {
+	if !h.allowedTables[dbName+"."+tableName] {
+		return sql.ErrTableAccessDeniedForUser.New("tester", tableName)
+	}
+	return nil
+}
+
 type lockableTable struct {
 	sql.Table
 	unlocks int

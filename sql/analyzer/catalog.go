@@ -119,10 +119,16 @@ func (c *Catalog) AllDatabases(ctx *sql.Context) []sql.Database {
 	var dbs []sql.Database
 	dbs = append(dbs, c.InfoSchema)
 
+	allDbs := c.DbProvider.AllDatabases(ctx)
 	if c.MySQLDb.Enabled() {
-		dbs = append(dbs, mysql_db.NewPrivilegedDatabaseProvider(c.MySQLDb, c.DbProvider, c.AuthHandler).AllDatabases(ctx)...)
+		state := c.AuthHandler.NewQueryState(ctx)
+		for _, db := range allDbs {
+			if c.AuthHandler.CheckDatabase(ctx, state, databaseCheckName(db, db.Name())) == nil {
+				dbs = append(dbs, db)
+			}
+		}
 	} else {
-		dbs = append(dbs, c.DbProvider.AllDatabases(ctx)...)
+		dbs = append(dbs, allDbs...)
 	}
 
 	return dbs
@@ -174,22 +180,62 @@ func (c *Catalog) HasDatabase(ctx *sql.Context, db string) bool {
 	db = strings.ToLower(db)
 	if db == "information_schema" {
 		return true
-	} else if c.MySQLDb.Enabled() {
-		return mysql_db.NewPrivilegedDatabaseProvider(c.MySQLDb, c.DbProvider, c.AuthHandler).HasDatabase(ctx, db)
-	} else {
-		return c.DbProvider.HasDatabase(ctx, db)
 	}
+	if c.MySQLDb.Enabled() {
+		if db == "mysql" {
+			return true
+		}
+
+		checkName := db
+		database, err := c.DbProvider.Database(ctx, db)
+		if sql.ErrDatabaseNotFound.Is(err) {
+			// continue to check below, which will deny access or return not found as appropriate
+		} else if err != nil {
+			return false
+		} else if adb, ok := database.(sql.AliasedDatabase); ok {
+			checkName = adb.AliasedName()
+		}
+
+		if err := c.AuthHandler.CheckDatabase(ctx, nil, checkName); err != nil {
+			return false
+		}
+
+		return c.DbProvider.HasDatabase(ctx, checkName)
+	}
+	return c.DbProvider.HasDatabase(ctx, db)
 }
 
 // Database returns the database with the given name.
 func (c *Catalog) Database(ctx *sql.Context, db string) (sql.Database, error) {
-	if strings.ToLower(db) == "information_schema" {
+	if strings.EqualFold(db, "information_schema") {
 		return c.InfoSchema, nil
-	} else if c.MySQLDb.Enabled() {
-		return mysql_db.NewPrivilegedDatabaseProvider(c.MySQLDb, c.DbProvider, c.AuthHandler).Database(ctx, db)
-	} else {
-		return c.DbProvider.Database(ctx, db)
 	}
+	if c.MySQLDb.Enabled() {
+		if strings.EqualFold(db, "mysql") {
+			return c.MySQLDb, nil
+		}
+
+		database, providerErr := c.DbProvider.Database(ctx, db)
+		if providerErr != nil && !sql.ErrDatabaseNotFound.Is(providerErr) {
+			return nil, providerErr
+		}
+
+		checkName := db
+		if adb, ok := database.(sql.AliasedDatabase); ok {
+			checkName = adb.AliasedName()
+		}
+
+		if err := c.AuthHandler.CheckDatabase(ctx, nil, checkName); err != nil {
+			return nil, err
+		}
+
+		if providerErr != nil {
+			return nil, providerErr
+		}
+
+		return database, nil
+	}
+	return c.DbProvider.Database(ctx, db)
 }
 
 // LockTable adds a lock for the given table and session client. It is assumed
@@ -294,11 +340,17 @@ func (c *Catalog) DatabaseTable(ctx *sql.Context, db sql.Database, tableName str
 		return c.Table(ctx, db.Name(), tableName)
 	}
 
+	if c.MySQLDb.Enabled() && !strings.EqualFold(db.Name(), "information_schema") {
+		if err := c.AuthHandler.CheckTable(ctx, nil, databaseCheckName(db, db.Name()), "", tableName); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	tbl, ok, err := db.GetTableInsensitive(ctx, tableName)
 	if err != nil {
 		return nil, nil, err
 	} else if !ok {
-		return nil, nil, suggestSimilarTables(db, ctx, tableName)
+		return nil, nil, c.suggestSimilarTables(db, ctx, tableName)
 	}
 
 	return tbl, db, nil
@@ -329,12 +381,18 @@ func (c *Catalog) DatabaseTableAsOf(ctx *sql.Context, db sql.Database, tableName
 		return nil, nil, sql.ErrAsOfNotSupported.New(db.Name())
 	}
 
+	if c.MySQLDb.Enabled() && !strings.EqualFold(db.Name(), "information_schema") {
+		if err := c.AuthHandler.CheckTable(ctx, nil, databaseCheckName(db, db.Name()), "", tableName); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	tbl, ok, err := versionedDb.GetTableInsensitiveAsOf(ctx, tableName, asOf)
 
 	if err != nil {
 		return nil, nil, err
 	} else if !ok {
-		return nil, nil, suggestSimilarTablesAsOf(versionedDb, ctx, tableName, asOf)
+		return nil, nil, c.suggestSimilarTablesAsOf(versionedDb, ctx, tableName, asOf)
 	}
 
 	return tbl, versionedDb, nil
@@ -494,22 +552,50 @@ func getStatisticsTable(table sql.Table, prevTable sql.Table) (sql.StatisticsTab
 	}
 }
 
-func suggestSimilarTables(db sql.Database, ctx *sql.Context, tableName string) error {
+func databaseCheckName(db sql.Database, fallback string) string {
+	if adb, ok := db.(sql.AliasedDatabase); ok {
+		return adb.AliasedName()
+	}
+	if db != nil {
+		return db.Name()
+	}
+	return fallback
+}
+
+func (c *Catalog) filterAuthorizedTableNames(ctx *sql.Context, db sql.Database, tableNames []string) []string {
+	if !c.MySQLDb.Enabled() || strings.EqualFold(db.Name(), "information_schema") {
+		return tableNames
+	}
+
+	state := c.AuthHandler.NewQueryState(ctx)
+	checkName := databaseCheckName(db, db.Name())
+	var authorized []string
+	for _, tblName := range tableNames {
+		if c.AuthHandler.CheckTable(ctx, state, checkName, "", tblName) == nil {
+			authorized = append(authorized, tblName)
+		}
+	}
+	return authorized
+}
+
+func (c *Catalog) suggestSimilarTables(db sql.Database, ctx *sql.Context, tableName string) error {
 	tableNames, err := db.GetTableNames(ctx)
 	if err != nil {
 		return err
 	}
 
+	tableNames = c.filterAuthorizedTableNames(ctx, db, tableNames)
 	similar := similartext.Find(tableNames, tableName)
 	return sql.ErrTableNotFound.New(tableName + similar)
 }
 
-func suggestSimilarTablesAsOf(db sql.VersionedDatabase, ctx *sql.Context, tableName string, time interface{}) error {
+func (c *Catalog) suggestSimilarTablesAsOf(db sql.VersionedDatabase, ctx *sql.Context, tableName string, time interface{}) error {
 	tableNames, err := db.GetTableNamesAsOf(ctx, time)
 	if err != nil {
 		return err
 	}
 
+	tableNames = c.filterAuthorizedTableNames(ctx, db, tableNames)
 	similar := similartext.Find(tableNames, tableName)
 	return sql.ErrTableNotFound.New(tableName + similar)
 }

@@ -819,13 +819,13 @@ func characterSetsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 func checkConstraintsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 	var rows []Row
 
-	databases, err := AllDatabasesWithNames(ctx, c, false)
+	databases, err := AllDatabasesWithNames(ctx, c)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, db := range databases {
-		tableNames, err := db.Database.GetTableNames(ctx)
+		tableNames, err := getAuthorizedTableNames(ctx, c, db.Database)
 		if err != nil {
 			return nil, err
 		}
@@ -897,7 +897,7 @@ func columnStatisticsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 		return RowsToRowIter(rows...), nil
 	}
 
-	databases, err := AllDatabasesWithNames(ctx, c, false)
+	databases, err := AllDatabasesWithNames(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -906,7 +906,7 @@ func columnStatisticsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 		dbName := db.Database.Name()
 		privSetDb := privSet.Database(dbName)
 
-		err := DBTableIter(ctx, db.Database, func(t Table) (cont bool, err error) {
+		err := authorizedDBTableIter(ctx, c, db.Database, func(t Table) (cont bool, err error) {
 			privSetTbl := privSetDb.Table(t.Name())
 			tableStats, err := c.GetTableStats(ctx, TableSchemaName(t), dbName, t)
 			if err != nil {
@@ -943,13 +943,13 @@ func columnStatisticsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 func columnsExtensionsRowIter(ctx *Context, cat Catalog) (RowIter, error) {
 	var rows []Row
 
-	databases, err := AllDatabasesWithNames(ctx, cat, false)
+	databases, err := AllDatabasesWithNames(ctx, cat)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, db := range databases {
-		err := DBTableIter(ctx, db.Database, func(t Table) (cont bool, err error) {
+		err := authorizedDBTableIter(ctx, cat, db.Database, func(t Table) (cont bool, err error) {
 			tblName := t.Name()
 			for _, col := range t.Schema(ctx) {
 				rows = append(rows, Row{
@@ -996,7 +996,7 @@ func eventsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 	}
 	collationConnection, err := ctx.GetSessionVariable(ctx, "collation_connection")
 
-	databases, err := AllDatabasesWithNames(ctx, c, false)
+	databases, err := AllDatabasesWithNames(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -1094,13 +1094,13 @@ func eventsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 func keyColumnUsageRowIter(ctx *Context, c Catalog) (RowIter, error) {
 	var rows []Row
 
-	databases, err := AllDatabasesWithNames(ctx, c, false)
+	databases, err := AllDatabasesWithNames(ctx, c)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, db := range databases {
-		tableNames, err := db.Database.GetTableNames(ctx)
+		tableNames, err := getAuthorizedTableNames(ctx, c, db.Database)
 		if err != nil {
 			return nil, err
 		}
@@ -1241,13 +1241,13 @@ func processListRowIter(ctx *Context, c Catalog) (RowIter, error) {
 func referentialConstraintsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 	var rows []Row
 
-	databases, err := AllDatabasesWithNames(ctx, c, false)
+	databases, err := AllDatabasesWithNames(ctx, c)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, db := range databases {
-		tableNames, err := db.Database.GetTableNames(ctx)
+		tableNames, err := getAuthorizedTableNames(ctx, c, db.Database)
 		if err != nil {
 			return nil, err
 		}
@@ -1407,7 +1407,7 @@ func schemaPrivilegesRowIter(ctx *Context, c Catalog) (RowIter, error) {
 func schemataExtensionsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 	var rows []Row
 
-	databases, err := AllDatabasesWithNames(ctx, c, false)
+	databases, err := AllDatabasesWithNames(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -1433,13 +1433,13 @@ func schemataExtensionsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 func stGeometryColumnsRowIter(ctx *Context, cat Catalog) (RowIter, error) {
 	var rows []Row
 
-	databases, err := AllDatabasesWithNames(ctx, cat, false)
+	databases, err := AllDatabasesWithNames(ctx, cat)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, db := range databases {
-		err := DBTableIter(ctx, db.Database, func(t Table) (cont bool, err error) {
+		err := authorizedDBTableIter(ctx, cat, db.Database, func(t Table) (cont bool, err error) {
 			tblName := t.Name()
 
 			for _, col := range t.Schema(ctx) {
@@ -1515,13 +1515,13 @@ func stUnitsOfMeasureRowIter(ctx *Context, cat Catalog) (RowIter, error) {
 func statisticsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 	var rows []Row
 
-	databases, err := AllDatabasesWithNames(ctx, c, false)
+	databases, err := AllDatabasesWithNames(ctx, c)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, db := range databases {
-		tableNames, tErr := db.Database.GetTableNames(ctx)
+		tableNames, tErr := getAuthorizedTableNames(ctx, c, db.Database)
 		if tErr != nil {
 			return nil, tErr
 		}
@@ -1637,13 +1637,13 @@ func statisticsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 func tableConstraintsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 	var rows []Row
 
-	databases, err := AllDatabasesWithNames(ctx, c, false)
+	databases, err := AllDatabasesWithNames(ctx, c)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, db := range databases {
-		tableNames, err := db.Database.GetTableNames(ctx)
+		tableNames, err := getAuthorizedTableNames(ctx, c, db.Database)
 		if err != nil {
 			return nil, err
 		}
@@ -1742,13 +1742,13 @@ func tableConstraintsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 func tableConstraintsExtensionsRowIter(ctx *Context, c Catalog) (RowIter, error) {
 	var rows []Row
 
-	databases, err := AllDatabasesWithNames(ctx, c, false)
+	databases, err := AllDatabasesWithNames(ctx, c)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, db := range databases {
-		tableNames, err := db.Database.GetTableNames(ctx)
+		tableNames, err := getAuthorizedTableNames(ctx, c, db.Database)
 		if err != nil {
 			return nil, err
 		}
@@ -1918,33 +1918,129 @@ type DbWithNames struct {
 var AllDatabasesWithNames = allDatabasesWithNames
 
 // allDatabasesWithNames gets all databases with their catalog and schema names.
-func allDatabasesWithNames(ctx *Context, cat Catalog, privCheck bool) ([]DbWithNames, error) {
+func allDatabasesWithNames(ctx *Context, cat Catalog) ([]DbWithNames, error) {
 	var dbs []DbWithNames
 
 	allDbs := cat.AllDatabases(ctx)
 	for _, db := range allDbs {
-		if privCheck {
-			if privDatabase, ok := db.(mysql_db.PrivilegedDatabase); ok {
-				db = privDatabase.Unwrap()
-			}
-		}
 		dbs = append(dbs, DbWithNames{db, "def", db.Name()})
 	}
 
 	return dbs, nil
 }
 
+// getAuthorizedTableNames returns the table names in db that the current user has access to.
+func getAuthorizedTableNames(ctx *Context, cat Catalog, db Database) ([]string, error) {
+	tableNames, err := db.GetTableNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if cat == nil || strings.EqualFold(db.Name(), InformationSchemaDatabaseName) {
+		return tableNames, nil
+	}
+
+	authHandler := cat.AuthorizationHandler()
+	if authHandler == nil {
+		return tableNames, nil
+	}
+
+	state := authHandler.NewQueryState(ctx)
+	checkName := db.Name()
+	if adb, ok := db.(AliasedDatabase); ok {
+		checkName = adb.AliasedName()
+	}
+
+	var schemaName string
+	if ds, ok := db.(DatabaseSchema); ok {
+		schemaName = ds.SchemaName()
+	}
+
+	authorized := make([]string, 0, len(tableNames))
+	for _, tblName := range tableNames {
+		if authHandler.CheckTable(ctx, state, checkName, schemaName, tblName) == nil {
+			authorized = append(authorized, tblName)
+		}
+	}
+
+	return authorized, nil
+}
+
+// getAuthorizedViews returns the views in db that the current user has access to.
+func getAuthorizedViews(ctx *Context, cat Catalog, db Database) ([]ViewDefinition, error) {
+	views, err := ViewsInDatabase(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+
+	if cat == nil || strings.EqualFold(db.Name(), InformationSchemaDatabaseName) {
+		return views, nil
+	}
+
+	authHandler := cat.AuthorizationHandler()
+	if authHandler == nil {
+		return views, nil
+	}
+
+	state := authHandler.NewQueryState(ctx)
+	checkName := db.Name()
+	if adb, ok := db.(AliasedDatabase); ok {
+		checkName = adb.AliasedName()
+	}
+
+	var schemaName string
+	if ds, ok := db.(DatabaseSchema); ok {
+		schemaName = ds.SchemaName()
+	}
+
+	authorized := make([]ViewDefinition, 0, len(views))
+	for _, view := range views {
+		if authHandler.CheckTable(ctx, state, checkName, schemaName, view.Name) == nil {
+			authorized = append(authorized, view)
+		}
+	}
+
+	return authorized, nil
+}
+
+// authorizedDBTableIter iterates over all tables in db that the current user has access to.
+func authorizedDBTableIter(ctx *Context, cat Catalog, db Database, cb func(Table) (cont bool, err error)) error {
+	names, err := getAuthorizedTableNames(ctx, cat, db)
+	if err != nil {
+		return err
+	}
+
+	for _, name := range names {
+		t, ok, err := db.GetTableInsensitive(ctx, name)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrTableNotFound.New(name)
+		}
+		cont, err := cb(t)
+		if err != nil {
+			return err
+		}
+		if !cont {
+			break
+		}
+	}
+
+	return nil
+}
+
 // tablesExtensionsRowIter implements the sql.RowIter for the information_schema.TABLES_EXTENSIONS table.
 func tablesExtensionsRowIter(ctx *Context, cat Catalog) (RowIter, error) {
 	var rows []Row
 
-	databases, err := AllDatabasesWithNames(ctx, cat, false)
+	databases, err := AllDatabasesWithNames(ctx, cat)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, db := range databases {
-		err := DBTableIter(ctx, db.Database, func(t Table) (cont bool, err error) {
+		err := authorizedDBTableIter(ctx, cat, db.Database, func(t Table) (cont bool, err error) {
 			rows = append(rows, Row{
 				db.CatalogName, // table_catalog
 				db.SchemaName,  // table_schema
@@ -1979,7 +2075,7 @@ func triggersRowIter(ctx *Context, c Catalog) (RowIter, error) {
 	}
 	hasGlobalTriggerPriv := privSet.Has(PrivilegeType_Trigger)
 
-	databases, err := AllDatabasesWithNames(ctx, c, false)
+	databases, err := AllDatabasesWithNames(ctx, c)
 	if err != nil {
 		return nil, err
 	}

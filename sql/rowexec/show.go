@@ -162,6 +162,8 @@ func (b *BaseBuilder) buildShowTableStatus(ctx *sql.Context, n *plan.ShowTableSt
 		return nil, err
 	}
 
+	tables = filterAuthorizedTableNames(ctx, n.Catalog, n.Database(), tables)
+
 	var rows = make([]sql.Row, len(tables))
 
 	for i, tName := range tables {
@@ -177,6 +179,33 @@ func (b *BaseBuilder) buildShowTableStatus(ctx *sql.Context, n *plan.ShowTableSt
 	}
 
 	return sql.RowsToRowIter(rows...), nil
+}
+
+func filterAuthorizedTableNames(ctx *sql.Context, cat sql.Catalog, db sql.Database, tableNames []string) []string {
+	if cat == nil || db == nil {
+		return tableNames
+	}
+
+	authHandler := cat.AuthorizationHandler()
+	if authHandler == nil {
+		return tableNames
+	}
+
+	state := authHandler.NewQueryState(ctx)
+	checkName := plan.CheckPrivilegeNameForDatabase(db)
+	var schemaName string
+	if ds, ok := db.(sql.DatabaseSchema); ok {
+		schemaName = ds.SchemaName()
+	}
+
+	authorized := make([]string, 0, len(tableNames))
+	for _, tblName := range tableNames {
+		if authHandler.CheckTable(ctx, state, checkName, schemaName, tblName) == nil {
+			authorized = append(authorized, tblName)
+		}
+	}
+
+	return authorized
 }
 
 func (b *BaseBuilder) buildShowTables(ctx *sql.Context, n *plan.ShowTables, row sql.Row) (sql.RowIter, error) {
@@ -205,6 +234,8 @@ func (b *BaseBuilder) buildShowTables(ctx *sql.Context, n *plan.ShowTables, row 
 		}
 	}
 
+	tableNames = filterAuthorizedTableNames(ctx, n.Catalog, n.Database(), tableNames)
+
 	sort.Strings(tableNames)
 
 	var rows []sql.Row
@@ -218,22 +249,24 @@ func (b *BaseBuilder) buildShowTables(ctx *sql.Context, n *plan.ShowTables, row 
 
 	// TODO: currently there is no way to see views AS OF a particular time
 	db := n.Database()
+	var viewNames []string
 	if vdb, ok := db.(sql.ViewDatabase); ok {
 		views, err := vdb.AllViews(ctx)
 		if err != nil {
 			return nil, err
 		}
 		for _, view := range views {
-			row := sql.Row{view.Name}
-			if n.Full {
-				row = append(row, "VIEW")
-			}
-			rows = append(rows, row)
+			viewNames = append(viewNames, view.Name)
 		}
 	}
 
 	for _, view := range ctx.GetViewRegistry().ViewsInDatabase(db.Name()) {
-		row := sql.Row{view.Name()}
+		viewNames = append(viewNames, view.Name())
+	}
+
+	viewNames = filterAuthorizedTableNames(ctx, n.Catalog, db, viewNames)
+	for _, viewName := range viewNames {
+		row := sql.Row{viewName}
 		if n.Full {
 			row = append(row, "VIEW")
 		}

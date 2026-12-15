@@ -758,6 +758,7 @@ func (b *Builder) buildShowAllTables(inScope *scope, s *ast.Show) (outScope *sco
 
 	b.qFlags.Set(sql.QFlagSetDatabase)
 	showTabs := plan.NewShowTables(db, s.Full, asOf)
+	showTabs.Catalog = b.cat
 	for _, c := range showTabs.Schema(b.ctx) {
 		outScope.newColumn(scopeColumn{
 			db:    strings.ToLower(c.DatabaseSource),
