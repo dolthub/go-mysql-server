@@ -61,6 +61,7 @@ var _ sql.FilteredIndex = (*Index)(nil)
 var _ sql.OrderedIndex = (*Index)(nil)
 var _ sql.ColumnOrderedIndex = (*Index)(nil)
 var _ sql.ExtendedIndex = (*Index)(nil)
+var _ sql.OrdinalIndex = (*Index)(nil)
 var _ fulltext.Index = (*Index)(nil)
 
 func (idx *Index) Database() string                                { return idx.DB }
@@ -331,8 +332,6 @@ func (idx *Index) Reversible(ctx *sql.Context) bool {
 
 	return true
 }
-
-var _ sql.OrdinalIndex = (*Index)(nil)
 
 // OrdinalCount implements [sql.OrdinalIndex].
 func (idx *Index) OrdinalCount(ctx *sql.Context) (uint64, bool, error) {
