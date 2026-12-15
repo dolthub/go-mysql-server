@@ -591,29 +591,7 @@ func convertSemiToInnerJoin(ctx *sql.Context, m *memo.Memo) error {
 		m.MemoizeInnerJoin(ctx, joinGrp, rightGrp, semi.Left, plan.JoinTypeInner, semi.Filter)
 
 		// project belongs to the original group
-		leftCols := semi.Left.RelProps.OutputCols(ctx)
-		var projections []sql.Expression
-		for colId, hasNext := leftCols.Next(1); hasNext; colId, hasNext = leftCols.Next(colId + 1) {
-			var srcNode plan.TableIdNode
-			for _, n := range semi.Left.RelProps.TableIdNodes() {
-				if n.Columns().Contains(colId) {
-					srcNode = n
-					break
-				}
-			}
-			if srcNode == nil {
-				break
-			}
-
-			projections = append(projections, getFieldForSourceColumn(ctx, srcNode, colId))
-		}
-
-		if len(projections) == 0 {
-			p := expression.NewLiteral(1, types.Int64)
-			projections = []sql.Expression{p}
-		}
-
-		m.MemoizeProject(ctx, e.Group(), joinGrp, projections)
+		m.MemoizeProject(ctx, e.Group(), joinGrp, leftColumnProjections(ctx, semi.Left))
 
 		return nil
 	})
@@ -759,34 +737,31 @@ func convertAntiToLeftJoin(ctx *sql.Context, m *memo.Memo) error {
 		filterGrp := m.MemoizeFilter(ctx, nil, joinGrp, nullFilters)
 
 		// project belongs to the original group
-		leftCols := anti.Left.RelProps.OutputCols(ctx)
-		var projections []sql.Expression
-		for colId, hasNext := leftCols.Next(1); hasNext; colId, hasNext = leftCols.Next(colId + 1) {
-			// we have ids and need to get the table back?
-			// search in tables
-			var srcNode plan.TableIdNode
-			for _, n := range anti.Left.RelProps.TableIdNodes() {
-				if n.Columns().Contains(colId) {
-					srcNode = n
-					break
-				}
-			}
-			if srcNode == nil {
-				break
-			}
-
-			projections = append(projections, getFieldForSourceColumn(ctx, srcNode, colId))
-		}
-
-		if len(projections) == 0 {
-			p := expression.NewLiteral(1, types.Int64)
-			projections = []sql.Expression{p}
-		}
-
-		m.MemoizeProject(ctx, e.Group(), filterGrp, projections)
+		m.MemoizeProject(ctx, e.Group(), filterGrp, leftColumnProjections(ctx, anti.Left))
 
 		return nil
 	})
+}
+
+// leftColumnProjections returns projections for the columns output by |left|, stopping at the first one that is not
+// sourced from a table. It returns a literal if there are no columns to project.
+func leftColumnProjections(ctx *sql.Context, left *memo.ExprGroup) []sql.Expression {
+	leftCols := left.RelProps.OutputCols(ctx)
+	tableNodes := left.RelProps.TableIdNodes()
+	var projections []sql.Expression
+	for colId, hasNext := leftCols.Next(1); hasNext; colId, hasNext = leftCols.Next(colId + 1) {
+		srcIdx := slices.IndexFunc(tableNodes, func(n plan.TableIdNode) bool {
+			return n.Columns().Contains(colId)
+		})
+		if srcIdx < 0 {
+			break
+		}
+		projections = append(projections, getFieldForSourceColumn(ctx, tableNodes[srcIdx], colId))
+	}
+	if len(projections) == 0 {
+		projections = []sql.Expression{expression.NewLiteral(1, types.Int64)}
+	}
+	return projections
 }
 
 // addRightSemiJoins allows for a reversed semiJoin operator when
