@@ -16,6 +16,7 @@ package analyzer
 
 func init() {
 	OnceAfterAll = []Rule{
+		{Id: expandSetReturningFunctionsId, Apply: expandSetReturningFunctions},
 		{Id: assignExecIndexesId, Apply: assignExecIndexes},
 		// resolveInsertRows inserts a projection wrapping values that cannot be seen by fixup
 		{Id: resolveInsertRowsId, Apply: resolveInsertRows},

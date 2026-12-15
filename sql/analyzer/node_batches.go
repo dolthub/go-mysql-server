@@ -232,6 +232,10 @@ func getBatchesForNode(scope *plan.Scope, node sql.Node, qFlags *sql.QueryFlags)
 					Iterations: 1,
 					Rules: []Rule{
 						{
+							Id:    expandSetReturningFunctionsId,
+							Apply: expandSetReturningFunctions,
+						},
+						{
 							Id:    assignExecIndexesId,
 							Apply: assignExecIndexes,
 						},
