@@ -83,6 +83,7 @@ var _ sql.IndexBuildingTable = (*Table)(nil)
 var _ sql.Databaseable = (*Table)(nil)
 var _ sql.TargetRowSizeAlterableTable = (*Table)(nil)
 var _ sql.TargetRowSizeTable = (*Table)(nil)
+var _ sql.OrdinalRowReader = (*Table)(nil)
 
 // NewTable creates a new Table with the given name and schema. Assigns the default collation, therefore if a different
 // collation is desired, please use NewTableWithCollation.
@@ -631,6 +632,39 @@ func (t *Table) PartitionRows(ctx *sql.Context, partition sql.Partition) (sql.Ro
 		virtualCols: data.virtualColIndexes(),
 		filters:     filters,
 	}, nil
+}
+
+// OrdinalCount implements [sql.OrdinalRowReader].
+func (t *Table) OrdinalCount(ctx *sql.Context, idx sql.Index) (uint64, bool, error) {
+	if idx == nil || idx.ID() != sql.PrimaryIndexID {
+		return 0, false, nil
+	}
+	cnt, _, err := t.RowCount(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	return cnt, true, nil
+}
+
+// ReadOrdinalRows implements [sql.OrdinalRowReader].
+func (t *Table) ReadOrdinalRows(ctx *sql.Context, _ sql.Index, ordinals []uint64) (sql.RowIter, error) {
+	data := t.sessionTableData(ctx)
+	numColumns := len(data.schema.Schema)
+	virtualCols := data.virtualColIndexes()
+	rows := make([]sql.Row, 0, len(ordinals))
+	for _, ord := range ordinals {
+		rem := ord
+		for _, key := range data.partitionKeys {
+			partRows := data.partitions[string(key)]
+			if rem < uint64(len(partRows)) {
+				row := normalizeRowForRead(partRows[rem], numColumns, virtualCols)
+				rows = append(rows, projectRow(t.columns, row))
+				break
+			}
+			rem -= uint64(len(partRows))
+		}
+	}
+	return sql.RowsToRowIter(rows...), nil
 }
 
 func (t *Table) DataLength(ctx *sql.Context) (uint64, error) {

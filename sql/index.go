@@ -222,6 +222,9 @@ const (
 	IndexUsing_Hash
 )
 
+// PrimaryIndexID is the standard ID for a table's primary key index.
+const PrimaryIndexID = "PRIMARY"
+
 // Index is the representation of an index, and also creates an IndexLookup when given a collection of ranges.
 type Index interface {
 	// ID returns the identifier of the index.
@@ -436,6 +439,21 @@ type OpClassIndex interface {
 	Index
 	// OpClasses returns the operator class of each column, or nil when no column names one.
 	OpClasses() []string
+}
+
+// OrdinalRowReader extends a table for storage engines that can address index
+// entries directly by 0-based ordinal position in index order.
+//
+// Direct positional addressing lets callers fetch specific index entries
+// without scanning preceding entries.
+type OrdinalRowReader interface {
+	// OrdinalCount returns the exact number of entries in |idx| addressable by
+	// 0-based ordinal position. It reports ok == false when ordinal lookups are
+	// unavailable for |idx| in its current state.
+	OrdinalCount(ctx *Context, idx Index) (count uint64, ok bool, err error)
+	// ReadOrdinalRows returns a RowIter yielding the rows at each 0-based
+	// position in |ordinals| from |idx|, in the order requested.
+	ReadOrdinalRows(ctx *Context, idx Index, ordinals []uint64) (RowIter, error)
 }
 
 // NullsNotDistinctIndex is a unique Index that may treat NULLs as equal to each other when enforcing uniqueness.
