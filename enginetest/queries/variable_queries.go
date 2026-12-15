@@ -404,6 +404,56 @@ var VariableQueries = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/11272
+		Name: "innodb_adaptive_hash_index",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT @@innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "SHOW GLOBAL VARIABLES WHERE Variable_name = 'innodb_adaptive_hash_index';",
+				Expected: []sql.Row{{"innodb_adaptive_hash_index", "OFF"}},
+			},
+			{
+				Query:       "SELECT @@SESSION.innodb_adaptive_hash_index;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET SESSION innodb_adaptive_hash_index = ON;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET innodb_adaptive_hash_index = ON;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET GLOBAL innodb_adaptive_hash_index = 'invalid';",
+				ExpectedErr: sql.ErrInvalidSystemVariableValue,
+			},
+			{
+				Query:    "SET GLOBAL innodb_adaptive_hash_index = ON;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT @@GLOBAL.innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SHOW GLOBAL VARIABLES WHERE Variable_name = 'innodb_adaptive_hash_index';",
+				Expected: []sql.Row{{"innodb_adaptive_hash_index", "ON"}},
+			},
+			{
+				Query:    "SET GLOBAL innodb_adaptive_hash_index = DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT @@GLOBAL.innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{0}},
+			},
+		},
+	},
 	// User variables
 	{
 		Name: "set user var",

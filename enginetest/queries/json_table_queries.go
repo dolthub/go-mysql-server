@@ -767,6 +767,31 @@ JSON_TABLE(
 		},
 	},
 	{
+		Name:        "test NESTED with no matches",
+		SetUpScript: []string{},
+		Assertions: []ScriptTestAssertion{
+			{
+				// A NESTED PATH that matches nothing leaves one row whose nested columns are all NULL including ordinality.
+				Query: `SELECT i, k, v FROM JSON_TABLE('[[], [null], ["x"]]', '$[*]' COLUMNS (i JSON PATH '$', NESTED PATH '$[*]' COLUMNS (k FOR ORDINALITY, v LONGTEXT PATH '$'))) AS t;`,
+				Expected: []sql.Row{
+					{"[]", nil, nil},
+					{"[null]", 1, nil},
+					{`["x"]`, 1, "x"},
+				},
+			},
+			{
+				// An unmatched NESTED PATH containing another NESTED PATH emit a single all-NULL row,
+				// and EXISTS / DEFAULT ON EMPTY columns inside an unmatched NESTED PATH must be NULL.
+				Query: `SELECT outer_ord, k, ex, def_v, x FROM JSON_TABLE('[[], [[10, 20]]]', '$[*]' COLUMNS (outer_ord FOR ORDINALITY, NESTED PATH '$[*]' COLUMNS (k FOR ORDINALITY, ex INT EXISTS PATH '$', def_v VARCHAR(10) PATH '$.missing' DEFAULT '1' ON EMPTY, NESTED PATH '$[*]' COLUMNS (x INT PATH '$')))) AS t;`,
+				Expected: []sql.Row{
+					{1, nil, nil, nil, nil},
+					{2, 1, 1, "1", 10},
+					{2, 1, 1, "1", 20},
+				},
+			},
+		},
+	},
+	{
 		Name:        "test combinations of options",
 		SetUpScript: []string{},
 		Assertions: []ScriptTestAssertion{
