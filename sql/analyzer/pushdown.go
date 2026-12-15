@@ -15,6 +15,8 @@
 package analyzer
 
 import (
+	"strings"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
@@ -177,7 +179,175 @@ func pushdownSubqueryAliasFilters(ctx *sql.Context, a *Analyzer, n sql.Node, sco
 		return n, transform.SameTree, nil
 	}
 
-	return transformPushdownSubqueryAliasFilters(ctx, a, n, scope)
+	n, same, err := transformPushdownSubqueryAliasFilters(ctx, a, n, scope)
+	if err != nil {
+		return n, transform.SameTree, err
+	}
+	n, sameJoins, err := pushJoinKeysIntoUnions(ctx, n)
+	return n, same && sameJoins, err
+}
+
+// pushJoinKeysIntoUnions turns an inner join of a table to a view or derived table over a UNION into a lateral join,
+// when the join equates union columns with expressions of the left side's columns. Those equalities move into each
+// branch (pushdownFilterIntoUnion), so each left row reads every branch through an index, where the join would
+// otherwise scan every branch in full to build its hash table. It applies only when, in every branch, an index starts
+// with each pushed column, so the lateral side is a set of index lookups; otherwise the join is left as it is.
+func pushJoinKeysIntoUnions(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
+	return transform.Node(ctx, n, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
+		j, ok := n.(*plan.JoinNode)
+		if !ok || !j.Op.IsInner() || j.Op.IsLateral() || j.Filter == nil {
+			return n, transform.SameTree, nil
+		}
+		sa, ok := j.Right().(*plan.SubqueryAlias)
+		if !ok || sa.IsLateral || sa.ScopeMapping == nil {
+			return n, transform.SameTree, nil
+		}
+		// filters the union could not take stay above it, inside the view
+		var above []*plan.Filter
+		child := sa.Child
+		for {
+			f, ok := child.(*plan.Filter)
+			if !ok {
+				break
+			}
+			above, child = append(above, f), f.Child
+		}
+		u, ok := child.(*plan.SetOp)
+		if !ok {
+			return n, transform.SameTree, nil
+		}
+		lCols, rCols := j.Left().Schema(ctx), sa.Schema(ctx)
+		var remaining []sql.Expression
+		outer := sa.Correlated
+		pushed := false
+		for _, c := range expression.SplitConjunction(ctx, j.Filter) {
+			eq, isEq := c.(*expression.Equals)
+			if !isEq {
+				remaining = append(remaining, c)
+				continue
+			}
+			var viewCol sql.Expression
+			var key sql.Expression
+			if gf, ok := eq.Left().(*expression.GetField); ok {
+				if mapped, exists := sa.ScopeMapping[gf.Id()]; exists {
+					viewCol, key = mapped, eq.Right()
+				}
+			}
+			if viewCol == nil {
+				if gf, ok := eq.Right().(*expression.GetField); ok {
+					if mapped, exists := sa.ScopeMapping[gf.Id()]; exists {
+						viewCol, key = mapped, eq.Left()
+					}
+				}
+			}
+			if viewCol == nil {
+				remaining = append(remaining, c)
+				continue
+			}
+			if left, ok := joinSideOf(ctx, key, lCols, rCols); !ok || !left {
+				remaining = append(remaining, c)
+				continue
+			}
+			keyCols := sql.ColSet{}
+			sql.Inspect(ctx, key, func(ctx *sql.Context, e sql.Expression) bool {
+				if gf, ok := e.(*expression.GetField); ok {
+					keyCols.Add(gf.Id())
+				}
+				return true
+			})
+			filter := expression.NewEquals(viewCol, key)
+			next, ok := pushdownFilterIntoUnion(ctx, u, filter, outer.Union(keyCols))
+			if !ok || !unionBranchesIndexed(ctx, next) {
+				remaining = append(remaining, c)
+				continue
+			}
+			u, outer, pushed = next, outer.Union(keyCols), true
+		}
+		if !pushed {
+			return n, transform.SameTree, nil
+		}
+		var rebuilt sql.Node = u
+		for i := len(above) - 1; i >= 0; i-- {
+			rebuilt = plan.NewFilter(ctx, above[i].Expression, rebuilt)
+		}
+		lateral := sa.WithChild(rebuilt).WithCorrelated(outer)
+		lateral.IsLateral = true
+		op := plan.JoinTypeLateralCross
+		var cond sql.Expression
+		if len(remaining) > 0 {
+			op, cond = plan.JoinTypeLateralInner, expression.JoinAnd(remaining...)
+		}
+		return plan.NewJoin(ctx, j.Left(), lateral, op, cond).WithComment(j.Comment()), transform.NewTree, nil
+	})
+}
+
+// unionBranchesIndexed reports whether, in each branch of |u|, the filter placed under the branch's projections
+// equates a column with the outer key and that column's table has an index starting with it.
+func unionBranchesIndexed(ctx *sql.Context, u *plan.SetOp) bool {
+	for _, branch := range []sql.Node{u.Left(), u.Right()} {
+		if s, ok := branch.(*plan.SetOp); ok {
+			if !unionBranchesIndexed(ctx, s) {
+				return false
+			}
+			continue
+		}
+		p, ok := branch.(*plan.Project)
+		for ok {
+			var next *plan.Project
+			if next, ok = p.Child.(*plan.Project); ok {
+				p = next
+			}
+		}
+		if p == nil {
+			return false
+		}
+		f, ok := p.Child.(*plan.Filter)
+		if !ok {
+			return false
+		}
+		eq, ok := f.Expression.(*expression.Equals)
+		if !ok {
+			return false
+		}
+		col, ok := eq.Left().(*expression.GetField)
+		if !ok {
+			return false
+		}
+		below := f.Child
+		for {
+			next, ok := below.(*plan.Filter)
+			if !ok {
+				break
+			}
+			below = next.Child
+		}
+		table := getTable(ctx, below)
+		it, ok := table.(sql.IndexAddressableTable)
+		if !ok {
+			return false
+		}
+		indexes, err := it.GetIndexes(ctx)
+		if err != nil {
+			return false
+		}
+		found := false
+		for _, idx := range indexes {
+			if idx.IsSpatial() || idx.IsFullText() || idx.IsVector() {
+				continue
+			}
+			if partial, ok := idx.(sql.PartialIndex); ok && partial.Predicate() != "" {
+				continue
+			}
+			if exprs := idx.Expressions(); len(exprs) > 0 && strings.EqualFold(exprs[0], table.Name()+"."+col.Name()) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 func hasSubqueryAlias(ctx *sql.Context, n sql.Node) bool {
@@ -408,11 +578,188 @@ func pushdownFiltersUnderSubqueryAlias(ctx *sql.Context, a *Analyzer, sa *plan.S
 	}
 	filters.markFiltersHandled(pushedFilters...)
 
-	n, err := sa.WithChildren(ctx, plan.NewFilter(ctx, expression.JoinAnd(expressionsForChild...), sa.Child))
+	child := sa.Child
+	if u, ok := child.(*plan.SetOp); ok {
+		var remaining []sql.Expression
+		for _, e := range expressionsForChild {
+			if pushed, ok := pushdownFilterIntoUnion(ctx, u, e, sa.Correlated); ok {
+				u = pushed
+			} else {
+				remaining = append(remaining, e)
+			}
+		}
+		child, expressionsForChild = u, remaining
+	}
+	if len(expressionsForChild) > 0 {
+		child = plan.NewFilter(ctx, expression.JoinAnd(expressionsForChild...), child)
+	}
+	n, err := sa.WithChildren(ctx, child)
 	if err != nil {
 		return nil, transform.SameTree, err
 	}
 	return n, transform.NewTree, nil
+}
+
+// pushdownFilterIntoUnion moves |filter|, an expression of |u|'s output columns, into each branch of the UNION |u|,
+// below the branch's projections, where later analysis can push it to the branch's tables and use their indexes.
+// Filtering each branch's rows before the union gives the same rows as filtering its output, with or without
+// DISTINCT. It applies only to a UNION without its own ORDER BY, LIMIT or OFFSET whose branches are projections, to a
+// filter without subqueries or non-deterministic functions, and only when every output column the filter reads is a
+// plain column of the same type in every branch (so no conversion to the union's type changes the comparison); any
+// other column must be an outer scope column in |outer|. Otherwise it reports false.
+func pushdownFilterIntoUnion(ctx *sql.Context, u *plan.SetOp, filter sql.Expression, outer sql.ColSet) (*plan.SetOp, bool) {
+	if u.SetOpType != plan.UnionType || u.Limit != nil || u.Offset != nil || len(u.SortConditions) > 0 || !pushableExpression(ctx, filter) {
+		return nil, false
+	}
+	if transform.InspectExpr(ctx, filter, func(ctx *sql.Context, e sql.Expression) bool {
+		rowIter, ok := e.(sql.RowIterExpression)
+		return ok && rowIter.ReturnsRowIter()
+	}) {
+		return nil, false
+	}
+	leftColumns, leftIds, leftBottom := branchColumns(u.Left())
+	rightColumns, _, rightBottom := branchColumns(u.Right())
+	if leftColumns == nil || rightColumns == nil || len(leftColumns) != len(rightColumns) {
+		return nil, false
+	}
+	ok := true
+	var leftFilter, rightFilter sql.Expression
+	for i, branch := range [][]sql.Expression{leftColumns, rightColumns} {
+		rewritten, _, err := transform.Expr(ctx, filter, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+			gf, isField := e.(*expression.GetField)
+			if !isField {
+				return e, transform.SameTree, nil
+			}
+			at, isOutput := leftIds[gf.Id()]
+			if !isOutput {
+				// an outer or lateral scope column stays as it is; any other column cannot be placed in the branch
+				if !outer.Contains(gf.Id()) {
+					ok = false
+				}
+				return e, transform.SameTree, nil
+			}
+			if at < 0 {
+				ok = false
+				return e, transform.SameTree, nil
+			}
+			l, lok := leftColumns[at].(*expression.GetField)
+			r, rok := rightColumns[at].(*expression.GetField)
+			if !lok || !rok || !l.Type(ctx).Equals(r.Type(ctx)) {
+				ok = false
+				return e, transform.SameTree, nil
+			}
+			return branch[at], transform.NewTree, nil
+		})
+		if err != nil || !ok {
+			return nil, false
+		}
+		if i == 0 {
+			leftFilter = rewritten
+		} else {
+			rightFilter = rewritten
+		}
+	}
+	left, err := leftBottom(ctx, leftFilter)
+	if err != nil {
+		return nil, false
+	}
+	right, err := rightBottom(ctx, rightFilter)
+	if err != nil {
+		return nil, false
+	}
+	n, err := u.WithChildren(ctx, left, right)
+	if err != nil {
+		return nil, false
+	}
+	return n.(*plan.SetOp), true
+}
+
+// branchColumns follows a union branch's projections down to the node below the last of them (a branch may project
+// twice, once more to convert its columns to the union's types). It returns each output column as an expression of
+// that node's columns, the column ids that name the outputs at any of those projections (by top-level ordinal, or -1
+// when a column id maps to more than one output ordinal), and a function that rebuilds the branch with a filter placed
+// under its projections. It returns nil for a branch that is not a projection.
+func branchColumns(branch sql.Node) ([]sql.Expression, map[sql.ColumnId]int, func(ctx *sql.Context, filter sql.Expression) (sql.Node, error)) {
+	top, ok := branch.(*plan.Project)
+	if !ok {
+		return nil, nil, nil
+	}
+	var chain []*plan.Project
+	for p := top; p != nil; p, _ = p.Child.(*plan.Project) {
+		if len(p.Projections) != len(top.Projections) {
+			break
+		}
+		chain = append(chain, p)
+	}
+	ids := make(map[sql.ColumnId]int)
+	recordId := func(colId sql.ColumnId, ordinal int) {
+		if prev, seen := ids[colId]; !seen {
+			ids[colId] = ordinal
+		} else if prev != ordinal {
+			ids[colId] = -1
+		}
+	}
+	columns := make([]sql.Expression, len(top.Projections))
+	for i := range columns {
+		columns[i] = top.Projections[i]
+		if id, ok := top.Projections[i].(sql.IdExpression); ok {
+			recordId(id.Id(), i)
+		}
+	}
+	// substitute each projection's definitions into the columns above it, from the top down
+	for depth, p := range chain {
+		defined := make(map[sql.ColumnId]sql.Expression, len(p.Projections))
+		for _, e := range p.Projections {
+			if id, ok := e.(sql.IdExpression); ok {
+				defined[id.Id()] = unaliased(e)
+			}
+		}
+		for i, c := range columns {
+			if depth == 0 {
+				columns[i] = unaliased(c)
+				continue
+			}
+			if gf, ok := c.(*expression.GetField); ok {
+				recordId(gf.Id(), i)
+				if d, ok := defined[gf.Id()]; ok {
+					columns[i] = d
+				}
+			}
+		}
+	}
+	rebuild := func(ctx *sql.Context, filter sql.Expression) (sql.Node, error) {
+		last := chain[len(chain)-1]
+		n, err := last.WithChildren(ctx, plan.NewFilter(ctx, filter, last.Child))
+		if err != nil {
+			return nil, err
+		}
+		for i := len(chain) - 2; i >= 0; i-- {
+			if n, err = chain[i].WithChildren(ctx, n); err != nil {
+				return nil, err
+			}
+		}
+		return n, nil
+	}
+	return columns, ids, rebuild
+}
+
+func unaliased(e sql.Expression) sql.Expression {
+	if alias, ok := e.(*expression.Alias); ok {
+		return alias.Child
+	}
+	return e
+}
+
+// pushableExpression reports whether |e| may be evaluated in another place than where it is written: it has no
+// subquery, aggregate, window or non-deterministic function.
+func pushableExpression(ctx *sql.Context, e sql.Expression) bool {
+	return !transform.InspectExpr(ctx, e, func(ctx *sql.Context, e sql.Expression) bool {
+		switch e.(type) {
+		case *plan.Subquery, sql.NonDeterministicExpression, sql.Aggregation, sql.WindowAggregation:
+			return true
+		}
+		return false
+	})
 }
 
 // updateFilterNode updates the filter node based on the filter predicates handled. Any handled filter predicates are
