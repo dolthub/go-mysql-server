@@ -2060,6 +2060,20 @@ WHERE sub.region = 'West';`,
 					sql.Row{"c", "t2"},
 				},
 			},
+			{
+				// Forces c ahead of (p LATERAL JOIN m), placing the lateral join on the right side of an outer join
+				Query: `select /*+ JOIN_ORDER(c, p, m) */ m.id, c.nat from json_table('[{"m":"a"},{"m":"c"},{"m":"x"}]', '$[*]' columns(v json path '$')) p join msgs3 m on m.id = json_unquote(json_extract(p.v, '$.m')) join c on c.id = m.conv where m.r = 0 and not exists (select 1 from msgs x where x.conv = c.id and x.sent > m.sent) order by 1;`,
+				Expected: []sql.Row{
+					sql.Row{"c", "t2"},
+				},
+			},
+			{
+				// Forces HashJoin(c, HashLookup(LateralCrossJoin(p, m)))
+				Query: `select /*+ JOIN_ORDER(c, p, m) HASH_JOIN(c, p) */ m.id, c.nat from json_table('[{"m":"a"},{"m":"c"},{"m":"x"}]', '$[*]' columns(v json path '$')) p join msgs3 m on m.id = json_unquote(json_extract(p.v, '$.m')) join c on c.id = m.conv where m.r = 0 and not exists (select 1 from msgs x where x.conv = c.id and x.sent > m.sent) order by 1;`,
+				Expected: []sql.Row{
+					sql.Row{"c", "t2"},
+				},
+			},
 		},
 	},
 	{

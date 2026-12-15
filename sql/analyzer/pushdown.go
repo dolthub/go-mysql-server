@@ -226,19 +226,25 @@ func pushJoinKeysIntoUnions(ctx *sql.Context, n sql.Node) (sql.Node, transform.T
 				remaining = append(remaining, c)
 				continue
 			}
-			var view *expression.GetField
+			var viewCol sql.Expression
 			var key sql.Expression
-			if gf, ok := eq.Left().(*expression.GetField); ok && rCols.Contains(gf.Name(), gf.Table()) {
-				view, key = gf, eq.Right()
-			} else if gf, ok := eq.Right().(*expression.GetField); ok && rCols.Contains(gf.Name(), gf.Table()) {
-				view, key = gf, eq.Left()
+			if gf, ok := eq.Left().(*expression.GetField); ok {
+				if mapped, exists := sa.ScopeMapping[gf.Id()]; exists {
+					viewCol, key = mapped, eq.Right()
+				}
 			}
-			if view == nil {
+			if viewCol == nil {
+				if gf, ok := eq.Right().(*expression.GetField); ok {
+					if mapped, exists := sa.ScopeMapping[gf.Id()]; exists {
+						viewCol, key = mapped, eq.Left()
+					}
+				}
+			}
+			if viewCol == nil {
 				remaining = append(remaining, c)
 				continue
 			}
-			viewCol, mapped := sa.ScopeMapping[view.Id()]
-			if left, ok := joinSideOf(ctx, key, lCols, rCols); !mapped || !ok || !left {
+			if left, ok := joinSideOf(ctx, key, lCols, rCols); !ok || !left {
 				remaining = append(remaining, c)
 				continue
 			}
