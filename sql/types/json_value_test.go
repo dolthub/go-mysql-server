@@ -66,6 +66,13 @@ func TestPathCannotMatch(t *testing.T) {
 		{"array cell wildcard", array, "$[*].a", false},
 		{"ellipsis", objectWithObject, "$**.a", false},
 		{"index overflows int32", array, "$[99999999999999999999]", false},
+
+		// Escaped member names must be unescaped before checking the document.
+		{"escaped newline member on scalar", JsonObject{"b\n": 5.0}, `$."b\n".c`, true},
+		{"unicode newline member on scalar", JsonObject{"b\n": 5.0}, `$."b\u000A".c`, true},
+		{"escaped backslash member on scalar", JsonObject{"a\\b": 5.0}, `$."a\\b".c`, true},
+		{"escaped quote member on scalar", JsonObject{"a\"b": 5.0}, `$."a\"b".c`, true},
+		{"escaped newline member on object", JsonObject{"b\n": JsonObject{"c": 9.0}}, `$."b\u000A".c`, false},
 	}
 
 	for _, test := range tests {

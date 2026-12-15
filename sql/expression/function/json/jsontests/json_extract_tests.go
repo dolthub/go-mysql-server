@@ -16,6 +16,7 @@ package jsontests
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -107,11 +108,30 @@ func JsonExtractTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 		{f: f2, row: sql.Row{1, `$.f`}, err: sql.ErrInvalidJSONArgument.New(1, "json_extract")},
 		{f: f2, row: sql.Row{`}`, `$.f`}, err: sql.ErrInvalidJSONText.New(1, "json_extract", "}")},
 
+		// Escaped JSON path member names
+		{f: f2, row: sql.Row{jsonInput, `$.f."key\"with\"dquotes"`}, expected: types.JSONDocument{Val: float64(2)}},
+		{f: f2, row: sql.Row{jsonInput, `$.f."key\\with\\backslashes"`}, expected: types.JSONDocument{Val: float64(4)}},
+		{f: f2, row: sql.Row{prepare(t, `{"b\n": 1}`), `$."b\n"`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"b\n": 1}`), `$."b\u000A"`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"b\n": 1}`), `$."b\u000a"`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"a\b\f\n\r\t/\\\"": 1}`), `$."a\b\f\n\r\t\/\\\""`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"a\\\"b": 1}`), `$."a\\\"b"`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"a\\": 1}`), `$."a\\"`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"a\"\\é": 1}`), `$."\u0061\u0022\u005C\u00e9"`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"😀": 1}`), `$."\uD83D\uDE00"`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"a\u000bb": 1}`), `$."a\u000Bb"`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"a/b": 1}`), `$."a\/b"`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"b\n": {"c": 1}}`), `$."b\n".c`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"b\n": {"c": 1}}`), `$."b\u000A".c`}, expected: types.JSONDocument{Val: float64(1)}},
+		{f: f2, row: sql.Row{prepare(t, `{"b\n": 1}`), `$."b\n".c`}, expected: nil},
+		{f: f2, row: sql.Row{prepare(t, `{"b\n": [10, 20]}`), `$."b\u000A"[1]`}, expected: types.JSONDocument{Val: float64(20)}},
+		{f: f2, row: sql.Row{prepare(t, `[{"b\n": 1}, {"b\n": 2}]`), `$[*]."b\u000A"`}, expected: types.JSONDocument{Val: []interface{}{float64(1), float64(2)}}},
+		{f: f2, row: sql.Row{prepare(t, `{"a": 1}`), `$."a\q"`}, err: fmt.Errorf("Invalid JSON path expression")},
+
 		// TODO: Fix these. They work in mysql
 		//{f2, sql.Row{jsonInput, `$.f.key\\"with\\"dquotes`}, sql.JSONDocument{Val: 2}, nil},
 		//{f2, sql.Row{jsonInput, `$.f.key\'with\'squotes`}, sql.JSONDocument{Val: 3}, nil},
 		//{f2, sql.Row{jsonInput, `$.f.key\\with\\backslashes`}, sql.JSONDocument{Val: 4}, nil},
-		//{f2, sql.Row{jsonInput, `$.f."key\\with\\backslashes"`}, sql.JSONDocument{Val: 4}, nil},
 	}
 }
 

@@ -176,5 +176,49 @@ func JsonSetTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 				"$[2]", 4.4}, // [1.1, 2.2, 3.3] -> [1.1, 2.2, 4.4]
 			expected: `[1.1, 2.2, 4.4]`,
 		},
+
+		// Escaped JSON path member names
+		{
+			name:     "set existing key via unicode newline escape",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"b\n": 1}`), `$."b\u000A"`, 2},
+			expected: `{"b\n": 2}`,
+		},
+		{
+			name:     "set existing key via escaped slash",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"a/b": 1}`), `$."a\/b"`, 2},
+			expected: `{"a/b": 2}`,
+		},
+		{
+			name:     "set existing key via printable unicode escape",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"a": 1}`), `$."\u0061"`, 2},
+			expected: `{"a": 2}`,
+		},
+		{
+			name:     "set existing key with escaped backslash and quote",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"a\\\"b": 1}`), `$."a\\\"b"`, 2},
+			expected: `{"a\\\"b": 2}`,
+		},
+		{
+			name:     "set new key via unicode newline escape",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{}`), `$."b\u000A"`, 1},
+			expected: `{"b\n": 1}`,
+		},
+		{
+			name:     "set new key via surrogate pair",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{}`), `$."\uD83D\uDE00"`, 1},
+			expected: `{"😀": 1}`,
+		},
+		{
+			name: "set with invalid escape sequence",
+			f:    f1,
+			row:  sql.Row{prepare(t, `{}`), `$."a\q"`, 1},
+			err:  fmt.Errorf("Invalid JSON path expression"),
+		},
 	}
 }
