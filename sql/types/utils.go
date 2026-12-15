@@ -50,6 +50,11 @@ func GetCompareType(left, right sql.Type) sql.Type {
 		if IsUnsigned(left) && IsUnsigned(right) {
 			return Uint64
 		}
+		// Mixed signed and unsigned integers can't necessarily be represented as float64,
+		// but can be represented as decimals.
+		if IsInteger(left) && IsInteger(right) {
+			return InternalDecimalType
+		}
 		return Float64
 	}
 	return LongText

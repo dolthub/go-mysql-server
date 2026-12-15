@@ -294,6 +294,12 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 		asOf = expression.NewLiteral(b.ViewCtx().AsOf, types.Text)
 	}
 
+	procName := c.ProcName.Name.String()
+	esp, err := b.cat.ExternalStoredProcedure(b.ctx, procName, len(c.Params))
+	if err != nil {
+		b.handleErr(err)
+	}
+
 	var db sql.Database = nil
 	if b.ProcCtx().DbName != "" {
 		db = b.resolveDb(b.ProcCtx().DbName)
@@ -302,16 +308,17 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 	} else if dbName := c.ProcName.Qualifier.String(); dbName != "" {
 		db = b.resolveDb(dbName)
 	} else if b.ctx.GetCurrentDatabase() != "" {
-		db = b.currentDb()
+		if esp == nil {
+			db = b.currentDb()
+		} else {
+			// An external procedure doesn't belong to the current database, so it can run even when the current
+			// database can't be resolved, as when an integrator's procedure repairs that.
+			db = b.tryCurrentDb()
+		}
 	}
 
 	var proc *plan.Procedure
 	var innerQFlags *sql.QueryFlags
-	procName := c.ProcName.Name.String()
-	esp, err := b.cat.ExternalStoredProcedure(b.ctx, procName, len(c.Params))
-	if err != nil {
-		b.handleErr(err)
-	}
 	if esp != nil {
 		proc, err = resolveExternalStoredProcedure(*esp)
 	} else if db == nil {
@@ -352,8 +359,11 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 		// catch this discrepancy.
 		if len(proc.Params) == len(c.Params) {
 			procParam := proc.Params[i]
-			rSpp := &sql.StoredProcParam{Type: procParam.Type}
-			rSpp = b.ctx.Session.NewStoredProcParam(procParam.Name, rSpp)
+			var rSpp *sql.StoredProcParam
+			if rSpp = b.ctx.Session.GetStoredProcParam(procParam.Name); rSpp == nil {
+				rSpp = &sql.StoredProcParam{Type: procParam.Type}
+				rSpp = b.ctx.Session.NewStoredProcParam(procParam.Name, rSpp)
+			}
 			if col, isCol := param.(*ast.ColName); isCol {
 				colName := col.Name.String()
 				if spp := b.ctx.Session.GetStoredProcParam(colName); spp != nil {
@@ -474,7 +484,7 @@ func (b *Builder) buildDeclareHandler(inScope *scope, d *ast.Declare, query stri
 		b.handleErr(err)
 	}
 
-	stmtScope := b.build(inScope, dHandler.Statement, query)
+	stmtScope := b.buildBodyStatement(inScope, dHandler.Statement, query, query)
 
 	var action expression.DeclareHandlerAction
 	switch dHandler.Action {
@@ -511,11 +521,32 @@ func (b *Builder) buildBlock(inScope *scope, parserStatements ast.Statements, fu
 				inScope.proc.NewState(dsBody)
 			}
 		}
-		stmtScope := b.buildSubquery(inScope, s, ast.String(s), fullQuery)
+		stmtScope := b.buildBodyStatement(inScope, s, ast.String(s), fullQuery)
 		statements = append(statements, stmtScope.node)
 	}
 
 	return plan.NewBlock(statements)
+}
+
+// buildBodyStatement builds a statement of a block or a handler. In a trigger body, a statement that can't run as part
+// of another statement becomes a DisallowedStatement, which CREATE TRIGGER rejects (see validateCreateTrigger). A
+// trigger created before that check still loads, and fails only if it reaches the statement.
+func (b *Builder) buildBodyStatement(inScope *scope, stmt ast.Statement, subQuery string, fullQuery string) *scope {
+	if b.TriggerCtx().Active && !createsRoutine(stmt) {
+		if err := procedures.SubStatementError(b.ctx, b.cat, stmt); err != nil {
+			outScope := inScope.push()
+			outScope.node = plan.NewDisallowedStatement(ast.String(stmt), err)
+			return outScope
+		}
+	}
+	return b.buildSubquery(inScope, stmt, subQuery, fullQuery)
+}
+
+// createsRoutine returns whether |stmt| is CREATE PROCEDURE or CREATE EVENT. As in MySQL, building one in a trigger body
+// reports that routines can't be nested instead of that it commits.
+func createsRoutine(stmt ast.Statement) bool {
+	ddl, ok := stmt.(*ast.DDL)
+	return ok && ddl.Action == ast.CreateStr && (ddl.ProcedureSpec != nil || ddl.EventSpec != nil)
 }
 
 func (b *Builder) buildFetchCursor(inScope *scope, fetchCursor *ast.FetchCursor) (outScope *scope) {

@@ -112,6 +112,10 @@ func TestEnumCreateTooLarge(t *testing.T) {
 }
 
 func TestEnumConvert(t *testing.T) {
+
+	t.Run("boolean inputs match integers", func(t *testing.T) {
+		assertBooleanConversion(t, MustCreateEnumType([]string{"x", "y"}, sql.Collation_Default))
+	})
 	ctx := sql.NewEmptyContext()
 	tests := []struct {
 		vals        []string
@@ -175,6 +179,7 @@ func TestEnumString(t *testing.T) {
 		{[]string{"one"}, sql.Collation_Default, "enum('one')"},
 		{[]string{"مرحبا", "こんにちは"}, sql.Collation_Default, "enum('مرحبا','こんにちは')"},
 		{[]string{" hi ", "  lo  "}, sql.Collation_Default, "enum(' hi','  lo')"},
+		{[]string{`a\b`, "c"}, sql.Collation_Default, "enum('a\\\\b','c')"},
 		{[]string{"a"}, sql.Collation_Default.CharacterSet().BinaryCollation(),
 			fmt.Sprintf("enum('a') COLLATE %v", sql.Collation_Default.CharacterSet().BinaryCollation())},
 	}
@@ -203,4 +208,18 @@ func TestEnumZero(t *testing.T) {
 			assert.Equal(t, uint16(0), v)
 		})
 	}
+}
+
+func assertBooleanConversion(t *testing.T, typ sql.Type) {
+	t.Helper()
+	ctx := sql.NewEmptyContext()
+	for n, input := range []bool{false, true} {
+		got, gotRange, gotErr := typ.Convert(ctx, input)
+		want, wantRange, wantErr := typ.Convert(ctx, n)
+		require.Equal(t, want, got, "input %t", input)
+		require.Equal(t, wantRange, gotRange, "input %t", input)
+		require.Equal(t, wantErr == nil, gotErr == nil, "input %t", input)
+	}
+	_, _, err := typ.Convert(ctx, "true")
+	require.Error(t, err)
 }

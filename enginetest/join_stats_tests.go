@@ -152,6 +152,22 @@ var JoinStatTests = []struct {
 		},
 	},
 	{
+		name: "analyzed indexes with different integer widths",
+		setup: []string{
+			"create table lhs (id int primary key, k bigint, key(k))",
+			"create table rhs (id int primary key, k int, key(k))",
+			"insert into lhs values (1,10),(2,10),(3,20)",
+			"insert into rhs values (1,10),(2,10),(3,30)",
+			"analyze table lhs, rhs",
+		},
+		tests: []JoinPlanTest{
+			{
+				q:   "select count(*) from lhs join rhs on lhs.k = rhs.k",
+				exp: []sql.Row{{int64(4)}},
+			},
+		},
+	},
+	{
 		name: "partial stats don't error",
 		setup: []string{
 			"create table xy (x int primary key, y int, key(y))",
@@ -329,6 +345,31 @@ var JoinStatTests = []struct {
 				q: "select * from uv join xy on y = w",
 				// we don't care what the order is, just don't error in join planning
 				order: [][]string{{"xy", "uv"}, {"uv", "xy"}},
+			},
+		},
+	},
+	{
+		// nullable join columns give histograms with NULL bucket bounds
+		name: "NULL histogram bounds don't error",
+		setup: []string{
+			"create table xy (x int primary key, y int, key (y))",
+			"insert into xy with recursive r(i) as (select 1 union select i+1 from r where i < 100) select i, if(i % 4 = 0, null, i % 20) from r",
+			"create table ab (a int primary key, b int, key (b))",
+			"insert into ab with recursive r(i) as (select 1 union select i+1 from r where i < 100) select i, if(i % 5 = 0, null, i % 20 + 5) from r",
+			"analyze table xy, ab",
+		},
+		tests: []JoinPlanTest{
+			{
+				q:   "select count(*) from xy join ab on y = b",
+				exp: []sql.Row{{225}},
+			},
+			{
+				q:   "select count(*) from xy left join ab on y = b",
+				exp: []sql.Row{{280}},
+			},
+			{
+				q:   "select count(*) from xy join ab on y <=> b",
+				exp: []sql.Row{{725}},
 			},
 		},
 	},

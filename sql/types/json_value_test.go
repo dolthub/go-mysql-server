@@ -20,11 +20,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMemberAccessOnNonObject(t *testing.T) {
+func TestPathCannotMatch(t *testing.T) {
 	array := JsonArray{1.0, 2.0, 3.0}
 	objectWithArray := JsonObject{"a": JsonArray{1.0, 2.0}}
 	objectWithScalar := JsonObject{"a": 5.0}
 	objectWithObject := JsonObject{"a": JsonObject{"b": 9.0}}
+	objectWithNull := JsonObject{"a": nil}
 
 	tests := []struct {
 		name     string
@@ -40,11 +41,18 @@ func TestMemberAccessOnNonObject(t *testing.T) {
 		{"member on scalar", objectWithScalar, "$.a.b", true},
 		{"member after index on array", objectWithArray, "$.a[0].b", true},
 
+		// An index other than 0 lands on a non-array, which MySQL auto-wraps as a
+		// single-element array, so the result is certainly empty.
+		{"index 1 on scalar", objectWithScalar, "$.a[1]", true},
+		{"index 1 on null", objectWithNull, "$.a[1]", true},
+		{"index after index 0 on null", objectWithNull, "$.a[0][2]", true},
+
 		// The path locates a value, so we must defer to the jsonpath library.
 		{"value is array", objectWithArray, "$.a", false},
 		{"member on object", objectWithObject, "$.a.b", false},
 		{"index into array", array, "$[0]", false},
 		{"index auto-wraps non-array", objectWithScalar, "$.a[0]", false},
+		{"index 0 auto-wraps null", objectWithNull, "$.a[0]", false},
 
 		// Malformed or unmodelled paths must fall back without panicking.
 		{"empty path", array, "", false},
@@ -62,7 +70,13 @@ func TestMemberAccessOnNonObject(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			require.Equal(t, test.want, memberAccessOnNonObject(test.document, test.path))
+			require.Equal(t, test.want, pathCannotMatch(test.document, test.path))
 		})
 	}
+}
+
+func TestJsonZero(t *testing.T) {
+	v, ok := JSON.Zero().(JSONDocument)
+	require.True(t, ok)
+	require.Equal(t, JSONDocument{Val: nil}, v)
 }

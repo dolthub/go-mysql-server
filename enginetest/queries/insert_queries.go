@@ -930,6 +930,132 @@ var SpatialInsertQueries = []WriteQueryTest{
 
 var InsertScripts = []ScriptTest{
 	{
+		// https://github.com/dolthub/dolt/issues/2172
+		Name:    "non-strict sql_mode truncates strings that are too long",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(5), c CHAR(3), b VARBINARY(4));",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "INSERT INTO s VALUES (1, 'abcdefgh', 'xyz', 'ab');",
+				ExpectedErr: sql.ErrDataTooLongForColumn,
+			},
+			{
+				// WordPress removes the strict modes from the default sql_mode for its sessions.
+				Query:    "SET @@session.sql_mode = 'NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "INSERT INTO s VALUES (1, 'abcdefgh', 'wxyz', 'abcdef');",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query: "SHOW WARNINGS;",
+				Expected: []sql.Row{
+					{"Warning", 1265, "Data truncated for column 'v' at row 1"},
+					{"Warning", 1265, "Data truncated for column 'c' at row 1"},
+					{"Warning", 1265, "Data truncated for column 'b' at row 1"},
+				},
+			},
+			{
+				Query:    "INSERT INTO s VALUES (2, 'ok', 'ok', 'ok'), (3, 'toolongvalue', 'ok', 'ok');",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SHOW WARNINGS;",
+				Expected: []sql.Row{{"Warning", 1265, "Data truncated for column 'v' at row 2"}},
+			},
+			{
+				Query:    "INSERT INTO s (id, v) SELECT 4, 'selected long';",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SHOW WARNINGS;",
+				Expected: []sql.Row{{"Warning", 1265, "Data truncated for column 'v' at row 1"}},
+			},
+			{
+				Query: "SELECT * FROM s ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "abcde", "wxy", []byte("abcd")},
+					{2, "ok", "ok", []byte("ok")},
+					{3, "toolo", "ok", []byte("ok")},
+					{4, "selec", nil, nil},
+				},
+			},
+			{
+				Query:    "SET @@session.sql_mode = 'STRICT_TRANS_TABLES';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "INSERT INTO s VALUES (9, 'abcdefgh', 'x', 'x');",
+				ExpectedErr: sql.ErrDataTooLongForColumn,
+			},
+			{
+				Query:    "SET @@session.sql_mode = 'STRICT_ALL_TABLES';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "INSERT INTO s VALUES (9, 'abcdefgh', 'x', 'x');",
+				ExpectedErr: sql.ErrDataTooLongForColumn,
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/2172
+		Name:    "non-strict sql_mode stores implicit defaults for omitted columns with no default",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE c (id INT PRIMARY KEY, name VARCHAR(10) NOT NULL, notes LONGTEXT NOT NULL, n INT NOT NULL);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "INSERT INTO c (id, name) VALUES (1, 'a');",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				// WordPress removes the strict modes from the default sql_mode for its sessions.
+				Query:    "SET @@session.sql_mode = 'NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "INSERT INTO c (id, name) VALUES (1, 'a');",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query: "SHOW WARNINGS;",
+				Expected: []sql.Row{
+					{"Warning", 1364, "Field 'notes' doesn't have a default value"},
+					{"Warning", 1364, "Field 'n' doesn't have a default value"},
+				},
+			},
+			{
+				Query:    "INSERT INTO c (id, name) SELECT 2, 'b';",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT * FROM c ORDER BY id;",
+				Expected: []sql.Row{{1, "a", "", 0}, {2, "b", "", 0}},
+			},
+			{
+				Query:    "SET @@session.sql_mode = 'STRICT_TRANS_TABLES';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "INSERT INTO c (id, name) VALUES (3, 'c');",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+			{
+				Query:    "SET @@session.sql_mode = 'STRICT_ALL_TABLES';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "INSERT INTO c (id, name) VALUES (3, 'c');",
+				ExpectedErr: sql.ErrFieldNoDefaultValue,
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11918
 		Name:    "insert strings with dangling exponent into integer columns",
 		Dialect: "mysql",
@@ -2676,7 +2802,7 @@ var InsertErrorScripts = []ScriptTest{
 			"create table bad (s varchar(9))",
 		},
 		Query:       "insert into bad values ('1234567890')",
-		ExpectedErr: types.ErrLengthBeyondLimit,
+		ExpectedErr: sql.ErrDataTooLongForColumn,
 	},
 	{
 		Name: "try inserting varbinary larger than max limit",
@@ -2684,7 +2810,7 @@ var InsertErrorScripts = []ScriptTest{
 			"create table bad (vb varbinary(65535))",
 		},
 		Query:       "insert into bad values (repeat('0', 65536))",
-		ExpectedErr: types.ErrLengthBeyondLimit,
+		ExpectedErr: sql.ErrDataTooLongForColumn,
 	},
 	{
 		Name: "try inserting incorrect datetime value",
@@ -2701,6 +2827,73 @@ var InsertErrorScripts = []ScriptTest{
 		},
 		Query:       "insert into t values ('2020-01-01 a')",
 		ExpectedErr: sql.ErrInvalidValue,
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4114
+		// https://github.com/dolthub/dolt/issues/2173
+		Name:    "data too long on insert",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(2), c CHAR(2), b BINARY(2), vb VARBINARY(2), tt TINYTEXT, tb TINYBLOB)",
+			"INSERT INTO s VALUES (1, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'), (2, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "INSERT INTO s (id, v) VALUES (3, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, v) VALUES (3, 'ok'), (4, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 2",
+			},
+			{
+				Query:          "INSERT INTO s (id, v) SELECT 3, 'long'",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, v) VALUES (1, 'ok') ON DUPLICATE KEY UPDATE v = 'long'",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, v) VALUES (1, 'ok'), (2, 'ok') ON DUPLICATE KEY UPDATE v = CASE WHEN id = 2 THEN 'long' ELSE 'ok' END",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 2",
+			},
+			{
+				Query:          "INSERT INTO s (id, v) VALUES (3, 'é日a')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, c) VALUES (3, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, b) VALUES (3, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'b' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, vb) VALUES (3, 'long')",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'vb' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, tt) VALUES (3, REPEAT('a', 256))",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tt' at row 1",
+			},
+			{
+				Query:          "INSERT INTO s (id, tb) VALUES (3, REPEAT('a', 256))",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tb' at row 1",
+			},
+		},
 	},
 }
 

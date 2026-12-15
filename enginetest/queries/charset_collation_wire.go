@@ -31,6 +31,9 @@ type CharsetCollationWireTestQuery struct {
 	Query    string
 	Expected []sql.Row
 	Error    bool
+	// ErrorContains is an optional field, and when populated alongside Error the returned error must contain it.
+	// This tells a query error apart from a lost connection.
+	ErrorContains string
 	// ExpectedCollations is an optional field, and when populated the test framework will assert that
 	// the MySQL field metadata has these expected collation IDs.
 	ExpectedCollations []sql.CollationID
@@ -39,6 +42,50 @@ type CharsetCollationWireTestQuery struct {
 // CharsetCollationWireTests are used to ensure that character sets and collations have the correct behavior over the
 // wire. Return values should all have the table encoding, as it's returning the table's encoding type.
 var CharsetCollationWireTests = []CharsetCollationWireTest{
+	{
+		// The column definitions are sent before any row is read, so these must not panic while building them.
+		Name: "Character sets without an encoder",
+		Queries: []CharsetCollationWireTestQuery{
+			{
+				Query:         "SELECT CONVERT('abc' USING ujis);",
+				Error:         true,
+				ErrorContains: "has not yet been implemented",
+			},
+			{
+				Query:         "SELECT CONVERT('abc' USING sjis);",
+				Error:         true,
+				ErrorContains: "has not yet been implemented",
+			},
+			{
+				Query:         "SELECT CONVERT('a' USING ujis) COLLATE ujis_bin;",
+				Error:         true,
+				ErrorContains: "is not valid for CHARACTER SET",
+			},
+			{
+				Query:         "SELECT CONVERT(CONVERT('a' USING ujis) USING utf8mb4);",
+				Error:         true,
+				ErrorContains: "has not yet been implemented",
+			},
+			{
+				Query:         "SELECT CHAR(65 USING ujis);",
+				Error:         true,
+				ErrorContains: "has not yet been implemented",
+			},
+			{
+				Query:    "SELECT CONVERT(pk USING latin2) FROM (SELECT 'a' AS pk) AS t WHERE 1 = 0;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT CONVERT(NULL USING ujis);",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				// The connection is still usable.
+				Query:    "SELECT CONVERT('abc' USING latin1);",
+				Expected: []sql.Row{{"abc"}},
+			},
+		},
+	},
 	{
 		Name: "Uppercase and lowercase collations",
 		Queries: []CharsetCollationWireTestQuery{

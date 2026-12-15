@@ -16,10 +16,14 @@ package sql
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"gopkg.in/src-d/go-errors.v1"
 )
 
 const EventDateSpaceTimeFormat = "2006-01-02 15:04:05"
@@ -112,44 +116,59 @@ func (e *EventDefinition) ConvertTimesFromUTCToTz(tz string) *EventDefinition {
 	return &ne
 }
 
-// GetNextExecutionTime returns the next execution time for the event, which depends on AT
-// or EVERY field of EventDefinition. It also returns whether the event is expired.
-func (e *EventDefinition) GetNextExecutionTime(curTime time.Time) (time.Time, bool, error) {
+// TODO: this is in types package, but we get import cycle
+// maxDatetime is the maximum valid datetime
+var maxDatetime = time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
+
+// NextExecutionTime determines the next execution time for the event.
+// Additionally, determines if the event has ended or the next occurrence overflows (is after |maxDatetime|).
+func (e *EventDefinition) NextExecutionTime(curTime time.Time) (
+	nextExecTime time.Time,
+	eventEnded bool,
+	overflowed bool,
+	err error,
+) {
 	if e.HasExecuteAt {
-		return e.ExecuteAt, e.ExecuteAt.Sub(curTime).Seconds() <= -1, nil
-	} else {
-		timeDur, err := getTimeDurationFromEveryInterval(e.ExecuteEvery)
-		if err != nil {
-			return time.Time{}, true, err
-		}
-		// check for last executed, if not set, get the next time by incrementing the start time by interval
-		// use 'last executed' time if the event was executed before; otherwise, use 'starts' time
-		startTime := e.Starts
-		if !e.LastExecuted.IsZero() && e.LastExecuted.Sub(e.Starts).Seconds() > 0 {
-			startTime = e.LastExecuted
-		}
-
-		// if startTime > curTime, then event hasn't executed yet, so execute at startTime
-		if startTime.Sub(curTime).Seconds() > 0 {
-			return startTime, false, nil
-		}
-		// if endTime is defined and endTime < curTime, then event is ended
-		if e.HasEnds && e.Ends.Sub(curTime).Seconds() < 0 {
-			return time.Time{}, true, nil
-		}
-
-		diffToNext := (int64(curTime.Sub(startTime).Seconds()/timeDur.Seconds()) + 1) * int64(timeDur.Seconds())
-		nextTime := startTime.Add(time.Duration(diffToNext) * time.Second)
-		// sanity check
-		for nextTime.Sub(curTime).Seconds() < 0 {
-			nextTime = nextTime.Add(timeDur)
-		}
-		// if the next execution time is past the endTime, then the event is expired.
-		if e.HasEnds && e.Ends.Sub(nextTime).Seconds() < 0 {
-			return time.Time{}, true, nil
-		}
-		return nextTime, false, nil
+		return e.ExecuteAt, e.ExecuteAt.Before(curTime), false, nil
 	}
+
+	duration, overflow, err := convIntervalToDuration(e.ExecuteEvery)
+	if err != nil {
+		return time.Time{}, true, false, err
+	}
+	if overflow || duration > maxDatetime.Sub(curTime) {
+		return time.Time{}, false, true, nil
+	}
+
+	// check for last executed, if not set, get the next time by incrementing the start time by interval
+	// use 'last executed' time if the event was executed before; otherwise, use 'starts' time
+	startTime := e.Starts
+	if !e.LastExecuted.IsZero() && e.LastExecuted.After(e.Starts) {
+		startTime = e.LastExecuted
+	}
+
+	// if startTime after curTime, then the event hasn't executed yet, so execute at startTime
+	if startTime.After(curTime) {
+		return startTime, false, false, nil
+	}
+
+	// if endTime is defined and endTime < curTime, then the event has ended
+	if e.HasEnds && e.Ends.Before(curTime) {
+		return time.Time{}, true, false, nil
+	}
+
+	// if the event is overdue for a first execution, execute after duration
+	nextTime := startTime.Add(duration)
+	if nextTime.Before(curTime) {
+		nextTime = curTime.Add(duration)
+	}
+
+	// if the next execution time is past the endTime, then the event is expired.
+	if e.HasEnds && e.Ends.Before(nextTime) {
+		return time.Time{}, true, false, nil
+	}
+
+	return nextTime, false, false, nil
 }
 
 // CreateEventStatement returns a CREATE EVENT statement for this event.
@@ -185,16 +204,41 @@ func (e *EventDefinition) CreateEventStatement() string {
 	return fmt.Sprintf("%s DO %s", stmt, e.EventBody)
 }
 
-// getTimeDurationFromEveryInterval returns time.Duration converting the given EVERY interval.
-func getTimeDurationFromEveryInterval(every string) (time.Duration, error) {
+var (
+	nanosPerYear   = big.NewInt(8766 * int64(time.Hour))
+	nanosPerMonth  = big.NewInt(730 * int64(time.Hour))
+	nanosPerDay    = big.NewInt(24 * int64(time.Hour))
+	nanosPerHour   = big.NewInt(int64(time.Hour))
+	nanosPerMinute = big.NewInt(int64(time.Minute))
+	nanosPerSecond = big.NewInt(int64(time.Second))
+)
+
+// convIntervalToDuration converts the given |every| interval to a time.Duration
+func convIntervalToDuration(every string) (resDuration time.Duration, overflow bool, err error) {
 	everyInterval, err := EventOnScheduleEveryIntervalFromString(every)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	hours := everyInterval.Years*8766 + everyInterval.Months*730 + everyInterval.Days*24 + everyInterval.Hours
-	timeDur := time.Duration(hours)*time.Hour + time.Duration(everyInterval.Minutes)*time.Minute + time.Duration(everyInterval.Seconds)*time.Second
 
-	return timeDur, nil
+	// time.Duration is an int64 representation of nanoseconds, but we use big.Int to detect overflows
+	nanos, interval := big.NewInt(0), big.NewInt(0)
+	interval = interval.SetInt64(everyInterval.Years)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerYear))
+	interval = interval.SetInt64(everyInterval.Months)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerMonth))
+	interval = interval.SetInt64(everyInterval.Days)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerDay))
+	interval = interval.SetInt64(everyInterval.Hours)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerHour))
+	interval = interval.SetInt64(everyInterval.Minutes)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerMinute))
+	interval = interval.SetInt64(everyInterval.Seconds)
+	nanos = nanos.Add(nanos, interval.Mul(interval, nanosPerSecond))
+
+	if nanos.Cmp(big.NewInt(math.MaxInt64)) == 1 {
+		return 0, true, nil
+	}
+	return time.Duration(nanos.Int64()), false, nil
 }
 
 // EventStatus represents an event status that is defined for an event.
@@ -205,6 +249,8 @@ const (
 	EventStatus_Disable
 	EventStatus_DisableOnSlave
 )
+
+var ErrDisableOnSlaveUnsupported = errors.NewKind("DISABLE ON SLAVE status is not supported yet, used DISABLE status instead.")
 
 // String returns the original SQL representation.
 func (e EventStatus) String() string {
@@ -247,15 +293,83 @@ type EventOnScheduleEveryInterval struct {
 	Seconds int64
 }
 
-func NewEveryInterval(y, mo, d, h, mi, s int64) *EventOnScheduleEveryInterval {
-	return &EventOnScheduleEveryInterval{
-		Years:   y,
-		Months:  mo,
-		Days:    d,
-		Hours:   h,
-		Minutes: mi,
-		Seconds: s,
+// MaxEventEveryInterval is MySQL's limit for an individual unit in an Event Interval
+const MaxEventEveryInterval = 1_000_000_000
+
+// smallestEveryIntervalUnitIndex maps an EVERY interval unit to the index of its smallest component in
+// [years, months, days, hours, minutes, seconds]. WEEK and QUARTER are already converted to days and months.
+var smallestEveryIntervalUnitIndex = map[string]int{
+	"YEAR":          0,
+	"QUARTER":       1,
+	"MONTH":         1,
+	"YEAR_MONTH":    1,
+	"WEEK":          2,
+	"DAY":           2,
+	"HOUR":          3,
+	"DAY_HOUR":      3,
+	"MINUTE":        4,
+	"DAY_MINUTE":    4,
+	"HOUR_MINUTE":   4,
+	"SECOND":        5,
+	"DAY_SECOND":    5,
+	"HOUR_SECOND":   5,
+	"MINUTE_SECOND": 5,
+}
+
+// isValidEventEveryInterval validates that the provided event delta is valid according to MySQL's rules.
+// Units with negative values, values above 1,000,000,000, and zero intervals are prohibited.
+func isValidEventEveryInterval(unit string, everyInterval EventOnScheduleEveryInterval) bool {
+	// TODO: there are differences in our INTERVAL parsing format compared to MySQL's.
+	//  As a result, multi-unit interval arguments cannot contain negative values and we only need to check if
+	//  individual units are negative.
+	//  Tracking Issue: https://github.com/dolthub/dolt/issues/12593
+	if everyInterval.Years < 0 ||
+		everyInterval.Months < 0 ||
+		everyInterval.Days < 0 ||
+		everyInterval.Hours < 0 ||
+		everyInterval.Minutes < 0 ||
+		everyInterval.Seconds < 0 {
+		return false
 	}
+	smallestUnitIndex, ok := smallestEveryIntervalUnitIndex[unit]
+	if !ok {
+		return false
+	}
+	components := []struct {
+		value         int64
+		perLargerUnit uint64
+	}{
+		{everyInterval.Years, 1},
+		{everyInterval.Months, 12},
+		{everyInterval.Days, 30},
+		{everyInterval.Hours, 24},
+		{everyInterval.Minutes, 60},
+		{everyInterval.Seconds, 60},
+	}
+	// Normalize to the smallest unit, bailing out as soon as the limit is passed so the total cannot overflow.
+	var total uint64
+	for _, component := range components[:smallestUnitIndex+1] {
+		total = total*component.perLargerUnit + uint64(component.value)
+		if total > MaxEventEveryInterval {
+			return false
+		}
+	}
+	return total > 0
+}
+
+func NewEveryInterval(unit string, year, month, day, hour, min, sec int64) (*EventOnScheduleEveryInterval, error) {
+	everyInterval := EventOnScheduleEveryInterval{
+		Years:   year,
+		Months:  month,
+		Days:    day,
+		Hours:   hour,
+		Minutes: min,
+		Seconds: sec,
+	}
+	if !isValidEventEveryInterval(unit, everyInterval) {
+		return nil, ErrEventInvalidInterval.New()
+	}
+	return &everyInterval, nil
 }
 
 // GetIntervalValAndField returns ON SCHEDULE EVERY clause's interval value and field type in string format

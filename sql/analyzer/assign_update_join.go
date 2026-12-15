@@ -50,14 +50,19 @@ func modifyUpdateExprsForJoin(ctx *sql.Context, a *Analyzer, n sql.Node, scope *
 
 // getUpdateTargetsByTable maps a set of table names and aliases to their corresponding update target Node
 func getUpdateTargetsByTable(ctx *sql.Context, node sql.Node, ij sql.Node, isJoin bool) (map[string]sql.Node, error) {
-	namesOfTableToBeUpdated := plan.GetTablesToBeUpdated(ctx, node)
-	resolvedTables := getResolvedTablesByName(ctx, ij)
+	// Targets are found by table id, not by name: rewrites such as replaceSubqueries can give another table source
+	// the name of a target.
+	sources := plan.GetTableSourcesById(ij)
 
 	updateTargets := make(map[string]sql.Node)
-	for tableToBeUpdated, _ := range namesOfTableToBeUpdated {
-		resolvedTable, ok := resolvedTables[tableToBeUpdated]
+	for tableToBeUpdated, id := range plan.GetUpdateTargetIds(ctx, node) {
+		source, ok := sources[id]
 		if !ok {
-			return nil, plan.ErrUpdateForTableNotSupported.New(tableToBeUpdated)
+			return nil, sql.ErrNonUpdatableTable.New(tableToBeUpdated, "UPDATE")
+		}
+		resolvedTable := getResolvedTable(ctx, source)
+		if resolvedTable == nil {
+			return nil, sql.ErrNonUpdatableTable.New(tableToBeUpdated, "UPDATE")
 		}
 
 		var table = resolvedTable.UnderlyingTable()
@@ -65,7 +70,7 @@ func getUpdateTargetsByTable(ctx *sql.Context, node sql.Node, ij sql.Node, isJoi
 		// If there is no UpdatableTable for a table being updated, error out
 		updatable, ok := table.(sql.UpdatableTable)
 		if !ok && updatable == nil {
-			return nil, plan.ErrUpdateForTableNotSupported.New(tableToBeUpdated)
+			return nil, sql.ErrNonUpdatableTable.New(tableToBeUpdated, "UPDATE")
 		}
 
 		keyless := sql.IsKeyless(updatable.Schema(ctx))

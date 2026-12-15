@@ -528,8 +528,7 @@ var CreateTableScriptTests = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/9316
-		Name:         "CREATE TABLE with constraints AS SELECT osticket repro",
-		SkipPrepared: true, // SHOW KEYS with WHERE clause doesn't work with prepared statements
+		Name: "CREATE TABLE with constraints AS SELECT osticket repro",
 		SetUpScript: []string{
 			"CREATE TABLE ost_form_entry (id INT PRIMARY KEY, object_id INT, object_type VARCHAR(1))",
 			"CREATE TABLE ost_form_entry_values (entry_id INT, field_id INT, value VARCHAR(100), value_id INT)",
@@ -570,8 +569,7 @@ var CreateTableScriptTests = []ScriptTest{
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/9316
-		Name:         "CREATE TABLE with constraints AS SELECT",
-		SkipPrepared: true,
+		Name: "CREATE TABLE with constraints AS SELECT",
 		SetUpScript: []string{
 			"CREATE TABLE t1 (a int not null, b varchar(10))",
 			"INSERT INTO t1 VALUES (1, 'one'), (2, 'two'), (3, 'three')",
@@ -1333,6 +1331,33 @@ var CreateTableScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "CREATE TABLE with index AS SELECT preserves defaults",
+		// PostgreSQL does not support inline INDEX declarations in CREATE TABLE AS SELECT.
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE source_entries (id VARCHAR(512) DEFAULT NULL, label VARCHAR(20) DEFAULT 'abc')",
+			"INSERT INTO source_entries VALUES ('row', 'value')",
+			"CREATE TABLE mat_entries (INDEX mat_entries_id (id(255))) AS SELECT * FROM source_entries",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT * FROM mat_entries",
+				Expected: []sql.Row{{"row", "value"}},
+			},
+			{
+				Query: "INSERT INTO mat_entries VALUES (DEFAULT, DEFAULT)",
+			},
+			{
+				Query:    "SELECT * FROM mat_entries ORDER BY id",
+				Expected: []sql.Row{{nil, "abc"}, {"row", "value"}},
+			},
+			{
+				Query:    "SELECT * FROM source_entries",
+				Expected: []sql.Row{{"row", "value"}},
+			},
+		},
+	},
+	{
 		Name: "create table columns from aggregate functions",
 		SetUpScript: []string{
 			"create table t1 (i int)",
@@ -1346,11 +1371,203 @@ var CreateTableScriptTests = []ScriptTest{
 				Expected: []sql.Row{
 					{"t2", "CREATE TABLE `t2` (\n" +
 						"  `sum(i)` double NOT NULL,\n" +
-						"  `max(i)` int NOT NULL,\n" +
-						"  `min(i)` int NOT NULL,\n" +
+						"  `max(i)` int,\n" +
+						"  `min(i)` int,\n" +
 						"  `avg(i)` double\n" +
 						") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"},
 				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12385
+		Name: "CREATE TABLE AS SELECT with nullable MIN and MAX",
+		SetUpScript: []string{
+			"CREATE TABLE source_answers (id INT PRIMARY KEY, grp INT NOT NULL, title VARCHAR(100), answer VARCHAR(100))",
+			"INSERT INTO source_answers VALUES (1, 1, 'Business email address', 'a@test.com'), (2, 1, 'Other field', 'foo'), (3, 2, 'Other field', 'bar')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `CREATE TABLE grouped_answers AS
+					SELECT grp,
+						MIN(CASE WHEN title = 'Business email address' THEN answer END) AS min_answer,
+						MAX(CASE WHEN title = 'Business email address' THEN answer END) AS max_answer
+					FROM source_answers GROUP BY grp`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM grouped_answers ORDER BY grp",
+				Expected: []sql.Row{{1, "a@test.com", "a@test.com"}, {2, nil, nil}},
+			},
+			{
+				Query:    "CREATE TABLE empty_answers AS SELECT MIN(id) AS min_id, MAX(id) AS max_id FROM source_answers WHERE id < 0",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT * FROM empty_answers",
+				Expected: []sql.Row{{nil, nil}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12516
+		Name: "CREATE TABLE AS SELECT with outer join",
+		SetUpScript: []string{
+			"CREATE TABLE parent (id VARCHAR(10) NOT NULL PRIMARY KEY)",
+			"CREATE TABLE mapping (prior_id VARCHAR(10) NOT NULL, next_id VARCHAR(10) NOT NULL, val INT NOT NULL)",
+			"CREATE TABLE mapping2 (id VARCHAR(10) NOT NULL, tag VARCHAR(10) NOT NULL)",
+			"CREATE TABLE mapping_using (id VARCHAR(10) NOT NULL, next_id VARCHAR(10) NOT NULL)",
+			"INSERT INTO parent VALUES ('A'), ('B')",
+			"INSERT INTO mapping VALUES ('A', 'X', 5)",
+			"INSERT INTO mapping2 VALUES ('X', 'T1')",
+			"INSERT INTO mapping_using VALUES ('A', 'X')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `CREATE TABLE ctas_left AS
+					SELECT p.id, m.next_id
+					FROM parent p
+					LEFT JOIN mapping m ON p.id = m.prior_id`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_left ORDER BY id",
+				Expected: []sql.Row{{"A", "X"}, {"B", nil}},
+			},
+			{
+				Query:    "SHOW CREATE TABLE ctas_left",
+				Expected: []sql.Row{{"ctas_left", "CREATE TABLE `ctas_left` (\n  `id` varchar(10) NOT NULL,\n  `next_id` varchar(10)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query: `CREATE TABLE ctas_right AS
+					SELECT p.id, m.next_id
+					FROM mapping m
+					RIGHT JOIN parent p ON p.id = m.prior_id`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_right ORDER BY id",
+				Expected: []sql.Row{{"A", "X"}, {"B", nil}},
+			},
+			{
+				Query:    "SHOW CREATE TABLE ctas_right",
+				Expected: []sql.Row{{"ctas_right", "CREATE TABLE `ctas_right` (\n  `id` varchar(10) NOT NULL,\n  `next_id` varchar(10)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query: `CREATE TABLE ctas_full AS
+					SELECT p.id, m.next_id
+					FROM parent p
+					FULL OUTER JOIN mapping m ON p.id = m.prior_id`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_full ORDER BY id",
+				Expected: []sql.Row{{"A", "X"}, {"B", nil}},
+			},
+			{
+				Query:    "SHOW CREATE TABLE ctas_full",
+				Expected: []sql.Row{{"ctas_full", "CREATE TABLE `ctas_full` (\n  `id` varchar(10),\n  `next_id` varchar(10)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query: `CREATE TABLE ctas_chained AS
+					SELECT p.id, m.next_id, m2.tag
+					FROM parent p
+					LEFT JOIN mapping m ON p.id = m.prior_id
+					LEFT JOIN mapping2 m2 ON m.next_id = m2.id`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_chained ORDER BY id",
+				Expected: []sql.Row{{"A", "X", "T1"}, {"B", nil, nil}},
+			},
+			{
+				Query: `CREATE TABLE ctas_nested AS
+					SELECT p.id, m.next_id, m2.tag
+					FROM parent p
+					LEFT JOIN (mapping m INNER JOIN mapping2 m2 ON m.next_id = m2.id) ON p.id = m.prior_id`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_nested ORDER BY id",
+				Expected: []sql.Row{{"A", "X", "T1"}, {"B", nil, nil}},
+			},
+			{
+				Query: `CREATE TABLE ctas_exprs AS
+					SELECT p.id, COALESCE(m.next_id, 'none') AS c_id, 'lit' AS lit_col, m.val + 1 AS val_plus_one
+					FROM parent p
+					LEFT JOIN mapping m ON p.id = m.prior_id`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_exprs ORDER BY id",
+				Expected: []sql.Row{{"A", "X", "lit", int64(6)}, {"B", "none", "lit", nil}},
+			},
+			{
+				Query:    "SHOW CREATE TABLE ctas_exprs",
+				Expected: []sql.Row{{"ctas_exprs", "CREATE TABLE `ctas_exprs` (\n  `id` varchar(10) NOT NULL,\n  `c_id` longtext NOT NULL,\n  `lit_col` longtext NOT NULL,\n  `val_plus_one` bigint\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query: `CREATE TABLE ctas_derived AS
+					SELECT p.id, d.next_id
+					FROM parent p
+					LEFT JOIN (SELECT prior_id, next_id FROM mapping) d ON p.id = d.prior_id`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_derived ORDER BY id",
+				Expected: []sql.Row{{"A", "X"}, {"B", nil}},
+			},
+			{
+				Query: `CREATE TABLE ctas_explicit (id VARCHAR(10) NOT NULL, next_id VARCHAR(10) NULL) AS
+					SELECT p.id, m.next_id
+					FROM parent p
+					LEFT JOIN mapping m ON p.id = m.prior_id`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_explicit ORDER BY id",
+				Expected: []sql.Row{{"A", "X"}, {"B", nil}},
+			},
+			{
+				Query: `CREATE TABLE ctas_left_using AS
+					SELECT id, next_id
+					FROM parent
+					LEFT JOIN mapping_using USING (id)`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_left_using ORDER BY id",
+				Expected: []sql.Row{{"A", "X"}, {"B", nil}},
+			},
+			{
+				Query:    "SHOW CREATE TABLE ctas_left_using",
+				Expected: []sql.Row{{"ctas_left_using", "CREATE TABLE `ctas_left_using` (\n  `id` varchar(10) NOT NULL,\n  `next_id` varchar(10)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query: `CREATE TABLE ctas_nat_right AS
+					SELECT id, next_id
+					FROM mapping_using
+					NATURAL RIGHT JOIN parent`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_nat_right ORDER BY id",
+				Expected: []sql.Row{{"A", "X"}, {"B", nil}},
+			},
+			{
+				Query: `CREATE TABLE ctas_lateral AS
+					SELECT p.id, l.next_id
+					FROM parent p
+					LEFT JOIN LATERAL (SELECT m.next_id FROM mapping m WHERE m.prior_id = p.id) l ON TRUE`,
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM ctas_lateral ORDER BY id",
+				Expected: []sql.Row{{"A", "X"}, {"B", nil}},
+			},
+			{
+				Query:    "SHOW CREATE TABLE ctas_lateral",
+				Expected: []sql.Row{{"ctas_lateral", "CREATE TABLE `ctas_lateral` (\n  `id` varchar(10) NOT NULL,\n  `next_id` varchar(10)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
 			},
 		},
 	},
@@ -1388,13 +1605,14 @@ var CreateTableInSubroutineTests = []ScriptTest{
 	},
 	{
 		Name: "trigger contains CREATE TABLE AS",
-		//TODO: Verify that trigger executes correctly. (https://github.com/dolthub/dolt/issues/8053)
 		SetUpScript: []string{
 			"CREATE TABLE t (pk INT PRIMARY KEY);",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query: "CREATE TRIGGER foo AFTER UPDATE ON t FOR EACH ROW BEGIN CREATE TABLE bar AS SELECT 1; END;",
+				// As in MySQL, a trigger can't contain a statement that commits implicitly.
+				Query:       "CREATE TRIGGER foo AFTER UPDATE ON t FOR EACH ROW BEGIN CREATE TABLE bar AS SELECT 1; END;",
+				ExpectedErr: sql.ErrCommitNotAllowedInSubStatement,
 			},
 		},
 	},
@@ -1744,7 +1962,7 @@ var CreateTableScripts = []ScriptTest{
 				Query: "DESCRIBE t",
 				Expected: []sql.Row{
 					{"pk", "int", "NO", "PRI", nil, ""},
-					{"val", "int", "YES", "", "((`pk` * 2))", "DEFAULT_GENERATED"},
+					{"val", "int", "YES", "", "(`pk` * 2)", "DEFAULT_GENERATED"},
 				},
 			},
 		},

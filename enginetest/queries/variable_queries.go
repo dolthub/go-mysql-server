@@ -159,6 +159,18 @@ var VariableQueries = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12667
+		Name: "set global-only system variable defaults",
+		SetUpScript: []string{
+			"set global max_connections = 5, @@global.delayed_insert_limit = 7",
+			"set global max_connections = default, @@global.delayed_insert_limit = default",
+		},
+		Query: "SELECT @@global.max_connections, @@global.delayed_insert_limit",
+		Expected: []sql.Row{
+			{151, uint64(100)},
+		},
+	},
+	{
 		Name: "set system variable ON / OFF",
 		SetUpScript: []string{
 			"set @@autocommit = ON, sql_mode = \"\"",
@@ -389,6 +401,56 @@ var VariableQueries = []ScriptTest{
 			{
 				Query:       `set @@innodb_autoinc_lock_mode = 1;`,
 				ExpectedErr: sql.ErrSystemVariableReadOnly,
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11272
+		Name: "innodb_adaptive_hash_index",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT @@innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "SHOW GLOBAL VARIABLES WHERE Variable_name = 'innodb_adaptive_hash_index';",
+				Expected: []sql.Row{{"innodb_adaptive_hash_index", "OFF"}},
+			},
+			{
+				Query:       "SELECT @@SESSION.innodb_adaptive_hash_index;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET SESSION innodb_adaptive_hash_index = ON;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET innodb_adaptive_hash_index = ON;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET GLOBAL innodb_adaptive_hash_index = 'invalid';",
+				ExpectedErr: sql.ErrInvalidSystemVariableValue,
+			},
+			{
+				Query:    "SET GLOBAL innodb_adaptive_hash_index = ON;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT @@GLOBAL.innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SHOW GLOBAL VARIABLES WHERE Variable_name = 'innodb_adaptive_hash_index';",
+				Expected: []sql.Row{{"innodb_adaptive_hash_index", "ON"}},
+			},
+			{
+				Query:    "SET GLOBAL innodb_adaptive_hash_index = DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT @@GLOBAL.innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{0}},
 			},
 		},
 	},
@@ -767,6 +829,14 @@ var VariableErrorTests = []QueryErrorTest{
 		ExpectedErr: sql.ErrSystemVariableGlobalOnly,
 	},
 	{
+		Query:       `set session default_password_lifetime = default`,
+		ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+	},
+	{
+		Query:       `set default_password_lifetime = default`,
+		ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+	},
+	{
 		Query:       `set @custom_var = default`,
 		ExpectedErr: sql.ErrUserVariableNoDefault,
 	},
@@ -1125,6 +1195,32 @@ var VariablesScriptTests = []ScriptTest{
 				Query: "select @@sql_mode",
 				Expected: []sql.Row{
 					{"STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE"},
+				},
+			},
+		},
+	},
+	{
+		Dialect:     "mysql",
+		Name:        "MariaDB specific system variables",
+		SetUpScript: []string{},
+		Assertions: []ScriptTestAssertion{
+			// https://github.com/dolthub/dolt/issues/12793
+			{
+				Query: "SELECT @@MAX_STATEMENT_TIME;",
+				Expected: []sql.Row{
+					{float64(0)},
+				},
+			},
+			{
+				Query: "/*M!100100 SET @@MAX_STATEMENT_TIME=1.23456 */",
+				Expected: []sql.Row{
+					{types.NewOkResult(0)},
+				},
+			},
+			{
+				Query: "SELECT @@MAX_STATEMENT_TIME;",
+				Expected: []sql.Row{
+					{1.23456},
 				},
 			},
 		},

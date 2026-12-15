@@ -7,6 +7,35 @@ import (
 
 var SpatialScriptTests = []ScriptTest{
 	{
+		Name: "spatial constructors reject null arguments",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT LINESTRING(NULL, POINT(1, 1))",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+			{
+				Query:       "SELECT POLYGON(NULL)",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+			{
+				Query:       "SELECT MULTIPOINT(NULL)",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+			{
+				Query:       "SELECT MULTILINESTRING(NULL)",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+			{
+				Query:       "SELECT MULTIPOLYGON(NULL)",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+			{
+				Query:       "SELECT GEOMETRYCOLLECTION(NULL, POINT(1, 1))",
+				ExpectedErr: sql.ErrIllegalGISValue,
+			},
+		},
+	},
+	{
 		Name: "create table using default point value",
 		SetUpScript: []string{
 			"CREATE TABLE test (i int primary key, p point default (point(123.456, 7.89)));",
@@ -25,7 +54,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"p", "point", "YES", "", "(point(123.456,7.89))", "DEFAULT_GENERATED"},
+					{"p", "point", "YES", "", "point(123.456,7.89)", "DEFAULT_GENERATED"},
 				},
 			},
 		},
@@ -49,7 +78,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"l", "linestring", "YES", "", "(linestring(point(1,2),point(3,4)))", "DEFAULT_GENERATED"},
+					{"l", "linestring", "YES", "", "linestring(point(1,2),point(3,4))", "DEFAULT_GENERATED"},
 				},
 			},
 		},
@@ -73,7 +102,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"p", "polygon", "YES", "", "(polygon(linestring(point(0,0),point(1,1),point(2,2),point(0,0))))", "DEFAULT_GENERATED"},
+					{"p", "polygon", "YES", "", "polygon(linestring(point(0,0),point(1,1),point(2,2),point(0,0)))", "DEFAULT_GENERATED"},
 				},
 			},
 		},
@@ -97,7 +126,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"g", "geometry", "YES", "", "(point(123.456,7.89))", "DEFAULT_GENERATED"},
+					{"g", "geometry", "YES", "", "point(123.456,7.89)", "DEFAULT_GENERATED"},
 				},
 			},
 		},
@@ -121,7 +150,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"g", "geometry", "YES", "", "(linestring(point(1,2),point(3,4)))", "DEFAULT_GENERATED"},
+					{"g", "geometry", "YES", "", "linestring(point(1,2),point(3,4))", "DEFAULT_GENERATED"},
 				},
 			},
 		},
@@ -145,7 +174,7 @@ var SpatialScriptTests = []ScriptTest{
 				Query: "describe test",
 				Expected: []sql.Row{
 					{"i", "int", "NO", "PRI", nil, ""},
-					{"g", "geometry", "YES", "", "(polygon(linestring(point(0,0),point(1,1),point(2,2),point(0,0))))", "DEFAULT_GENERATED"}},
+					{"g", "geometry", "YES", "", "polygon(linestring(point(0,0),point(1,1),point(2,2),point(0,0)))", "DEFAULT_GENERATED"}},
 			},
 		},
 	},
@@ -1039,6 +1068,37 @@ var SpatialScriptTests = []ScriptTest{
 			{
 				Query:          "select st_aswkt(st_geomfromwkb(st_aswkb(point(1,2)), 4326, 123))",
 				ExpectedErrStr: "the string '123' is not a valid key paid for function st_geomfromwkb",
+			},
+		},
+	},
+	{
+		Name: "st_geomfromgeojson with null srid returns null",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select st_geomfromgeojson('{\"type\":\"Point\",\"coordinates\":[1,2]}', 1, null)",
+				Expected: []sql.Row{{nil}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12681
+		Name: "st_asgeojson and st_geomfromgeojson with out of range options",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "select st_asgeojson(st_geomfromtext('POINT(10 11)'), 100, -1)",
+				ExpectedErrStr: "Incorrect options value: '-1' for function st_asgeojson",
+			},
+			{
+				Query:          "select st_asgeojson(st_geomfromtext('POINT(10 11)'), 100, 8)",
+				ExpectedErrStr: "Incorrect options value: '8' for function st_asgeojson",
+			},
+			{
+				Query:          "select st_geomfromgeojson('{\"type\":\"Point\",\"coordinates\":[1,2]}', 0)",
+				ExpectedErrStr: "Incorrect option value: '0' for function st_geomfromgeojson",
+			},
+			{
+				Query:          "select st_geomfromgeojson('{\"type\":\"Point\",\"coordinates\":[1,2]}', 5)",
+				ExpectedErrStr: "Incorrect option value: '5' for function st_geomfromgeojson",
 			},
 		},
 	},

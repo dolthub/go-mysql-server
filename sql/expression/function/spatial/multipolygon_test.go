@@ -25,43 +25,82 @@ import (
 )
 
 func TestMultiPolygon(t *testing.T) {
+	poly1 := types.Polygon{
+		Lines: []types.LineString{
+			{
+				Points: []types.Point{
+					{X: 0, Y: 0},
+					{X: 1, Y: 0},
+					{X: 1, Y: 1},
+					{X: 0, Y: 0},
+				},
+			},
+		},
+	}
+	poly2 := types.Polygon{
+		Lines: []types.LineString{
+			{
+				Points: []types.Point{
+					{X: 0, Y: 0},
+					{X: 0, Y: 1},
+					{X: 1, Y: 1},
+					{X: 0, Y: 0},
+				},
+			},
+		},
+	}
+	tests := []struct {
+		name string
+		args []sql.Expression
+		exp  any
+		err  error
+	}{
+		{
+			name: "create valid multipolygon",
+			args: []sql.Expression{
+				expression.NewLiteral(poly1, types.PolygonType{}),
+			},
+			exp: types.MultiPolygon{
+				Polygons: []types.Polygon{
+					poly1,
+				},
+			},
+		},
+		{
+			name: "create valid multipolygon with multiple polygons",
+			args: []sql.Expression{
+				expression.NewLiteral(poly1, types.PolygonType{}),
+				expression.NewLiteral(poly2, types.PolygonType{}),
+			},
+			exp: types.MultiPolygon{
+				Polygons: []types.Polygon{
+					poly1,
+					poly2,
+				},
+			},
+		},
+		{
+			name: "invalid multipolygon with null",
+			args: []sql.Expression{
+				expression.NewLiteral(nil, types.Null),
+			},
+			err: sql.ErrIllegalGISValue.New("NULL"),
+		},
+	}
+
 	ctx := sql.NewEmptyContext()
-	t.Run("create valid multipolygon", func(t *testing.T) {
-		require := require.New(t)
-		line := types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 0}}}
-		poly := types.Polygon{Lines: []types.LineString{line}}
-		f, err := NewMultiPolygon(ctx, expression.NewLiteral(poly, types.PolygonType{}))
-		require.NoError(err)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f, err := NewMultiPolygon(ctx, test.args...)
+			require.NoError(t, err)
 
-		v, err := f.Eval(sql.NewEmptyContext(), nil)
-		require.NoError(err)
-		require.Equal(types.MultiPolygon{Polygons: []types.Polygon{poly}}, v)
-	})
-
-	t.Run("create valid multipolygon with multiple polygons", func(t *testing.T) {
-		require := require.New(t)
-		line1 := types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 0}}}
-		poly1 := types.Polygon{Lines: []types.LineString{line1}}
-		line2 := types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 0, Y: 1}, {X: 1, Y: 1}, {X: 0, Y: 0}}}
-		poly2 := types.Polygon{Lines: []types.LineString{line2}}
-		f, err := NewMultiPolygon(
-			ctx,
-			expression.NewLiteral(poly1, types.PolygonType{}),
-			expression.NewLiteral(poly2, types.PolygonType{}),
-		)
-		require.NoError(err)
-
-		v, err := f.Eval(sql.NewEmptyContext(), nil)
-		require.NoError(err)
-		require.Equal(types.MultiPolygon{Polygons: []types.Polygon{poly1, poly2}}, v)
-	})
-}
-
-func TestNewMultiPolygon(t *testing.T) {
-	require := require.New(t)
-	_, err := NewMultiPolygon(sql.NewEmptyContext(), expression.NewLiteral(nil, types.PolygonType{}),
-		expression.NewLiteral(nil, types.PolygonType{}),
-		expression.NewLiteral(nil, types.PolygonType{}),
-	)
-	require.NoError(err)
+			res, err := f.Eval(ctx, nil)
+			if test.err != nil {
+				require.EqualError(t, err, test.err.Error())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.exp, res)
+		})
+	}
 }

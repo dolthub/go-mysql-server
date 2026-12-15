@@ -112,7 +112,7 @@ func (b *Builder) buildCreateTrigger(inScope *scope, subQuery string, fullQuery 
 		triggerScope.addExpressions(newScope.exprs)
 		triggerScope.addExpressions(oldScope.exprs)
 
-		bodyScope := b.buildSubquery(triggerScope, c.TriggerSpec.Body, bodyStr, fullQuery)
+		bodyScope := b.buildBodyStatement(triggerScope, c.TriggerSpec.Body, bodyStr, fullQuery)
 		bodyNode = bodyScope.node
 	}
 
@@ -138,6 +138,31 @@ func getCurrentUserForDefiner(ctx *sql.Context, definer string) string {
 		definer = fmt.Sprintf("`%s`@`%s`", client.User, client.Address)
 	}
 	return definer
+}
+
+// checkDefinerPrivilege requires SUPER to name an account other than the current user as |definer|, as MySQL does.
+func (b *Builder) checkDefinerPrivilege(definer string) {
+	if definer == "" {
+		return
+	}
+	client := b.ctx.Session.Client()
+	if definer == (ast.AccountName{Name: client.User, Host: client.Address}).String() {
+		return
+	}
+	if state, ok := b.authQueryState.(defaultAuthorizationQueryState); ok && state.user != nil &&
+		definer == (ast.AccountName{Name: state.user.User, Host: state.user.Host}).String() {
+		return
+	}
+	auth := ast.AuthInformation{
+		AuthType:   ast.AuthType_SUPER,
+		TargetType: ast.AuthTargetType_Global,
+	}
+	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil && b.authEnabled {
+		if sql.ErrPrivilegeCheckFailed.Is(err) {
+			err = sql.ErrSpecificAccessDenied.New(sql.PrivilegeType_Super.String())
+		}
+		b.handleErr(err)
+	}
 }
 
 func (b *Builder) buildProcedureParams(procParams []ast.ProcedureParam) []plan.ProcedureParam {
@@ -427,6 +452,7 @@ func (b *Builder) buildCreateEvent(inScope *scope, subQuery string, fullQuery st
 		dbName = b.ctx.GetCurrentDatabase()
 	}
 	database := b.resolveDb(dbName)
+	b.checkDefinerPrivilege(c.EventSpec.Definer)
 	definer := getCurrentUserForDefiner(b.ctx, c.EventSpec.Definer)
 
 	// both 'undefined' and 'not preserve' are considered 'not preserve'
@@ -526,6 +552,7 @@ func (b *Builder) buildAlterEvent(inScope *scope, subQuery string, fullQuery str
 		database = b.currentDb()
 	}
 
+	b.checkDefinerPrivilege(c.EventSpec.Definer)
 	definer := getCurrentUserForDefiner(b.ctx, c.EventSpec.Definer)
 
 	var (

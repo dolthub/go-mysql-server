@@ -533,31 +533,7 @@ func TypesEqual(a, b sql.Type) bool {
 	}
 	// Some types cannot be compared structurally as they contain non-comparable types (such as slices), so we handle
 	// those separately.
-	switch at := a.(type) {
-	case EnumType:
-		aEnumType := at
-		bEnumType := b.(EnumType)
-		if len(aEnumType.idxToVal) != len(bEnumType.idxToVal) {
-			return false
-		}
-		for i := 0; i < len(aEnumType.idxToVal); i++ {
-			if aEnumType.idxToVal[i] != bEnumType.idxToVal[i] {
-				return false
-			}
-		}
-		return aEnumType.collation == bEnumType.collation
-	case SetType:
-		aSetType := at
-		bSetType := b.(SetType)
-		if len(aSetType.bitToVal) != len(bSetType.bitToVal) {
-			return false
-		}
-		for bit, aVal := range aSetType.bitToVal {
-			if bVal, ok := bSetType.bitToVal[bit]; ok && aVal != bVal {
-				return false
-			}
-		}
-		return aSetType.collation == bSetType.collation
+	switch a.(type) {
 	case TupleType:
 		if tupA, ok := a.(TupleType); ok {
 			if tupB, ok := b.(TupleType); ok && len(tupA) == len(tupB) {
@@ -751,6 +727,38 @@ func GeneralizeTypes(a, b sql.Type) sql.Type {
 
 	// TODO: decide if we want to make this VarChar to match MySQL, match VarChar length to max of two types
 	return LongText
+}
+
+// JoinDecimal returns the narrowest column [sql.DecimalType] that can represent
+// values from both |a| and |b|, capped at DecimalTypeMaxPrecision and
+// DecimalTypeMaxScale.
+func JoinDecimal(ctx *sql.Context, a, b sql.Type) (sql.DecimalType, error) {
+	aInt, aFrac := decimalDigits(ctx, a)
+	bInt, bFrac := decimalDigits(ctx, b)
+	scale := min(max(aFrac, bFrac), DecimalTypeMaxScale)
+	precision := min(max(aInt, bInt)+scale, DecimalTypeMaxPrecision)
+	return CreateColumnDecimalType(precision, scale)
+}
+
+// decimalDigits returns the integral and fractional digit counts for numeric or
+// NULL type |t|, using MaxTextResponseByteLength for integer, BIT, and YEAR.
+func decimalDigits(ctx *sql.Context, t sql.Type) (intDigits, fracDigits uint8) {
+	if sysVar, ok := t.(sql.SystemVariableType); ok {
+		t = sysVar.UnderlyingType()
+	}
+	switch dt := t.(type) {
+	case sql.NullType:
+		return 0, 0
+	case sql.DecimalType:
+		return dt.Precision() - dt.Scale(), dt.Scale()
+	default:
+		digits := int(t.MaxTextResponseByteLength(ctx))
+		if IsSigned(t) && digits > 0 {
+			// Subtract one byte for the sign character.
+			digits--
+		}
+		return uint8(min(digits, DecimalTypeMaxPrecision)), 0
+	}
 }
 
 // TypeAwareConversion converts a value to a specified type, with awareness of the value's original type. This is

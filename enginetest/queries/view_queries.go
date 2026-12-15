@@ -571,7 +571,7 @@ CREATE TABLE tab1 (
 					{"i", "int", nil, "NO", "", nil, "", "", ""},
 					{"ii", "int", nil, "NO", "", nil, "", "", ""},
 					{"j", "int", nil, "YES", "", "100", "", "", ""},
-					{"jj", "int", nil, "YES", "", "(power(11, 2))", "DEFAULT_GENERATED", "", ""},
+					{"jj", "int", nil, "YES", "", "power(11, 2)", "DEFAULT_GENERATED", "", ""},
 					{"i + ii + j + jj", "bigint", nil, "YES", "", nil, "", "", ""},
 				},
 			},
@@ -581,7 +581,7 @@ CREATE TABLE tab1 (
 					{"i", "int", "NO", "", nil, ""},
 					{"ii", "int", "NO", "", nil, ""},
 					{"j", "int", "YES", "", "100", ""},
-					{"jj", "int", "YES", "", "(power(11, 2))", "DEFAULT_GENERATED"},
+					{"jj", "int", "YES", "", "power(11, 2)", "DEFAULT_GENERATED"},
 					{"i + ii + j + jj", "bigint", "YES", "", nil, ""},
 				},
 			},
@@ -591,7 +591,7 @@ CREATE TABLE tab1 (
 					{"i", "int", "NO", "", nil, ""},
 					{"ii", "int", "NO", "", nil, ""},
 					{"j", "int", "YES", "", "100", ""},
-					{"jj", "int", "YES", "", "(power(11, 2))", "DEFAULT_GENERATED"},
+					{"jj", "int", "YES", "", "power(11, 2)", "DEFAULT_GENERATED"},
 					{"i + ii + j + jj", "bigint", "YES", "", nil, ""},
 				},
 			},
@@ -948,8 +948,9 @@ var ViewCreateInSubroutineTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				// Tests that the query doesn't panic.
-				Query: "CREATE TRIGGER foo AFTER UPDATE ON t FOR EACH ROW BEGIN CREATE TABLE bar AS SELECT 1; END;",
+				// As in MySQL, a trigger can't contain a statement that commits implicitly.
+				Query:       "CREATE TRIGGER foo AFTER UPDATE ON t FOR EACH ROW BEGIN CREATE VIEW bar AS SELECT 1; END;",
+				ExpectedErr: sql.ErrCommitNotAllowedInSubStatement,
 			},
 		},
 	},

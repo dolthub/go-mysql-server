@@ -15,7 +15,6 @@
 package values
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -54,8 +53,6 @@ const (
 	TimestampSize ByteSize = 8
 )
 
-const maxUint24 = uint32(1<<24 - 1)
-
 type Collation uint16
 
 const (
@@ -87,8 +84,6 @@ const (
 	//  TimeEnc
 	//  DatetimeEnc
 	//  YearEnc
-
-	sentinel Encoding = 127
 )
 
 // Variable Size Encodings
@@ -197,10 +192,32 @@ func ReadDecimal(val []byte) *apd.Decimal {
 	d := new(apd.Decimal)
 	d.Coeff.SetBytes(val[Int32Size+Int8Size:])
 	d.Exponent = e
-	if s < 0 {
-		d.Negative = true
-	}
+	d.Negative = s < 0
 	return d
+}
+
+func ReadDecimalInto(val []byte, d *apd.Decimal) {
+	if len(val) == int(Int32Size) {
+		v := ReadInt32(val)
+		if v == int32(0xc000) {
+			d.Form = apd.NaN
+			return
+		} else if v == int32(0xd000) {
+			d.Form = apd.Infinite
+			d.Negative = false
+			return
+		} else if v == int32(0xf000) {
+			d.Form = apd.Infinite
+			d.Negative = true
+			return
+		}
+	}
+	e := ReadInt32(val[:Int32Size])
+	s := ReadInt8(val[Int32Size : Int32Size+Int8Size])
+	d.Coeff.SetBytes(val[Int32Size+Int8Size:])
+	d.Exponent = e
+	d.Negative = s < 0
+	return
 }
 
 func ReadDate(val []byte) time.Time {
@@ -226,15 +243,6 @@ func ReadString(val []byte) string {
 func ReadBytes(val []byte) []byte {
 	// todo: fix collation
 	return val
-}
-
-func writeBool(buf []byte, val bool) {
-	expectSize(buf, 1)
-	if val {
-		buf[0] = byte(1)
-	} else {
-		buf[0] = byte(0)
-	}
 }
 
 func WriteInt8(buf []byte, val int8) []byte {
@@ -315,173 +323,4 @@ func expectSize(buf []byte, sz ByteSize) {
 	if ByteSize(len(buf)) != sz {
 		panic(fmt.Sprintf("byte slice is length %v expected %v", len(buf), sz))
 	}
-}
-
-func compare(typ Type, left, right []byte) int {
-	// order NULLs last
-	if left == nil {
-		if right == nil {
-			return 0
-		} else {
-			return 1
-		}
-	} else if right == nil {
-		if left == nil {
-			return 0
-		} else {
-			return -1
-		}
-	}
-
-	switch typ.Enc {
-	case Int8Enc:
-		return compareInt8(ReadInt8(left), ReadInt8(right))
-	case Uint8Enc:
-		return compareUint8(ReadUint8(left), ReadUint8(right))
-	case Int16Enc:
-		return compareInt16(ReadInt16(left), ReadInt16(right))
-	case Uint16Enc:
-		return compareUint16(ReadUint16(left), ReadUint16(right))
-	case Int24Enc:
-		panic("24 bit")
-	case Uint24Enc:
-		panic("24 bit")
-	case Int32Enc:
-		return compareInt32(ReadInt32(left), ReadInt32(right))
-	case Uint32Enc:
-		return compareUint32(ReadUint32(left), ReadUint32(right))
-	case Int64Enc:
-		return compareInt64(ReadInt64(left), ReadInt64(right))
-	case Uint64Enc:
-		return compareUint64(ReadUint64(left), ReadUint64(right))
-	case Float32Enc:
-		return compareFloat32(ReadFloat32(left), ReadFloat32(right))
-	case Float64Enc:
-		return compareFloat64(ReadFloat64(left), ReadFloat64(right))
-	case StringEnc:
-		return compareString(ReadString(left), ReadString(right), typ.Coll)
-	case BytesEnc:
-		return compareBytes(ReadBytes(left), ReadBytes(right), typ.Coll)
-	default:
-		panic("unknown encoding")
-	}
-}
-
-// false is less than true
-func compareBool(l, r bool) int {
-	if l == r {
-		return 0
-	}
-	if !l && r {
-		return -1
-	}
-	return 1
-}
-
-func compareInt8(l, r int8) int {
-	if l == r {
-		return 0
-	} else if l < r {
-		return -1
-	} else {
-		return 1
-	}
-}
-
-func compareUint8(l, r uint8) int {
-	if l == r {
-		return 0
-	} else if l < r {
-		return -1
-	} else {
-		return 1
-	}
-}
-
-func compareInt16(l, r int16) int {
-	if l == r {
-		return 0
-	} else if l < r {
-		return -1
-	} else {
-		return 1
-	}
-}
-
-func compareUint16(l, r uint16) int {
-	if l == r {
-		return 0
-	} else if l < r {
-		return -1
-	} else {
-		return 1
-	}
-}
-
-func compareInt32(l, r int32) int {
-	if l == r {
-		return 0
-	} else if l < r {
-		return -1
-	} else {
-		return 1
-	}
-}
-
-func compareUint32(l, r uint32) int {
-	if l == r {
-		return 0
-	} else if l < r {
-		return -1
-	} else {
-		return 1
-	}
-}
-
-func compareInt64(l, r int64) int {
-	if l == r {
-		return 0
-	} else if l < r {
-		return -1
-	} else {
-		return 1
-	}
-}
-
-func compareUint64(l, r uint64) int {
-	if l == r {
-		return 0
-	} else if l < r {
-		return -1
-	} else {
-		return 1
-	}
-}
-
-func compareFloat32(l, r float32) int {
-	if l == r {
-		return 0
-	} else if l < r {
-		return -1
-	} else {
-		return 1
-	}
-}
-
-func compareFloat64(l, r float64) int {
-	if l == r {
-		return 0
-	} else if l < r {
-		return -1
-	} else {
-		return 1
-	}
-}
-
-func compareString(l, r string, coll Collation) int {
-	return bytes.Compare([]byte(l), []byte(r))
-}
-
-func compareBytes(l, r []byte, coll Collation) int {
-	return bytes.Compare(l, r)
 }

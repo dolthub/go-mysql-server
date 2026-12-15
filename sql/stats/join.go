@@ -36,28 +36,22 @@ var ErrJoinStringStatistics = errors.New("joining string histograms is unsupport
 // numeric types are supported.
 func Join(ctx *sql.Context, s1, s2 sql.Statistic, prefixCnt int, debug bool) (sql.Statistic, error) {
 	cmp := func(row1, row2 sql.Row) (int, error) {
-		var cmp int
-		var err error
 		for i := 0; i < prefixCnt; i++ {
-			if s1.Types()[i].Equals(s2.Types()[i]) {
-				cmp, err = s1.Types()[i].Compare(ctx, row1[i], row2[i])
-			} else {
-				k1 := row1[i]
-				k2, _, err := s1.Types()[i].Convert(ctx, row2[i])
+			typ := s1.Types()[i]
+			right := row2[i]
+			if !typ.Equals(s2.Types()[i]) {
+				converted, _, err := typ.Convert(ctx, right)
 				if err != nil {
-					return 0, fmt.Errorf("incompatible types")
+					return 0, fmt.Errorf("incompatible types: %w", err)
 				}
-				cmp, err = s1.Types()[i].Compare(ctx, k1, k2)
+				right = converted
 			}
-			if err != nil {
-				return 0, err
+			cmp, err := typ.Compare(ctx, row1[i], right)
+			if err != nil || cmp != 0 {
+				return cmp, err
 			}
-			if cmp == 0 {
-				continue
-			}
-			break
 		}
-		return cmp, nil
+		return 0, nil
 	}
 
 	s1Buckets := s1.Histogram()
@@ -73,6 +67,9 @@ func Join(ctx *sql.Context, s1, s2 sql.Statistic, prefixCnt int, debug bool) (sq
 	}
 
 	newHist, err := joinAlignedStats(s1AliHist, s2AliHist, cmp)
+	if err != nil {
+		return nil, err
+	}
 	ret := NewStatistic(0, 0, 0, s1.AvgSize(), time.Now(), s1.Qualifier(), s1.Columns(), s1.Types(), newHist, s1.IndexClass(), nil)
 	return UpdateCounts(ret), nil
 }
@@ -316,6 +313,12 @@ func AlignBuckets(h1, h2 sql.Histogram, lBound1, lBound2 sql.Row, s1Types, s2Typ
 						uint64(float64(nextR.DistinctCount())+float64(peekR.DistinctCount())),
 						uint64(float64(nextR.NullCount())+float64(peekR.NullCount())),
 						peekR.BoundCount(), peekR.UpperBound(), peekR.McvCounts(), peekR.Mcvs())
+					peekR = nil
+				}
+
+				if peekR == nil {
+					// every remaining right bucket was merged into nextR
+					continue
 				}
 
 				// nextR < nextL < peekR
@@ -324,18 +327,13 @@ func AlignBuckets(h1, h2 sql.Histogram, lBound1, lBound2 sql.Row, s1Types, s2Typ
 					return nil, nil, err
 				}
 
-				if bucketMagnitude == 0 {
-					peekR = nil
-					continue
-				}
-
 				// estimate midpoint
 				cutMagnitude, err := euclideanDistance(nextR.UpperBound(), nextL.UpperBound(), len(s1Types))
 				if err != nil {
 					return nil, nil, err
 				}
 
-				cutFrac := cutMagnitude / bucketMagnitude
+				cutFrac := cutFraction(cutMagnitude, bucketMagnitude)
 
 				// lastL -> nextR
 				firstHalf := NewHistogramBucket(
@@ -371,7 +369,7 @@ func AlignBuckets(h1, h2 sql.Histogram, lBound1, lBound2 sql.Row, s1Types, s2Typ
 				return nil, nil, err
 			}
 
-			cutFrac := cutMagnitude / bucketMagnitude
+			cutFrac := cutFraction(cutMagnitude, bucketMagnitude)
 
 			// lastL -> nextR
 			firstHalf := NewHistogramBucket(
@@ -566,6 +564,16 @@ const (
 	sjStateEOF
 )
 
+// cutFraction returns the fraction of a bucket |bucketMagnitude| wide that lies within
+// |cutMagnitude| of one of its bounds. NULL bounds have no position, so a bucket can have
+// zero width or a cut can lie outside it; the result is always in [0, 1].
+func cutFraction(cutMagnitude, bucketMagnitude float64) float64 {
+	if bucketMagnitude == 0 {
+		return 0.5
+	}
+	return math.Min(cutMagnitude/bucketMagnitude, 1)
+}
+
 // euclideanDistance is a vectorwise sum of squares distance between
 // two numeric types.
 func euclideanDistance(row1, row2 sql.Row, prefixLen int) (float64, error) {
@@ -581,8 +589,13 @@ func euclideanDistance(row1, row2 sql.Row, prefixLen int) (float64, error) {
 		if err != nil {
 			return 0, err
 		}
-		f1 := v1.(float64)
-		f2 := v2.(float64)
+		// A NULL bound converts to nil. It has no position on the number line, so that
+		// dimension adds nothing to the distance.
+		f1, ok1 := v1.(float64)
+		f2, ok2 := v2.(float64)
+		if !ok1 || !ok2 {
+			continue
+		}
 		distSq += f1*f1 - 2*f1*f2 + f2*f2
 	}
 	return math.Sqrt(distSq), nil

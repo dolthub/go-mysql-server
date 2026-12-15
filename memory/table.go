@@ -726,12 +726,11 @@ func (i *tableIter) Next(ctx *sql.Context) (sql.Row, error) {
 	row = normalizeRowForRead(row, i.numColumns, i.virtualCols)
 
 	for _, f := range i.filters {
-		result, err := f.Eval(ctx, row)
+		result, err := sql.EvaluateCondition(ctx, f, row)
 		if err != nil {
 			return nil, err
 		}
-		result, _ = sql.ConvertToBool(ctx, result)
-		if result != true {
+		if !sql.IsTrue(result) {
 			return i.Next(ctx)
 		}
 	}
@@ -1049,13 +1048,16 @@ func (t *Table) newTableEditor(ctx *sql.Context) (sql.TableEditor, error) {
 	tableUnderEdit.data = data
 
 	uniqIdxCols, prefixLengths, uniqIdxNames := data.indexColsForTableEditor()
-	var editor sql.TableEditor = &tableEditor{
+	editor := &tableEditor{
 		editedTable:    tableUnderEdit,
 		initialTable:   t.copy(),
 		ea:             ea,
 		uniqueIdxCols:  uniqIdxCols,
 		prefixLengths:  prefixLengths,
 		uniqueIdxNames: uniqIdxNames,
+	}
+	if !t.ignoreSessionData {
+		SessionFromContext(ctx).editorOpened(editor)
 	}
 	return editor, nil
 }
@@ -1072,13 +1074,16 @@ func (t *Table) tableEditorForRewrite(ctx *sql.Context, oldSchema, newSchema sql
 
 	// TODO: |editedTableAnd| and |ea| should have the same tableData reference
 	uniqIdxCols, prefixLengths, uniqIdxNames := tableData.indexColsForTableEditor()
-	var editor sql.TableEditor = &tableEditor{
+	editor := &tableEditor{
 		editedTable:    tableUnderEdit,
 		initialTable:   t.copy(),
 		ea:             newTableEditAccumulator(tableData),
 		uniqueIdxCols:  uniqIdxCols,
 		prefixLengths:  prefixLengths,
 		uniqueIdxNames: uniqIdxNames,
+	}
+	if !t.ignoreSessionData {
+		SessionFromContext(ctx).editorOpened(editor)
 	}
 	return editor, nil
 }

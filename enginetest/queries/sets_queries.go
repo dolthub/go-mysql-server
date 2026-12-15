@@ -470,4 +470,35 @@ var SetsScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12256
+		Name:    "set member backslash and special character escaping",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			`CREATE TABLE s_esc (s SET('a\\b', 'c\'d', 'e\\\'f', 'g\'\\h', 'i\\\\j', 'k\\', 'm\nn', 'o\rp', 'q\0r'));`,
+			`CREATE TABLE s_roundtrip (s set('a\\b','c''d','e\\''f','g''\\h','i\\\\j','k\\','m\nn','o\rp','q\0r'));`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SHOW CREATE TABLE s_esc;",
+				Expected: []sql.Row{{"s_esc", "CREATE TABLE `s_esc` (\n  `s` set('a\\\\b','c''d','e\\\\''f','g''\\\\h','i\\\\\\\\j','k\\\\','m\\nn','o\\rp','q\\0r')\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query:    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_NAME = 's_esc' AND COLUMN_NAME = 's';",
+				Expected: []sql.Row{{`set('a\\b','c''d','e\\''f','g''\\h','i\\\\j','k\\','m\nn','o\rp','q\0r')`}},
+			},
+			{
+				Query:    "SELECT (SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_NAME = 's_esc' AND COLUMN_NAME = 's') = (SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_NAME = 's_roundtrip' AND COLUMN_NAME = 's');",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    `INSERT INTO s_roundtrip VALUES ('a\\b,c\'d,e\\\'f,g\'\\h,i\\\\j,k\\,m\nn,o\rp,q\0r');`,
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT HEX(CAST(s AS CHAR)) FROM s_roundtrip;",
+				Expected: []sql.Row{{"615C622C6327642C655C27662C67275C682C695C5C6A2C6B5C2C6D0A6E2C6F0D702C710072"}},
+			},
+		},
+	},
 }
