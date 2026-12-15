@@ -1512,4 +1512,241 @@ WHERE sub.region = 'West';`,
 			},
 		},
 	},
+	{
+		Name: "Correlated subqueries with equalities on multiple outer scopes use an index prefix lookup",
+		SetUpScript: []string{
+			`create table mail (id int primary key, sender varchar(40), mine tinyint not null, sent int not null, key mail_sender (sender, sent), key mail_mine (mine, id));`,
+			`create table people (address varchar(40) primary key, since int);`,
+			`insert into mail values (1,'a@x',0,10),(2,'a@x',0,30),(3,'a@x',1,40),(4,'b@x',0,20),(5,'b@x',1,50),(6,'c@x',1,60),(7,'me@x',1,70),(8,'me@x',1,80),(9,NULL,0,90),(10,'d@x',0,15);`,
+			`insert into people values ('a@x',5),('b@x',25),('c@x',10),('e@x',0);`,
+			`create table notes (id int primary key, ids json, done int);`,
+			`insert into notes values (1,'[1,4,6]',null),(2,'[2]',1),(3,'[3,10]',null);`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `select p.address, (select count(*) from notes n cross join json_table(n.ids, '$[*]' columns(id int path '$')) j where n.done is null and (select m.sent from mail m where m.id = j.id and m.sender = p.address) is not null) as n from people p order by p.address;`,
+				Expected: []sql.Row{
+					sql.Row{"a@x", 2},
+					sql.Row{"b@x", 1},
+					sql.Row{"c@x", 1},
+					sql.Row{"e@x", 0},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [p.address:0!null, Subquery\n" +
+					" │   ├─ cacheable: false\n" +
+					" │   ├─ alias-string: select count(*) from notes as n join json_table(n.ids, '$[*]' columns(id int path '$')) as j where n.done is null and (select m.sent from mail as m where m.id = j.id and m.sender = p.address) is not null\n" +
+					" │   └─ Project\n" +
+					" │       ├─ columns: [count(1):3!null->count(*):0]\n" +
+					" │       └─ GroupBy\n" +
+					" │           ├─ select: COUNT(1 (bigint))\n" +
+					" │           ├─ group: \n" +
+					" │           └─ Filter\n" +
+					" │               ├─ NOT\n" +
+					" │               │   └─ Subquery\n" +
+					" │               │       ├─ cacheable: false\n" +
+					" │               │       ├─ alias-string: select m.sent from mail as m where m.id = j.id and m.sender = p.address\n" +
+					" │               │       └─ Project\n" +
+					" │               │           ├─ columns: [m.sent:9!null]\n" +
+					" │               │           └─ Filter\n" +
+					" │               │               ├─ AND\n" +
+					" │               │               │   ├─ Eq\n" +
+					" │               │               │   │   ├─ m.id:7!null\n" +
+					" │               │               │   │   └─ j.id:6!null\n" +
+					" │               │               │   └─ Eq\n" +
+					" │               │               │       ├─ m.sender:8\n" +
+					" │               │               │       └─ p.address:0!null\n" +
+					" │               │               └─ TableAlias(m)\n" +
+					" │               │                   └─ IndexedTableAccess(mail)\n" +
+					" │               │                       ├─ index: [mail.id]\n" +
+					" │               │                       ├─ keys: [j.id:6!null]\n" +
+					" │               │                       ├─ colSet: (7,8,10)\n" +
+					" │               │                       ├─ tableId: 4\n" +
+					" │               │                       └─ Table\n" +
+					" │               │                           ├─ name: mail\n" +
+					" │               │                           └─ columns: [id sender sent]\n" +
+					" │               │       IS NULL\n" +
+					" │               └─ LateralCrossJoin\n" +
+					" │                   ├─ Filter\n" +
+					" │                   │   ├─ n.done:5 IS NULL\n" +
+					" │                   │   └─ TableAlias(n)\n" +
+					" │                   │       └─ Table\n" +
+					" │                   │           ├─ name: notes\n" +
+					" │                   │           ├─ columns: [id ids done]\n" +
+					" │                   │           ├─ colSet: (3-5)\n" +
+					" │                   │           └─ tableId: 2\n" +
+					" │                   └─ json_table\n" +
+					" │                       ├─ name: j\n" +
+					" │                       ├─ root_path: $[*]\n" +
+					" │                       ├─ data_expr: n.ids:4\n" +
+					" │                       └─ cols: $\n" +
+					" │  ->n:0]\n" +
+					" └─ Project\n" +
+					"     ├─ columns: [p.address:0!null, p.since:1, Subquery\n" +
+					"     │   ├─ cacheable: false\n" +
+					"     │   ├─ alias-string: select count(*) from notes as n join json_table(n.ids, '$[*]' columns(id int path '$')) as j where n.done is null and (select m.sent from mail as m where m.id = j.id and m.sender = p.address) is not null\n" +
+					"     │   └─ Project\n" +
+					"     │       ├─ columns: [count(1):2!null->count(*):0]\n" +
+					"     │       └─ GroupBy\n" +
+					"     │           ├─ select: COUNT(1 (bigint))\n" +
+					"     │           ├─ group: \n" +
+					"     │           └─ Filter\n" +
+					"     │               ├─ NOT\n" +
+					"     │               │   └─ Subquery\n" +
+					"     │               │       ├─ cacheable: false\n" +
+					"     │               │       ├─ alias-string: select m.sent from mail as m where m.id = j.id and m.sender = p.address\n" +
+					"     │               │       └─ Project\n" +
+					"     │               │           ├─ columns: [m.sent:8!null]\n" +
+					"     │               │           └─ Filter\n" +
+					"     │               │               ├─ AND\n" +
+					"     │               │               │   ├─ Eq\n" +
+					"     │               │               │   │   ├─ m.id:6!null\n" +
+					"     │               │               │   │   └─ j.id:5!null\n" +
+					"     │               │               │   └─ Eq\n" +
+					"     │               │               │       ├─ m.sender:7\n" +
+					"     │               │               │       └─ p.address:0!null\n" +
+					"     │               │               └─ TableAlias(m)\n" +
+					"     │               │                   └─ IndexedTableAccess(mail)\n" +
+					"     │               │                       ├─ index: [mail.id]\n" +
+					"     │               │                       ├─ keys: [j.id:5!null]\n" +
+					"     │               │                       ├─ colSet: (7,8,10)\n" +
+					"     │               │                       ├─ tableId: 4\n" +
+					"     │               │                       └─ Table\n" +
+					"     │               │                           ├─ name: mail\n" +
+					"     │               │                           └─ columns: [id sender sent]\n" +
+					"     │               │       IS NULL\n" +
+					"     │               └─ LateralCrossJoin\n" +
+					"     │                   ├─ Filter\n" +
+					"     │                   │   ├─ n.done:4 IS NULL\n" +
+					"     │                   │   └─ TableAlias(n)\n" +
+					"     │                   │       └─ Table\n" +
+					"     │                   │           ├─ name: notes\n" +
+					"     │                   │           ├─ columns: [id ids done]\n" +
+					"     │                   │           ├─ colSet: (3-5)\n" +
+					"     │                   │           └─ tableId: 2\n" +
+					"     │                   └─ json_table\n" +
+					"     │                       ├─ name: j\n" +
+					"     │                       ├─ root_path: $[*]\n" +
+					"     │                       ├─ data_expr: n.ids:3\n" +
+					"     │                       └─ cols: $\n" +
+					"     │  ->n:0]\n" +
+					"     └─ TableAlias(p)\n" +
+					"         └─ IndexedTableAccess(people)\n" +
+					"             ├─ index: [people.address]\n" +
+					"             ├─ static: [{[NULL, ∞)}]\n" +
+					"             ├─ colSet: (1,2)\n" +
+					"             ├─ tableId: 1\n" +
+					"             └─ Table\n" +
+					"                 ├─ name: people\n" +
+					"                 └─ columns: [address since]\n" +
+					"",
+			},
+			{
+				Query: `select p.address, exists (select 1 from notes n cross join json_table(n.ids, '$[*]' columns(id int path '$')) j where n.done is null and exists (select 1 from mail m where m.id = j.id and m.sender = p.address)) as x from people p order by p.address;`,
+				Expected: []sql.Row{
+					sql.Row{"a@x", true},
+					sql.Row{"b@x", true},
+					sql.Row{"c@x", true},
+					sql.Row{"e@x", false},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [p.address:0!null, EXISTS Subquery\n" +
+					" │   ├─ cacheable: false\n" +
+					" │   ├─ alias-string: select 1 from notes as n join json_table(n.ids, '$[*]' columns(id int path '$')) as j where n.done is null and exists (select 1 from mail as m where m.id = j.id and m.sender = p.address)\n" +
+					" │   └─ Project\n" +
+					" │       ├─ columns: [1 (tinyint)]\n" +
+					" │       └─ Filter\n" +
+					" │           ├─ EXISTS Subquery\n" +
+					" │           │   ├─ cacheable: false\n" +
+					" │           │   ├─ alias-string: select 1 from mail as m where m.id = j.id and m.sender = p.address\n" +
+					" │           │   └─ Project\n" +
+					" │           │       ├─ columns: [1 (tinyint)]\n" +
+					" │           │       └─ Filter\n" +
+					" │           │           ├─ AND\n" +
+					" │           │           │   ├─ Eq\n" +
+					" │           │           │   │   ├─ m.id:7!null\n" +
+					" │           │           │   │   └─ j.id:6!null\n" +
+					" │           │           │   └─ Eq\n" +
+					" │           │           │       ├─ m.sender:8\n" +
+					" │           │           │       └─ p.address:0!null\n" +
+					" │           │           └─ TableAlias(m)\n" +
+					" │           │               └─ IndexedTableAccess(mail)\n" +
+					" │           │                   ├─ index: [mail.id]\n" +
+					" │           │                   ├─ keys: [j.id:6!null]\n" +
+					" │           │                   ├─ colSet: (7,8)\n" +
+					" │           │                   ├─ tableId: 4\n" +
+					" │           │                   └─ Table\n" +
+					" │           │                       ├─ name: mail\n" +
+					" │           │                       └─ columns: [id sender]\n" +
+					" │           └─ LateralCrossJoin\n" +
+					" │               ├─ Filter\n" +
+					" │               │   ├─ n.done:5 IS NULL\n" +
+					" │               │   └─ TableAlias(n)\n" +
+					" │               │       └─ Table\n" +
+					" │               │           ├─ name: notes\n" +
+					" │               │           ├─ columns: [id ids done]\n" +
+					" │               │           ├─ colSet: (3-5)\n" +
+					" │               │           └─ tableId: 2\n" +
+					" │               └─ json_table\n" +
+					" │                   ├─ name: j\n" +
+					" │                   ├─ root_path: $[*]\n" +
+					" │                   ├─ data_expr: n.ids:4\n" +
+					" │                   └─ cols: $\n" +
+					" │  ->x:0]\n" +
+					" └─ Project\n" +
+					"     ├─ columns: [p.address:0!null, p.since:1, EXISTS Subquery\n" +
+					"     │   ├─ cacheable: false\n" +
+					"     │   ├─ alias-string: select 1 from notes as n join json_table(n.ids, '$[*]' columns(id int path '$')) as j where n.done is null and exists (select 1 from mail as m where m.id = j.id and m.sender = p.address)\n" +
+					"     │   └─ Project\n" +
+					"     │       ├─ columns: [1 (tinyint)]\n" +
+					"     │       └─ Filter\n" +
+					"     │           ├─ EXISTS Subquery\n" +
+					"     │           │   ├─ cacheable: false\n" +
+					"     │           │   ├─ alias-string: select 1 from mail as m where m.id = j.id and m.sender = p.address\n" +
+					"     │           │   └─ Project\n" +
+					"     │           │       ├─ columns: [1 (tinyint)]\n" +
+					"     │           │       └─ Filter\n" +
+					"     │           │           ├─ AND\n" +
+					"     │           │           │   ├─ Eq\n" +
+					"     │           │           │   │   ├─ m.id:6!null\n" +
+					"     │           │           │   │   └─ j.id:5!null\n" +
+					"     │           │           │   └─ Eq\n" +
+					"     │           │           │       ├─ m.sender:7\n" +
+					"     │           │           │       └─ p.address:0!null\n" +
+					"     │           │           └─ TableAlias(m)\n" +
+					"     │           │               └─ IndexedTableAccess(mail)\n" +
+					"     │           │                   ├─ index: [mail.id]\n" +
+					"     │           │                   ├─ keys: [j.id:5!null]\n" +
+					"     │           │                   ├─ colSet: (7,8)\n" +
+					"     │           │                   ├─ tableId: 4\n" +
+					"     │           │                   └─ Table\n" +
+					"     │           │                       ├─ name: mail\n" +
+					"     │           │                       └─ columns: [id sender]\n" +
+					"     │           └─ LateralCrossJoin\n" +
+					"     │               ├─ Filter\n" +
+					"     │               │   ├─ n.done:4 IS NULL\n" +
+					"     │               │   └─ TableAlias(n)\n" +
+					"     │               │       └─ Table\n" +
+					"     │               │           ├─ name: notes\n" +
+					"     │               │           ├─ columns: [id ids done]\n" +
+					"     │               │           ├─ colSet: (3-5)\n" +
+					"     │               │           └─ tableId: 2\n" +
+					"     │               └─ json_table\n" +
+					"     │                   ├─ name: j\n" +
+					"     │                   ├─ root_path: $[*]\n" +
+					"     │                   ├─ data_expr: n.ids:3\n" +
+					"     │                   └─ cols: $\n" +
+					"     │  ->x:0]\n" +
+					"     └─ TableAlias(p)\n" +
+					"         └─ IndexedTableAccess(people)\n" +
+					"             ├─ index: [people.address]\n" +
+					"             ├─ static: [{[NULL, ∞)}]\n" +
+					"             ├─ colSet: (1,2)\n" +
+					"             ├─ tableId: 1\n" +
+					"             └─ Table\n" +
+					"                 ├─ name: people\n" +
+					"                 └─ columns: [address since]\n" +
+					"",
+			},
+		},
+	},
 }
