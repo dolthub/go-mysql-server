@@ -15,6 +15,8 @@
 package analyzer
 
 import (
+	"fmt"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/procedures"
@@ -86,10 +88,12 @@ func assignRoutines(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope
 			}
 
 			tbl := ct.AssignProcedures(pm)
-			if rt, ok := tbl.(RoutineTable); ok {
-				tbl = rt.AssignFunctions(fm)
+			rt, ok := tbl.(RoutineTable)
+			if !ok {
+				return nil, transform.SameTree, fmt.Errorf("expected RoutineTable after AssignProcedures, got %T", tbl)
 			}
-			nc.Table = tbl
+
+			nc.Table = rt.AssignFunctions(fm)
 			return &nc, transform.NewTree, nil
 		default:
 			return node, transform.SameTree, nil

@@ -248,11 +248,16 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			}
 			return args
 		}
-		if schemaName == "" && name == "name_const" {
+		// Built-in MySQL functions (including special forms, aggregates, and window functions) cannot be
+		// schema-qualified. A non-empty schemaName indicates a schema-qualified stored function call (unless
+		// overridden by a custom FunctionProvider such as Doltgres, which supports schema-qualified built-ins
+		// like pg_catalog.sum).
+		isMySqlFunc := schemaName == ""
+		if isMySqlFunc && name == "name_const" {
 			return b.buildNameConst(inScope, v)
-		} else if schemaName == "" && name == "icu_version" {
+		} else if isMySqlFunc && name == "icu_version" {
 			return expression.NewLiteral(icuVersion, types.MustCreateString(query.Type_VARCHAR, int64(len(icuVersion)), sql.Collation_Default))
-		} else if schemaName == "" || b.overrides.FunctionProvider != nil {
+		} else if isMySqlFunc || b.overrides.FunctionProvider != nil {
 			if isAggregate, err := IsAggregateFunc(b.ctx, name); err != nil {
 				b.handleErr(err)
 			} else if v.Over == nil && isAggregate && b.callsAggregate(schemaName, name, buildArgs) {
@@ -268,7 +273,7 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 
 		f, ok := b.cat.Function(b.ctx, schemaName, name)
 		if !ok {
-			if schemaName != "" && b.overrides.FunctionProvider == nil {
+			if !isMySqlFunc && b.overrides.FunctionProvider == nil {
 				b.handleErr(sql.ErrStoredFunctionDoesNotExist.New(fmt.Sprintf("%s.%s", schemaName, name)))
 			}
 			// check if this a table function accidentally used in a scalar context

@@ -52,8 +52,8 @@ var StoredFunctionTests = []ScriptTest{
 				Expected: []sql.Row{{nil}},
 			},
 			{
-				Query:    `SELECT greet('Dolt')`,
-				Expected: []sql.Row{{"Hello, Dolt!"}},
+				Query:    `SELECT greet('World')`,
+				Expected: []sql.Row{{"Hello, World!"}},
 			},
 			{
 				Query:    `SELECT greet(NULL)`,

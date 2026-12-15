@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -47,623 +48,300 @@ type InterpreterNode interface {
 	SetSchema(sch sql.Schema)
 }
 
-// replaceVariablesInExpr will search for every ast.Node and handle each one on a case by case basis.
-// If a new ast.Node is added to the vitess parser we may need to add a case for it here.
+var sqlNodeType = reflect.TypeOf((*ast.SQLNode)(nil)).Elem()
+
+// replaceVariablesInExpr walks an AST node and returns a copy with local routine variables and parameters
+// substituted into matching ColName references, without mutating the original AST.
 func replaceVariablesInExpr(ctx *sql.Context, stack *InterpreterStack, expr ast.SQLNode, asOf *ast.AsOf) (ast.SQLNode, error) {
+	newExpr, _, err := replaceVars(ctx, stack, expr, asOf)
+	return newExpr, err
+}
+
+func replaceVars(ctx *sql.Context, stack *InterpreterStack, expr ast.SQLNode, asOf *ast.AsOf) (ast.SQLNode, bool, error) {
 	if expr == nil {
-		return nil, nil
+		return nil, false, nil
 	}
+
+	recurse := func(child ast.SQLNode) (ast.SQLNode, bool, error) {
+		return replaceVars(ctx, stack, child, asOf)
+	}
+
 	switch e := expr.(type) {
+	case *ast.SQLVal, *ast.NullVal, ast.BoolVal, ast.ColIdent, ast.TableIdent, ast.TableName, *ast.StarExpr, *ast.Into, *ast.ValuesFuncExpr:
+		return e, false, nil
 	case *ast.ColName:
 		if !e.Qualifier.IsEmpty() {
-			return expr, nil
+			return expr, false, nil
 		}
+
 		varName := strings.ToLower(e.Name.String())
 		iv := stack.GetVariable(varName)
 		if iv == nil {
 			spp := ctx.Session.GetStoredProcParam(varName)
 			if spp == nil {
-				return expr, nil
+				return expr, false, nil
 			}
+
 			iv = &InterpreterVariable{
 				Value:      spp.Value,
 				Type:       spp.Type,
 				HasBeenSet: spp.HasBeenSet,
 			}
 		}
-		newExpr := iv.ToAST()
+
 		return &ast.ColName{
 			Name:          e.Name,
 			Qualifier:     e.Qualifier,
-			StoredProcVal: newExpr,
-		}, nil
-	case *ast.ParenExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Expr = newExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.UnaryExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Expr = newExpr.(ast.Expr)
-		return &cp, nil
+			StoredProcVal: iv.ToAST(),
+		}, true, nil
 	case *ast.AliasedTableExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
+		newNode, changed, err := transformASTChildren(e, recurse)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		cp := *e
-		cp.Expr = newExpr.(ast.SimpleTableExpr)
-		if cp.AsOf == nil && asOf != nil {
-			cp.AsOf = asOf
-		}
-		return &cp, nil
-	case *ast.JoinTableExpr:
-		newLeft, err := replaceVariablesInExpr(ctx, stack, e.LeftExpr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRight, err := replaceVariablesInExpr(ctx, stack, e.RightExpr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.LeftExpr = newLeft.(ast.TableExpr)
-		cp.RightExpr = newRight.(ast.TableExpr)
-		if cp.Condition.On != nil {
-			newOn, err := replaceVariablesInExpr(ctx, stack, cp.Condition.On, asOf)
-			if err != nil {
-				return nil, err
+
+		ate := newNode.(*ast.AliasedTableExpr)
+		if ate.AsOf == nil && asOf != nil {
+			if !changed {
+				cp := *ate
+				ate = &cp
+				changed = true
 			}
-			cp.Condition.On = newOn.(ast.Expr)
+			ate.AsOf = asOf
 		}
-		return &cp, nil
-	case *ast.AliasedExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Expr = newExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.BinaryExpr:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Left = newLeftExpr.(ast.Expr)
-		cp.Right = newRightExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.ComparisonExpr:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Left = newLeftExpr.(ast.Expr)
-		cp.Right = newRightExpr.(ast.Expr)
-		if cp.Escape != nil {
-			newEscape, err := replaceVariablesInExpr(ctx, stack, cp.Escape, asOf)
-			if err != nil {
-				return nil, err
-			}
-			cp.Escape = newEscape.(ast.Expr)
-		}
-		return &cp, nil
-	case *ast.RangeCond:
-		newLeft, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newFrom, err := replaceVariablesInExpr(ctx, stack, e.From, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newTo, err := replaceVariablesInExpr(ctx, stack, e.To, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Left = newLeft.(ast.Expr)
-		cp.From = newFrom.(ast.Expr)
-		cp.To = newTo.(ast.Expr)
-		return &cp, nil
-	case *ast.AndExpr:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Left = newLeftExpr.(ast.Expr)
-		cp.Right = newRightExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.OrExpr:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Left = newLeftExpr.(ast.Expr)
-		cp.Right = newRightExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.XorExpr:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Left = newLeftExpr.(ast.Expr)
-		cp.Right = newRightExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.NotExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Expr = newExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.IsExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Expr = newExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.CaseExpr:
-		cp := *e
-		if cp.Expr != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, cp.Expr, asOf)
-			if err != nil {
-				return nil, err
-			}
-			cp.Expr = newExpr.(ast.Expr)
-		}
-		if len(cp.Whens) > 0 {
-			whens := make([]*ast.When, len(cp.Whens))
-			for i, w := range cp.Whens {
-				newCond, err := replaceVariablesInExpr(ctx, stack, w.Cond, asOf)
-				if err != nil {
-					return nil, err
-				}
-				newVal, err := replaceVariablesInExpr(ctx, stack, w.Val, asOf)
-				if err != nil {
-					return nil, err
-				}
-				whens[i] = &ast.When{
-					Cond: newCond.(ast.Expr),
-					Val:  newVal.(ast.Expr),
-				}
-			}
-			cp.Whens = whens
-		}
-		if cp.Else != nil {
-			newElse, err := replaceVariablesInExpr(ctx, stack, cp.Else, asOf)
-			if err != nil {
-				return nil, err
-			}
-			cp.Else = newElse.(ast.Expr)
-		}
-		return &cp, nil
-	case *ast.ExistsExpr:
-		newSubquery, err := replaceVariablesInExpr(ctx, stack, e.Subquery, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Subquery = newSubquery.(*ast.Subquery)
-		return &cp, nil
-	case *ast.TimestampFuncExpr:
-		newExpr1, err := replaceVariablesInExpr(ctx, stack, e.Expr1, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newExpr2, err := replaceVariablesInExpr(ctx, stack, e.Expr2, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Expr1 = newExpr1.(ast.Expr)
-		cp.Expr2 = newExpr2.(ast.Expr)
-		return &cp, nil
-	case *ast.SubstrExpr:
-		cp := *e
-		if cp.Name != nil {
-			newName, err := replaceVariablesInExpr(ctx, stack, cp.Name, asOf)
-			if err != nil {
-				return nil, err
-			}
-			if colName, ok := newName.(*ast.ColName); ok {
-				cp.Name = colName
-			}
-		}
-		if cp.From != nil {
-			newFrom, err := replaceVariablesInExpr(ctx, stack, cp.From, asOf)
-			if err != nil {
-				return nil, err
-			}
-			cp.From = newFrom.(ast.Expr)
-		}
-		if cp.To != nil {
-			newTo, err := replaceVariablesInExpr(ctx, stack, cp.To, asOf)
-			if err != nil {
-				return nil, err
-			}
-			cp.To = newTo.(ast.Expr)
-		}
-		return &cp, nil
-	case *ast.TrimExpr:
-		cp := *e
-		if cp.Str != nil {
-			newStr, err := replaceVariablesInExpr(ctx, stack, cp.Str, asOf)
-			if err != nil {
-				return nil, err
-			}
-			cp.Str = newStr.(ast.Expr)
-		}
-		if cp.Pattern != nil {
-			newPattern, err := replaceVariablesInExpr(ctx, stack, cp.Pattern, asOf)
-			if err != nil {
-				return nil, err
-			}
-			cp.Pattern = newPattern.(ast.Expr)
-		}
-		return &cp, nil
-	case *ast.ExtractFuncExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Expr = newExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.IntervalExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Expr = newExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.ConvertUsingExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Expr = newExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.CollateExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Expr = newExpr.(ast.Expr)
-		return &cp, nil
-	case *ast.FuncExpr:
-		cp := *e
-		if len(e.Exprs) > 0 {
-			exprs := make(ast.SelectExprs, len(e.Exprs))
-			for i := range e.Exprs {
-				newExpr, err := replaceVariablesInExpr(ctx, stack, e.Exprs[i], asOf)
-				if err != nil {
-					return nil, err
-				}
-				exprs[i] = newExpr.(ast.SelectExpr)
-			}
-			cp.Exprs = exprs
-		}
-		return &cp, nil
-	case *ast.TableFuncExpr:
-		cp := *e
-		if len(e.Exprs) > 0 {
-			exprs := make(ast.SelectExprs, len(e.Exprs))
-			for i := range e.Exprs {
-				newExpr, err := replaceVariablesInExpr(ctx, stack, e.Exprs[i], asOf)
-				if err != nil {
-					return nil, err
-				}
-				exprs[i] = newExpr.(ast.SelectExpr)
-			}
-			cp.Exprs = exprs
-		}
-		return &cp, nil
+
+		return ate, changed, nil
 	case *ast.Set:
 		cp := *e
 		exprs := make(ast.SetVarExprs, len(e.Exprs))
 		for i, setExpr := range e.Exprs {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, setExpr.Expr, asOf)
+			newExpr, _, err := replaceVars(ctx, stack, setExpr.Expr, asOf)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
+
 			setCopy := *setExpr
 			setCopy.Expr = newExpr.(ast.Expr)
 			exprs[i] = &setCopy
+
 			if setExpr.Scope == ast.SetScope_User {
 				continue
 			}
+
 			err = stack.SetVariable(setExpr.Name.String(), newExpr)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		}
+
 		cp.Exprs = exprs
-		return &cp, nil
+		return &cp, true, nil
 	case *ast.Call:
-		cp := *e
-		if len(e.Params) > 0 {
-			params := make([]ast.Expr, len(e.Params))
-			for i := range e.Params {
-				newExpr, err := replaceVariablesInExpr(ctx, stack, e.Params[i], asOf)
-				if err != nil {
-					return nil, err
-				}
-				params[i] = newExpr.(ast.Expr)
-			}
-			cp.Params = params
-		}
-		if cp.AsOf == nil && asOf != nil {
-			cp.AsOf = asOf.Time
-		}
-		if len(cp.ProcName.Qualifier.String()) == 0 {
-			cp.ProcName.Qualifier = ast.NewTableIdent(stack.GetDatabase())
-		}
-		return &cp, nil
-	case *ast.Limit:
-		cp := *e
-		if e.Offset != nil {
-			newOffset, err := replaceVariablesInExpr(ctx, stack, e.Offset, asOf)
-			if err != nil {
-				return nil, err
-			}
-			cp.Offset = newOffset.(ast.Expr)
-		}
-		if e.Rowcount != nil {
-			newRowCount, err := replaceVariablesInExpr(ctx, stack, e.Rowcount, asOf)
-			if err != nil {
-				return nil, err
-			}
-			cp.Rowcount = newRowCount.(ast.Expr)
-		}
-		return &cp, nil
-	case *ast.Into:
-		return e, nil
-	case *ast.Select:
-		cp := *e
-		if len(e.SelectExprs) > 0 {
-			selectExprs := make(ast.SelectExprs, len(e.SelectExprs))
-			for i := range e.SelectExprs {
-				newExpr, err := replaceVariablesInExpr(ctx, stack, e.SelectExprs[i], asOf)
-				if err != nil {
-					return nil, err
-				}
-				selectExprs[i] = newExpr.(ast.SelectExpr)
-			}
-			cp.SelectExprs = selectExprs
-		}
-		if e.With != nil {
-			withCopy := *e.With
-			ctes := make([]*ast.CommonTableExpr, len(e.With.Ctes))
-			for i := range e.With.Ctes {
-				cteCopy := *e.With.Ctes[i]
-				newExpr, err := replaceVariablesInExpr(ctx, stack, cteCopy.AliasedTableExpr, asOf)
-				if err != nil {
-					return nil, err
-				}
-				cteCopy.AliasedTableExpr = newExpr.(*ast.AliasedTableExpr)
-				ctes[i] = &cteCopy
-			}
-			withCopy.Ctes = ctes
-			cp.With = &withCopy
-		}
-		if e.Where != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Where.Expr, asOf)
-			if err != nil {
-				return nil, err
-			}
-			whereCopy := *e.Where
-			whereCopy.Expr = newExpr.(ast.Expr)
-			cp.Where = &whereCopy
-		}
-		if e.Having != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Having.Expr, asOf)
-			if err != nil {
-				return nil, err
-			}
-			havingCopy := *e.Having
-			havingCopy.Expr = newExpr.(ast.Expr)
-			cp.Having = &havingCopy
-		}
-		if len(e.GroupBy) > 0 {
-			groupBy := make(ast.GroupBy, len(e.GroupBy))
-			for i := range e.GroupBy {
-				newExpr, err := replaceVariablesInExpr(ctx, stack, e.GroupBy[i], asOf)
-				if err != nil {
-					return nil, err
-				}
-				groupBy[i] = newExpr.(ast.Expr)
-			}
-			cp.GroupBy = groupBy
-		}
-		if len(e.OrderBy) > 0 {
-			orderBy := make(ast.OrderBy, len(e.OrderBy))
-			for i := range e.OrderBy {
-				ordCopy := *e.OrderBy[i]
-				newExpr, err := replaceVariablesInExpr(ctx, stack, ordCopy.Expr, asOf)
-				if err != nil {
-					return nil, err
-				}
-				ordCopy.Expr = newExpr.(ast.Expr)
-				orderBy[i] = &ordCopy
-			}
-			cp.OrderBy = orderBy
-		}
-		if e.Limit != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Limit, asOf)
-			if err != nil {
-				return nil, err
-			}
-			cp.Limit = newExpr.(*ast.Limit)
-		}
-		if len(e.From) > 0 {
-			from := make(ast.TableExprs, len(e.From))
-			for i := range e.From {
-				newExpr, err := replaceVariablesInExpr(ctx, stack, e.From[i], asOf)
-				if err != nil {
-					return nil, err
-				}
-				from[i] = newExpr.(ast.TableExpr)
-			}
-			cp.From = from
-		}
-		return &cp, nil
-	case *ast.Subquery:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Select, asOf)
+		newNode, changed, err := transformASTChildren(e, recurse)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		cp := *e
-		cp.Select = newExpr.(ast.SelectStatement)
-		return &cp, nil
-	case *ast.SetOp:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Left = newLeftExpr.(ast.SelectStatement)
-		cp.Right = newRightExpr.(ast.SelectStatement)
-		return &cp, nil
-	case ast.ValTuple:
-		cp := make(ast.ValTuple, len(e))
-		for i := range e {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e[i], asOf)
-			if err != nil {
-				return nil, err
+
+		call := newNode.(*ast.Call)
+		needsAsOf := call.AsOf == nil && asOf != nil
+		needsQualifier := len(call.ProcName.Qualifier.String()) == 0
+		if needsAsOf || needsQualifier {
+			if !changed {
+				cp := *call
+				call = &cp
+				changed = true
 			}
-			cp[i] = newExpr.(ast.Expr)
-		}
-		return cp, nil
-	case ast.Values:
-		cp := make(ast.Values, len(e))
-		for i := range e {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e[i], asOf)
-			if err != nil {
-				return nil, err
+			if needsAsOf {
+				call.AsOf = asOf.Time
 			}
-			cp[i] = newExpr.(ast.ValTuple)
-		}
-		return cp, nil
-	case *ast.AliasedValues:
-		cp := *e
-		vals := make(ast.Values, len(e.Values))
-		for i := range e.Values {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Values[i], asOf)
-			if err != nil {
-				return nil, err
+			if needsQualifier {
+				call.ProcName.Qualifier = ast.NewTableIdent(stack.GetDatabase())
 			}
-			vals[i] = newExpr.(ast.ValTuple)
 		}
-		cp.Values = vals
-		return &cp, nil
-	case *ast.Insert:
-		if asOf != nil {
-			return nil, sql.ErrProcedureCallAsOfReadOnly.New()
+
+		return call, changed, nil
+	case *ast.AssignmentExpr:
+		// Only substitute variables in the RHS value expression, never in the LHS target column name.
+		newExpr, changed, err := replaceVars(ctx, stack, e.Expr, asOf)
+		if err != nil || !changed {
+			return e, false, err
 		}
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Rows, asOf)
-		if err != nil {
-			return nil, err
-		}
-		cp := *e
-		cp.Rows = newExpr.(ast.InsertRows)
-		return &cp, nil
-	case *ast.Delete:
-		if asOf != nil {
-			return nil, sql.ErrProcedureCallAsOfReadOnly.New()
-		}
-		cp := *e
-		if e.Where != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Where.Expr, asOf)
-			if err != nil {
-				return nil, err
-			}
-			whereCopy := *e.Where
-			whereCopy.Expr = newExpr.(ast.Expr)
-			cp.Where = &whereCopy
-		}
-		return &cp, nil
-	case *ast.Update:
-		if asOf != nil {
-			return nil, sql.ErrProcedureCallAsOfReadOnly.New()
-		}
-		cp := *e
-		if len(e.Exprs) > 0 {
-			exprs := make(ast.AssignmentExprs, len(e.Exprs))
-			for i, ue := range e.Exprs {
-				newExpr, err := replaceVariablesInExpr(ctx, stack, ue.Expr, asOf)
-				if err != nil {
-					return nil, err
-				}
-				ueCopy := *ue
-				ueCopy.Expr = newExpr.(ast.Expr)
-				exprs[i] = &ueCopy
-			}
-			cp.Exprs = exprs
-		}
-		if e.Where != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Where.Expr, asOf)
-			if err != nil {
-				return nil, err
-			}
-			whereCopy := *e.Where
-			whereCopy.Expr = newExpr.(ast.Expr)
-			cp.Where = &whereCopy
-		}
-		return &cp, nil
-	case *ast.ConvertExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
+
 		cp := *e
 		cp.Expr = newExpr.(ast.Expr)
-		return &cp, nil
+		return &cp, true, nil
+	case *ast.Insert, *ast.Delete, *ast.Update:
+		if asOf != nil {
+			return nil, false, sql.ErrProcedureCallAsOfReadOnly.New()
+		}
 	}
 
-	return expr, nil
+	return transformASTChildren(expr, recurse)
+}
+
+// transformASTChildren returns a copy-on-write version of node with all child ast.SQLNode values transformed by fn.
+func transformASTChildren(node ast.SQLNode, fn func(ast.SQLNode) (ast.SQLNode, bool, error)) (ast.SQLNode, bool, error) {
+	if node == nil {
+		return nil, false, nil
+	}
+
+	v := reflect.ValueOf(node)
+	switch v.Kind() {
+	case reflect.Ptr:
+		if v.IsNil() || v.Elem().Kind() != reflect.Struct {
+			return node, false, nil
+		}
+
+		newStruct, changed, err := transformStructFields(v.Elem(), fn)
+		if err != nil || !changed {
+			return node, false, err
+		}
+
+		cp := reflect.New(v.Elem().Type())
+		cp.Elem().Set(newStruct)
+		return cp.Interface().(ast.SQLNode), true, nil
+	case reflect.Struct:
+		newStruct, changed, err := transformStructFields(v, fn)
+		if err != nil || !changed {
+			return node, false, err
+		}
+
+		return newStruct.Interface().(ast.SQLNode), true, nil
+	case reflect.Slice:
+		newSlice, changed, err := transformSliceElements(v, fn)
+		if err != nil || !changed {
+			return node, false, err
+		}
+
+		return newSlice.Interface().(ast.SQLNode), true, nil
+	default:
+		return node, false, nil
+	}
+}
+
+func transformStructFields(v reflect.Value, fn func(ast.SQLNode) (ast.SQLNode, bool, error)) (reflect.Value, bool, error) {
+	t := v.Type()
+	numFields := v.NumField()
+	var cp reflect.Value
+	changed := false
+	for i := 0; i < numFields; i++ {
+		if !t.Field(i).IsExported() {
+			continue
+		}
+
+		newFieldVal, fieldChanged, err := transformChildValue(v.Field(i), fn)
+		if err != nil {
+			return v, false, err
+		}
+
+		if !fieldChanged {
+			continue
+		}
+
+		if !changed {
+			cp = reflect.New(t).Elem()
+			cp.Set(v)
+			changed = true
+		}
+
+		cp.Field(i).Set(newFieldVal)
+	}
+
+	if !changed {
+		return v, false, nil
+	}
+
+	return cp, true, nil
+}
+
+func transformSliceElements(v reflect.Value, fn func(ast.SQLNode) (ast.SQLNode, bool, error)) (reflect.Value, bool, error) {
+	n := v.Len()
+	var cp reflect.Value
+	changed := false
+	for i := 0; i < n; i++ {
+		newElem, elemChanged, err := transformChildValue(v.Index(i), fn)
+		if err != nil {
+			return v, false, err
+		}
+
+		if !elemChanged {
+			continue
+		}
+
+		if !changed {
+			cp = reflect.MakeSlice(v.Type(), n, n)
+			reflect.Copy(cp, v)
+			changed = true
+		}
+
+		cp.Index(i).Set(newElem)
+	}
+
+	if !changed {
+		return v, false, nil
+	}
+
+	return cp, true, nil
+}
+
+func transformChildValue(v reflect.Value, fn func(ast.SQLNode) (ast.SQLNode, bool, error)) (reflect.Value, bool, error) {
+	if !v.IsValid() {
+		return v, false, nil
+	}
+
+	switch v.Kind() {
+	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.String:
+		return v, false, nil
+	}
+
+	if v.Type().Implements(sqlNodeType) {
+		switch v.Kind() {
+		case reflect.Ptr, reflect.Interface:
+			if v.IsNil() {
+				return v, false, nil
+			}
+		case reflect.Slice:
+			if v.Len() == 0 {
+				return v, false, nil
+			}
+		}
+
+		newNode, changed, err := fn(v.Interface().(ast.SQLNode))
+		if err != nil || !changed {
+			return v, false, err
+		}
+
+		return reflect.ValueOf(newNode), true, nil
+	}
+
+	switch v.Kind() {
+	case reflect.Slice:
+		elemKind := v.Type().Elem().Kind()
+		if v.Len() == 0 || elemKind == reflect.Uint8 || elemKind == reflect.String {
+			return v, false, nil
+		}
+
+		return transformSliceElements(v, fn)
+	case reflect.Ptr:
+		if v.IsNil() || v.Elem().Kind() != reflect.Struct {
+			return v, false, nil
+		}
+
+		newStruct, changed, err := transformStructFields(v.Elem(), fn)
+		if err != nil || !changed {
+			return v, false, err
+		}
+
+		cp := reflect.New(v.Elem().Type())
+		cp.Elem().Set(newStruct)
+		return cp, true, nil
+	case reflect.Struct:
+		return transformStructFields(v, fn)
+	default:
+		return v, false, nil
+	}
 }
 
 func query(ctx *sql.Context, runner sql.StatementRunner, stmt ast.Statement) (sql.Schema, sql.RowIter, error) {
