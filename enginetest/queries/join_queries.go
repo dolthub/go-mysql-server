@@ -1878,6 +1878,35 @@ var LateralJoinScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/doltgresql/issues/4171
+		Name: "lateral join with a non-lateral derived table as the right child",
+		SetUpScript: []string{
+			"create table b (f1 int);",
+			"insert into b values (7), (8);",
+			"create view v as select f1 as vc0 from b;",
+			"create table g (c0 int);",
+			"insert into g values (1), (2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select q0.vc0, q1.c0 from v as q0 right join lateral (select c0 from g) as q1 on true order by q1.c0, q0.vc0",
+				Expected: []sql.Row{{7, 1}, {8, 1}, {7, 2}, {8, 2}},
+			},
+			{
+				Query:    "select q0.vc0, q1.c0 from (select f1 + 1 as vc0 from b where f1 > 7) as q0 right join lateral (select c0 from g) as q1 on true order by q1.c0",
+				Expected: []sql.Row{{9, 1}, {9, 2}},
+			},
+			{
+				Query:    "select q0.vc0, q1.c0 from v as q0 right join lateral (select c0 from g) as q1 on q0.vc0 = q1.c0 + 6 order by q1.c0",
+				Expected: []sql.Row{{7, 1}, {8, 2}},
+			},
+			{
+				Query:    "select min(q0.vc0), max(q0.vc0) from v as q0 right join lateral (select c0 from g) as q1 on true",
+				Expected: []sql.Row{{7, 8}},
+			},
+		},
+	},
+	{
 		Name: "multiple lateral joins with references to left tables",
 		SetUpScript: []string{
 			"create table students (id int primary key, name varchar(50), major int);",
