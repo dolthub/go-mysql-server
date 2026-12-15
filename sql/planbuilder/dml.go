@@ -639,10 +639,6 @@ func (b *Builder) buildUpdate(inScope *scope, u *ast.Update) (outScope *scope) {
 	update.HasSingleRel = !outScope.refsSubquery
 	update.IsProcNested = b.ProcCtx().DbName != ""
 
-	// TODO: This block should be simplified
-	// Gather table to update (either plan.TableAlias or plan.ResolvedTable)
-	// Check the update privilege of the tables with alias
-	// Load checks
 	var checks []*sql.CheckConstraint
 	tablesToUpdate := b.resolveUpdateTargets(update.Child, outScope.node)
 	if hasJoinNode(b.ctx, outScope.node) {
