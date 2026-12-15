@@ -552,12 +552,12 @@ func (h *Handler) doQuery(
 	} else if analyzer.FlagIsSet(qFlags, sql.QFlagMax1Row) {
 		r, err = resultForMax1RowIter(sqlCtx, schema, rowIter, resultFields, buf)
 	} else if vr, ok := rowIter.(sql.ValueRowIter); ok && vr.IsValueRowIter(sqlCtx) {
-		r, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, c, schema, vr, resultFields, buf, callback, more)
+		r, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, schema, vr, resultFields, buf, callback, more)
 	} else if vr, ok := rowIter.(sql.ValueRowWriter); ok && vr.IsValueRowWriter(sqlCtx) {
 		iter := sql.ProjectValueRowWriter(vr)
-		r, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, c, schema, iter, resultFields, buf, callback, more)
+		r, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, schema, iter, resultFields, buf, callback, more)
 	} else {
-		r, processedAtLeastOneBatch, err = h.resultForDefaultIter(sqlCtx, c, schema, rowIter, callback, resultFields, more, buf)
+		r, processedAtLeastOneBatch, err = h.resultForDefaultIter(sqlCtx, schema, rowIter, callback, resultFields, more, buf)
 	}
 	if err != nil {
 		return remainder, err
@@ -695,9 +695,87 @@ func resultForMax1RowIter(ctx *sql.Context, schema sql.Schema, iter sql.RowIter,
 
 // resultForDefaultIter reads batches of rows from the iterator
 // and writes results into the callback function.
-func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema sql.Schema, iter sql.RowIter, callback func(*sqltypes.Result, bool) error, resultFields []*querypb.Field, more bool, buf *sql.ByteBuffer) (*sqltypes.Result, bool, error) {
+func (h *Handler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter sql.RowIter, callback func(*sqltypes.Result, bool) error, resultFields []*querypb.Field, more bool, buf *sql.ByteBuffer) (*sqltypes.Result, bool, error) {
 	defer trace.StartRegion(ctx, "Handler.resultForDefaultIter").End()
 
+	iter, projs := GetDeferredProjections(iter)
+	produce := func(ctx *sql.Context, emit func(spooledRow) error) error {
+		for {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			row, err := iter.Next(ctx)
+			if err == io.EOF {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if types.IsOkResult(row) {
+				if err = emit(spooledRow{ok: resultFromOkResult(row[0].(types.OkResult))}); err != nil {
+					return err
+				}
+				continue
+			}
+			outRow, err := RowToSQL(ctx, schema, row, projs, buf)
+			if err != nil {
+				return err
+			}
+			ctx.GetLogger().Tracef("spooling result row %s", outRow)
+			if err = emit(spooledRow{row: outRow}); err != nil {
+				return err
+			}
+		}
+	}
+	return h.spoolRows(ctx, resultFields, callback, more, produce, iter.Close)
+}
+
+func (h *Handler) resultForValueRowIter(ctx *sql.Context, schema sql.Schema, iter sql.ValueRowIter, resultFields []*querypb.Field, buf *sql.ByteBuffer, callback func(*sqltypes.Result, bool) error, more bool) (*sqltypes.Result, bool, error) {
+	defer trace.StartRegion(ctx, "Handler.resultForValueRowIter").End()
+
+	produce := func(ctx *sql.Context, emit func(spooledRow) error) error {
+		for {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			row, err := iter.NextValueRow(ctx)
+			if err == io.EOF {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			outRow, err := RowValueToSQLValues(ctx, schema, row, buf)
+			if err != nil {
+				return err
+			}
+			ctx.GetLogger().Tracef("spooling result row %s", outRow)
+			if err = emit(spooledRow{row: outRow}); err != nil {
+				return err
+			}
+		}
+	}
+	return h.spoolRows(ctx, resultFields, callback, more, produce, iter.Close)
+}
+
+// spooledRow is a result row in wire format, or an OK result that replaces the current batch.
+type spooledRow struct {
+	row []sqltypes.Value
+	ok  *sqltypes.Result
+}
+
+// spoolRows sends the rows that |produce| emits to |callback| in batches of rowsBatch, then closes the iterator with
+// |closeIter|. It returns the last, partial batch. The session isn't safe for concurrent use, so |produce| is the
+// only goroutine here that may use it: the batching and sending goroutines use only channels, the timer and the
+// connection.
+func (h *Handler) spoolRows(
+	ctx *sql.Context,
+	resultFields []*querypb.Field,
+	callback func(*sqltypes.Result, bool) error,
+	more bool,
+	produce func(*sql.Context, func(spooledRow) error) error,
+	closeIter func(*sql.Context) error,
+) (*sqltypes.Result, bool, error) {
 	eg, ctx := ctx.NewErrgroup()
 
 	// Default waitTime is one minute if there is no timeout configured, in which case
@@ -711,49 +789,25 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 	timer := time.NewTimer(waitTime)
 	defer timer.Stop()
 
-	// Wrap the callback to include a BytesBuffer.Reset() for non-cursor requests, to
-	// clean out rows that have already been spooled.
-	// A server-side cursor allows the caller to fetch results cached on the server-side,
-	// so if a cursor exists, we can't release the buffer memory yet.
-	if c.StatusFlags&uint16(mysql.ServerCursorExists) != 0 {
-		callback = func(r *sqltypes.Result, more bool) error {
-			defer buf.Reset()
-			return callback(r, more)
-		}
-	}
-
-	iter, projs := GetDeferredProjections(iter)
-
 	wg := sync.WaitGroup{}
 	wg.Add(3)
 
-	// Read rows off the row iterator and send them to the row channel.
-	var rowChan = make(chan sql.Row, 512)
+	// Read rows off the iterator, convert them to wire format, and send them to rowChan.
+	var rowChan = make(chan spooledRow, 512)
 	errguard.Go(eg, func() error {
 		defer wg.Done()
 		defer close(rowChan)
-		for {
+		return produce(ctx, func(r spooledRow) error {
 			select {
+			case rowChan <- r:
+				return nil
 			case <-ctx.Done():
 				return context.Cause(ctx)
-			default:
-				row, iErr := iter.Next(ctx)
-				if iErr == io.EOF {
-					return nil
-				}
-				if iErr != nil {
-					return iErr
-				}
-				select {
-				case rowChan <- row:
-				case <-ctx.Done():
-					return nil
-				}
 			}
-		}
+		})
 	})
 
-	// Drain rows from rowChan, convert to wire format, and send to resChan
+	// Batch rows from rowChan and send the batches to resChan.
 	var resChan = make(chan *sqltypes.Result, 4)
 	var res *sqltypes.Result
 	errguard.Go(eg, func() error {
@@ -775,30 +829,23 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 			case <-timer.C:
 				if h.readTimeout != 0 {
 					// Cancel and return so Vitess can call the CloseConnection callback
-					ctx.GetLogger().Warn("connection timeout")
 					return ErrRowTimeout.New()
 				}
 
-			case row, ok := <-rowChan:
+			case r, ok := <-rowChan:
 				if !ok {
 					return nil
 				}
 
-				if types.IsOkResult(row) {
+				if r.ok != nil {
 					if res.RowsAffected > 0 {
 						panic("Got OkResult mixed with RowResult")
 					}
-					res = resultFromOkResult(row[0].(types.OkResult))
+					res = r.ok
 					continue
 				}
 
-				outRow, sqlErr := RowToSQL(ctx, schema, row, projs, buf)
-				if sqlErr != nil {
-					return sqlErr
-				}
-
-				ctx.GetLogger().Tracef("spooling result row %s", outRow)
-				res.Rows = append(res.Rows, outRow)
+				res.Rows = append(res.Rows, r.row)
 				res.RowsAffected++
 
 				if res.RowsAffected == rowsBatch {
@@ -815,7 +862,7 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 		}
 	})
 
-	// Drain sqltypes.Result from resChan and call callback (send to client and potentially reset buffer)
+	// Drain sqltypes.Result from resChan and call callback (send to client)
 	var processedAtLeastOneBatch bool
 	errguard.Go(eg, func() (err error) {
 		defer wg.Done()
@@ -839,7 +886,7 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 	// Wait until all rows have been sent over the wire before closing the iterator.
 	errguard.Go(eg, func() error {
 		wg.Wait()
-		return iter.Close(ctx)
+		return closeIter(ctx)
 	})
 
 	err := eg.Wait()
@@ -851,156 +898,6 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 		return nil, false, err
 	}
 	return res, processedAtLeastOneBatch, nil
-}
-
-func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema sql.Schema, iter sql.ValueRowIter, resultFields []*querypb.Field, buf *sql.ByteBuffer, callback func(*sqltypes.Result, bool) error, more bool) (*sqltypes.Result, bool, error) {
-	defer trace.StartRegion(ctx, "Handler.resultForValueRowIter").End()
-
-	eg, ctx := ctx.NewErrgroup()
-
-	// Default waitTime is one minute if there is no timeout configured, in which case
-	// it will loop to iterate again unless the socket died by the OS timeout or other problems.
-	// If there is a timeout, it will be enforced to ensure that Vitess has a chance to
-	// call Handler.CloseConnection()
-	waitTime := 1 * time.Minute
-	if h.readTimeout > 0 {
-		waitTime = h.readTimeout
-	}
-	timer := time.NewTimer(waitTime)
-	defer timer.Stop()
-
-	// Wrap the callback to include a BytesBuffer.Reset() for non-cursor requests, to
-	// clean out rows that have already been spooled.
-	// A server-side cursor allows the caller to fetch results cached on the server-side,
-	// so if a cursor exists, we can't release the buffer memory yet.
-	if c.StatusFlags&uint16(mysql.ServerCursorExists) != 0 {
-		callback = func(r *sqltypes.Result, more bool) error {
-			defer buf.Reset()
-			return callback(r, more)
-		}
-	}
-
-	wg := sync.WaitGroup{}
-	wg.Add(3)
-
-	// Drain rows from iter and send to rowsChan
-	var rowChan = make(chan sql.ValueRow, 512)
-	errguard.Go(eg, func() error {
-		defer wg.Done()
-		defer close(rowChan)
-		for {
-			select {
-			case <-ctx.Done():
-				return context.Cause(ctx)
-			default:
-				row, iErr := iter.NextValueRow(ctx)
-				if iErr == io.EOF {
-					return nil
-				}
-				if iErr != nil {
-					return iErr
-				}
-				select {
-				case rowChan <- row:
-				case <-ctx.Done():
-					return nil
-				}
-			}
-		}
-	})
-
-	// Drain rows from rowChan, convert to wire format, and send to resChan
-	var resChan = make(chan *sqltypes.Result, 4)
-	var res *sqltypes.Result
-	errguard.Go(eg, func() error {
-		defer close(resChan)
-		defer wg.Done()
-
-		for {
-			if res == nil {
-				res = &sqltypes.Result{
-					Fields: resultFields,
-					Rows:   make([][]sqltypes.Value, rowsBatch),
-				}
-			}
-
-			select {
-			case <-ctx.Done():
-				return context.Cause(ctx)
-
-			case <-timer.C:
-				if h.readTimeout != 0 {
-					// Cancel and return so Vitess can call the CloseConnection callback
-					ctx.GetLogger().Warn("connection timeout")
-					return ErrRowTimeout.New()
-				}
-
-			case row, ok := <-rowChan:
-				if !ok {
-					return nil
-				}
-
-				outRow, sqlErr := RowValueToSQLValues(ctx, schema, row, buf)
-				if sqlErr != nil {
-					return sqlErr
-				}
-
-				ctx.GetLogger().Tracef("spooling result row %s", outRow)
-				res.Rows[res.RowsAffected] = outRow
-				res.RowsAffected++
-
-				if res.RowsAffected == rowsBatch {
-					select {
-					case <-ctx.Done():
-						return context.Cause(ctx)
-					case resChan <- res:
-						res = nil
-					}
-				}
-			}
-
-			timer.Reset(waitTime)
-		}
-	})
-
-	// Drain sqltypes.Result from resChan and call callback (send to client and reset buffer)
-	var processedAtLeastOneBatch bool
-	errguard.Go(eg, func() (err error) {
-		defer wg.Done()
-		for {
-			select {
-			case <-ctx.Done():
-				return context.Cause(ctx)
-			case r, ok := <-resChan:
-				if !ok {
-					return nil
-				}
-				processedAtLeastOneBatch = true
-				err = callback(r, more)
-				if err != nil {
-					return err
-				}
-			}
-		}
-	})
-
-	// Wait until all rows have been sent over the wire before closing the iterator.
-	errguard.Go(eg, func() error {
-		wg.Wait()
-		return iter.Close(ctx)
-	})
-
-	err := eg.Wait()
-	if err != nil {
-		ctx.GetLogger().WithError(err).Warn("error running query")
-		if verboseErrorLogging {
-			fmt.Printf("Err: %+v", err)
-		}
-		return nil, false, err
-	}
-
-	res.Rows = res.Rows[:res.RowsAffected]
-	return res, processedAtLeastOneBatch, err
 }
 
 // See https://dev.mysql.com/doc/internals/en/status-flags.html

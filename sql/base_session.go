@@ -55,8 +55,8 @@ type BaseSession struct {
 	currentDB        string
 	addr             string
 	client           Client
-	// warningMu guards warnings, warningCount and warningLock, which the row iterator and deferred projections
-	// can update concurrently while a result is spooled.
+	// warningMu guards warnings, warningCount and warningLock, which can be updated from any goroutine evaluating a
+	// statement.
 	warningMu        sync.Mutex
 	warnings         []*Warning
 	privSetCounter   uint64
