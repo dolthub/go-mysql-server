@@ -19,12 +19,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"reflect"
 	"strconv"
 	"strings"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 
 	"github.com/dolthub/vitess/go/mysql"
@@ -48,300 +48,92 @@ type InterpreterNode interface {
 	SetSchema(sch sql.Schema)
 }
 
-var sqlNodeType = reflect.TypeOf((*ast.SQLNode)(nil)).Elem()
-
 // replaceVariablesInExpr walks an AST node and returns a copy with local routine variables and parameters
 // substituted into matching ColName references, without mutating the original AST.
 func replaceVariablesInExpr(ctx *sql.Context, stack *InterpreterStack, expr ast.SQLNode, asOf *ast.AsOf) (ast.SQLNode, error) {
-	newExpr, _, err := replaceVars(ctx, stack, expr, asOf)
-	return newExpr, err
-}
-
-func replaceVars(ctx *sql.Context, stack *InterpreterStack, expr ast.SQLNode, asOf *ast.AsOf) (ast.SQLNode, bool, error) {
-	if expr == nil {
-		return nil, false, nil
-	}
-
-	recurse := func(child ast.SQLNode) (ast.SQLNode, bool, error) {
-		return replaceVars(ctx, stack, child, asOf)
-	}
-
-	switch e := expr.(type) {
-	case *ast.SQLVal, *ast.NullVal, ast.BoolVal, ast.ColIdent, ast.TableIdent, ast.TableName, *ast.StarExpr, *ast.Into, *ast.ValuesFuncExpr:
-		return e, false, nil
-	case *ast.ColName:
-		if !e.Qualifier.IsEmpty() {
-			return expr, false, nil
+	newExpr, _, err := transform.ASTWithSelector(expr, func(c transform.ASTContext) bool {
+		switch c.Node.(type) {
+		case *ast.Into, *ast.ValuesFuncExpr:
+			return false
 		}
 
-		varName := strings.ToLower(e.Name.String())
-		iv := stack.GetVariable(varName)
-		if iv == nil {
-			spp := ctx.Session.GetStoredProcParam(varName)
-			if spp == nil {
-				return expr, false, nil
-			}
-
-			iv = &InterpreterVariable{
-				Value:      spp.Value,
-				Type:       spp.Type,
-				HasBeenSet: spp.HasBeenSet,
-			}
+		switch c.Parent.(type) {
+		case *ast.AssignmentExpr, *ast.SetVarExpr:
+			// Child 0 is the target column/variable Name; only transform Child 1 (the RHS Expr).
+			return c.ChildNum != 0
 		}
 
-		return &ast.ColName{
-			Name:          e.Name,
-			Qualifier:     e.Qualifier,
-			StoredProcVal: iv.ToAST(),
-		}, true, nil
-	case *ast.AliasedTableExpr:
-		newNode, changed, err := transformASTChildren(e, recurse)
-		if err != nil {
-			return nil, false, err
-		}
-
-		ate := newNode.(*ast.AliasedTableExpr)
-		if ate.AsOf == nil && asOf != nil {
-			if !changed {
-				cp := *ate
-				ate = &cp
-				changed = true
-			}
-			ate.AsOf = asOf
-		}
-
-		return ate, changed, nil
-	case *ast.Set:
-		cp := *e
-		exprs := make(ast.SetVarExprs, len(e.Exprs))
-		for i, setExpr := range e.Exprs {
-			newExpr, _, err := replaceVars(ctx, stack, setExpr.Expr, asOf)
-			if err != nil {
-				return nil, false, err
+		return true
+	}, func(n ast.SQLNode) (ast.SQLNode, transform.TreeIdentity, error) {
+		switch e := n.(type) {
+		case *ast.ColName:
+			if !e.Qualifier.IsEmpty() {
+				return e, transform.SameTree, nil
 			}
 
-			setCopy := *setExpr
-			setCopy.Expr = newExpr.(ast.Expr)
-			exprs[i] = &setCopy
+			varName := strings.ToLower(e.Name.String())
+			iv := stack.GetVariable(varName)
+			if iv == nil {
+				spp := ctx.Session.GetStoredProcParam(varName)
+				if spp == nil {
+					return e, transform.SameTree, nil
+				}
 
-			if setExpr.Scope == ast.SetScope_User {
-				continue
+				iv = &InterpreterVariable{
+					Value:      spp.Value,
+					Type:       spp.Type,
+					HasBeenSet: spp.HasBeenSet,
+				}
 			}
 
-			err = stack.SetVariable(setExpr.Name.String(), newExpr)
-			if err != nil {
-				return nil, false, err
+			return &ast.ColName{
+				Name:          e.Name,
+				Qualifier:     e.Qualifier,
+				StoredProcVal: iv.ToAST(),
+			}, transform.NewTree, nil
+		case *ast.AliasedTableExpr:
+			if e.AsOf == nil && asOf != nil {
+				cp := *e
+				cp.AsOf = asOf
+				return &cp, transform.NewTree, nil
 			}
-		}
 
-		cp.Exprs = exprs
-		return &cp, true, nil
-	case *ast.Call:
-		newNode, changed, err := transformASTChildren(e, recurse)
-		if err != nil {
-			return nil, false, err
-		}
-
-		call := newNode.(*ast.Call)
-		needsAsOf := call.AsOf == nil && asOf != nil
-		needsQualifier := len(call.ProcName.Qualifier.String()) == 0
-		if needsAsOf || needsQualifier {
-			if !changed {
-				cp := *call
-				call = &cp
-				changed = true
+			return e, transform.SameTree, nil
+		case *ast.SetVarExpr:
+			if e.Scope != ast.SetScope_User {
+				if err := stack.SetVariable(e.Name.String(), e.Expr); err != nil {
+					return nil, transform.SameTree, err
+				}
 			}
+
+			return e, transform.SameTree, nil
+		case *ast.Call:
+			needsAsOf := e.AsOf == nil && asOf != nil
+			needsQualifier := len(e.ProcName.Qualifier.String()) == 0
+			if !needsAsOf && !needsQualifier {
+				return e, transform.SameTree, nil
+			}
+
+			cp := *e
 			if needsAsOf {
-				call.AsOf = asOf.Time
+				cp.AsOf = asOf.Time
 			}
 			if needsQualifier {
-				call.ProcName.Qualifier = ast.NewTableIdent(stack.GetDatabase())
+				cp.ProcName.Qualifier = ast.NewTableIdent(stack.GetDatabase())
 			}
-		}
 
-		return call, changed, nil
-	case *ast.AssignmentExpr:
-		// Only substitute variables in the RHS value expression, never in the LHS target column name.
-		newExpr, changed, err := replaceVars(ctx, stack, e.Expr, asOf)
-		if err != nil || !changed {
-			return e, false, err
-		}
-
-		cp := *e
-		cp.Expr = newExpr.(ast.Expr)
-		return &cp, true, nil
-	case *ast.Insert, *ast.Delete, *ast.Update:
-		if asOf != nil {
-			return nil, false, sql.ErrProcedureCallAsOfReadOnly.New()
-		}
-	}
-
-	return transformASTChildren(expr, recurse)
-}
-
-// transformASTChildren returns a copy-on-write version of node with all child ast.SQLNode values transformed by fn.
-func transformASTChildren(node ast.SQLNode, fn func(ast.SQLNode) (ast.SQLNode, bool, error)) (ast.SQLNode, bool, error) {
-	if node == nil {
-		return nil, false, nil
-	}
-
-	v := reflect.ValueOf(node)
-	switch v.Kind() {
-	case reflect.Ptr:
-		if v.IsNil() || v.Elem().Kind() != reflect.Struct {
-			return node, false, nil
-		}
-
-		newStruct, changed, err := transformStructFields(v.Elem(), fn)
-		if err != nil || !changed {
-			return node, false, err
-		}
-
-		cp := reflect.New(v.Elem().Type())
-		cp.Elem().Set(newStruct)
-		return cp.Interface().(ast.SQLNode), true, nil
-	case reflect.Struct:
-		newStruct, changed, err := transformStructFields(v, fn)
-		if err != nil || !changed {
-			return node, false, err
-		}
-
-		return newStruct.Interface().(ast.SQLNode), true, nil
-	case reflect.Slice:
-		newSlice, changed, err := transformSliceElements(v, fn)
-		if err != nil || !changed {
-			return node, false, err
-		}
-
-		return newSlice.Interface().(ast.SQLNode), true, nil
-	default:
-		return node, false, nil
-	}
-}
-
-func transformStructFields(v reflect.Value, fn func(ast.SQLNode) (ast.SQLNode, bool, error)) (reflect.Value, bool, error) {
-	t := v.Type()
-	numFields := v.NumField()
-	var cp reflect.Value
-	changed := false
-	for i := 0; i < numFields; i++ {
-		if !t.Field(i).IsExported() {
-			continue
-		}
-
-		newFieldVal, fieldChanged, err := transformChildValue(v.Field(i), fn)
-		if err != nil {
-			return v, false, err
-		}
-
-		if !fieldChanged {
-			continue
-		}
-
-		if !changed {
-			cp = reflect.New(t).Elem()
-			cp.Set(v)
-			changed = true
-		}
-
-		cp.Field(i).Set(newFieldVal)
-	}
-
-	if !changed {
-		return v, false, nil
-	}
-
-	return cp, true, nil
-}
-
-func transformSliceElements(v reflect.Value, fn func(ast.SQLNode) (ast.SQLNode, bool, error)) (reflect.Value, bool, error) {
-	n := v.Len()
-	var cp reflect.Value
-	changed := false
-	for i := 0; i < n; i++ {
-		newElem, elemChanged, err := transformChildValue(v.Index(i), fn)
-		if err != nil {
-			return v, false, err
-		}
-
-		if !elemChanged {
-			continue
-		}
-
-		if !changed {
-			cp = reflect.MakeSlice(v.Type(), n, n)
-			reflect.Copy(cp, v)
-			changed = true
-		}
-
-		cp.Index(i).Set(newElem)
-	}
-
-	if !changed {
-		return v, false, nil
-	}
-
-	return cp, true, nil
-}
-
-func transformChildValue(v reflect.Value, fn func(ast.SQLNode) (ast.SQLNode, bool, error)) (reflect.Value, bool, error) {
-	if !v.IsValid() {
-		return v, false, nil
-	}
-
-	switch v.Kind() {
-	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
-		reflect.Float32, reflect.Float64, reflect.String:
-		return v, false, nil
-	}
-
-	if v.Type().Implements(sqlNodeType) {
-		switch v.Kind() {
-		case reflect.Ptr, reflect.Interface:
-			if v.IsNil() {
-				return v, false, nil
+			return &cp, transform.NewTree, nil
+		case *ast.Insert, *ast.Delete, *ast.Update:
+			if asOf != nil {
+				return nil, transform.SameTree, sql.ErrProcedureCallAsOfReadOnly.New()
 			}
-		case reflect.Slice:
-			if v.Len() == 0 {
-				return v, false, nil
-			}
+
+			return e, transform.SameTree, nil
+		default:
+			return n, transform.SameTree, nil
 		}
-
-		newNode, changed, err := fn(v.Interface().(ast.SQLNode))
-		if err != nil || !changed {
-			return v, false, err
-		}
-
-		return reflect.ValueOf(newNode), true, nil
-	}
-
-	switch v.Kind() {
-	case reflect.Slice:
-		elemKind := v.Type().Elem().Kind()
-		if v.Len() == 0 || elemKind == reflect.Uint8 || elemKind == reflect.String {
-			return v, false, nil
-		}
-
-		return transformSliceElements(v, fn)
-	case reflect.Ptr:
-		if v.IsNil() || v.Elem().Kind() != reflect.Struct {
-			return v, false, nil
-		}
-
-		newStruct, changed, err := transformStructFields(v.Elem(), fn)
-		if err != nil || !changed {
-			return v, false, err
-		}
-
-		cp := reflect.New(v.Elem().Type())
-		cp.Elem().Set(newStruct)
-		return cp, true, nil
-	case reflect.Struct:
-		return transformStructFields(v, fn)
-	default:
-		return v, false, nil
-	}
+	})
+	return newExpr, err
 }
 
 func query(ctx *sql.Context, runner sql.StatementRunner, stmt ast.Statement) (sql.Schema, sql.RowIter, error) {
