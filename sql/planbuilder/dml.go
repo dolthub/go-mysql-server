@@ -635,48 +635,53 @@ func (b *Builder) buildUpdate(inScope *scope, u *ast.Update) (outScope *scope) {
 
 	ignore := u.Ignore != ""
 	update := plan.NewUpdate(b.ctx, outScope.node, ignore, updateExprs)
-
 	update.IsJoin = foundJoin
 	update.HasSingleRel = !outScope.refsSubquery
 	update.IsProcNested = b.ProcCtx().DbName != ""
 
-	tablesToUpdate := b.resolveUpdateTargets(update.Child, outScope.node)
-
-	//outScope.node = update // TODO: this?
+	// TODO: This block should be simplified
+	// Gather table to update (either plan.TableAlias or plan.ResolvedTable)
+	// Check the update privilege of the tables with alias
+	// Load checks
 	var checks []*sql.CheckConstraint
+	tablesToUpdate := b.resolveUpdateTargets(update.Child, outScope.node)
 	if hasJoinNode(b.ctx, outScope.node) {
-		for _, rt := range tablesToUpdate {
-			tableScope := inScope.push()
-			var db sql.Database
-			var tbl sql.Table
-			switch tblNode := rt.(type) {
+		for _, tblNode := range tablesToUpdate {
+			// b.resolveUpdateTargets only allows *plan.TableAlias and *plan.ResolvedTable
+			var resTbl *plan.ResolvedTable
+			var tblName string
+			switch tbl := tblNode.(type) {
 			case *plan.ResolvedTable:
-				tbl = tblNode.Table
-				db = tblNode.SqlDatabase
+				tblName = strings.ToLower(tbl.Name())
+				resTbl = tbl
 			case *plan.TableAlias:
-				db = tblNode.Child.(*plan.ResolvedTable).SqlDatabase
-				tbl = tblNode.Child.(*plan.ResolvedTable).Table
+				tblName = strings.ToLower(tbl.Name())
+				var isResTbl bool
+				if resTbl, isResTbl = tbl.Child.(*plan.ResolvedTable); !isResTbl {
+					b.handleErr(sql.ErrNonUpdatableTable.New(tblName, "UPDATE"))
+				}
 			}
-			for _, c := range rt.Schema(b.ctx) {
+			b.checkUpdatePrivilege(resTbl)
+
+			tableScope := inScope.push()
+			dbName := resTbl.SqlDatabase.Name()
+			for _, c := range tblNode.Schema(b.ctx) {
 				tableScope.addColumn(scopeColumn{
-					db:       db.Name(),
-					table:    strings.ToLower(rt.Name()),
-					tableId:  tableScope.tables[strings.ToLower(rt.Name())],
+					db:       dbName,
+					table:    tblName,
+					tableId:  tableScope.tables[tblName],
 					col:      strings.ToLower(c.Name),
 					typ:      c.Type,
 					nullable: c.Nullable,
 				})
 			}
-
-			checks = append(checks, b.loadChecksFromTable(tableScope, tbl)...)
+			checks = append(checks, b.loadChecksFromTable(tableScope, resTbl.Table)...)
 		}
 	} else {
-		// TODO: THIS WORKS... WHY?
 		transform.InspectWithOpaque(b.ctx, update, func(ctx *sql.Context, n sql.Node) bool {
 			// todo maybe this should be later stage
 			if rt, ok := n.(*plan.ResolvedTable); ok {
-				// outScope.node = TableAlias
-				// checks = {table: tt, name: j, fieldIdx: 3, exprId: 3, tableId: 1}
+				b.checkUpdatePrivilege(rt)
 				checks = append(checks, b.loadChecksFromTable(outScope, rt.Table)...)
 			}
 			return true
@@ -703,39 +708,39 @@ func hasJoinNode(ctx *sql.Context, node sql.Node) bool {
 	return updateJoinFound
 }
 
-// resolveUpdateTargets returns the base table that each SET target of |update| writes, and checks the UPDATE privilege
-// on it. Each target must be a base table among the sources of |from|; derived tables, CTEs and views are not updatable.
-func (b *Builder) resolveUpdateTargets(update sql.Node, from sql.Node) []plan.TableIdNode {
+// resolveUpdateTargets returns the table that each SET target of |update| writes.
+// Each target must be a base table among the sources of |from|; derived tables, CTEs and views are not updatable.
+func (b *Builder) resolveUpdateTargets(update sql.Node, from sql.Node) []sql.Node {
 	sources := plan.GetTableSourcesById(from)
-	var targets []plan.TableIdNode
-	for name, id := range plan.GetUpdateTargetIds(b.ctx, update) {
+	updateTargetIds := plan.GetUpdateTargetIds(b.ctx, update)
+	targets := make([]sql.Node, 0, len(updateTargetIds))
+	for name, id := range updateTargetIds {
 		source, ok := sources[id]
 		if !ok && !b.TriggerCtx().Call && len(b.TriggerCtx().UnresolvedTables) > 0 {
 			// A trigger definition may update a table that does not exist yet.
 			continue
 		}
-		rt, ok := baseTableOfSource(source)
-		if !ok {
+		var tblNode sql.Node
+		switch node := source.(type) {
+		case *plan.TableAlias, *plan.ResolvedTable:
+			tblNode = node
+		case *plan.UnresolvedTable:
+			continue
+		default:
 			b.handleErr(sql.ErrNonUpdatableTable.New(name, "UPDATE"))
 		}
-		if rt == nil {
-			continue
-		}
-		b.checkUpdatePrivilege(rt)
-		targets = append(targets, rt)
+		targets = append(targets, tblNode)
 	}
 	return targets
 }
 
 // baseTableOfSource returns the base table that the table source |n| names, and whether |n| names a base table. The
 // table is nil if |n| is a table that a trigger definition has not resolved.
-func baseTableOfSource(n sql.Node) (plan.TableIdNode, bool) {
-	//if ta, ok := n.(*plan.TableAlias); ok {
-	//	n = ta.Child
-	//}
+func baseTableOfSource(n sql.Node) (*plan.ResolvedTable, bool) {
+	if ta, ok := n.(*plan.TableAlias); ok {
+		n = ta.Child
+	}
 	switch n := n.(type) {
-	case *plan.TableAlias:
-		return n, true
 	case *plan.ResolvedTable:
 		return n, !plan.IsDualTable(n)
 	case *plan.UnresolvedTable:
@@ -747,29 +752,25 @@ func baseTableOfSource(n sql.Node) (plan.TableIdNode, bool) {
 
 // checkUpdatePrivilege checks the UPDATE privilege on |rt|, a table that an UPDATE writes. The tables named by an
 // UPDATE are already checked, but this checks the table that is written rather than the name that resolved to it.
-func (b *Builder) checkUpdatePrivilege(tblNode plan.TableIdNode) {
+func (b *Builder) checkUpdatePrivilege(rt *plan.ResolvedTable) {
 	if !b.authEnabled {
 		return
 	}
 	// A ResolvedTableAuthorizationHandler uses its own target names, which include a schema, and it checks each table
 	// source as it is resolved.
-	if _, ok := b.cat.AuthorizationHandler().(sql.ResolvedTableAuthorizationHandler); ok {
+	authHandler := b.cat.AuthorizationHandler()
+	if _, ok := authHandler.(sql.ResolvedTableAuthorizationHandler); ok {
 		return
 	}
-	var db sql.Database
-	switch tbl := tblNode.(type) {
-	case *plan.ResolvedTable:
-		db = tbl.SqlDatabase
-	case *plan.TableAlias:
-		// TODO: have TableAlias implement database?
-		db = tbl.Child.(*plan.ResolvedTable).SqlDatabase
-	}
 	auth := ast.AuthInformation{
-		AuthType:    ast.AuthType_UPDATE,
-		TargetType:  ast.AuthTargetType_SingleTableIdentifier,
-		TargetNames: []string{plan.CheckPrivilegeNameForDatabase(db), tblNode.Name()},
+		AuthType:   ast.AuthType_UPDATE,
+		TargetType: ast.AuthTargetType_SingleTableIdentifier,
+		TargetNames: []string{
+			plan.CheckPrivilegeNameForDatabase(rt.SqlDatabase),
+			rt.Name(),
+		},
 	}
-	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil {
+	if err := authHandler.HandleAuth(b.ctx, b.authQueryState, auth); err != nil {
 		b.handleErr(err)
 	}
 }

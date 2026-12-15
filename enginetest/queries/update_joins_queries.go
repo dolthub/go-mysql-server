@@ -709,4 +709,34 @@ t1.oid = t2.pid;`,
 			},
 		},
 	},
+	{
+		Dialect: "mysql",
+		Name:    "aliased update joins with column constraints",
+		SetUpScript: []string{
+			"create table t1 (id int primary key, i int, j int, constraint chk check (j is null));",
+			"insert into t1 values (1, 10, null);",
+			"create table t2 (id int primary key, i int);",
+			"insert into t2 values (1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "update t1 tt join t2 on tt.id = t2.id set tt.i = t2.i",
+				Expected: []sql.Row{
+					{types.OkResult{
+						RowsAffected: 1,
+						Info: plan.UpdateInfo{
+							Matched: 1,
+							Updated: 1,
+						},
+					}},
+				},
+			},
+			{
+				Query: "select * from t1;",
+				Expected: []sql.Row{
+					{1, 1, nil},
+				},
+			},
+		},
+	},
 }
