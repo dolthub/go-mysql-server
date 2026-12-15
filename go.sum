@@ -46,6 +46,8 @@ github.com/dolthub/vitess v0.0.0-20261214185803-11b62ee5f459 h1:Z4icJUzmPaHx14sw
 github.com/dolthub/vitess v0.0.0-20261214185803-11b62ee5f459/go.mod h1:5SVEJgAhw5nnQUFnGgKI1Svqes1Mw+zKUsalyxmOuG0=
 github.com/dolthub/vitess v0.0.0-20261214205023-97dddf921630 h1:jx3uANCsV2+m9qEML82Lf6z4GSBafWUYKNOB82iavEQ=
 github.com/dolthub/vitess v0.0.0-20261214205023-97dddf921630/go.mod h1:5SVEJgAhw5nnQUFnGgKI1Svqes1Mw+zKUsalyxmOuG0=
+github.com/dolthub/vitess v0.0.0-20261215184951-c76a0493ca24 h1:LpIR89BhIZIJlRzS+6pxDPa6tgyyuJi45t6Q0WLGHt8=
+github.com/dolthub/vitess v0.0.0-20261215184951-c76a0493ca24/go.mod h1:5SVEJgAhw5nnQUFnGgKI1Svqes1Mw+zKUsalyxmOuG0=
 github.com/go-sql-driver/mysql v1.4.1/go.mod h1:zAC/RDZ24gD3HViQzih4MyKcchzm+sOG5ZlKdlhCg5w=
 github.com/go-sql-driver/mysql v1.5.0/go.mod h1:DCzpHaOWr8IXmIStZouvnhqoel9Qv2LBy8hT2VhHyBg=
 github.com/go-sql-driver/mysql v1.6.0/go.mod h1:DCzpHaOWr8IXmIStZouvnhqoel9Qv2LBy8hT2VhHyBg=
