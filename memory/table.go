@@ -83,7 +83,6 @@ var _ sql.IndexBuildingTable = (*Table)(nil)
 var _ sql.Databaseable = (*Table)(nil)
 var _ sql.TargetRowSizeAlterableTable = (*Table)(nil)
 var _ sql.TargetRowSizeTable = (*Table)(nil)
-var _ sql.OrdinalRowReader = (*Table)(nil)
 
 // NewTable creates a new Table with the given name and schema. Assigns the default collation, therefore if a different
 // collation is desired, please use NewTableWithCollation.
@@ -340,6 +339,16 @@ type spatialRangePartitionIter struct {
 	minX, minY, maxX, maxY float64
 }
 
+type ordinalPartition struct {
+	ordinal uint64
+}
+
+var _ sql.Partition = ordinalPartition{}
+
+func (o ordinalPartition) Key() []byte {
+	return []byte("ordinalPartition")
+}
+
 // vectorPartitionIter is the sql.PartitionIter for vector indexes.
 // Because it only ever has one partition, it also implements sql.Partition
 // and returns itself in calls to Next.
@@ -541,6 +550,21 @@ func (t *Table) PartitionRows(ctx *sql.Context, partition sql.Partition) (sql.Ro
 		filters = append(t.filters, r.rang)
 	}
 
+	if p, ok := partition.(ordinalPartition); ok {
+		numColumns := len(data.schema.Schema)
+		virtualCols := data.virtualColIndexes()
+		rem := p.ordinal
+		for _, key := range data.partitionKeys {
+			partRows := data.partitions[string(key)]
+			if rem < uint64(len(partRows)) {
+				row := normalizeRowForRead(partRows[rem], numColumns, virtualCols)
+				return sql.RowsToRowIter(projectRow(t.columns, row)), nil
+			}
+			rem -= uint64(len(partRows))
+		}
+		return sql.RowsToRowIter(), nil
+	}
+
 	if vectorPartition, ok := partition.(*vectorPartitionIter); ok {
 		// The lookup expression refers to the analyzer's row layout. Sort full table rows
 		// before applying projections, so resolve its fields against the table schema.
@@ -632,39 +656,6 @@ func (t *Table) PartitionRows(ctx *sql.Context, partition sql.Partition) (sql.Ro
 		virtualCols: data.virtualColIndexes(),
 		filters:     filters,
 	}, nil
-}
-
-// OrdinalCount implements [sql.OrdinalRowReader].
-func (t *Table) OrdinalCount(ctx *sql.Context, idx sql.Index) (uint64, bool, error) {
-	if idx == nil || idx.ID() != sql.PrimaryIndexID {
-		return 0, false, nil
-	}
-	cnt, _, err := t.RowCount(ctx)
-	if err != nil {
-		return 0, false, err
-	}
-	return cnt, true, nil
-}
-
-// ReadOrdinalRows implements [sql.OrdinalRowReader].
-func (t *Table) ReadOrdinalRows(ctx *sql.Context, _ sql.Index, ordinals []uint64) (sql.RowIter, error) {
-	data := t.sessionTableData(ctx)
-	numColumns := len(data.schema.Schema)
-	virtualCols := data.virtualColIndexes()
-	rows := make([]sql.Row, 0, len(ordinals))
-	for _, ord := range ordinals {
-		rem := ord
-		for _, key := range data.partitionKeys {
-			partRows := data.partitions[string(key)]
-			if rem < uint64(len(partRows)) {
-				row := normalizeRowForRead(partRows[rem], numColumns, virtualCols)
-				rows = append(rows, projectRow(t.columns, row))
-				break
-			}
-			rem -= uint64(len(partRows))
-		}
-	}
-	return sql.RowsToRowIter(rows...), nil
 }
 
 func (t *Table) DataLength(ctx *sql.Context) (uint64, error) {
@@ -1716,6 +1707,10 @@ var _ sql.StatisticsTable = (*IndexedTable)(nil)
 func (t *IndexedTable) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
 	memIdx := lookup.Index.(*Index)
 
+	if lookup.IsOrdinalLookup {
+		return sql.PartitionsToPartitionIter(ordinalPartition{ordinal: lookup.Ordinal}), nil
+	}
+
 	if lookup.VectorOrderAndLimit.OrderBy != nil {
 		return &vectorPartitionIter{
 			OrderAndLimit: lookup.VectorOrderAndLimit,
@@ -1818,6 +1813,10 @@ func (t *IndexedTable) PartitionRows(ctx *sql.Context, partition sql.Partition) 
 	}
 
 	if _, ok := partition.(*vectorPartitionIter); ok {
+		return iter, nil
+	}
+
+	if _, ok := partition.(ordinalPartition); ok {
 		return iter, nil
 	}
 

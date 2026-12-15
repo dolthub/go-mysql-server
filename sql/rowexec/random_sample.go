@@ -15,6 +15,7 @@
 package rowexec
 
 import (
+	"io"
 	"math/rand/v2"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -23,7 +24,8 @@ import (
 )
 
 // buildRandomSample executes a [plan.RandomSample] node by drawing random
-// positions with sampleOrdinals and fetching rows via [sql.OrdinalRowReader].
+// positions with sampleOrdinals and fetching each row via
+// [sql.OrdinalIndex.OrdinalLookup].
 //
 // It re-checks [plan.MaxSampleSize] against the live index count because
 // dynamic limits, session sort_buffer_size changes, or uncommitted writes can
@@ -46,7 +48,7 @@ func (b *BaseBuilder) buildRandomSample(
 		return sql.RowsToRowIter(), nil
 	}
 
-	count, ok, err := n.Reader.OrdinalCount(ctx, n.Index)
+	count, ok, err := n.Index.OrdinalCount(ctx)
 	if err != nil {
 		span.End()
 		return nil, err
@@ -64,12 +66,80 @@ func (b *BaseBuilder) buildRandomSample(
 	}
 
 	ordinals := sampleOrdinals(count, sampleSize)
-	rowIter, err := n.Reader.ReadOrdinalRows(ctx, n.Index, ordinals)
-	if err != nil {
-		span.End()
-		return nil, err
+	idxTbl := n.Table.IndexedAccess(ctx, sql.IndexLookup{Index: n.Index})
+	iter := &randomSampleIter{
+		idxTbl:   idxTbl,
+		index:    n.Index,
+		ordinals: ordinals,
 	}
-	return sql.NewSpanIter(span, rowIter), nil
+	return sql.NewSpanIter(span, iter), nil
+}
+
+type randomSampleIter struct {
+	idxTbl   sql.IndexedTable
+	index    sql.OrdinalIndex
+	ordinals []uint64
+	pos      int
+}
+
+func (it *randomSampleIter) Next(ctx *sql.Context) (sql.Row, error) {
+	for it.pos < len(it.ordinals) {
+		ord := it.ordinals[it.pos]
+		it.pos++
+
+		lookup, err := it.index.OrdinalLookup(ctx, ord)
+		if err != nil {
+			return nil, err
+		}
+		partIter, err := it.idxTbl.LookupPartitions(ctx, lookup)
+		if err != nil {
+			return nil, err
+		}
+		row, ok, err := readSingleLookupRow(ctx, it.idxTbl, partIter)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return row, nil
+		}
+	}
+	return nil, io.EOF
+}
+
+func (it *randomSampleIter) Close(_ *sql.Context) error {
+	return nil
+}
+
+func readSingleLookupRow(ctx *sql.Context, idxTbl sql.IndexedTable, partIter sql.PartitionIter) (sql.Row, bool, error) {
+	defer partIter.Close(ctx)
+	for {
+		part, err := partIter.Next(ctx)
+		if err == io.EOF {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		rowIter, err := idxTbl.PartitionRows(ctx, part)
+		if err != nil {
+			return nil, false, err
+		}
+		row, err := rowIter.Next(ctx)
+		closeErr := rowIter.Close(ctx)
+		if err == io.EOF {
+			if closeErr != nil {
+				return nil, false, closeErr
+			}
+			continue
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if closeErr != nil {
+			return nil, false, closeErr
+		}
+		return row, true, nil
+	}
 }
 
 // sampleOrdinals returns |size| distinct 0-based ordinals in [0, |count|) in

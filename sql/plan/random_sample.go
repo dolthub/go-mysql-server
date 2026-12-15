@@ -34,14 +34,14 @@ const (
 )
 
 // RandomSample draws up to Limit distinct rows uniformly at random from Index
-// via Reader.
+// on Table.
 //
 // Execution seeks sampled ordinals directly when the sample size fits within
 // MaxSampleSize, and otherwise delegates to TopN using SortConditions.
 type RandomSample struct {
 	UnaryNode
-	Reader         sql.OrdinalRowReader
-	Index          sql.Index
+	Table          sql.IndexAddressableTable
+	Index          sql.OrdinalIndex
 	Limit          sql.Expression
 	SortConditions sql.SortConditions
 }
@@ -53,14 +53,14 @@ var _ sql.CollationCoercible = (*RandomSample)(nil)
 // NewRandomSample returns a RandomSample node wrapping |tableNode|.
 func NewRandomSample(
 	tableNode sql.TableNode,
-	reader sql.OrdinalRowReader,
-	idx sql.Index,
+	tbl sql.IndexAddressableTable,
+	idx sql.OrdinalIndex,
 	limit sql.Expression,
 	sortConds sql.SortConditions,
 ) *RandomSample {
 	return &RandomSample{
 		UnaryNode:      UnaryNode{Child: tableNode},
-		Reader:         reader,
+		Table:          tbl,
 		Index:          idx,
 		Limit:          limit,
 		SortConditions: sortConds,
@@ -114,13 +114,13 @@ func (r *RandomSample) WithChildren(ctx *sql.Context, children ...sql.Node) (sql
 	if !ok {
 		return nil, fmt.Errorf("expected child to be sql.TableNode, got %T", children[0])
 	}
-	reader, ok := tn.UnderlyingTable().(sql.OrdinalRowReader)
+	tbl, ok := tn.UnderlyingTable().(sql.IndexAddressableTable)
 	if !ok {
-		return nil, fmt.Errorf("expected underlying table to be sql.OrdinalRowReader, got %T", tn.UnderlyingTable())
+		return nil, fmt.Errorf("expected underlying table to be sql.IndexAddressableTable, got %T", tn.UnderlyingTable())
 	}
 	ret := *r
 	ret.Child = tn
-	ret.Reader = reader
+	ret.Table = tbl
 	return &ret, nil
 }
 

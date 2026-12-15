@@ -23,7 +23,7 @@ import (
 )
 
 // replaceOrderByRand rewrites an unseeded ORDER BY RAND() LIMIT [plan.TopN]
-// over a base table into a [plan.RandomSample] over a [sql.OrdinalRowReader].
+// over a base table into a [plan.RandomSample] over a [sql.OrdinalIndex].
 //
 // This rule runs after insertTopNNodes, so LIMIT/ORDER BY pairs are already
 // folded into [plan.TopN]. Plans that cannot be satisfied by simple random
@@ -59,18 +59,13 @@ func replaceOrderByRand(
 		if a, ok := child.(*plan.TableAlias); ok {
 			alias, child = a, a.Child
 		}
-		// TODO(dolthub/dolt#11900): Support filtered ORDER BY RAND() LIMIT queries by mapping IndexedTableAccess key ranges to ordinal ranges on OrdinalRowReader.
+		// TODO(dolthub/dolt#11900): Support filtered ORDER BY RAND() LIMIT queries by mapping IndexedTableAccess key ranges to ordinal ranges on OrdinalIndex.
 		resTbl, ok := child.(*plan.ResolvedTable)
 		if !ok {
 			return node, transform.SameTree, nil
 		}
 
-		underlying := resTbl.UnderlyingTable()
-		reader, ok := underlying.(sql.OrdinalRowReader)
-		if !ok {
-			return node, transform.SameTree, nil
-		}
-		idxTbl, ok := underlying.(sql.IndexAddressableTable)
+		idxTbl, ok := resTbl.UnderlyingTable().(sql.IndexAddressableTable)
 		if !ok {
 			return node, transform.SameTree, nil
 		}
@@ -82,7 +77,7 @@ func replaceOrderByRand(
 
 		// Prefer the primary index to avoid secondary-to-primary key lookups
 		// during row fetches.
-		candidate, totalRows, ok, err := findOrdinalIndex(ctx, reader, idxs)
+		candidate, totalRows, ok, err := findOrdinalIndex(ctx, idxs)
 		if err != nil {
 			return nil, transform.SameTree, err
 		}
@@ -100,7 +95,7 @@ func replaceOrderByRand(
 			}
 		}
 
-		var ret sql.Node = plan.NewRandomSample(resTbl, reader, candidate, limit, sortConds)
+		var ret sql.Node = plan.NewRandomSample(resTbl, idxTbl, candidate, limit, sortConds)
 		if alias != nil {
 			ret, err = alias.WithChildren(ctx, ret)
 			if err != nil {
@@ -117,17 +112,21 @@ func replaceOrderByRand(
 	})
 }
 
-// findOrdinalIndex returns the primary index from |idxs| when |reader|
-// supports ordinal lookups on it, or the first supported index otherwise.
-func findOrdinalIndex(ctx *sql.Context, reader sql.OrdinalRowReader, idxs []sql.Index) (sql.Index, uint64, bool, error) {
-	var fallback sql.Index
+// findOrdinalIndex returns the primary [sql.OrdinalIndex] from |idxs| when
+// available, or the first supported [sql.OrdinalIndex] otherwise.
+func findOrdinalIndex(ctx *sql.Context, idxs []sql.Index) (sql.OrdinalIndex, uint64, bool, error) {
+	var fallback sql.OrdinalIndex
 	var fallbackRows uint64
 	for _, idx := range idxs {
-		isPrimary := idx.ID() == sql.PrimaryIndexID
+		ordIdx, ok := idx.(sql.OrdinalIndex)
+		if !ok {
+			continue
+		}
+		isPrimary := ordIdx.ID() == sql.PrimaryIndexID
 		if !isPrimary && fallback != nil {
 			continue
 		}
-		rows, ok, err := reader.OrdinalCount(ctx, idx)
+		rows, ok, err := ordIdx.OrdinalCount(ctx)
 		if err != nil {
 			return nil, 0, false, err
 		}
@@ -135,9 +134,9 @@ func findOrdinalIndex(ctx *sql.Context, reader sql.OrdinalRowReader, idxs []sql.
 			continue
 		}
 		if isPrimary {
-			return idx, rows, true, nil
+			return ordIdx, rows, true, nil
 		}
-		fallback, fallbackRows = idx, rows
+		fallback, fallbackRows = ordIdx, rows
 	}
 	return fallback, fallbackRows, fallback != nil, nil
 }

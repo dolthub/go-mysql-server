@@ -290,6 +290,7 @@ type IndexLookup struct {
 	Index               Index
 	Ranges              RangeCollection
 	VectorOrderAndLimit OrderAndLimit
+	Ordinal             uint64
 	// IsPointLookup is true if the lookup will return one or zero
 	// values; the range is null safe, the index is unique, every index
 	// column has a range expression, and every range expression is an
@@ -298,6 +299,7 @@ type IndexLookup struct {
 	IsEmptyRange    bool
 	IsSpatialLookup bool
 	IsReverse       bool
+	IsOrdinalLookup bool
 }
 
 var emptyLookup = IndexLookup{}
@@ -441,19 +443,17 @@ type OpClassIndex interface {
 	OpClasses() []string
 }
 
-// OrdinalRowReader extends a table for storage engines that can address index
-// entries directly by 0-based ordinal position in index order.
-//
-// Direct positional addressing lets callers fetch specific index entries
-// without scanning preceding entries.
-type OrdinalRowReader interface {
-	// OrdinalCount returns the exact number of entries in |idx| addressable by
-	// 0-based ordinal position. It reports ok == false when ordinal lookups are
-	// unavailable for |idx| in its current state.
-	OrdinalCount(ctx *Context, idx Index) (count uint64, ok bool, err error)
-	// ReadOrdinalRows returns a RowIter yielding the rows at each 0-based
-	// position in |ordinals| from |idx|, in the order requested.
-	ReadOrdinalRows(ctx *Context, idx Index, ordinals []uint64) (RowIter, error)
+// OrdinalIndex is an extension of [Index] for indexes that can address entries
+// directly by 0-based ordinal position in index order.
+type OrdinalIndex interface {
+	Index
+	// OrdinalCount returns the exact number of entries addressable by 0-based
+	// ordinal position. It reports ok == false when ordinal lookups are
+	// unavailable in the index's current state.
+	OrdinalCount(ctx *Context) (count uint64, ok bool, err error)
+	// OrdinalLookup returns an IndexLookup for the single entry at the 0-based
+	// |ordinal| position in index order.
+	OrdinalLookup(ctx *Context, ordinal uint64) (IndexLookup, error)
 }
 
 // NullsNotDistinctIndex is a unique Index that may treat NULLs as equal to each other when enforcing uniqueness.

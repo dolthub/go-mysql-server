@@ -332,6 +332,29 @@ func (idx *Index) Reversible(ctx *sql.Context) bool {
 	return true
 }
 
+var _ sql.OrdinalIndex = (*Index)(nil)
+
+// OrdinalCount implements [sql.OrdinalIndex].
+func (idx *Index) OrdinalCount(ctx *sql.Context) (uint64, bool, error) {
+	if idx.Tbl == nil || idx.Name != sql.PrimaryIndexID {
+		return 0, false, nil
+	}
+	cnt, _, err := idx.Tbl.RowCount(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	return cnt, true, nil
+}
+
+// OrdinalLookup implements [sql.OrdinalIndex].
+func (idx *Index) OrdinalLookup(_ *sql.Context, ordinal uint64) (sql.IndexLookup, error) {
+	return sql.IndexLookup{
+		Index:           idx,
+		Ordinal:         ordinal,
+		IsOrdinalLookup: true,
+	}, nil
+}
+
 func (idx *Index) copy() *Index {
 	newIdx := *idx
 	return &newIdx
