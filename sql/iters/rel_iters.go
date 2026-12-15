@@ -150,8 +150,9 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			innerObj = c.data[c.pos]
 		}
 
-		// A path that matched nothing leaves one row whose NESTED columns are all NULL
+		// If the lookup failed, return NULL for all child columns.
 		noMatch := c.err != nil
+
 		var row sql.Row
 		for i, col := range c.Cols {
 			innerPass := len(col.Cols) != 0 && i != c.currSib
