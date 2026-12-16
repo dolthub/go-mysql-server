@@ -230,7 +230,7 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 		}
 	}
 
-	err = i.validateNullability(ctx, i.schema, row)
+	err = i.validateNullability(ctx, row)
 	if err != nil {
 		return nil, false, i.ignoreOrClose(ctx, row, err)
 	}
@@ -718,26 +718,9 @@ func (i *insertIter) evaluateChecks(ctx *sql.Context, row sql.Row) error {
 	return nil
 }
 
-func (i *insertIter) validateNullability(ctx *sql.Context, dstSchema sql.Schema, row sql.Row) error {
-	for count, col := range dstSchema {
-		if !col.Nullable && row[count] == nil {
-			// In the case of an IGNORE we set the nil value to a default and add a warning
-			if !i.ignore || i.ignoreMode == sql.InsertIgnoreModeDuplicateKeysOnly {
-				if i.deferredDefaults.Contains(count) {
-					// Non-strict mode stores the type's implicit default for an omitted column with no default.
-					if err := sql.StrictError(ctx, sql.ErrFieldNoDefaultValue.New(col.Name)); err != nil {
-						return err
-					}
-					row[count] = col.Type.Zero()
-					continue
-				}
-				return sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)
-			}
-			row[count] = col.Type.Zero()
-			_ = warnOnIgnorableError(ctx, row, sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)) // will always return nil
-		}
-	}
-	return nil
+func (i *insertIter) validateNullability(ctx *sql.Context, row sql.Row) error {
+	ignore := i.ignore && i.ignoreMode != sql.InsertIgnoreModeDuplicateKeysOnly
+	return validateNullability(ctx, i.schema, row, ignore, i.deferredDefaults)
 }
 
 // duplicateKeyUpdateBuilder supplies the iterator for one execution's duplicate
