@@ -57,7 +57,7 @@ func _() {
 	_ = x[flattenDistinctId-46]
 	_ = x[replaceMinMaxId-47]
 	_ = x[replaceIdxSortId-48]
-	_ = x[insertTopNId-49]
+	_ = x[replaceLimitSortId-49]
 	_ = x[replaceIdxOrderByDistanceId-50]
 	_ = x[applyHashInId-51]
 	_ = x[resolveInsertRowsId-52]
@@ -84,9 +84,9 @@ func _() {
 	_ = x[pullUpSortId-73]
 }
 
-const _RuleId_name = "applyDefaultSelectLimitvalidateOffsetAndLimitvalidateStarExpressionsvalidateCreateTablevalidateAlterTablevalidateExprSemloadStoredProceduresvalidateDropTablesresolveDropConstraintvalidateDropConstraintresolveCreateSelectresolveSubqueriesresolveUnionsvalidateColumnDefaultsvalidateCreateTriggervalidateReadOnlyDatabasevalidateReadOnlyTransactionvalidateDatabaseSetvalidatePrivilegesvalidateGroupByflattenTableAliasespushdownSubqueryAliasFiltersreplaceSubqueriesvalidateCheckConstraintsreplaceCountStarreplaceCrossJoinssimplifyFilterspushNotFiltersvalidateNoHiddenSystemColumnshoistOutOfScopeFiltersunnestInSubqueriesunnestExistsSubqueriesfinalizeSubqueriesfinalizeUnionsloadTriggersprocessTruncateResolveAlterColumnstripTableNamesFromColumnDefaultsoptimizeJoinspushFiltersapplyIndexesFromOuterScopepruneTablesexpandSetReturningFunctionsassignExecIndexesinlineSubqueryAliasRefseraseProjectionflattenDistinctreplaceSortedMinMaxreplaceIdxSortinsertTopNNodesreplaceIdxOrderByDistanceapplyHashInresolveInsertRowsapplyTriggersapplyProceduresassignRoutinesmodifyUpdateExprsForJoinapplyForeignKeysinterpretervalidateResolvedvalidateOrderByvalidateSchemaSourcevalidateIndexCreationvalidateOperandsvalidateIntervalUsagevalidateSubqueryColumnsvalidateUnionSchemasMatchvalidateAggregationsvalidateDeleteFromcacheSubqueryAliasesInJoinsquoteDefaultColumnValueNamestrackProcessengineOverridespullUpSort"
+const _RuleId_name = "applyDefaultSelectLimitvalidateOffsetAndLimitvalidateStarExpressionsvalidateCreateTablevalidateAlterTablevalidateExprSemloadStoredProceduresvalidateDropTablesresolveDropConstraintvalidateDropConstraintresolveCreateSelectresolveSubqueriesresolveUnionsvalidateColumnDefaultsvalidateCreateTriggervalidateReadOnlyDatabasevalidateReadOnlyTransactionvalidateDatabaseSetvalidatePrivilegesvalidateGroupByflattenTableAliasespushdownSubqueryAliasFiltersreplaceSubqueriesvalidateCheckConstraintsreplaceCountStarreplaceCrossJoinssimplifyFilterspushNotFiltersvalidateNoHiddenSystemColumnshoistOutOfScopeFiltersunnestInSubqueriesunnestExistsSubqueriesfinalizeSubqueriesfinalizeUnionsloadTriggersprocessTruncateResolveAlterColumnstripTableNamesFromColumnDefaultsoptimizeJoinspushFiltersapplyIndexesFromOuterScopepruneTablesexpandSetReturningFunctionsassignExecIndexesinlineSubqueryAliasRefseraseProjectionflattenDistinctreplaceSortedMinMaxreplaceIdxSortreplaceLimitSortreplaceIdxOrderByDistanceapplyHashInresolveInsertRowsapplyTriggersapplyProceduresassignRoutinesmodifyUpdateExprsForJoinapplyForeignKeysinterpretervalidateResolvedvalidateOrderByvalidateSchemaSourcevalidateIndexCreationvalidateOperandsvalidateIntervalUsagevalidateSubqueryColumnsvalidateUnionSchemasMatchvalidateAggregationsvalidateDeleteFromcacheSubqueryAliasesInJoinsquoteDefaultColumnValueNamestrackProcessengineOverridespullUpSort"
 
-var _RuleId_index = [...]uint16{0, 23, 45, 68, 87, 105, 120, 140, 158, 179, 201, 220, 237, 250, 272, 293, 317, 344, 363, 381, 396, 415, 443, 460, 484, 500, 517, 532, 546, 575, 597, 615, 637, 655, 669, 681, 696, 714, 747, 760, 771, 797, 808, 835, 852, 875, 890, 905, 924, 938, 953, 978, 989, 1006, 1019, 1034, 1048, 1072, 1088, 1099, 1115, 1130, 1150, 1171, 1187, 1208, 1231, 1256, 1276, 1294, 1321, 1349, 1361, 1376, 1386}
+var _RuleId_index = [...]uint16{0, 23, 45, 68, 87, 105, 120, 140, 158, 179, 201, 220, 237, 250, 272, 293, 317, 344, 363, 381, 396, 415, 443, 460, 484, 500, 517, 532, 546, 575, 597, 615, 637, 655, 669, 681, 696, 714, 747, 760, 771, 797, 808, 835, 852, 875, 890, 905, 924, 938, 954, 979, 990, 1007, 1020, 1035, 1049, 1073, 1089, 1100, 1116, 1131, 1151, 1172, 1188, 1209, 1232, 1257, 1277, 1295, 1322, 1350, 1362, 1377, 1387}
 
 func (i RuleId) String() string {
 	if i < 0 || i > 73 {

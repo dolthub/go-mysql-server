@@ -91,7 +91,7 @@ var OnceAfterDefault = []Rule{
 	{Id: pullUpSortId, Apply: pullUpSort},
 	{Id: eraseProjectionId, Apply: eraseProjection},
 	{Id: flattenDistinctId, Apply: flattenDistinct},
-	{Id: insertTopNId, Apply: insertTopNNodes},
+	{Id: replaceLimitSortId, Apply: replaceLimitSort},
 	{Id: replaceIdxOrderByDistanceId, Apply: replaceIdxOrderByDistance},
 	{Id: applyHashInId, Apply: applyHashIn},
 	{Id: assignRoutinesId, Apply: assignRoutines},
