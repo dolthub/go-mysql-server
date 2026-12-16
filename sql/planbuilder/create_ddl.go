@@ -135,7 +135,7 @@ func (b *Builder) buildCreateTrigger(inScope *scope, subQuery string, fullQuery 
 func getCurrentUserForDefiner(ctx *sql.Context, definer string) string {
 	if definer == "" {
 		client := ctx.Session.Client()
-		definer = fmt.Sprintf("`%s`@`%s`", client.User, client.Address)
+		definer = ast.AccountName{Name: client.User, Host: client.Address}.String()
 	}
 	return definer
 }

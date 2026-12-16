@@ -151,6 +151,30 @@ var TimeQueryTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// An event without STARTS defaults it to the creation or alteration time, which must be stored in UTC like
+		// every other event time so the stored CREATE EVENT statement reloads at the same instant.
+		Name: "event without STARTS in a non-UTC system time zone",
+		SetUpScript: []string{
+			"CREATE EVENT created ON SCHEDULE EVERY 1 HOUR DISABLE DO SELECT 1",
+			"CREATE EVENT altered ON SCHEDULE EVERY 1 HOUR STARTS '2030-01-01 10:00:00' DISABLE DO SELECT 1",
+			"ALTER EVENT altered ON SCHEDULE EVERY 2 HOUR",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT event_name, starts FROM information_schema.events ORDER BY 1",
+				Expected: []sql.Row{{"altered", "2025-07-23 09:43:21"}, {"created", "2025-07-23 09:43:21"}},
+			},
+			{
+				Query:    "SHOW CREATE EVENT created",
+				Expected: []sql.Row{{"created", "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION", "SYSTEM", "CREATE DEFINER = `root`@`localhost` EVENT `created` ON SCHEDULE EVERY 1 HOUR STARTS '2025-07-23 09:43:21' ON COMPLETION NOT PRESERVE DISABLE DO SELECT 1", "utf8mb4", "utf8mb4_0900_bin", "utf8mb4_0900_bin"}},
+			},
+			{
+				Query:    "SHOW CREATE EVENT altered",
+				Expected: []sql.Row{{"altered", "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION", "SYSTEM", "CREATE DEFINER = `root`@`localhost` EVENT `altered` ON SCHEDULE EVERY 2 HOUR STARTS '2025-07-23 09:43:21' ON COMPLETION NOT PRESERVE DISABLE DO SELECT 1", "utf8mb4", "utf8mb4_0900_bin", "utf8mb4_0900_bin"}},
+			},
+		},
+	},
 }
 
 // TemporalScriptTests contains self-contained temporal script tests.
