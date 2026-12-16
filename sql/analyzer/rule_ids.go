@@ -59,7 +59,7 @@ const (
 	flattenDistinctId            // flattenDistinct
 	replaceMinMaxId              // replaceSortedMinMax
 	replaceIdxSortId             // replaceIdxSort
-	insertTopNId                 // insertTopNNodes
+	replaceLimitSortId           // replaceLimitSort
 	replaceIdxOrderByDistanceId  // replaceIdxOrderByDistance
 	applyHashInId                // applyHashIn
 	resolveInsertRowsId          // resolveInsertRows

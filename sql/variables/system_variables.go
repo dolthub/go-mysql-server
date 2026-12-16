@@ -34,6 +34,11 @@ import (
 // There's also this page, which shows that a TON of variables are still missing ):
 // https://dev.mysql.com/doc/refman/8.0/en/server-system-variable-reference.html
 
+// DefaultSortBufferSize is the default byte size of [sort_buffer_size] (256 KiB).
+//
+// [sort_buffer_size]: https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_sort_buffer_size
+const DefaultSortBufferSize uint64 = 256 * 1024
+
 // systemVariableRegistry is the concrete system variable registry.
 type systemVariableRegistry struct {
 	writeMutex  sync.Mutex
@@ -2493,7 +2498,7 @@ func newSystemVars(startTime time.Time) map[string]sql.SystemVariable {
 			Dynamic:           true,
 			SetVarHintApplies: true,
 			Type:              types.NewSystemUintType("sort_buffer_size", 32768, 18446744073709551615),
-			Default:           uint64(262144),
+			Default:           DefaultSortBufferSize,
 		},
 		"sql_auto_is_null": &sql.MysqlSystemVariable{
 			Name:              "sql_auto_is_null",

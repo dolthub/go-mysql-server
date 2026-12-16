@@ -1512,4 +1512,368 @@ WHERE sub.region = 'West';`,
 			},
 		},
 	},
+	{
+		Name: "unseeded order by rand uses random sample plan",
+		SetUpScript: []string{
+			`CREATE TABLE rs_tbl (id BIGINT PRIMARY KEY, val VARCHAR(32))`,
+			`INSERT INTO rs_tbl WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < 99) SELECT n, CONCAT('val-', n) FROM seq`,
+			`CREATE TABLE rs_t1 (id BIGINT PRIMARY KEY, val VARCHAR(32))`,
+			`INSERT INTO rs_t1 VALUES (0, 'val-0')`,
+			`CREATE TABLE rs_t0 (id BIGINT PRIMARY KEY, val VARCHAR(32))`,
+			`CREATE TABLE rs_keyless (id BIGINT, val VARCHAR(32))`,
+			`INSERT INTO rs_keyless VALUES (0, 'a'), (1, 'b'), (2, 'c')`,
+			`CREATE TABLE rs_sec (id BIGINT, val VARCHAR(32), KEY idx_val (val))`,
+			`INSERT INTO rs_sec WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < 99) SELECT n, CONCAT('val-', n) FROM seq`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT id, val FROM rs_tbl ORDER BY RAND() LIMIT 5) s`,
+				Expected: []sql.Row{
+					sql.Row{5, 5},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4,5)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ RandomSample(rs_tbl, PRIMARY, 5)\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT t.id, t.val FROM rs_tbl AS t ORDER BY RAND() LIMIT 5) s`,
+				Expected: []sql.Row{
+					sql.Row{5, 5},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4,5)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ TableAlias(t)\n" +
+					"             └─ RandomSample(rs_tbl, PRIMARY, 5)\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(*) FROM (SELECT t.id, t.val FROM rs_tbl AS t ORDER BY RAND() LIMIT 5) s WHERE val = CONCAT('val-', id)`,
+				Expected: []sql.Row{
+					sql.Row{5},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(1):0!null->COUNT(*):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(1 (bigint))\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4,5)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ Filter\n" +
+					"             ├─ Eq\n" +
+					"             │   ├─ t.val:1\n" +
+					"             │   └─ concat(val- (longtext),t.id:0!null)\n" +
+					"             └─ TableAlias(t)\n" +
+					"                 └─ RandomSample(rs_tbl, PRIMARY, 5)\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT id FROM rs_t1 ORDER BY RAND() LIMIT 10) s`,
+				Expected: []sql.Row{
+					sql.Row{1, 1},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ RandomSample(rs_t1, PRIMARY, 10)\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(*) FROM (SELECT id FROM rs_t1 ORDER BY RAND() LIMIT 0) s`,
+				Expected: []sql.Row{
+					sql.Row{0},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(1):0!null->COUNT(*):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(1 (bigint))\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ TopN(Limit: [0 (bigint)]; rand() ASC nullsFirst)\n" +
+					"             └─ Table\n" +
+					"                 ├─ name: rs_t1\n" +
+					"                 ├─ columns: [id]\n" +
+					"                 ├─ colSet: (1)\n" +
+					"                 └─ tableId: 1\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(*) FROM (SELECT id FROM rs_t0 ORDER BY RAND() LIMIT 10) s`,
+				Expected: []sql.Row{
+					sql.Row{0},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(1):0!null->COUNT(*):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(1 (bigint))\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ RandomSample(rs_t0, PRIMARY, 10)\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM rs_tbl ORDER BY RAND() LIMIT 10) s`,
+				Expected: []sql.Row{
+					sql.Row{10},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4,5)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ TopN(Limit: [10 (bigint)]; rand() ASC nullsFirst)\n" +
+					"             └─ Table\n" +
+					"                 ├─ name: rs_tbl\n" +
+					"                 ├─ columns: [id val]\n" +
+					"                 ├─ colSet: (1,2)\n" +
+					"                 └─ tableId: 1\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM rs_tbl ORDER BY RAND(42) LIMIT 5) s`,
+				Expected: []sql.Row{
+					sql.Row{5},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4,5)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ TopN(Limit: [5 (bigint)]; rand(42) ASC nullsFirst)\n" +
+					"             └─ Table\n" +
+					"                 ├─ name: rs_tbl\n" +
+					"                 ├─ columns: [id val]\n" +
+					"                 ├─ colSet: (1,2)\n" +
+					"                 └─ tableId: 1\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM rs_tbl WHERE id > 5 ORDER BY RAND() LIMIT 5) s`,
+				Expected: []sql.Row{
+					sql.Row{5},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4,5)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ TopN(Limit: [5 (bigint)]; rand() ASC nullsFirst)\n" +
+					"             └─ IndexedTableAccess(rs_tbl)\n" +
+					"                 ├─ index: [rs_tbl.id]\n" +
+					"                 ├─ static: [{(5, ∞)}]\n" +
+					"                 ├─ colSet: (1,2)\n" +
+					"                 ├─ tableId: 1\n" +
+					"                 └─ Table\n" +
+					"                     ├─ name: rs_tbl\n" +
+					"                     └─ columns: [id val]\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(DISTINCT id) FROM (SELECT id, val FROM rs_tbl ORDER BY RAND(), id LIMIT 5) s`,
+				Expected: []sql.Row{
+					sql.Row{5},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4,5)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ TopN(Limit: [5 (bigint)]; rand() ASC nullsFirst, rs_tbl.id:0!null ASC nullsFirst)\n" +
+					"             └─ Table\n" +
+					"                 ├─ name: rs_tbl\n" +
+					"                 ├─ columns: [id val]\n" +
+					"                 ├─ colSet: (1,2)\n" +
+					"                 └─ tableId: 1\n" +
+					"",
+			},
+			{
+				Query: `SELECT SQL_CALC_FOUND_ROWS 1 FROM rs_tbl ORDER BY RAND() LIMIT 5`,
+				Expected: []sql.Row{
+					sql.Row{1},
+					sql.Row{1},
+					sql.Row{1},
+					sql.Row{1},
+					sql.Row{1},
+				},
+				ExpectedPlan: "Limit(5)\n" +
+					" └─ Project\n" +
+					"     ├─ columns: [1 (tinyint)]\n" +
+					"     └─ TopN(Limit: [5 (bigint)]; rand() ASC nullsFirst)\n" +
+					"         └─ ProcessTable\n" +
+					"             └─ Table\n" +
+					"                 ├─ name: rs_tbl\n" +
+					"                 └─ columns: []\n" +
+					"",
+			},
+			{
+				Query: `SELECT FOUND_ROWS()`,
+				Expected: []sql.Row{
+					sql.Row{100},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [found_rows()->FOUND_ROWS():1]\n" +
+					" └─ ProcessTable\n" +
+					"     └─ Table\n" +
+					"         ├─ name: \n" +
+					"         └─ columns: []\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(DISTINCT id) FROM (SELECT id FROM rs_keyless ORDER BY RAND() LIMIT 1) s`,
+				Expected: []sql.Row{
+					sql.Row{1},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ TopN(Limit: [1 (bigint)]; rand() ASC nullsFirst)\n" +
+					"             └─ Table\n" +
+					"                 ├─ name: rs_keyless\n" +
+					"                 ├─ columns: [id]\n" +
+					"                 ├─ colSet: (1)\n" +
+					"                 └─ tableId: 1\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT id, val FROM rs_sec ORDER BY RAND() LIMIT 5) s`,
+				Expected: []sql.Row{
+					sql.Row{5, 5},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4,5)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ RandomSample(rs_sec, idx_val, 5)\n" +
+					"",
+			},
+		},
+	},
+	{
+		Name: "small sort_buffer_size keeps topn plan",
+		SetUpScript: []string{
+			`SET @@sort_buffer_size = 32768`,
+			`CREATE TABLE rs_d (n INT)`,
+			`INSERT INTO rs_d WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < 35) SELECT n FROM seq`,
+			`CREATE TABLE rs_big (id INT PRIMARY KEY)`,
+			`INSERT INTO rs_big SELECT a.n * 1296 + b.n * 36 + c.n FROM rs_d a CROSS JOIN rs_d b CROSS JOIN rs_d c`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT COUNT(DISTINCT id) FROM (SELECT id FROM rs_big ORDER BY RAND() LIMIT 1400) s`,
+				Expected: []sql.Row{
+					sql.Row{1400},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (3)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ TopN(Limit: [1400 (bigint)]; rand() ASC nullsFirst)\n" +
+					"             └─ Table\n" +
+					"                 ├─ name: rs_big\n" +
+					"                 ├─ columns: [id]\n" +
+					"                 ├─ colSet: (1)\n" +
+					"                 └─ tableId: 1\n" +
+					"",
+			},
+		},
+	},
 }
