@@ -220,23 +220,21 @@ func (b *BaseBuilder) buildAlterDefaultSet(ctx *sql.Context, n *plan.AlterDefaul
 		return nil, sql.ErrAlterTableNotSupported.New(n.Table)
 	}
 
-	if err != nil {
-		return nil, err
-	}
-	loweredColName := strings.ToLower(n.ColumnName)
 	var col *sql.Column
 	for _, schCol := range alterable.Schema(ctx) {
-		if strings.ToLower(schCol.Name) == loweredColName {
+		if strings.EqualFold(schCol.Name, n.ColumnName) {
 			col = schCol
 			break
 		}
 	}
+
 	if col == nil {
 		return nil, sql.ErrTableColumnNotFound.New(n.Table, n.ColumnName)
 	}
-	newCol := &(*col)
+
+	newCol := col.Copy()
 	newCol.Default = n.Default
-	return rowIterWithOkResultWithZeroRowsAffected(), alterable.ModifyColumn(ctx, n.ColumnName, newCol, nil)
+	return rowIterWithOkResultWithZeroRowsAffected(), alterable.ModifyColumn(ctx, col.Name, newCol, nil)
 }
 
 func (b *BaseBuilder) buildDropCheck(ctx *sql.Context, n *plan.DropCheck, row sql.Row) (sql.RowIter, error) {
@@ -555,10 +553,13 @@ func (b *BaseBuilder) buildAlterDefaultDrop(ctx *sql.Context, n *plan.AlterDefau
 	}
 
 	alterable, ok := table.(sql.AlterableTable)
-	loweredColName := strings.ToLower(n.ColumnName)
+	if !ok {
+		return nil, sql.ErrAlterTableNotSupported.New(n.Table)
+	}
+
 	var col *sql.Column
 	for _, schCol := range alterable.Schema(ctx) {
-		if strings.ToLower(schCol.Name) == loweredColName {
+		if strings.EqualFold(schCol.Name, n.ColumnName) {
 			col = schCol
 			break
 		}
@@ -567,9 +568,14 @@ func (b *BaseBuilder) buildAlterDefaultDrop(ctx *sql.Context, n *plan.AlterDefau
 	if col == nil {
 		return nil, sql.ErrTableColumnNotFound.New(getTableName(n.Table), n.ColumnName)
 	}
-	newCol := &(*col)
+
+	if col.Generated != nil {
+		return rowIterWithOkResultWithZeroRowsAffected(), nil
+	}
+
+	newCol := col.Copy()
 	newCol.Default = nil
-	return rowIterWithOkResultWithZeroRowsAffected(), alterable.ModifyColumn(ctx, n.ColumnName, newCol, nil)
+	return rowIterWithOkResultWithZeroRowsAffected(), alterable.ModifyColumn(ctx, col.Name, newCol, nil)
 }
 
 func (b *BaseBuilder) buildDropView(ctx *sql.Context, n *plan.DropView, row sql.Row) (sql.RowIter, error) {
