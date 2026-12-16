@@ -634,6 +634,8 @@ func (m *Memo) SetJoinOp(op HintType, left, right string) {
 var _ fmt.Stringer = (*Memo)(nil)
 
 func (m *Memo) String() string {
+	// Group ids start at 1 (NewExprGroup increments cnt before using it), so
+	// group g is stored at exprs[g.Id-1].
 	exprs := make([]string, m.cnt)
 	groups := make([]*ExprGroup, 0)
 	if m.root != nil {
@@ -673,6 +675,8 @@ func (m *Memo) LogCostDebugString() {
 		return
 	}
 
+	// Group ids start at 1 (NewExprGroup increments cnt before using it), so
+	// group g is stored at exprs[g.Id-1].
 	exprs := make([]string, m.cnt)
 	groups := make([]*ExprGroup, 0)
 

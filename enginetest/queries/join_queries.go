@@ -2753,6 +2753,10 @@ WHERE (NOT EXISTS (
 	},
 	{
 		// Rewriting this many semi joins creates more than 65,535 memo groups.
+		// 12 is the fewest subqueries that do: 11 make about 36,000 groups and
+		// 12 make about 78,000, enough to wrap the uint16 group ids memo used to
+		// have and panic. 14 (about 360,000 groups) stays past the limit if
+		// planning changes make the memo somewhat smaller.
 		Name: "many IN and EXISTS subqueries",
 		SetUpScript: []string{
 			"CREATE TABLE e (a INT PRIMARY KEY);",
@@ -2816,6 +2820,10 @@ func commaJoinQuery(n int) string {
 	return b.String()
 }
 
+// inSubqueriesQuery and existsSubqueriesQuery build queries with n semi-join
+// subqueries. Each subquery excludes a different negative value, which no
+// test row has, so the subqueries differ: an optimizer that merged duplicate
+// filters could otherwise collapse them into one and plan a much smaller memo.
 func inSubqueriesQuery(outer, inner string, n int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "SELECT a FROM %s WHERE", outer)
@@ -2823,7 +2831,7 @@ func inSubqueriesQuery(outer, inner string, n int) string {
 		if i > 0 {
 			b.WriteString(" AND")
 		}
-		fmt.Fprintf(&b, " a IN (SELECT a FROM %s)", inner)
+		fmt.Fprintf(&b, " a IN (SELECT a FROM %s WHERE a <> %d)", inner, -(i + 1))
 	}
 	b.WriteString(" ORDER BY a")
 	return b.String()
@@ -2836,7 +2844,7 @@ func existsSubqueriesQuery(outer, inner string, n int) string {
 		if i > 0 {
 			b.WriteString(" AND")
 		}
-		fmt.Fprintf(&b, " EXISTS (SELECT 1 FROM %s y%d WHERE y%d.a = x.a)", inner, i, i)
+		fmt.Fprintf(&b, " EXISTS (SELECT 1 FROM %s y%d WHERE y%d.a = x.a AND y%d.a <> %d)", inner, i, i, i, -(i + 1))
 	}
 	b.WriteString(" ORDER BY x.a")
 	return b.String()
