@@ -497,6 +497,54 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		Name: "json path member names decode escape sequences",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT JSON_EXTRACT('{"a\\n": 1}', '$."a\\n"');`,
+				Expected: []sql.Row{
+					{types.MustJSON(`1`)},
+				},
+			},
+			{
+				Query: `SELECT JSON_EXTRACT('{"a\\n": 1}', '$."a\\u000A"');`,
+				Expected: []sql.Row{
+					{types.MustJSON(`1`)},
+				},
+			},
+			{
+				Query: `SELECT JSON_INSERT('{"a": 1}', '$."a\\u0042"', 2);`,
+				Expected: []sql.Row{
+					{types.MustJSON(`{"a": 1, "aB": 2}`)},
+				},
+			},
+			{
+				Query: `SELECT JSON_INSERT('{"b\\n": 1}', '$."b\\u000A"', 2);`,
+				Expected: []sql.Row{
+					{types.MustJSON(`{"b\n": 1}`)},
+				},
+			},
+			{
+				Query: `SELECT JSON_REPLACE('{"b\\n": 1}', '$."b\\u000A"', 2);`,
+				Expected: []sql.Row{
+					{types.MustJSON(`{"b\n": 2}`)},
+				},
+			},
+			{
+				Query: `SELECT JSON_SET('{"a\\"b": 1}', '$."a\\"b"', 2);`,
+				Expected: []sql.Row{
+					{types.MustJSON(`{"a\"b": 2}`)},
+				},
+			},
+			{
+				Query: `SELECT JSON_EXTRACT('{"😀": 1}', '$."\\ud83d\\ude00"');`,
+				Expected: []sql.Row{
+					{types.MustJSON(`1`)},
+				},
+			},
+		},
+	},
+
+	{
 		Name: "json_value rejects an invalid coercion type",
 		Assertions: []ScriptTestAssertion{
 			{

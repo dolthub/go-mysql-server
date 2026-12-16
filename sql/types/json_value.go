@@ -244,8 +244,94 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 	if j == nil {
 		return nil, nil
 	}
+	if strings.IndexByte(path, '\\') >= 0 {
+		return lookupEscapedJsonPath(j, path)
+	}
+	return lookupJsonPath(j, path, path)
+}
 
-	c, err := jsonpath.Compile(path)
+// lookupEscapedJson looks up a path whose member names contain backslash escapes,
+// such as $."b\u000A". The jsonpath library does not decode escapes in member
+// names, so for paths made only of member and index legs this walks the document
+// itself, using the decoded names. Other legs, such as wildcards, fall back to the
+// jsonpath library with each member name re-quoted in its decoded form.
+func lookupEscapedJsonPath(j interface{}, path string) (SearchableJSON, error) {
+	if !strings.HasPrefix(path, "$") {
+		return nil, fmt.Errorf("Invalid JSON path expression. Path must start with '$', but received: '%s'", path)
+	}
+	scanner := jsonPathScanner{path: path, position: 1}
+	current := j
+	for {
+		switch leg := scanner.next(); leg.kind {
+		case legEnd:
+			return JSONDocument{Val: current}, nil
+		case legMember:
+			object, isObject := current.(JsonObject)
+			if !isObject {
+				return nil, nil
+			}
+			child, exists := object[leg.member]
+			if !exists {
+				return nil, nil
+			}
+			current = child
+		case legIndex:
+			if array, isArray := current.(JsonArray); isArray {
+				if leg.index >= len(array) {
+					return nil, nil
+				}
+				current = array[leg.index]
+			} else if leg.index != 0 {
+				// MySQL auto-wraps a non-array as a single-element array, so only index 0 matches.
+				return nil, nil
+			}
+		default:
+			requoted, err := requoteMemberNames(path)
+			if err != nil {
+				return nil, err
+			}
+			return lookupJsonPath(j, requoted, path)
+		}
+	}
+}
+
+// requoteMemberNames rewrites each quoted member name in |path| as a quoted name
+// holding its decoded value, which is the form the jsonpath library understands.
+// The library cannot represent a member name that itself contains a double quote,
+// so such a path is reported as unsupported.
+func requoteMemberNames(path string) (string, error) {
+	var builder strings.Builder
+	builder.Grow(len(path))
+	for position := 0; position < len(path); position++ {
+		if path[position] != '"' {
+			builder.WriteByte(path[position])
+			continue
+		}
+		start := position + 1
+		end := findNextUnescapedOccurrence(path[start:], '"')
+		if end < 0 {
+			return "", fmt.Errorf("Invalid JSON path expression. '\"' expected")
+		}
+		name, ok := unescapeJSONMemberName(path[start : start+end])
+		if !ok {
+			return "", fmt.Errorf("Invalid JSON path expression. Invalid escape sequence in member name")
+		}
+		if strings.ContainsRune(name, '"') {
+			return "", fmt.Errorf("Invalid JSON path expression. Member name %q contains a double quote, which is not supported in this context", name)
+		}
+		builder.WriteByte('"')
+		builder.WriteString(name)
+		builder.WriteByte('"')
+		position = start + end
+	}
+	return builder.String(), nil
+}
+
+// lookupJsonPath looks up |path| in |j| with the jsonpath library. |libPath| is the
+// form of the path to hand to the library, and |path| is the path as written, which
+// pathCannotMatch uses to detect paths the library would match but MySQL would not.
+func lookupJsonPath(j interface{}, libPath string, path string) (SearchableJSON, error) {
+	c, err := jsonpath.Compile(libPath)
 	if err != nil {
 		// Until we throw out jsonpath, let's at least make this error better.
 		if err.Error() == "should start with '$'" {
@@ -466,20 +552,98 @@ func (scanner *jsonPathScanner) scanMemberName() (string, bool) {
 	if !escaped {
 		return member, true
 	}
-	return unescapeJSONMemberName(member), true
+	return unescapeJSONMemberName(member)
 }
 
-// unescapeJSONMemberName drops the backslash escapes from a quoted member name.
-func unescapeJSONMemberName(member string) string {
+// unescapeJSONMemberName decodes the body of a quoted member name in a JSON path,
+// such as the `b\u000A` in `$."b\u000A"`. Path member names use the same escape
+// sequences as JSON strings: \", \\, \/, \b, \f, \n, \r, \t, and \uXXXX, where a
+// UTF-16 surrogate pair may be written as two \uXXXX escapes. It returns false
+// if the name contains a malformed or unknown escape sequence.
+func unescapeJSONMemberName(member string) (string, bool) {
+	if strings.IndexByte(member, '\\') < 0 {
+		return member, true
+	}
 	var builder strings.Builder
 	builder.Grow(len(member))
-	for position := 0; position < len(member); position++ {
-		if member[position] == '\\' && position+1 < len(member) {
-			position++ // drop the backslash and keep the byte it escaped
+	for position := 0; position < len(member); {
+		if member[position] != '\\' {
+			builder.WriteByte(member[position])
+			position++
+			continue
 		}
-		builder.WriteByte(member[position])
+		if position+1 >= len(member) {
+			return "", false
+		}
+		switch member[position+1] {
+		case '"', '\\', '/':
+			builder.WriteByte(member[position+1])
+		case 'b':
+			builder.WriteByte('\b')
+		case 'f':
+			builder.WriteByte('\f')
+		case 'n':
+			builder.WriteByte('\n')
+		case 'r':
+			builder.WriteByte('\r')
+		case 't':
+			builder.WriteByte('\t')
+		case 'u':
+			codepoint, ok := parseHex4(member, position+2)
+			if !ok {
+				return "", false
+			}
+			position += 4 // the four hex digits; the \u is skipped below
+			if codepoint >= 0xD800 && codepoint <= 0xDBFF {
+				// A high surrogate must be followed by a \u low surrogate.
+				low, ok := parseHexEscape(member, position+2)
+				if !ok || low < 0xDC00 || low > 0xDFFF {
+					return "", false
+				}
+				codepoint = 0x10000 + (codepoint-0xD800)<<10 + (low - 0xDC00)
+				position += 6
+			} else if codepoint >= 0xDC00 && codepoint <= 0xDFFF {
+				return "", false
+			}
+			builder.WriteRune(rune(codepoint))
+		default:
+			return "", false
+		}
+		position += 2
 	}
-	return builder.String()
+	return builder.String(), true
+}
+
+// parseHexEscape reads a \uXXXX escape whose \u begins at |position|, returning
+// the code unit it encodes.
+func parseHexEscape(text string, position int) (int, bool) {
+	if position+1 >= len(text) || text[position] != '\\' || text[position+1] != 'u' {
+		return 0, false
+	}
+	return parseHex4(text, position+2)
+}
+
+// parseHex4 reads exactly four hexadecimal digits from |text| starting at
+// |position|, returning their value.
+func parseHex4(text string, position int) (int, bool) {
+	if position+4 > len(text) {
+		return 0, false
+	}
+	value := 0
+	for offset := 0; offset < 4; offset++ {
+		digit := text[position+offset]
+		switch {
+		case digit >= '0' && digit <= '9':
+			value = value<<4 | int(digit-'0')
+		case digit >= 'a' && digit <= 'f':
+			value = value<<4 | int(digit-'a'+10)
+		case digit >= 'A' && digit <= 'F':
+			value = value<<4 | int(digit-'A'+10)
+		default:
+			return 0, false
+		}
+	}
+	return value, true
 }
 
 // parseNonNegativeInt reports the integer value of |text| when |text| is a
@@ -1175,9 +1339,11 @@ func parseNameAfterDot(path string, cursor *int) (name string, remainingPath str
 		if right < 0 {
 			return "", "", &parseErr{msg: "Invalid JSON path expression. '\"' expected", character: *cursor}
 		}
-		name = path[1 : right+1]
-		// if the name in the path contains escaped double quotes, unescape them.
-		name = strings.Replace(name, `\"`, `"`, -1)
+		var ok bool
+		name, ok = unescapeJSONMemberName(path[1 : right+1])
+		if !ok {
+			return "", "", &parseErr{msg: "Invalid JSON path expression. Invalid escape sequence in member name", character: *cursor}
+		}
 		remainingPath = path[right+2:]
 		*cursor = *cursor + right + 2
 	} else {
