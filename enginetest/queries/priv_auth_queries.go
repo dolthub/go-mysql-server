@@ -914,6 +914,8 @@ var UserPrivTests = []UserPrivilegeTest{
 			"CREATE TABLE secretdb.secret_tbl (pk BIGINT PRIMARY KEY);",
 			"CREATE TABLE mydb.visible (pk BIGINT PRIMARY KEY, v INT, INDEX idx_v (v), CONSTRAINT chk_v CHECK (v > 0));",
 			"CREATE TABLE mydb.hidden (pk BIGINT PRIMARY KEY, h INT, INDEX idx_h (h), CONSTRAINT chk_h CHECK (h > 0));",
+			"CREATE VIEW mydb.visible_view AS SELECT pk, v FROM mydb.visible;",
+			"CREATE VIEW mydb.hidden_view AS SELECT pk, h FROM mydb.hidden;",
 			"CREATE USER tester@localhost;",
 			"GRANT SELECT ON mydb.visible TO tester@localhost;",
 		},
@@ -946,6 +948,14 @@ var UserPrivTests = []UserPrivilegeTest{
 				Query: "SHOW TABLES FROM mydb;",
 				Expected: []sql.Row{
 					{"visible"},
+				},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SHOW FULL TABLES FROM mydb;",
+				Expected: []sql.Row{
+					{"visible", "BASE TABLE"},
 				},
 			},
 			{
@@ -984,9 +994,9 @@ var UserPrivTests = []UserPrivilegeTest{
 			{
 				User:  "tester",
 				Host:  "localhost",
-				Query: "SELECT table_name FROM information_schema.tables WHERE table_schema = 'mydb';",
+				Query: "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'mydb' ORDER BY table_name;",
 				Expected: []sql.Row{
-					{"visible"},
+					{"visible", "BASE TABLE"},
 				},
 			},
 			{
@@ -998,7 +1008,7 @@ var UserPrivTests = []UserPrivilegeTest{
 			{
 				User:  "tester",
 				Host:  "localhost",
-				Query: "SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema = 'mydb';",
+				Query: "SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema = 'mydb' ORDER BY table_name;",
 				Expected: []sql.Row{
 					{"visible"},
 				},
@@ -1040,6 +1050,83 @@ var UserPrivTests = []UserPrivilegeTest{
 				Host:     "localhost",
 				Query:    "SHOW TABLE STATUS FROM mydb LIKE 'hidden';",
 				Expected: []sql.Row{},
+			},
+			{
+				// Granting SELECT on a view makes that view (and not other views) visible in SHOW TABLES and information_schema.
+				User:     "root",
+				Host:     "localhost",
+				Query:    "GRANT SELECT ON mydb.visible_view TO tester@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SHOW FULL TABLES FROM mydb;/*with view grant*/",
+				Expected: []sql.Row{
+					{"visible", "BASE TABLE"},
+					{"visible_view", "VIEW"},
+				},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'mydb' ORDER BY table_name;/*with view grant*/",
+				Expected: []sql.Row{
+					{"visible", "BASE TABLE"},
+					{"visible_view", "VIEW"},
+				},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema = 'mydb' ORDER BY table_name;/*with view grant*/",
+				Expected: []sql.Row{
+					{"visible"},
+					{"visible_view"},
+				},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "REVOKE SELECT ON mydb.visible_view FROM tester@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SHOW FULL TABLES FROM mydb;/*after view revoke*/",
+				Expected: []sql.Row{
+					{"visible", "BASE TABLE"},
+				},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'mydb' ORDER BY table_name;/*after view revoke*/",
+				Expected: []sql.Row{
+					{"visible", "BASE TABLE"},
+				},
+			},
+			{
+				User:  "tester",
+				Host:  "localhost",
+				Query: "SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema = 'mydb' ORDER BY table_name;/*after view revoke*/",
+				Expected: []sql.Row{
+					{"visible"},
+				},
+			},
+			{
+				// Similar-table suggestion on a missing table must not leak unauthorized table names.
+				User:     "root",
+				Host:     "localhost",
+				Query:    "GRANT SELECT ON mydb.hidde TO tester@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:           "tester",
+				Host:           "localhost",
+				Query:          "SELECT * FROM mydb.hidde;",
+				ExpectedErrStr: "table not found: hidde",
 			},
 		},
 	},

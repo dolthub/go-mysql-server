@@ -390,8 +390,8 @@ func getRowsFromViews(ctx *sql.Context, catalog sql.Catalog, db DbWithNames, pri
 	}
 	privSetDb := privSet.Database(db.Database.Name())
 	for _, view := range views {
-		// TODO: figure out how auth works in this case
 		builder := planbuilder.New(ctx, catalog, nil)
+		builder.DisableAuth()
 		node, _, _, _, err := builder.Parse(view.CreateViewStatement, nil, false)
 		if err != nil {
 			continue // sometimes views contains views from other databases
