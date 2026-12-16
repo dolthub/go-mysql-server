@@ -2373,6 +2373,32 @@ var InsertScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		Dialect: "mysql",
+		Name:    "IGNORE does not allow NULL in a NOT NULL GEOMETRY column",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, g GEOMETRY NOT NULL);",
+			"INSERT INTO t VALUES (1, POINT(1, 1));",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "INSERT IGNORE INTO t VALUES (1, POINT(2, 2)) ON DUPLICATE KEY UPDATE g = NULL;",
+				ExpectedErr: sql.ErrNullNotIgnorable,
+			},
+			{
+				Query:       "INSERT IGNORE INTO t VALUES (2, POINT(2, 2)), (3, NULL);",
+				ExpectedErr: sql.ErrNullNotIgnorable,
+			},
+			{
+				Query:       "UPDATE IGNORE t SET g = NULL;",
+				ExpectedErr: sql.ErrNullNotIgnorable,
+			},
+			{
+				Query:    "SELECT id, ST_AsText(g) FROM t;",
+				Expected: []sql.Row{{1, "POINT(1 1)"}},
+			},
+		},
+	},
 }
 
 var InsertDuplicateKeyKeyless = []ScriptTest{

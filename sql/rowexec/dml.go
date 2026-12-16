@@ -728,7 +728,11 @@ func validateNullability(ctx *sql.Context, schema sql.Schema, row sql.Row, ignor
 		}
 
 		if ignore {
-			row[idx] = col.Type.Zero()
+			zero := col.Type.Zero()
+			if zero == nil {
+				return sql.ErrNullNotIgnorable.New(col.Name)
+			}
+			row[idx] = zero
 			_ = warnOnIgnorableError(ctx, row, sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)) // will always return nil
 			continue
 		}
