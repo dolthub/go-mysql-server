@@ -17,6 +17,7 @@ package function
 import (
 	"testing"
 
+	"github.com/cockroachdb/apd/v3"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/src-d/go-errors.v1"
 
@@ -109,6 +110,13 @@ func TestFormat(t *testing.T) {
 		{"float64 with loc=ur_PK", types.Float64, types.Int32, sql.NewRow(2409384.855, 4, "ur_PK"), "2,409,384.8550", nil},
 		{"float64 with loc=vi_VN", types.Float64, types.Int32, sql.NewRow(2409384.855, 4, "vi_VN"), "2.409.384,8550", nil},
 		{"float64 with loc=zh_CN", types.Float64, types.Int32, sql.NewRow(2409384.855, 4, "zh_CN"), "2,409,384.8550", nil},
+		{"uint64 beyond int64", types.Uint64, types.Int32, sql.NewRow(uint64(18446744073709551615), 2, nil), "18,446,744,073,709,551,615.00", nil},
+		{"uint64 beyond int64 with loc=en_IN", types.Uint64, types.Int32, sql.NewRow(uint64(18446744073709551615), 0, "en_IN"), "1,84,46,74,40,73,70,95,51,615", nil},
+		{"uint64 beyond int64 with loc=de_DE", types.Uint64, types.Int32, sql.NewRow(uint64(18446744073709551615), 1, "de_DE"), "18.446.744.073.709.551.615,0", nil},
+		{"int64 min", types.Int64, types.Int32, sql.NewRow(int64(-9223372036854775808), 2, nil), "-9,223,372,036,854,775,808.00", nil},
+		{"float64 beyond int64", types.Float64, types.Int32, sql.NewRow(1e19, 2, nil), "10,000,000,000,000,000,000.00", nil},
+		{"decimal rounds half away from zero", types.MustCreateDecimalType(10, 3), types.Int32, sql.NewRow(apd.New(12345, -3), 2, nil), "12.35", nil},
+		{"negative decimal rounds half away from zero", types.MustCreateDecimalType(10, 3), types.Int32, sql.NewRow(apd.New(-12345, -3), 2, nil), "-12.35", nil},
 		{"float64 with loc=zh_HK", types.Float64, types.Int32, sql.NewRow(2409384.855, 4, "zh_HK"), "2,409,384.8550", nil},
 		{"float64 with loc=zh_TW", types.Float64, types.Int32, sql.NewRow(2409384.855, 4, "zh_TW"), "2,409,384.8550", nil},
 		{"bad locale", types.Float64, types.Int32, sql.NewRow(2409384.855, 4, 123), "2,409,384.8550", nil},
