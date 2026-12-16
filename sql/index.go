@@ -222,9 +222,6 @@ const (
 	IndexUsing_Hash
 )
 
-// PrimaryIndexID is the standard ID for a table's primary key index.
-const PrimaryIndexID = "PRIMARY"
-
 // Index is the representation of an index, and also creates an IndexLookup when given a collection of ranges.
 type Index interface {
 	// ID returns the identifier of the index.

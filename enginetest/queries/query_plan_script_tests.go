@@ -1522,6 +1522,8 @@ WHERE sub.region = 'West';`,
 			`CREATE TABLE rs_t0 (id BIGINT PRIMARY KEY, val VARCHAR(32))`,
 			`CREATE TABLE rs_keyless (id BIGINT, val VARCHAR(32))`,
 			`INSERT INTO rs_keyless VALUES (0, 'a'), (1, 'b'), (2, 'c')`,
+			`CREATE TABLE rs_sec (id BIGINT, val VARCHAR(32), KEY idx_val (val))`,
+			`INSERT INTO rs_sec WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < 99) SELECT n, CONCAT('val-', n) FROM seq`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
@@ -1813,6 +1815,26 @@ WHERE sub.region = 'West';`,
 					"                 ├─ columns: [id]\n" +
 					"                 ├─ colSet: (1)\n" +
 					"                 └─ tableId: 1\n" +
+					"",
+			},
+			{
+				Query: `SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT id, val FROM rs_sec ORDER BY RAND() LIMIT 5) s`,
+				Expected: []sql.Row{
+					sql.Row{5, 5},
+				},
+				ExpectedPlan: "Project\n" +
+					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+					" └─ GroupBy\n" +
+					"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
+					"     ├─ group: \n" +
+					"     └─ SubqueryAlias\n" +
+					"         ├─ name: s\n" +
+					"         ├─ outerVisibility: false\n" +
+					"         ├─ isLateral: false\n" +
+					"         ├─ cacheable: false\n" +
+					"         ├─ colSet: (4,5)\n" +
+					"         ├─ tableId: 2\n" +
+					"         └─ RandomSample(rs_sec, idx_val, 5)\n" +
 					"",
 			},
 		},

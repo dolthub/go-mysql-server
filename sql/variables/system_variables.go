@@ -37,7 +37,7 @@ import (
 // DefaultSortBufferSize is the default byte size of [sort_buffer_size] (256 KiB).
 //
 // [sort_buffer_size]: https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_sort_buffer_size
-const DefaultSortBufferSize uint64 = 262144
+const DefaultSortBufferSize uint64 = 256 * 1024
 
 // systemVariableRegistry is the concrete system variable registry.
 type systemVariableRegistry struct {

@@ -59,9 +59,8 @@ const (
 	flattenDistinctId            // flattenDistinct
 	replaceMinMaxId              // replaceSortedMinMax
 	replaceIdxSortId             // replaceIdxSort
-	insertTopNId                 // insertTopNNodes
+	replaceLimitSortId           // replaceLimitSort
 	replaceIdxOrderByDistanceId  // replaceIdxOrderByDistance
-	replaceOrderByRandId         // replaceOrderByRand
 	applyHashInId                // applyHashIn
 	resolveInsertRowsId          // resolveInsertRows
 	applyTriggersId              // applyTriggers

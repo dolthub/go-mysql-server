@@ -335,7 +335,7 @@ func (idx *Index) Reversible(ctx *sql.Context) bool {
 
 // OrdinalCount implements [sql.OrdinalIndex].
 func (idx *Index) OrdinalCount(ctx *sql.Context) (uint64, bool, error) {
-	if idx.Tbl == nil || idx.Name != sql.PrimaryIndexID {
+	if idx.Tbl == nil || idx.IsSpatial() || idx.IsFullText() || idx.IsVector() {
 		return 0, false, nil
 	}
 	cnt, _, err := idx.Tbl.RowCount(ctx)
