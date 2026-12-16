@@ -146,7 +146,7 @@ func (a *AlterEvent) String() string {
 
 	if a.AlterComment {
 		if a.Comment != "" {
-			stmt = fmt.Sprintf("%s COMMENT %s", stmt, a.Comment)
+			stmt = fmt.Sprintf("%s COMMENT '%s'", stmt, sql.EscapeSpecialCharactersInComment(a.Comment))
 		}
 	}
 

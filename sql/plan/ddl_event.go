@@ -159,7 +159,7 @@ func (c *CreateEvent) String() string {
 
 	comment := ""
 	if c.Comment != "" {
-		comment = fmt.Sprintf(" COMMENT '%s'", c.Comment)
+		comment = fmt.Sprintf(" COMMENT '%s'", sql.EscapeSpecialCharactersInComment(c.Comment))
 	}
 
 	return fmt.Sprintf("CREATE%s EVENT %s %s%s%s%s DO %s",

@@ -2930,6 +2930,33 @@ FROM ((SELECT 1 as found FROM information_schema.tables WHERE table_schema = 'te
 		},
 	},
 	{
+		Name: "default event DEFINER escapes backticks in the account name",
+		SetUpScript: []string{
+			"CREATE USER 'a`b'@localhost;",
+			"GRANT ALL ON mydb.* TO 'a`b'@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "a`b",
+				Host:     "localhost",
+				Query:    "CREATE EVENT mydb.e ON SCHEDULE AT '2037-01-01 00:00:00' DISABLE DO SELECT 1;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT event_name, definer FROM information_schema.events;",
+				Expected: []sql.Row{{"e", "`a``b`@`localhost`"}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SHOW CREATE EVENT mydb.e;",
+				Expected: []sql.Row{{"e", "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION", "SYSTEM", "CREATE DEFINER = `a``b`@`localhost` EVENT `e` ON SCHEDULE AT '2037-01-01 00:00:00' ON COMPLETION NOT PRESERVE DISABLE DO SELECT 1", "utf8mb4", "utf8mb4_0900_bin", "utf8mb4_0900_bin"}},
+			},
+		},
+	},
+	{
 		Name: "CREATE and ALTER EVENT require SUPER to name another account as DEFINER",
 		SetUpScript: []string{
 			"CREATE USER tester@localhost;",
