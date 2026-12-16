@@ -68,7 +68,8 @@ func TestConcatMaxAllowedPacket(t *testing.T) {
 		{"over limit", []sql.Expression{lit(strings.Repeat("a", 1000)), lit(strings.Repeat("b", 25))}, nil, true},
 		{"multi-byte at limit", []sql.Expression{lit(strings.Repeat("é", 500)), lit(strings.Repeat("é", 12))}, strings.Repeat("é", 512), false},
 		{"multi-byte over limit counts bytes", []sql.Expression{lit(strings.Repeat("é", 512)), lit("x")}, nil, true},
-		{"null argument returns null without warning", []sql.Expression{lit(strings.Repeat("a", 2000)), lit(nil)}, nil, false},
+		{"null argument after limit exceeded warns", []sql.Expression{lit(strings.Repeat("a", 1000)), lit(strings.Repeat("b", 25)), lit(nil)}, nil, true},
+		{"null argument before limit exceeded does not warn", []sql.Expression{lit(strings.Repeat("a", 1000)), lit(nil), lit(strings.Repeat("b", 25))}, nil, false},
 	}
 
 	for _, tt := range testCases {
