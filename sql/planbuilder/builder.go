@@ -60,6 +60,11 @@ type Builder struct {
 	// so that a generated column expression that references its own table errors instead of recursing forever.
 	virtualTables map[string]struct{}
 
+	// readSourceAuthType is the auth type, UPDATE or DELETE, that the parser gives every table named in the FROM of the
+	// multi-table UPDATE or DELETE being built. Those tables are checked for SELECT instead, and the tables written are
+	// checked once the targets are resolved.
+	readSourceAuthType string
+
 	// windowClause tracks whether we are currently building an expression
 	// inside a window clause (e.g. "window order by") or empty otherwise.
 	windowClause string
@@ -285,6 +290,7 @@ func (b *Builder) Reset() {
 	b.triggerCtx = nil
 	b.viewCtx = nil
 	b.nesting = 0
+	b.readSourceAuthType = ""
 	b.virtualTables = nil
 	b.skipVirtualColumnScans = false
 	b.qFlags = &sql.QueryFlags{}
