@@ -41,6 +41,7 @@ type applyJoin struct {
 // TODO decorrelate lhs too
 // TODO non-null-rejecting with dual table
 func unnestInSubqueries(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope, sel RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
+	return n, transform.SameTree, nil
 	if !qFlags.SubqueryIsSet() {
 		return n, transform.SameTree, nil
 	}
