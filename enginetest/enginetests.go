@@ -2622,6 +2622,39 @@ func TestStoredProcedures(t *testing.T, harness Harness) {
 				"DEFINER", "", "utf8mb4", "utf8mb4_0900_bin", "utf8mb4_0900_bin"},
 		}, nil, nil, nil)
 	})
+	t.Run("stored procedure that doesn't parse", func(t *testing.T) {
+		if IsServerEngine(e) {
+			t.Skip("the procedure is stored outside of the server's session")
+		}
+		ctx := NewContext(harness)
+		RunQueryWithContext(t, e, harness, ctx, "create procedure bp_ok() select 7")
+		// Store the procedure in a transaction, so that integrators that keep edits in the session's transaction persist it.
+		RunQueryWithContext(t, e, harness, ctx, "start transaction")
+		db, err := e.EngineAnalyzer().Catalog.Database(ctx, "mydb")
+		require.NoError(t, err)
+		require.NoError(t, db.(sql.StoredProcedureDatabase).SaveStoredProcedure(ctx, sql.StoredProcedureDetails{
+			Name: "bp_broken",
+			// Stored by a version whose parser accepted it.
+			CreateStatement: "create procedure bp_broken() select count(x.*) from mytable x",
+			CreatedAt:       time.Unix(0, 0).UTC(),
+			ModifiedAt:      time.Unix(0, 0).UTC(),
+		}))
+		RunQueryWithContext(t, e, harness, ctx, "commit")
+
+		brokenErr := "stored procedure mydb.bp_broken cannot be parsed: syntax error at position 46 near 'x'"
+		AssertErrWithCtx(t, e, harness, ctx, "call bp_broken()", nil, sql.ErrSyntaxError, brokenErr)
+		// Every database's procedures load for a CALL or a routine listing, so the broken procedure mustn't break those.
+		TestQueryWithContext(t, ctx, e, harness, "call bp_ok()", []sql.Row{{7}}, nil, nil, nil)
+		TestQueryWithContext(t, ctx, e, harness, "show procedure status", nil, nil, nil, nil)
+		ctx.SetCurrentDatabase("")
+		AssertErrWithCtx(t, e, harness, ctx, "call mydb.bp_broken()", nil, sql.ErrSyntaxError, brokenErr)
+		TestQueryWithContext(t, ctx, e, harness, "call mydb.bp_ok()", []sql.Row{{7}}, nil, nil, nil)
+		TestQueryWithContext(t, ctx, e, harness, "select routine_name from information_schema.routines where routine_schema = 'mydb' and routine_name like 'bp%'", nil, nil, nil, nil)
+		ctx.SetCurrentDatabase("mydb")
+
+		RunQueryWithContext(t, e, harness, ctx, "drop procedure bp_broken")
+		RunQueryWithContext(t, e, harness, ctx, "drop procedure bp_ok")
+	})
 }
 
 func TestEvents(t *testing.T, h Harness) {
