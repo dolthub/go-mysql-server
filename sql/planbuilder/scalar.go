@@ -33,6 +33,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression/function/json"
 	"github.com/dolthub/go-mysql-server/sql/fulltext"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/procedures"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -303,6 +304,19 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 		rf, err := f.NewInstance(b.ctx, args)
 		if err != nil {
 			b.handleErr(err)
+		}
+		if sfc, ok := rf.(*procedures.StoredFunctionCall); ok {
+			b.qFlags.Set(sql.QFlagStoredFunction)
+			if b.authEnabled {
+				auth := ast.AuthInformation{
+					AuthType:    authTypeExecuteFunction,
+					TargetType:  ast.AuthTargetType_Ignore,
+					TargetNames: []string{sfc.DatabaseName(), sfc.FunctionName()},
+				}
+				if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil {
+					b.handleErr(err)
+				}
+			}
 		}
 		if v.Over != nil && v.Distinct {
 			b.validateDistinctWindow(v, name, rf)

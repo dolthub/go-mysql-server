@@ -15,6 +15,7 @@
 package procedures
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -24,6 +25,32 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
+
+type defaultFunctionDbKey struct{}
+
+// WithFunctionDatabase returns a context whose default database for unqualified stored function
+// resolution is dbName (for example, when binding a view defined in another database or branch).
+func WithFunctionDatabase(ctx *sql.Context, dbName string) *sql.Context {
+	if ctx == nil || dbName == "" {
+		return ctx
+	}
+
+	return ctx.WithContext(context.WithValue(ctx.Context, defaultFunctionDbKey{}, dbName))
+}
+
+// FunctionDatabaseFromContext returns the overridden default database for unqualified stored function
+// resolution, or ctx.GetCurrentDatabase() if none is set.
+func FunctionDatabaseFromContext(ctx *sql.Context) string {
+	if ctx == nil {
+		return ""
+	}
+
+	if dbName, ok := ctx.Context.Value(defaultFunctionDbKey{}).(string); ok && dbName != "" {
+		return dbName
+	}
+
+	return ctx.GetCurrentDatabase()
+}
 
 // StoredFunctionParam represents a parameter of a stored function.
 type StoredFunctionParam struct {
@@ -136,11 +163,12 @@ func CompileStoredFunction(ctx *sql.Context, dbName string, sfd sql.StoredFuncti
 
 // StoredFunctionCall is a sql.Expression representing an invocation of a user-defined stored function.
 type StoredFunctionCall struct {
-	fn        *CompiledStoredFunction
-	args      []sql.Expression
-	runner    sql.StatementRunner
-	procs     sql.ExternalStoredProcedureProvider
-	qualified bool
+	fn         *CompiledStoredFunction
+	args       []sql.Expression
+	runner     sql.StatementRunner
+	procs      sql.ExternalStoredProcedureProvider
+	usedTables []TableRef
+	qualified  bool
 }
 
 var _ sql.Expression = (*StoredFunctionCall)(nil)
@@ -240,10 +268,23 @@ func (c *StoredFunctionCall) CollationCoercibility(ctx *sql.Context) (sql.Collat
 	return sql.Collation_binary, 5
 }
 
+// DatabaseName returns the defining database name for this stored function call.
+func (c *StoredFunctionCall) DatabaseName() string {
+	return c.fn.DbName
+}
+
 // SetStatementRunner implements InterpreterExpr.
 func (c *StoredFunctionCall) SetStatementRunner(ctx *sql.Context, runner sql.StatementRunner) sql.Expression {
 	cp := *c
 	cp.runner = runner
+	return &cp
+}
+
+// SetUsedTables attaches the normalized tables referenced by the invoking statement so DML inside
+// the function can reject writes to tables already in use by the caller.
+func (c *StoredFunctionCall) SetUsedTables(tables []TableRef) sql.Expression {
+	cp := *c
+	cp.usedTables = tables
 	return &cp
 }
 
@@ -271,7 +312,19 @@ func (c *StoredFunctionCall) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 		}
 	}
 
-	return CallFunction(ctx, c.runner, c.fn.DbName, c.fn.Name, params, c.fn.ReturnType, c.fn.Ops, c.procs)
+	return CallFunction(
+		ctx,
+		c.runner,
+		c.fn.DbName,
+		c.fn.Name,
+		c.fn.Definer,
+		c.fn.SecurityInvoker,
+		params,
+		c.fn.ReturnType,
+		c.fn.Ops,
+		c.procs,
+		c.usedTables,
+	)
 }
 
 // ResolveStoredFunction resolves a MySQL stored function from the given DatabaseProvider using the standard
@@ -283,7 +336,7 @@ func ResolveStoredFunction(ctx *sql.Context, pro sql.DatabaseProvider, schema, n
 
 	dbName := schema
 	if dbName == "" {
-		dbName = ctx.GetCurrentDatabase()
+		dbName = FunctionDatabaseFromContext(ctx)
 	}
 	if dbName == "" {
 		return nil, false

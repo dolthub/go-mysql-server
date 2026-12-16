@@ -135,6 +135,17 @@ func (iv *InterpreterVariable) ToAST() ast.Expr {
 				return ast.NewIntVal([]byte("1"))
 			}
 			return ast.NewIntVal([]byte("0"))
+		case float32:
+			return ast.NewIntVal([]byte(fmt.Sprintf("%d", int64(val))))
+		case float64:
+			return ast.NewIntVal([]byte(fmt.Sprintf("%d", int64(val))))
+		case *apd.Decimal:
+			if val != nil {
+				if i, err := val.Int64(); err == nil {
+					return ast.NewIntVal([]byte(fmt.Sprintf("%d", i)))
+				}
+			}
+			return ast.NewIntVal([]byte(fmt.Sprintf("%s", val)))
 		default:
 			return ast.NewIntVal([]byte(fmt.Sprintf("%d", val)))
 		}
@@ -193,7 +204,8 @@ type InterpreterScopeDetails struct {
 // the same as a stack in the traditional programming sense, but rather is a loose abstraction that serves the same
 // general purpose.
 type InterpreterStack struct {
-	stack *Stack[*InterpreterScopeDetails]
+	stack         *Stack[*InterpreterScopeDetails]
+	sessionParams map[string]struct{}
 }
 
 // NewInterpreterStack creates a new InterpreterStack.
@@ -211,6 +223,28 @@ func NewInterpreterStack() *InterpreterStack {
 	return &InterpreterStack{
 		stack: stack,
 	}
+}
+
+// RegisterSessionParam records a parameter name belonging to the currently executing procedure frame.
+func (is *InterpreterStack) RegisterSessionParam(name string) {
+	if is.sessionParams == nil {
+		is.sessionParams = make(map[string]struct{})
+	}
+	is.sessionParams[strings.ToLower(name)] = struct{}{}
+}
+
+// HasSessionParam returns whether name is a parameter belonging to the currently executing procedure frame.
+func (is *InterpreterStack) HasSessionParam(name string) bool {
+	if len(is.sessionParams) == 0 {
+		return false
+	}
+	_, ok := is.sessionParams[strings.ToLower(name)]
+	return ok
+}
+
+// Empty returns whether all scopes have been popped from this stack.
+func (is *InterpreterStack) Empty() bool {
+	return is.stack.Empty()
 }
 
 // Details returns the details for the current scope.

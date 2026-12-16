@@ -27,6 +27,10 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/plan"
 )
 
+// authTypeExecuteFunction is an internal authorization type used to check EXECUTE privileges
+// on resolved user-defined stored functions.
+const authTypeExecuteFunction = "EXECUTE_FUNCTION"
+
 // defaultAuthorizationQueryState contains query-specific state for defaultAuthorizationHandler.
 type defaultAuthorizationQueryState struct {
 	privSet mysql_db.PrivilegeSet
@@ -141,6 +145,21 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 		if err != nil {
 			return err
 		}
+	case authTypeExecuteFunction:
+		if len(auth.TargetNames) != 2 {
+			return fmt.Errorf("EXECUTE_FUNCTION expected 2 TargetNames")
+		}
+		dbName := h.authDatabaseName(ctx, auth.TargetNames[0])
+		fnName := auth.TargetNames[1]
+		if err = h.authCheckDatabaseTableNames(ctx, state, dbName, ""); err != nil {
+			return err
+		}
+		subject := sql.PrivilegeCheckSubject{
+			Database:    dbName,
+			Routine:     fnName,
+			IsProcedure: false,
+		}
+		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(subject, sql.PrivilegeType_Execute))
 	case ast.AuthType_CREATE:
 		privilegeTypes = []sql.PrivilegeType{sql.PrivilegeType_Create}
 	case ast.AuthType_CREATE_ROLE:

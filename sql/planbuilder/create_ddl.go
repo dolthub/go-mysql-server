@@ -280,6 +280,14 @@ func (b *Builder) buildCreateFunction(inScope *scope, subQuery string, fullQuery
 
 	b.validateCreateFunction(inScope, db.Name(), subQuery)
 
+	b.checkDefinerPrivilege(c.FunctionSpec.Definer)
+	createStmt := subQuery
+	if c.FunctionSpec.Definer == "" {
+		if definer := b.effectiveRoutineDefiner(); definer != "" {
+			createStmt = injectDefinerIntoCreateFunction(subQuery, definer)
+		}
+	}
+
 	funcName := c.FunctionSpec.FuncName.Name.String()
 	lowerName := strings.ToLower(funcName)
 	if _, isNative := b.cat.Function(b.ctx, "", lowerName); isNative {
@@ -295,7 +303,7 @@ func (b *Builder) buildCreateFunction(inScope *scope, subQuery string, fullQuery
 	now := time.Now()
 	sfd := sql.StoredFunctionDetails{
 		Name:            lowerName,
-		CreateStatement: subQuery,
+		CreateStatement: createStmt,
 		CreatedAt:       now,
 		ModifiedAt:      now,
 		SqlMode:         sql.LoadSqlMode(b.ctx).String(),
@@ -306,6 +314,28 @@ func (b *Builder) buildCreateFunction(inScope *scope, subQuery string, fullQuery
 	outScope = inScope.push()
 	outScope.node = plan.NewCreateFunction(db, sfd, bodyStr)
 	return outScope
+}
+
+func (b *Builder) effectiveRoutineDefiner() string {
+	if state, ok := b.authQueryState.(defaultAuthorizationQueryState); ok && state.user != nil {
+		return fmt.Sprintf("`%s`@`%s`", state.user.User, state.user.Host)
+	}
+	if b.ctx != nil && b.ctx.Session != nil {
+		client := b.ctx.Session.Client()
+		if client.User != "" {
+			return fmt.Sprintf("`%s`@`%s`", client.User, client.Address)
+		}
+	}
+	return ""
+}
+
+func injectDefinerIntoCreateFunction(stmt, definer string) string {
+	trimmed := strings.TrimLeft(stmt, " \t\r\n")
+	if len(trimmed) < len("CREATE") || !strings.EqualFold(trimmed[:len("CREATE")], "CREATE") {
+		return stmt
+	}
+	rest := trimmed[len("CREATE"):]
+	return "CREATE DEFINER=" + definer + rest
 }
 
 func (b *Builder) validateBlock(inScope *scope, stmts ast.Statements) {
@@ -386,6 +416,9 @@ func (b *Builder) validateStatement(inScope *scope, stmt ast.Statement) {
 				b.handleErr(err)
 			}
 			inScope.proc.AddHandler(nil)
+			if s.Handler.Statement != nil {
+				b.validateStatement(inScope, s.Handler.Statement)
+			}
 		}
 	case *ast.BeginEndBlock:
 		blockScope := inScope.push()
@@ -410,6 +443,13 @@ func (b *Builder) validateStatement(inScope *scope, stmt ast.Statement) {
 	case *ast.IfStatement:
 		for _, cond := range s.Conditions {
 			b.validateBlock(inScope, cond.Statements)
+		}
+		if s.Else != nil {
+			b.validateBlock(inScope, s.Else)
+		}
+	case *ast.CaseStatement:
+		for _, c := range s.Cases {
+			b.validateBlock(inScope, c.Statements)
 		}
 		if s.Else != nil {
 			b.validateBlock(inScope, s.Else)
@@ -444,6 +484,18 @@ func (b *Builder) validateStatement(inScope *scope, stmt ast.Statement) {
 	case *ast.Return:
 		if !b.qFlags.IsSet(sql.QFlagCreateFunction) {
 			b.handleErr(sql.ErrReturnOnlyAllowedInFunction.New())
+		}
+	case *ast.SetOp:
+		if b.qFlags.IsSet(sql.QFlagCreateFunction) && s.Into == nil {
+			b.handleErr(sql.ErrFunctionResultSetNotAllowed.New())
+		}
+	case *ast.ParenSelect:
+		if b.qFlags.IsSet(sql.QFlagCreateFunction) && s.GetInto() == nil {
+			b.handleErr(sql.ErrFunctionResultSetNotAllowed.New())
+		}
+	case *ast.Show, *ast.Explain, *ast.Analyze:
+		if b.qFlags.IsSet(sql.QFlagCreateFunction) {
+			b.handleErr(sql.ErrFunctionResultSetNotAllowed.New())
 		}
 	// limit validation
 	case *ast.Select:

@@ -1520,28 +1520,82 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
-		Name: "GRANT function privileges errors",
+		Name: "GRANT function privileges and EXECUTE / SQL SECURITY enforcement",
 		SetUpScript: []string{
+			"CREATE TABLE secret_tbl (id INT PRIMARY KEY, val VARCHAR(20));",
+			"INSERT INTO secret_tbl VALUES (1, 'top-secret');",
+			"CREATE USER owner@localhost;",
 			"CREATE USER tester1@localhost;",
+			"CREATE USER tester2@localhost;",
+			"GRANT CREATE ROUTINE, SELECT ON mydb.* TO owner@localhost;",
+			"GRANT EXECUTE ON FUNCTION mydb.func1 TO tester1@localhost;",
+			"GRANT EXECUTE ON mydb.* TO tester2@localhost;",
 		},
 		Assertions: []UserPrivilegeTestAssertion{
 			{
-				User:           "root",
-				Host:           "localhost",
-				Query:          "GRANT GRANT OPTION ON FUNCTION mydb.func1 TO tester1@localhost;",
-				ExpectedErrStr: "fine grain function permissions currently unsupported",
+				User:     "owner",
+				Host:     "localhost",
+				Query:    "CREATE FUNCTION mydb.func1() RETURNS VARCHAR(20) READS SQL DATA BEGIN DECLARE v VARCHAR(20); SELECT val INTO v FROM secret_tbl WHERE id = 1; RETURN v; END;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
-				User:           "root",
-				Host:           "localhost",
-				Query:          "GRANT EXECUTE ON FUNCTION mydb.func1 TO tester1@localhost;",
-				ExpectedErrStr: "fine grain function permissions currently unsupported",
+				User:     "owner",
+				Host:     "localhost",
+				Query:    "CREATE FUNCTION mydb.func2() RETURNS VARCHAR(20) READS SQL DATA SQL SECURITY INVOKER BEGIN DECLARE v VARCHAR(20); SELECT val INTO v FROM secret_tbl WHERE id = 1; RETURN v; END;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
-				User:           "root",
-				Host:           "localhost",
-				Query:          "GRANT ALTER ROUTINE ON FUNCTION mydb.func1 TO tester1@localhost;",
-				ExpectedErrStr: "fine grain function permissions currently unsupported",
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT Routine_name, Routine_type, proc_priv FROM mysql.procs_priv WHERE User = 'tester1'",
+				Expected: []sql.Row{{"func1", "FUNCTION", "Execute"}},
+			},
+			{
+				// tester1 has EXECUTE on func1 only; DEFINER mode lets owner's SELECT privilege read secret_tbl.
+				User:     "tester1",
+				Host:     "localhost",
+				Query:    "SELECT mydb.func1();",
+				Expected: []sql.Row{{"top-secret"}},
+			},
+			{
+				// tester1 lacks EXECUTE on func2.
+				User:        "tester1",
+				Host:        "localhost",
+				Query:       "SELECT mydb.func2();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				// tester2 has EXECUTE on mydb.* so func1 (DEFINER) succeeds.
+				User:     "tester2",
+				Host:     "localhost",
+				Query:    "SELECT mydb.func1();",
+				Expected: []sql.Row{{"top-secret"}},
+			},
+			{
+				// tester2 lacks SELECT on secret_tbl, so func2 (SQL SECURITY INVOKER) fails.
+				User:        "tester2",
+				Host:        "localhost",
+				Query:       "SELECT mydb.func2();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				// Non-SUPER user cannot specify another account as DEFINER.
+				User:        "owner",
+				Host:        "localhost",
+				Query:       "CREATE DEFINER='root'@'localhost' FUNCTION mydb.func3() RETURNS INT DETERMINISTIC RETURN 1;",
+				ExpectedErr: sql.ErrSpecificAccessDenied,
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "REVOKE EXECUTE ON FUNCTION mydb.func1 FROM tester1@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "tester1",
+				Host:        "localhost",
+				Query:       "SELECT mydb.func1();",
+				ExpectedErr: sql.ErrDatabaseAccessDeniedForUser,
 			},
 		},
 	},

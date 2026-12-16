@@ -289,7 +289,7 @@ END`,
 				Expected: []sql.Row{{
 					"f_meta",
 					"ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION",
-					"CREATE FUNCTION f_meta(a INT, b VARCHAR(10)) RETURNS VARCHAR(50) DETERMINISTIC COMMENT 'test comment' RETURN CONCAT(b, a)",
+					"CREATE DEFINER=`root`@`localhost` FUNCTION f_meta(a INT, b VARCHAR(10)) RETURNS VARCHAR(50) DETERMINISTIC COMMENT 'test comment' RETURN CONCAT(b, a)",
 					"utf8mb4",
 					"utf8mb4_0900_bin",
 					"utf8mb4_0900_bin",
@@ -373,6 +373,22 @@ END`,
 				ExpectedErr: sql.ErrFunctionResultSetNotAllowed,
 			},
 			{
+				Query:       `CREATE FUNCTION bad_union() RETURNS INT DETERMINISTIC BEGIN SELECT 1 UNION SELECT 2; RETURN 1; END`,
+				ExpectedErr: sql.ErrFunctionResultSetNotAllowed,
+			},
+			{
+				Query:       `CREATE FUNCTION bad_show() RETURNS INT DETERMINISTIC BEGIN SHOW TABLES; RETURN 1; END`,
+				ExpectedErr: sql.ErrFunctionResultSetNotAllowed,
+			},
+			{
+				Query:       `CREATE FUNCTION bad_paren_union() RETURNS INT DETERMINISTIC BEGIN (SELECT 1) UNION (SELECT 2); RETURN 1; END`,
+				ExpectedErr: sql.ErrFunctionResultSetNotAllowed,
+			},
+			{
+				Query:       `CREATE FUNCTION bad_explain() RETURNS INT DETERMINISTIC BEGIN EXPLAIN SELECT 1; RETURN 1; END`,
+				ExpectedErr: sql.ErrFunctionResultSetNotAllowed,
+			},
+			{
 				Query:       `CREATE PROCEDURE proc_with_return() BEGIN RETURN 1; END`,
 				ExpectedErr: sql.ErrReturnOnlyAllowedInFunction,
 			},
@@ -401,8 +417,175 @@ END`,
 				ExpectedErr: sql.ErrInvalidConstraintFunctionNotSupported,
 			},
 			{
+				Query:       `CREATE TABLE t_bad_gen (id INT PRIMARY KEY, x INT, y INT GENERATED ALWAYS AS (dup_fn() + x))`,
+				ExpectedErr: sql.ErrGeneratedColumnFunctionNotAllowed,
+			},
+			{
+				Query:       `CREATE TABLE t_bad_def (id INT PRIMARY KEY, x INT DEFAULT (dup_fn()))`,
+				ExpectedErr: sql.ErrDefaultValueFunctionNotAllowed,
+			},
+			{
+				Query:    `CREATE TABLE t_ok_alter (id INT PRIMARY KEY, x INT)`,
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       `ALTER TABLE t_ok_alter ADD COLUMN y INT GENERATED ALWAYS AS (dup_fn() + x)`,
+				ExpectedErr: sql.ErrGeneratedColumnFunctionNotAllowed,
+			},
+			{
+				Query:       `ALTER TABLE t_ok_alter ALTER COLUMN x SET DEFAULT (dup_fn())`,
+				ExpectedErr: sql.ErrDefaultValueFunctionNotAllowed,
+			},
+			{
 				Query:       `SHOW CREATE FUNCTION nonexistent_fn`,
 				ExpectedErr: sql.ErrStoredFunctionDoesNotExist,
+			},
+		},
+	},
+	{
+		Name: "Local variable defaults, RETURN handlers, and caller parameter isolation",
+		SetUpScript: []string{
+			`CREATE TABLE two_rows (id INT PRIMARY KEY, v INT)`,
+			`INSERT INTO two_rows VALUES (1, 10), (2, 20)`,
+			`CREATE TABLE src (id INT PRIMARY KEY, bucket INT, qty INT)`,
+			`INSERT INTO src VALUES (1, 2, 0), (2, 1, 0)`,
+			`CREATE FUNCTION default_expr_fn(n INT) RETURNS INT DETERMINISTIC
+BEGIN
+	DECLARE result INT DEFAULT n + 1;
+	RETURN result;
+END`,
+			`CREATE FUNCTION return_continue_handler() RETURNS INT READS SQL DATA
+BEGIN
+	DECLARE handled INT DEFAULT 0;
+	DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET handled = 1;
+	RETURN (SELECT v FROM two_rows);
+	RETURN handled;
+END`,
+			`CREATE FUNCTION return_exit_handler() RETURNS INT READS SQL DATA
+BEGIN
+	DECLARE EXIT HANDLER FOR SQLEXCEPTION RETURN -1;
+	RETURN (SELECT v FROM two_rows);
+END`,
+			`CREATE PROCEDURE callee_copy_bucket()
+BEGIN
+	UPDATE src SET qty = bucket;
+END`,
+			`CREATE PROCEDURE caller_with_bucket(IN bucket INT)
+BEGIN
+	CALL callee_copy_bucket();
+END`,
+			`CREATE FUNCTION fn_sum_bucket() RETURNS INT READS SQL DATA
+BEGIN
+	DECLARE total INT DEFAULT 0;
+	SELECT SUM(bucket) INTO total FROM src;
+	RETURN total;
+END`,
+			`CREATE PROCEDURE caller_calls_fn(IN bucket INT)
+BEGIN
+	SELECT fn_sum_bucket();
+END`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT default_expr_fn(20)`,
+				Expected: []sql.Row{{int32(21)}},
+			},
+			{
+				Query:    `SELECT return_continue_handler()`,
+				Expected: []sql.Row{{int32(1)}},
+			},
+			{
+				Query:    `SELECT return_exit_handler()`,
+				Expected: []sql.Row{{int32(-1)}},
+			},
+			{
+				Query:    `CALL caller_with_bucket(9)`,
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 2, Info: plan.UpdateInfo{Matched: 2, Updated: 2}}}},
+			},
+			{
+				Query:    `SELECT id, qty FROM src ORDER BY id`,
+				Expected: []sql.Row{{1, 2}, {2, 1}},
+			},
+			{
+				Query:    `CALL caller_calls_fn(9)`,
+				Expected: []sql.Row{{int32(3)}},
+			},
+		},
+	},
+	{
+		Name: "Reject writes to tables used by invoking statement and rollback nested CALL under autocommit",
+		SetUpScript: []string{
+			`CREATE TABLE inventory (id INT PRIMARY KEY, qty INT)`,
+			`INSERT INTO inventory VALUES (1, 9)`,
+			`CREATE TABLE audit_log (id INT PRIMARY KEY, msg VARCHAR(50))`,
+			`CREATE FUNCTION bump_qty(target_id INT) RETURNS INT MODIFIES SQL DATA
+BEGIN
+	UPDATE inventory SET qty = qty + 1 WHERE id = target_id;
+	RETURN 1;
+END`,
+			`CREATE FUNCTION read_qty(target_id INT) RETURNS INT READS SQL DATA
+BEGIN
+	DECLARE q INT;
+	SELECT qty INTO q FROM inventory WHERE id = target_id;
+	RETURN q;
+END`,
+			`CREATE FUNCTION log_id(target_id INT) RETURNS INT MODIFIES SQL DATA
+BEGIN
+	INSERT INTO audit_log VALUES (target_id, 'logged');
+	RETURN target_id;
+END`,
+			`CREATE PROCEDURE insert_audit_proc(p_id INT)
+BEGIN
+	INSERT INTO audit_log VALUES (p_id, 'from_proc');
+END`,
+			`CREATE FUNCTION call_proc_then_fail(p_id INT) RETURNS INT MODIFIES SQL DATA
+BEGIN
+	CALL insert_audit_proc(p_id);
+	SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'boom';
+	RETURN 1;
+END`,
+			`CREATE PROCEDURE update_inv_proc(target_id INT)
+BEGIN
+	UPDATE inventory SET qty = qty + 1 WHERE id = target_id;
+END`,
+			`CREATE FUNCTION bump_via_proc(target_id INT) RETURNS INT MODIFIES SQL DATA
+BEGIN
+	CALL update_inv_proc(target_id);
+	RETURN 1;
+END`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       `SELECT bump_qty(id) FROM inventory`,
+				ExpectedErr: sql.ErrTriggerTableInUse,
+			},
+			{
+				Query:       `SELECT bump_via_proc(id) FROM inventory`,
+				ExpectedErr: sql.ErrTriggerTableInUse,
+			},
+			{
+				Query:    `SELECT id, qty FROM inventory`,
+				Expected: []sql.Row{{1, 9}},
+			},
+			{
+				Query:    `SELECT read_qty(id) FROM inventory`,
+				Expected: []sql.Row{{int32(9)}},
+			},
+			{
+				Query:    `SELECT log_id(id) FROM inventory`,
+				Expected: []sql.Row{{int32(1)}},
+			},
+			{
+				Query:    `SELECT id, msg FROM audit_log ORDER BY id`,
+				Expected: []sql.Row{{1, "logged"}},
+			},
+			{
+				Query:          `SELECT call_proc_then_fail(99)`,
+				ExpectedErrStr: "boom (errno 1644) (sqlstate 45000)",
+			},
+			{
+				Query:    `SELECT id, msg FROM audit_log ORDER BY id`,
+				Expected: []sql.Row{{1, "logged"}},
 			},
 		},
 	},
