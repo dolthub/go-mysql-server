@@ -553,6 +553,16 @@ BEGIN
 	CALL update_inv_proc(target_id);
 	RETURN 1;
 END`,
+			`CREATE TABLE batch_ids (id INT PRIMARY KEY)`,
+			`INSERT INTO batch_ids VALUES (10), (20)`,
+			`CREATE FUNCTION log_then_fail_on_second(p_id INT) RETURNS INT MODIFIES SQL DATA
+BEGIN
+	INSERT INTO audit_log VALUES (p_id, 'batch');
+	IF p_id = 20 THEN
+		SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'second row failed';
+	END IF;
+	RETURN p_id;
+END`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
@@ -586,6 +596,70 @@ END`,
 			{
 				Query:    `SELECT id, msg FROM audit_log ORDER BY id`,
 				Expected: []sql.Row{{1, "logged"}},
+			},
+			{
+				Query:          `SELECT log_then_fail_on_second(id) FROM batch_ids ORDER BY id`,
+				ExpectedErrStr: "second row failed (errno 1644) (sqlstate 45000)",
+			},
+			{
+				Query:    `SELECT id, msg FROM audit_log ORDER BY id`,
+				Expected: []sql.Row{{1, "logged"}},
+			},
+		},
+	},
+	{
+		Name: "Cursors in stored functions",
+		SetUpScript: []string{
+			`CREATE TABLE cur_data (id INT PRIMARY KEY, v INT)`,
+			`INSERT INTO cur_data VALUES (1, 10), (2, 20), (3, 30)`,
+			`CREATE FUNCTION cur_early_return(skip_first INT) RETURNS INT READS SQL DATA
+BEGIN
+	DECLARE val INT DEFAULT 0;
+	DECLARE c CURSOR FOR SELECT v FROM cur_data ORDER BY id;
+	OPEN c;
+	FETCH c INTO val;
+	IF skip_first = 0 THEN
+		RETURN val;
+	END IF;
+	FETCH c INTO val;
+	RETURN val;
+END`,
+			`CREATE FUNCTION cur_signal_err() RETURNS INT READS SQL DATA
+BEGIN
+	DECLARE val INT DEFAULT 0;
+	DECLARE c CURSOR FOR SELECT v FROM cur_data ORDER BY id;
+	OPEN c;
+	FETCH c INTO val;
+	SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'cursor aborted';
+	RETURN val;
+END`,
+			`CREATE FUNCTION cur_nested_block() RETURNS INT READS SQL DATA
+BEGIN
+	DECLARE val INT DEFAULT 0;
+	BEGIN
+		DECLARE c CURSOR FOR SELECT v FROM cur_data ORDER BY id DESC;
+		OPEN c;
+		FETCH c INTO val;
+		RETURN val;
+	END;
+END`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT cur_early_return(0), cur_early_return(1)`,
+				Expected: []sql.Row{{int32(10), int32(20)}},
+			},
+			{
+				Query:          `SELECT cur_signal_err()`,
+				ExpectedErrStr: "cursor aborted (errno 1644) (sqlstate 45000)",
+			},
+			{
+				Query:    `SELECT cur_nested_block()`,
+				Expected: []sql.Row{{int32(30)}},
+			},
+			{
+				Query:    `SELECT id, cur_early_return(id - 1) FROM cur_data WHERE id <= 2 ORDER BY id`,
+				Expected: []sql.Row{{1, int32(10)}, {2, int32(20)}},
 			},
 		},
 	},
