@@ -317,8 +317,6 @@ func (c *StoredFunctionCall) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 		c.runner,
 		c.fn.DbName,
 		c.fn.Name,
-		c.fn.Definer,
-		c.fn.SecurityInvoker,
 		params,
 		c.fn.ReturnType,
 		c.fn.Ops,

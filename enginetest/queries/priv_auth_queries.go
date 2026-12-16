@@ -1520,7 +1520,7 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
-		Name: "GRANT function privileges and EXECUTE / SQL SECURITY enforcement",
+		Name: "GRANT function privileges and EXECUTE enforcement",
 		SetUpScript: []string{
 			"CREATE TABLE secret_tbl (id INT PRIMARY KEY, val VARCHAR(20));",
 			"INSERT INTO secret_tbl VALUES (1, 'top-secret');",
@@ -1535,13 +1535,13 @@ var UserPrivTests = []UserPrivilegeTest{
 			{
 				User:     "owner",
 				Host:     "localhost",
-				Query:    "CREATE FUNCTION mydb.func1() RETURNS VARCHAR(20) READS SQL DATA BEGIN DECLARE v VARCHAR(20); SELECT val INTO v FROM secret_tbl WHERE id = 1; RETURN v; END;",
+				Query:    "CREATE FUNCTION mydb.func1() RETURNS INT DETERMINISTIC RETURN 42;",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
 				User:     "owner",
 				Host:     "localhost",
-				Query:    "CREATE FUNCTION mydb.func2() RETURNS VARCHAR(20) READS SQL DATA SQL SECURITY INVOKER BEGIN DECLARE v VARCHAR(20); SELECT val INTO v FROM secret_tbl WHERE id = 1; RETURN v; END;",
+				Query:    "CREATE FUNCTION mydb.func2() RETURNS VARCHAR(20) READS SQL DATA BEGIN DECLARE v VARCHAR(20); SELECT val INTO v FROM secret_tbl WHERE id = 1; RETURN v; END;",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
@@ -1551,11 +1551,11 @@ var UserPrivTests = []UserPrivilegeTest{
 				Expected: []sql.Row{{"func1", "FUNCTION", "Execute"}},
 			},
 			{
-				// tester1 has EXECUTE on func1 only; DEFINER mode lets owner's SELECT privilege read secret_tbl.
+				// tester1 has EXECUTE on func1.
 				User:     "tester1",
 				Host:     "localhost",
 				Query:    "SELECT mydb.func1();",
-				Expected: []sql.Row{{"top-secret"}},
+				Expected: []sql.Row{{int32(42)}},
 			},
 			{
 				// tester1 lacks EXECUTE on func2.
@@ -1565,25 +1565,18 @@ var UserPrivTests = []UserPrivilegeTest{
 				ExpectedErr: sql.ErrPrivilegeCheckFailed,
 			},
 			{
-				// tester2 has EXECUTE on mydb.* so func1 (DEFINER) succeeds.
+				// tester2 has EXECUTE on mydb.*, so scalar func1 succeeds.
 				User:     "tester2",
 				Host:     "localhost",
 				Query:    "SELECT mydb.func1();",
-				Expected: []sql.Row{{"top-secret"}},
+				Expected: []sql.Row{{int32(42)}},
 			},
 			{
-				// tester2 lacks SELECT on secret_tbl, so func2 (SQL SECURITY INVOKER) fails.
+				// Stored functions execute with caller privileges (like stored procedures), so tester2 lacks SELECT on secret_tbl.
 				User:        "tester2",
 				Host:        "localhost",
 				Query:       "SELECT mydb.func2();",
 				ExpectedErr: sql.ErrPrivilegeCheckFailed,
-			},
-			{
-				// Non-SUPER user cannot specify another account as DEFINER.
-				User:        "owner",
-				Host:        "localhost",
-				Query:       "CREATE DEFINER='root'@'localhost' FUNCTION mydb.func3() RETURNS INT DETERMINISTIC RETURN 1;",
-				ExpectedErr: sql.ErrSpecificAccessDenied,
 			},
 			{
 				User:     "root",

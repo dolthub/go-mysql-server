@@ -934,8 +934,6 @@ func CallFunction(
 	runner sql.StatementRunner,
 	dbName string,
 	fnName string,
-	definer string,
-	securityInvoker bool,
 	params []FunctionParamValue,
 	returnType sql.Type,
 	statements []*InterpreterOperation,
@@ -1014,22 +1012,6 @@ func CallFunction(
 		if dbName != "" && !strings.EqualFold(prevDb, dbName) {
 			ctx.SetCurrentDatabase(dbName)
 			defer ctx.SetCurrentDatabase(prevDb)
-		}
-
-		// Honor SQL SECURITY DEFINER (default) by running the function body under the definer account.
-		if !securityInvoker && definer != "" && ctx.Session != nil {
-			if defUser, defHost, ok := parseDefinerAccount(definer); ok {
-				prevClient := ctx.Session.Client()
-				defClient := prevClient
-				defClient.User = defUser
-				defClient.Address = defHost
-				ctx.Session.SetClient(defClient)
-				ctx.Session.SetPrivilegeSet(nil, 0)
-				defer func() {
-					ctx.Session.SetClient(prevClient)
-					ctx.Session.SetPrivilegeSet(nil, 0)
-				}()
-			}
 		}
 
 		stack := NewInterpreterStack()
@@ -1131,59 +1113,6 @@ func isResultSetStatement(stmt ast.Statement) bool {
 	default:
 		return false
 	}
-}
-
-func parseDefinerAccount(definer string) (user, host string, ok bool) {
-	definer = strings.TrimSpace(definer)
-	if definer == "" {
-		return "", "", false
-	}
-
-	// Find the unquoted '@' separator (from the right, since usernames can contain '@').
-	atIdx := -1
-	inBacktick := false
-	inQuote := false
-	for i := 0; i < len(definer); i++ {
-		switch definer[i] {
-		case '`':
-			if !inQuote {
-				inBacktick = !inBacktick
-			}
-		case '\'':
-			if !inBacktick {
-				inQuote = !inQuote
-			}
-		case '@':
-			if !inBacktick && !inQuote {
-				atIdx = i
-			}
-		}
-	}
-	if atIdx < 0 {
-		return "", "", false
-	}
-
-	unquote := func(s string) string {
-		s = strings.TrimSpace(s)
-		if len(s) >= 2 && s[0] == '`' && s[len(s)-1] == '`' {
-			return strings.ReplaceAll(s[1:len(s)-1], "``", "`")
-		}
-		if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
-			return strings.ReplaceAll(s[1:len(s)-1], "''", "'")
-		}
-		return s
-	}
-
-	user = unquote(definer[:atIdx])
-	host = unquote(definer[atIdx+1:])
-	if user == "" {
-		return "", "", false
-	}
-	if host == "" {
-		host = "%"
-	}
-
-	return user, host, true
 }
 
 func checkDMLAgainstActiveTables(ctx *sql.Context, defaultDb string, stmt ast.Statement) error {
