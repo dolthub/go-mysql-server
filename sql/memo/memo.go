@@ -15,9 +15,11 @@
 package memo
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"iter"
+	"math"
 	"slices"
 	"strings"
 
@@ -27,7 +29,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/transform"
 )
 
-type GroupId uint16
+type GroupId uint32
 type TableId uint16
 
 type TableAndColumn struct {
@@ -47,7 +49,7 @@ type Memo struct {
 	scope      *plan.Scope
 	TableProps *tableProps
 	QFlags     *sql.QueryFlags
-	cnt        uint16
+	cnt        uint32
 	Debug      bool
 	Tracer     *TraceLogger
 }
@@ -63,6 +65,10 @@ func NewMemo(ctx *sql.Context, stats sql.StatsProvider, s *plan.Scope, cost Cost
 		Tracer:     &TraceLogger{},
 	}
 }
+
+// ErrTooManyGroups is raised when a memo would need more groups than it can
+// assign distinct ids to.
+var ErrTooManyGroups = errors.New("join too complex to plan: too many memo groups")
 
 type MemoErr struct {
 	Err error
@@ -99,6 +105,10 @@ func (m *Memo) SessionHints(ctx *sql.Context) (hints []Hint) {
 // and scalar expressions, replacing references with a pointer. Currently
 // a hacky format to quickly support memoizing join trees.
 func (m *Memo) NewExprGroup(ctx *sql.Context, rel exprType) *ExprGroup {
+	// Group ids must be unique; ExprGroup.children and DfsRel dedupe by id.
+	if m.cnt == math.MaxUint32 {
+		m.HandleErr(ErrTooManyGroups)
+	}
 	m.cnt++
 	id := GroupId(m.cnt)
 	grp := newExprGroup(ctx, m, id, rel)
@@ -624,6 +634,8 @@ func (m *Memo) SetJoinOp(op HintType, left, right string) {
 var _ fmt.Stringer = (*Memo)(nil)
 
 func (m *Memo) String() string {
+	// Group ids start at 1 (NewExprGroup increments cnt before using it), so
+	// group g is stored at exprs[g.Id-1].
 	exprs := make([]string, m.cnt)
 	groups := make([]*ExprGroup, 0)
 	if m.root != nil {
@@ -634,10 +646,10 @@ func (m *Memo) String() string {
 	for len(groups) > 0 {
 		newGroups := make([]*ExprGroup, 0)
 		for _, g := range groups {
-			if exprs[int(TableIdForSource(g.Id))] != "" {
+			if exprs[int(g.Id)-1] != "" {
 				continue
 			}
-			exprs[int(TableIdForSource(g.Id))] = g.String()
+			exprs[int(g.Id)-1] = g.String()
 			newGroups = slices.AppendSeq(newGroups, g.children)
 		}
 		groups = newGroups
@@ -663,6 +675,8 @@ func (m *Memo) LogCostDebugString() {
 		return
 	}
 
+	// Group ids start at 1 (NewExprGroup increments cnt before using it), so
+	// group g is stored at exprs[g.Id-1].
 	exprs := make([]string, m.cnt)
 	groups := make([]*ExprGroup, 0)
 
@@ -677,7 +691,7 @@ func (m *Memo) LogCostDebugString() {
 	for len(groups) > 0 {
 		newGroups := make([]*ExprGroup, 0)
 		for _, g := range groups {
-			if exprs[int(TableIdForSource(g.Id))] != "" {
+			if exprs[int(g.Id)-1] != "" {
 				continue
 			}
 
@@ -686,7 +700,7 @@ func (m *Memo) LogCostDebugString() {
 				prefix = "    "
 			}
 
-			exprs[int(TableIdForSource(g.Id))] = g.CostTreeString(prefix)
+			exprs[int(g.Id)-1] = g.CostTreeString(prefix)
 			newGroups = slices.AppendSeq(newGroups, g.children)
 		}
 		groups = newGroups
