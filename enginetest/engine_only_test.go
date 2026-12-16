@@ -1349,10 +1349,10 @@ type closeCountingTable struct {
 	closed int
 }
 
-func (ct *closeCountingTable) Name() string               { return ct.name }
-func (ct *closeCountingTable) String() string             { return ct.name }
+func (ct *closeCountingTable) Name() string                     { return ct.name }
+func (ct *closeCountingTable) String() string                   { return ct.name }
 func (ct *closeCountingTable) Schema(_ *sql.Context) sql.Schema { return ct.schema }
-func (ct *closeCountingTable) Collation() sql.CollationID { return sql.Collation_Default }
+func (ct *closeCountingTable) Collation() sql.CollationID       { return sql.Collation_Default }
 
 type closeCountingDB struct {
 	*memory.Database
