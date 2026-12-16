@@ -455,6 +455,12 @@ func (h *directDuplicateKeyHandler) update(ctx *sql.Context, oldRow, newRow sql.
 		}
 	}
 
+	// Deferred defaults only apply to the inserted row, not to an explicit NULL assignment.
+	err = validateNullability(ctx, i.schema, evalRow, i.ignore, sets.FastIntSet{})
+	if err != nil {
+		return nil, i.ignoreOrClose(ctx, newRow, err)
+	}
+
 	// TODO: we don't need to evaluate checks and perform the update if the oldRow and evalRow are the same. But doing
 	//  the sameness check with oldRow.Equals can be expensive too and we don't want to be doing it unnecessarily
 	// Should revaluate the check conditions.
