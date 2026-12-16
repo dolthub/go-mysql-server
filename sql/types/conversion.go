@@ -142,6 +142,37 @@ func allowsCharSet(sqlType query.Type) bool {
 
 var ErrCharacterSetOnInvalidType = errors.NewKind("Only character columns, enums, and sets can have a CHARACTER SET option")
 
+// zerofillIntegerType returns the type of an integer column declared ZEROFILL, which is unsigned and keeps its display
+// width. It returns false if |ct| is not an integer type.
+func zerofillIntegerType(ct *sqlparser.ColumnType) (sql.Type, bool, error) {
+	var baseType query.Type
+	switch strings.ToLower(ct.Type) {
+	case "tinyint":
+		baseType = sqltypes.Uint8
+	case "smallint":
+		baseType = sqltypes.Uint16
+	case "mediumint":
+		baseType = sqltypes.Uint24
+	case "int", "integer":
+		baseType = sqltypes.Uint32
+	case "bigint":
+		baseType = sqltypes.Uint64
+	default:
+		return nil, false, nil
+	}
+
+	displayWidth := 0
+	if ct.Length != nil {
+		var err error
+		displayWidth, err = strconv.Atoi(string(ct.Length.Val))
+		if err != nil {
+			return nil, true, fmt.Errorf("unable to parse display width value: %w", err)
+		}
+	}
+	t, err := CreateZerofillNumberType(baseType, displayWidth)
+	return t, true, err
+}
+
 // ColumnTypeToType gets the column type using the column definition.
 func ColumnTypeToType(ct *sqlparser.ColumnType) (sql.Type, error) {
 	if resolvedType, ok := ct.ResolvedType.(sql.Type); ok {
@@ -156,6 +187,12 @@ func ColumnTypeToType(ct *sqlparser.ColumnType) (sql.Type, error) {
 	collate := ct.Collate
 	if IsBinary(sqlType) && collate == "" {
 		collate = sql.Collation_binary.Name()
+	}
+
+	if ct.Zerofill {
+		if t, ok, err := zerofillIntegerType(ct); ok || err != nil {
+			return t, err
+		}
 	}
 
 	switch strings.ToLower(ct.Type) {
@@ -633,6 +670,8 @@ func generalizeNumberTypes(a, b sql.Type) sql.Type {
 // TODO: Create and handle "Illegal mix of collations" error
 // TODO: Handle extended types, like DoltgresType
 func GeneralizeTypes(a, b sql.Type) sql.Type {
+	// MySQL doesn't keep ZEROFILL in the result of an expression that combines types, even of two ZEROFILL columns.
+	a, b = WithoutZerofill(a), WithoutZerofill(b)
 	if a != nil && b != nil && a.Equals(b) {
 		return a
 	}

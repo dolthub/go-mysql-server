@@ -227,6 +227,7 @@ func cmpRetType(ctx *sql.Context, args ...sql.Expression) (sql.Type, sql.Type, e
 		if svt, ok := argType.(sql.SystemVariableType); ok {
 			argType = svt.UnderlyingType()
 		}
+		argType = types.WithoutZerofill(argType)
 
 		switch {
 		// If ANY argument is NULL, the resulting type will be NULL

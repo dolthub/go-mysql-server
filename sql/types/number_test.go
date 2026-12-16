@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/values"
 )
 
 func TestNumberCompare(t *testing.T) {
@@ -100,18 +101,18 @@ func TestNumberCreate(t *testing.T) {
 		expectedType NumberTypeImpl_
 		expectedErr  bool
 	}{
-		{sqltypes.Int8, NumberTypeImpl_{sqltypes.Int8, 0}, false},
-		{sqltypes.Int16, NumberTypeImpl_{sqltypes.Int16, 0}, false},
-		{sqltypes.Int24, NumberTypeImpl_{sqltypes.Int24, 0}, false},
-		{sqltypes.Int32, NumberTypeImpl_{sqltypes.Int32, 0}, false},
-		{sqltypes.Int64, NumberTypeImpl_{sqltypes.Int64, 0}, false},
-		{sqltypes.Uint8, NumberTypeImpl_{sqltypes.Uint8, 0}, false},
-		{sqltypes.Uint16, NumberTypeImpl_{sqltypes.Uint16, 0}, false},
-		{sqltypes.Uint24, NumberTypeImpl_{sqltypes.Uint24, 0}, false},
-		{sqltypes.Uint32, NumberTypeImpl_{sqltypes.Uint32, 0}, false},
-		{sqltypes.Uint64, NumberTypeImpl_{sqltypes.Uint64, 0}, false},
-		{sqltypes.Float32, NumberTypeImpl_{sqltypes.Float32, 0}, false},
-		{sqltypes.Float64, NumberTypeImpl_{sqltypes.Float64, 0}, false},
+		{sqltypes.Int8, NumberTypeImpl_{baseType: sqltypes.Int8}, false},
+		{sqltypes.Int16, NumberTypeImpl_{baseType: sqltypes.Int16}, false},
+		{sqltypes.Int24, NumberTypeImpl_{baseType: sqltypes.Int24}, false},
+		{sqltypes.Int32, NumberTypeImpl_{baseType: sqltypes.Int32}, false},
+		{sqltypes.Int64, NumberTypeImpl_{baseType: sqltypes.Int64}, false},
+		{sqltypes.Uint8, NumberTypeImpl_{baseType: sqltypes.Uint8}, false},
+		{sqltypes.Uint16, NumberTypeImpl_{baseType: sqltypes.Uint16}, false},
+		{sqltypes.Uint24, NumberTypeImpl_{baseType: sqltypes.Uint24}, false},
+		{sqltypes.Uint32, NumberTypeImpl_{baseType: sqltypes.Uint32}, false},
+		{sqltypes.Uint64, NumberTypeImpl_{baseType: sqltypes.Uint64}, false},
+		{sqltypes.Float32, NumberTypeImpl_{baseType: sqltypes.Float32}, false},
+		{sqltypes.Float64, NumberTypeImpl_{baseType: sqltypes.Float64}, false},
 	}
 
 	for _, test := range tests {
@@ -2237,4 +2238,80 @@ func TestConvertValueToFloat64(t *testing.T) {
 			require.InEpsilonf(t, test.exp, res, epsilon, fmt.Sprintf("Actual is: %v", res))
 		})
 	}
+}
+
+func TestZerofillNumberType(t *testing.T) {
+	tests := []struct {
+		baseType     query.Type
+		displayWidth int
+		str          string
+		length       uint32
+		val          any
+		padded       string
+	}{
+		// A signed type becomes unsigned, and a display width of 0 uses the type's default width.
+		{baseType: sqltypes.Int8, displayWidth: 0, str: "tinyint(3) unsigned zerofill", length: 3, val: uint8(5), padded: "005"},
+		{baseType: sqltypes.Uint8, displayWidth: 1, str: "tinyint(1) unsigned zerofill", length: 1, val: uint8(5), padded: "5"},
+		{baseType: sqltypes.Int16, displayWidth: 0, str: "smallint(5) unsigned zerofill", length: 5, val: uint16(42), padded: "00042"},
+		{baseType: sqltypes.Uint24, displayWidth: 0, str: "mediumint(8) unsigned zerofill", length: 8, val: uint32(42), padded: "00000042"},
+		{baseType: sqltypes.Uint32, displayWidth: 11, str: "int(11) unsigned zerofill", length: 11, val: uint32(42), padded: "00000000042"},
+		{baseType: sqltypes.Int64, displayWidth: 0, str: "bigint(20) unsigned zerofill", length: 20, val: uint64(7), padded: "00000000000000000007"},
+		// A value with more digits than the display width isn't truncated.
+		{baseType: sqltypes.Uint32, displayWidth: 4, str: "int(4) unsigned zerofill", length: 4, val: uint32(123456), padded: "123456"},
+		{baseType: sqltypes.Uint32, displayWidth: 4, str: "int(4) unsigned zerofill", length: 4, val: uint32(0), padded: "0000"},
+	}
+
+	for _, test := range tests {
+		t.Run(fmt.Sprintf("%s %v", test.str, test.val), func(t *testing.T) {
+			ctx := sql.NewEmptyContext()
+			typ, err := CreateZerofillNumberType(test.baseType, test.displayWidth)
+			require.NoError(t, err)
+			assert.True(t, IsZerofill(typ))
+			assert.True(t, IsUnsigned(typ))
+			assert.Equal(t, test.str, typ.String())
+			assert.Equal(t, test.length, typ.MaxTextResponseByteLength(ctx))
+
+			val, err := typ.SQL(ctx, nil, test.val)
+			require.NoError(t, err)
+			assert.Equal(t, test.padded, val.ToString())
+
+			nullVal, err := typ.SQL(ctx, nil, nil)
+			require.NoError(t, err)
+			assert.True(t, nullVal.IsNull())
+
+			converted, _, err := typ.Convert(ctx, test.val)
+			require.NoError(t, err)
+			var encoded []byte
+			switch v := converted.(type) {
+			case uint8:
+				encoded = values.WriteUint8(make([]byte, values.Uint8Size), v)
+			case uint16:
+				encoded = values.WriteUint16(make([]byte, values.Uint16Size), v)
+			case uint32:
+				// values.ReadUint24 reads a 4-byte value.
+				encoded = values.WriteUint32(make([]byte, values.Uint32Size), v)
+			case uint64:
+				encoded = values.WriteUint64(make([]byte, values.Uint64Size), v)
+			}
+			val, err = typ.(sql.ValueType).SQLValue(ctx, sql.Value{Val: encoded, Typ: typ.Type()}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, test.padded, val.ToString())
+
+			plain := WithoutZerofill(typ)
+			assert.False(t, IsZerofill(plain))
+			assert.Equal(t, NumberTypeImpl_{baseType: typ.Type()}, plain)
+			val, err = plain.SQL(ctx, nil, test.val)
+			require.NoError(t, err)
+			assert.Equal(t, fmt.Sprint(test.val), val.ToString())
+		})
+	}
+
+	t.Run("invalid", func(t *testing.T) {
+		_, err := CreateZerofillNumberType(sqltypes.Float64, 0)
+		assert.Error(t, err)
+		_, err = CreateZerofillNumberType(sqltypes.Uint32, MaxDisplayWidth+1)
+		assert.Error(t, err)
+		assert.False(t, IsZerofill(Uint32))
+		assert.Equal(t, Uint32, WithoutZerofill(Uint32))
+	})
 }

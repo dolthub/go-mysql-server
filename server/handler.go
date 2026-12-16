@@ -1278,6 +1278,9 @@ func schemaToFields(ctx *sql.Context, s sql.Schema) []*querypb.Field {
 		if types.IsUnsigned(c.Type) {
 			flags = flags | querypb.MySqlFlag_UNSIGNED_FLAG
 		}
+		if types.IsZerofill(c.Type) {
+			flags = flags | querypb.MySqlFlag_ZEROFILL_FLAG
+		}
 
 		fields[i] = &querypb.Field{
 			Name:         c.Name,

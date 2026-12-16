@@ -1817,6 +1817,11 @@ func getPkOrdinals(ts *ast.TableSpec) []int {
 // columnDefinitionToColumn returns the sql.Column for the column definition given, as part of a create table
 // statement. Defaults and generated expressions must be handled separately.
 func (b *Builder) columnDefinitionToColumn(inScope *scope, cd *ast.ColumnDefinition, indexes []*ast.IndexDefinition) *sql.Column {
+	if cd.Type.Zerofill && cd.Type.Length != nil {
+		if width, err := strconv.Atoi(string(cd.Type.Length.Val)); err == nil && width > types.MaxDisplayWidth {
+			b.handleErr(sql.ErrTooBigDisplayWidth.New(cd.Name.String(), types.MaxDisplayWidth))
+		}
+	}
 	internalTyp, err := types.ColumnTypeToType(&cd.Type)
 	if err != nil {
 		b.handleErr(err)

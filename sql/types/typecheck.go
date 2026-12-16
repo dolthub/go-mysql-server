@@ -272,6 +272,7 @@ func IsUnsigned(t sql.Type) bool {
 	if svt, ok := t.(sql.SystemVariableType); ok {
 		t = svt.UnderlyingType()
 	}
+	t = WithoutZerofill(t)
 	return t == Uint8 || t == Uint16 || t == Uint24 || t == Uint32 || t == Uint64 ||
 		extendedTypeKindIn(t, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64)
 }

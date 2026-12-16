@@ -698,6 +698,99 @@ var CreateTableScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12664
+		Name: "zerofill integer columns",
+		SetUpScript: []string{
+			"create table z (pk int primary key, a tinyint(1) unsigned zerofill not null default 0, c int(11) unsigned zerofill, e bigint(20) zerofill, f int zerofill, g smallint(3) zerofill, h mediumint zerofill, w int(255) zerofill);",
+			"insert into z values (1, 5, 42, 7, 3, 12345, 8, 9);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// ZEROFILL makes a column unsigned, and keeps its display width, defaulting to the digits of the
+				// type's largest value. TINYINT(1) ZEROFILL is not a boolean.
+				Query: "show full columns from z;",
+				Expected: []sql.Row{
+					{"pk", "int", nil, "NO", "PRI", nil, "", "", ""},
+					{"a", "tinyint(1) unsigned zerofill", nil, "NO", "", "0", "", "", ""},
+					{"c", "int(11) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"e", "bigint(20) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"f", "int(10) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"g", "smallint(3) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"h", "mediumint(8) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"w", "int(255) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+				},
+			},
+			{
+				Query: "show create table z;",
+				Expected: []sql.Row{{"z", "CREATE TABLE `z` (\n" +
+					"  `pk` int NOT NULL,\n" +
+					"  `a` tinyint(1) unsigned zerofill NOT NULL DEFAULT '0',\n" +
+					"  `c` int(11) unsigned zerofill,\n" +
+					"  `e` bigint(20) unsigned zerofill,\n" +
+					"  `f` int(10) unsigned zerofill,\n" +
+					"  `g` smallint(3) unsigned zerofill,\n" +
+					"  `h` mediumint(8) unsigned zerofill,\n" +
+					"  `w` int(255) unsigned zerofill,\n" +
+					"  PRIMARY KEY (`pk`)\n" +
+					") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query: "select column_name, data_type, column_type from information_schema.columns where table_name = 'z' and column_name in ('a', 'c', 'e') order by ordinal_position;",
+				Expected: []sql.Row{
+					{"a", "tinyint", "tinyint(1) unsigned zerofill"},
+					{"c", "int", "int(11) unsigned zerofill"},
+					{"e", "bigint", "bigint(20) unsigned zerofill"},
+				},
+			},
+			{
+				// Values are only padded when they're sent to a client.
+				Query:    "select a, c, e, g, c + 1 from z;",
+				Expected: []sql.Row{{uint8(5), uint32(42), uint64(7), uint16(12345), uint64(43)}},
+			},
+			{
+				Query:       "insert into z (pk, e) values (2, -1);",
+				ExpectedErr: sql.ErrValueOutOfRangeForColumn,
+			},
+			{
+				Query:       "create table z2 (pk int primary key, i int(256) zerofill);",
+				ExpectedErr: sql.ErrTooBigDisplayWidth,
+			},
+			{
+				// Only a column reference keeps ZEROFILL.
+				Query:    "create table z3 as select c, coalesce(c) co, abs(c) ab from z;",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query: "show create table z3;",
+				Expected: []sql.Row{{"z3", "CREATE TABLE `z3` (\n" +
+					"  `c` int(11) unsigned zerofill,\n" +
+					"  `co` int unsigned,\n" +
+					"  `ab` int unsigned\n" +
+					") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query:    "alter table z modify c int unsigned;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "show columns from z like 'c';",
+				Expected: []sql.Row{{"c", "int unsigned", "YES", "", nil, ""}},
+			},
+			{
+				Query:    "alter table z modify c int(4) zerofill;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "show columns from z like 'c';",
+				Expected: []sql.Row{{"c", "int(4) unsigned zerofill", "YES", "", nil, ""}},
+			},
+			{
+				Query:    "select c from z;",
+				Expected: []sql.Row{{uint32(42)}},
+			},
+		},
+	},
+	{
 		Name: "Validate that CREATE LIKE preserves checks",
 		SetUpScript: []string{
 			"CREATE TABLE t1 (pk int primary key, test_score int, height int CHECK (height < 10) , CONSTRAINT mycheck CHECK (test_score >= 50))",

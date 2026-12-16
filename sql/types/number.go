@@ -91,7 +91,13 @@ const (
 type NumberTypeImpl_ struct {
 	baseType     query.Type
 	displayWidth int
+	// zerofill is set for unsigned integer columns declared ZEROFILL. Values of these columns are padded with leading
+	// zeros up to |displayWidth| when they are returned to a client.
+	zerofill bool
 }
+
+// MaxDisplayWidth is the largest display width MySQL accepts for an integer column.
+const MaxDisplayWidth = 255
 
 var _ sql.Type = NumberTypeImpl_{}
 var _ sql.ValueType = NumberTypeImpl_{}
@@ -121,6 +127,52 @@ func CreateNumberTypeWithDisplayWidth(baseType query.Type, displayWidth int) (sq
 		return nil, fmt.Errorf("display width of %d is not valid for type %s", displayWidth, baseType.String())
 	}
 	return nil, fmt.Errorf("%v is not a valid number base type", baseType.String())
+}
+
+// CreateZerofillNumberType creates an integer NumberType declared ZEROFILL. ZEROFILL makes a column unsigned, so a
+// signed |baseType| is changed to its unsigned counterpart. A |displayWidth| of 0 uses MySQL's default width for the
+// type, which is the number of digits of its largest value. Unlike other integer types, a ZEROFILL type keeps any
+// display width from 1 to MaxDisplayWidth, since MySQL uses it to pad values.
+func CreateZerofillNumberType(baseType query.Type, displayWidth int) (sql.NumberType, error) {
+	unsignedType, ok := unsignedIntegerTypes[baseType]
+	if !ok {
+		return nil, fmt.Errorf("ZEROFILL is not supported for type %s", baseType.String())
+	}
+	if displayWidth < 0 || displayWidth > MaxDisplayWidth {
+		return nil, fmt.Errorf("display width of %d is not valid for type %s", displayWidth, baseType.String())
+	}
+	t := NumberTypeImpl_{
+		baseType:     unsignedType,
+		displayWidth: displayWidth,
+		zerofill:     true,
+	}
+	if displayWidth == 0 {
+		t.displayWidth = int(t.maxDigits())
+	}
+	return t, nil
+}
+
+// MustCreateZerofillNumberType is the same as CreateZerofillNumberType except it panics on errors.
+func MustCreateZerofillNumberType(baseType query.Type, displayWidth int) sql.NumberType {
+	nt, err := CreateZerofillNumberType(baseType, displayWidth)
+	if err != nil {
+		panic(err)
+	}
+	return nt
+}
+
+// unsignedIntegerTypes maps each integer type to its unsigned counterpart.
+var unsignedIntegerTypes = map[query.Type]query.Type{
+	sqltypes.Int8:   sqltypes.Uint8,
+	sqltypes.Uint8:  sqltypes.Uint8,
+	sqltypes.Int16:  sqltypes.Uint16,
+	sqltypes.Uint16: sqltypes.Uint16,
+	sqltypes.Int24:  sqltypes.Uint24,
+	sqltypes.Uint24: sqltypes.Uint24,
+	sqltypes.Int32:  sqltypes.Uint32,
+	sqltypes.Uint32: sqltypes.Uint32,
+	sqltypes.Int64:  sqltypes.Uint64,
+	sqltypes.Uint64: sqltypes.Uint64,
 }
 
 // MustCreateNumberType is the same as CreateNumberType except it panics on errors.
@@ -522,6 +574,16 @@ func (t NumberTypeImpl_) ConvertRound(ctx context.Context, v interface{}) (any, 
 
 // MaxTextResponseByteLength implements the Type interface
 func (t NumberTypeImpl_) MaxTextResponseByteLength(*sql.Context) uint32 {
+	// MySQL reports the display width as the column length of a ZEROFILL column, even though values with more digits
+	// than the display width are returned unpadded and longer.
+	if t.zerofill {
+		return uint32(t.displayWidth)
+	}
+	return t.maxDigits()
+}
+
+// maxDigits returns the most characters a value of this type needs in a text response.
+func (t NumberTypeImpl_) maxDigits() uint32 {
 	// MySQL integer type limits: https://dev.mysql.com/doc/refman/8.0/en/integer-types.html
 	// This is for a text response format, NOT a binary encoding
 	switch t.baseType {
@@ -780,12 +842,28 @@ func (t NumberTypeImpl_) SQL(ctx *sql.Context, dest []byte, v interface{}) (sqlt
 		default:
 			return sqltypes.Value{}, err
 		}
+		return sqltypes.MakeTrusted(t.baseType, dest[stop:]), nil
 	} else if err != nil {
 		return sqltypes.Value{}, err
 	}
 
-	val := dest[stop:]
+	val := t.zeroPad(dest[stop:])
 	return sqltypes.MakeTrusted(t.baseType, val), nil
+}
+
+// zeroPad pads |val|, the text of an integer value, with leading zeros up to the display width if this type is
+// ZEROFILL. ZEROFILL types are unsigned, so |val| has no sign.
+func (t NumberTypeImpl_) zeroPad(val []byte) []byte {
+	if !t.zerofill || len(val) >= t.displayWidth {
+		return val
+	}
+	padded := make([]byte, t.displayWidth)
+	pad := t.displayWidth - len(val)
+	for i := 0; i < pad; i++ {
+		padded[i] = '0'
+	}
+	copy(padded[pad:], val)
+	return padded
 }
 
 // SQLValue implements ValueType interface.
@@ -835,11 +913,16 @@ func (t NumberTypeImpl_) SQLValue(ctx *sql.Context, v sql.Value, dest []byte) (s
 		panic(sql.ErrInvalidBaseType.New(t.baseType.String(), "number"))
 	}
 
-	return sqltypes.MakeTrusted(t.baseType, dest), nil
+	return sqltypes.MakeTrusted(t.baseType, t.zeroPad(dest)), nil
 }
 
 // String implements Type interface.
 func (t NumberTypeImpl_) String() string {
+	if t.zerofill {
+		// ZEROFILL types are always unsigned integers, and keep their display width.
+		name := strings.TrimSuffix(NumberTypeImpl_{baseType: t.baseType}.String(), " unsigned")
+		return fmt.Sprintf("%s(%d) unsigned zerofill", name, t.displayWidth)
+	}
 	switch t.baseType {
 	case sqltypes.Int8:
 		// MySQL 8.1.0 only honors display width for signed TINYINT fields
@@ -969,6 +1052,34 @@ func (t NumberTypeImpl_) IsSigned() bool {
 // DisplayWidth implements NumberType interface.
 func (t NumberTypeImpl_) DisplayWidth() int {
 	return t.displayWidth
+}
+
+// IsZerofill returns whether this type was declared ZEROFILL.
+func (t NumberTypeImpl_) IsZerofill() bool {
+	return t.zerofill
+}
+
+// WithoutZerofill returns this type without ZEROFILL or its display width. Expressions other than a column reference
+// use this for their result type, since MySQL pads only the values of the column itself.
+func (t NumberTypeImpl_) WithoutZerofill() NumberTypeImpl_ {
+	if !t.zerofill {
+		return t
+	}
+	return NumberTypeImpl_{baseType: t.baseType}
+}
+
+// IsZerofill returns whether |t| is an integer type declared ZEROFILL.
+func IsZerofill(t sql.Type) bool {
+	nt, ok := t.(NumberTypeImpl_)
+	return ok && nt.zerofill
+}
+
+// WithoutZerofill returns |t| without ZEROFILL if it is a ZEROFILL integer type, and |t| otherwise.
+func WithoutZerofill(t sql.Type) sql.Type {
+	if nt, ok := t.(NumberTypeImpl_); ok && nt.zerofill {
+		return nt.WithoutZerofill()
+	}
+	return t
 }
 
 func convertToInt64(t NumberTypeImpl_, v any, round Round) (int64, sql.ConvertInRange, error) {
