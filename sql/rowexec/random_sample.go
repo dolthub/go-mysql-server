@@ -48,12 +48,13 @@ func (b *BaseBuilder) buildRandomSample(
 		return sql.RowsToRowIter(), nil
 	}
 
-	count, ok, err := n.Index.OrdinalCount(ctx)
+	ranges, ok, err := n.OrdinalRanges(ctx)
 	if err != nil {
 		span.End()
 		return nil, err
 	}
 
+	count := ranges.Count()
 	maxSize := plan.MaxSampleSize(ctx, count)
 	sampleSize := min(uint64(limit), count)
 	if !ok || sampleSize > uint64(maxSize) {
@@ -66,11 +67,19 @@ func (b *BaseBuilder) buildRandomSample(
 	}
 
 	ordinals := sampleOrdinals(count, sampleSize)
+	ranges.MapOffsets(ordinals)
 	idxTbl := n.Table.IndexedAccess(ctx, sql.IndexLookup{Index: n.Index})
-	iter := &randomSampleIter{
+	var iter sql.RowIter = &randomSampleIter{
 		idxTbl:   idxTbl,
 		index:    n.Index,
 		ordinals: ordinals,
+	}
+	if vct, ok := n.VirtualColumnTable(); ok {
+		iter, err = b.buildVirtualColumnTable(ctx, vct, iter, row)
+		if err != nil {
+			span.End()
+			return nil, err
+		}
 	}
 	return sql.NewSpanIter(span, iter), nil
 }

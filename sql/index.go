@@ -16,6 +16,7 @@ package sql
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -440,14 +441,85 @@ type OpClassIndex interface {
 	OpClasses() []string
 }
 
-// OrdinalIndex is an extension of [Index] for indexes that can address entries
-// directly by 0-based ordinal position in index order.
+// OrdinalRange is a half-open [Start, Stop) range of 0-based ordinal positions
+// in an OrdinalIndex.
+type OrdinalRange struct {
+	// Start is the inclusive first ordinal in the range.
+	Start uint64
+	// Stop is the exclusive end ordinal of the range.
+	Stop uint64
+}
+
+// OrdinalRanges is a sorted, disjoint sequence of non-empty OrdinalRange
+// values.
+type OrdinalRanges []OrdinalRange
+
+// Count returns the total number of ordinals across |r|.
+func (r OrdinalRanges) Count() uint64 {
+	var total uint64
+	for _, rng := range r {
+		total += rng.Stop - rng.Start
+	}
+	return total
+}
+
+// Append appends |rng| to |r|, ignoring empty ranges and merging adjacent
+// ranges. It reports false if |rng| overlaps or precedes the last range in |r|.
+func (r OrdinalRanges) Append(rng OrdinalRange) (OrdinalRanges, bool) {
+	if rng.Start >= rng.Stop {
+		return r, true
+	}
+	if n := len(r); n > 0 {
+		if rng.Start < r[n-1].Stop {
+			return r, false
+		}
+		if rng.Start == r[n-1].Stop {
+			r[n-1].Stop = rng.Stop
+			return r, true
+		}
+	}
+	return append(r, rng), true
+}
+
+// MapOffsets maps each 0-based offset in [0, r.Count()) to its corresponding
+// index ordinal in |r|, updating |offsets| in place.
+func (r OrdinalRanges) MapOffsets(offsets []uint64) {
+	if len(r) == 1 {
+		if base := r[0].Start; base != 0 {
+			for i := range offsets {
+				offsets[i] += base
+			}
+		}
+		return
+	}
+	prefix := make([]uint64, len(r))
+	var acc uint64
+	for i, rng := range r {
+		acc += rng.Stop - rng.Start
+		prefix[i] = acc
+	}
+	for i, off := range offsets {
+		idx := sort.Search(len(prefix), func(j int) bool { return prefix[j] > off })
+		var prev uint64
+		if idx > 0 {
+			prev = prefix[idx-1]
+		}
+		offsets[i] = r[idx].Start + (off - prev)
+	}
+}
+
+// OrdinalIndex is an Index that addresses entries by 0-based ordinal position.
+// OrdinalCount, OrdinalRanges, and OrdinalLookup share a consistent ordinal
+// order within a single snapshot.
 type OrdinalIndex interface {
 	Index
 	// OrdinalCount returns the exact number of entries addressable by 0-based
 	// ordinal position. It reports ok == false when ordinal lookups are
 	// unavailable in the index's current state.
 	OrdinalCount(ctx *Context) (count uint64, ok bool, err error)
+	// OrdinalRanges returns the OrdinalRanges matching LookupPartitions for
+	// |ranges|. It reports ok == false when exactness cannot be guaranteed.
+	OrdinalRanges(ctx *Context, ranges RangeCollection) (OrdinalRanges, bool, error)
 	// OrdinalLookup returns an IndexLookup for the single entry at the 0-based
 	// |ordinal| position in index order.
 	OrdinalLookup(ctx *Context, ordinal uint64) (IndexLookup, error)

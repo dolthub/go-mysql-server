@@ -16,6 +16,7 @@ package memory
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -335,7 +336,7 @@ func (idx *Index) Reversible(ctx *sql.Context) bool {
 
 // OrdinalCount implements [sql.OrdinalIndex].
 func (idx *Index) OrdinalCount(ctx *sql.Context) (uint64, bool, error) {
-	if idx.Tbl == nil || idx.IsSpatial() || idx.IsFullText() || idx.IsVector() {
+	if !idx.canSupportOrdinals() {
 		return 0, false, nil
 	}
 	cnt, _, err := idx.Tbl.RowCount(ctx)
@@ -345,6 +346,86 @@ func (idx *Index) OrdinalCount(ctx *sql.Context) (uint64, bool, error) {
 	return cnt, true, nil
 }
 
+// OrdinalRanges implements [sql.OrdinalIndex].
+func (idx *Index) OrdinalRanges(ctx *sql.Context, rc sql.RangeCollection) (sql.OrdinalRanges, bool, error) {
+	if !idx.canSupportOrdinals() {
+		return nil, false, nil
+	}
+	lookupRanges, ok := rc.(sql.MySQLRangeCollection)
+	if !ok {
+		return nil, false, nil
+	}
+	filter, err := idx.rangeFilterExpr(ctx, lookupRanges...)
+	if err != nil || filter == nil {
+		return nil, false, err
+	}
+
+	data := idx.Tbl.sessionTableData(ctx)
+	if _, isSecondary := data.indexes[strings.ToLower(idx.ID())]; isSecondary {
+		return idx.secondaryOrdinalRanges(ctx, data, filter)
+	}
+	return primaryOrdinalRanges(data, filter)
+}
+
+// primaryOrdinalRanges scans |data|'s partitions in table order and returns the
+// [sql.OrdinalRanges] whose rows satisfy |filter|.
+func primaryOrdinalRanges(data *TableData, filter sql.Expression) (sql.OrdinalRanges, bool, error) {
+	numColumns := len(data.schema.Schema)
+	virtualCols := data.virtualColIndexes()
+	var ranges sql.OrdinalRanges
+	var ord uint64
+	for _, key := range data.partitionKeys {
+		for _, raw := range data.partitions[string(key)] {
+			row := normalizeRowForRead(raw, numColumns, virtualCols)
+			matches, err := indexRowMatches(filter, row)
+			if err != nil {
+				return nil, false, err
+			}
+			if matches {
+				ranges, _ = ranges.Append(sql.OrdinalRange{Start: ord, Stop: ord + 1})
+			}
+			ord++
+		}
+	}
+	return ranges, true, nil
+}
+
+// secondaryOrdinalRanges scans |idx|'s secondary index storage and returns the
+// [sql.OrdinalRanges] of matching rows mapped to table-order ordinals.
+func (idx *Index) secondaryOrdinalRanges(ctx *sql.Context, data *TableData, filter sql.Expression) (sql.OrdinalRanges, bool, error) {
+	partOffsets := make(map[string]uint64, len(data.partitionKeys))
+	var offset uint64
+	for _, key := range data.partitionKeys {
+		k := string(key)
+		partOffsets[k] = offset
+		offset += uint64(len(data.partitions[k]))
+	}
+
+	indexFilter := adjustRangeScanFilterForIndexLookup(ctx, filter, idx)
+	idxRows := data.secondaryIndexStorage[indexName(idx.Name)]
+	var ordinals []uint64
+	for _, idxRow := range idxRows {
+		loc := idxRow[len(idxRow)-1].(primaryRowLocation)
+		if len(data.partitions[loc.partition]) <= loc.idx {
+			continue
+		}
+		matches, err := indexRowMatches(indexFilter, idxRow[:len(idxRow)-1])
+		if err != nil {
+			return nil, false, err
+		}
+		if matches {
+			ordinals = append(ordinals, partOffsets[loc.partition]+uint64(loc.idx))
+		}
+	}
+
+	slices.Sort(ordinals)
+	var ranges sql.OrdinalRanges
+	for _, ord := range ordinals {
+		ranges, _ = ranges.Append(sql.OrdinalRange{Start: ord, Stop: ord + 1})
+	}
+	return ranges, true, nil
+}
+
 // OrdinalLookup implements [sql.OrdinalIndex].
 func (idx *Index) OrdinalLookup(_ *sql.Context, ordinal uint64) (sql.IndexLookup, error) {
 	return sql.IndexLookup{
@@ -352,6 +433,11 @@ func (idx *Index) OrdinalLookup(_ *sql.Context, ordinal uint64) (sql.IndexLookup
 		Ordinal:         ordinal,
 		IsOrdinalLookup: true,
 	}, nil
+}
+
+// canSupportOrdinals reports whether |idx| supports [sql.OrdinalIndex].
+func (idx *Index) canSupportOrdinals() bool {
+	return idx.Tbl != nil && !idx.IsSpatial() && !idx.IsFullText() && !idx.IsVector()
 }
 
 func (idx *Index) copy() *Index {
