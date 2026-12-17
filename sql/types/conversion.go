@@ -142,6 +142,57 @@ func allowsCharSet(sqlType query.Type) bool {
 
 var ErrCharacterSetOnInvalidType = errors.NewKind("Only character columns, enums, and sets can have a CHARACTER SET option")
 
+// unsignedIntegerTypeNames maps the name of each integer type in a column definition to its unsigned base type.
+var unsignedIntegerTypeNames = map[string]query.Type{
+	"tinyint":   sqltypes.Uint8,
+	"smallint":  sqltypes.Uint16,
+	"mediumint": sqltypes.Uint24,
+	"int":       sqltypes.Uint32,
+	"integer":   sqltypes.Uint32,
+	"bigint":    sqltypes.Uint64,
+}
+
+// IsIntegerTypeName returns whether |name|, the type in a column definition, is an integer type.
+func IsIntegerTypeName(name string) bool {
+	_, ok := unsignedIntegerTypeNames[strings.ToLower(name)]
+	return ok
+}
+
+// zerofillIntegerType returns the type of an integer column declared ZEROFILL, which is unsigned and keeps its display
+// width. It returns false if |ct| is not an integer type.
+func zerofillIntegerType(ct *sqlparser.ColumnType) (sql.Type, bool, error) {
+	baseType, ok := unsignedIntegerTypeNames[strings.ToLower(ct.Type)]
+	if !ok {
+		return nil, false, nil
+	}
+
+	displayWidth := 0
+	if ct.Length != nil {
+		var err error
+		displayWidth, err = strconv.Atoi(string(ct.Length.Val))
+		if err != nil {
+			return nil, true, fmt.Errorf("unable to parse display width value: %w", err)
+		}
+	}
+	t, err := CreateZerofillNumberType(baseType, displayWidth)
+	return t, true, err
+}
+
+// floatTypeWithAttributes returns the FLOAT or DOUBLE |baseType|, made unsigned and ZEROFILL as |ct| declares it.
+// ZEROFILL makes a column unsigned.
+func floatTypeWithAttributes(ct *sqlparser.ColumnType, baseType query.Type) (sql.Type, error) {
+	if ct.Zerofill {
+		return CreateZerofillNumberType(baseType, 0)
+	}
+	if ct.Unsigned {
+		return CreateUnsignedFloatType(baseType)
+	}
+	if baseType == sqltypes.Float64 {
+		return Float64, nil
+	}
+	return Float32, nil
+}
+
 // ColumnTypeToType gets the column type using the column definition.
 func ColumnTypeToType(ct *sqlparser.ColumnType) (sql.Type, error) {
 	if resolvedType, ok := ct.ResolvedType.(sql.Type); ok {
@@ -156,6 +207,12 @@ func ColumnTypeToType(ct *sqlparser.ColumnType) (sql.Type, error) {
 	collate := ct.Collate
 	if IsBinary(sqlType) && collate == "" {
 		collate = sql.Collation_binary.Name()
+	}
+
+	if ct.Zerofill {
+		if t, ok, err := zerofillIntegerType(ct); ok || err != nil {
+			return t, err
+		}
 	}
 
 	switch strings.ToLower(ct.Type) {
@@ -210,14 +267,14 @@ func ColumnTypeToType(ct *sqlparser.ColumnType) (sql.Type, error) {
 			if precision > 53 || precision < 0 {
 				return nil, sql.ErrInvalidColTypeDefinition.New(ct.String(), "Valid range for precision is 0-24 or 25-53")
 			} else if precision > 24 {
-				return Float64, nil
+				return floatTypeWithAttributes(ct, sqltypes.Float64)
 			} else {
-				return Float32, nil
+				return floatTypeWithAttributes(ct, sqltypes.Float32)
 			}
 		}
-		return Float32, nil
+		return floatTypeWithAttributes(ct, sqltypes.Float32)
 	case "double", "real", "double precision":
-		return Float64, nil
+		return floatTypeWithAttributes(ct, sqltypes.Float64)
 	case "decimal", "fixed", "dec", "numeric":
 		precision := int64(0)
 		scale := int64(0)
@@ -234,6 +291,9 @@ func ColumnTypeToType(ct *sqlparser.ColumnType) (sql.Type, error) {
 			if err != nil {
 				return nil, err
 			}
+		}
+		if ct.Unsigned || ct.Zerofill {
+			return CreateUnsignedColumnDecimalType(uint8(precision), uint8(scale), bool(ct.Zerofill))
 		}
 		return CreateColumnDecimalType(uint8(precision), uint8(scale))
 	case "bit":
@@ -633,6 +693,9 @@ func generalizeNumberTypes(a, b sql.Type) sql.Type {
 // TODO: Create and handle "Illegal mix of collations" error
 // TODO: Handle extended types, like DoltgresType
 func GeneralizeTypes(a, b sql.Type) sql.Type {
+	// MySQL doesn't keep ZEROFILL or UNSIGNED FLOAT, DOUBLE or DECIMAL in the result of an expression that combines
+	// types, even of two such columns.
+	a, b = WithoutNumericAttributes(a), WithoutNumericAttributes(b)
 	if a != nil && b != nil && a.Equals(b) {
 		return a
 	}

@@ -158,9 +158,9 @@ func (b *Builder) analyzeSelectList(inScope, outScope *scope, selectExprs ast.Se
 				}
 				col = scopeColumn{id: id, tableId: gf.TableId(), col: e.Name(), db: gf.Database(), table: gf.Table(), scalar: e, typ: gf.Type(b.ctx), nullable: gf.IsNullable(b.ctx)}
 			} else if sq, ok := e.Child.(*plan.Subquery); ok {
-				col = scopeColumn{col: e.Name(), scalar: e, typ: sq.Type(b.ctx), nullable: sq.IsNullable(b.ctx)}
+				col = scopeColumn{col: e.Name(), scalar: e, typ: transform.ResultColumnType(b.ctx, sq), nullable: sq.IsNullable(b.ctx)}
 			} else {
-				col = scopeColumn{col: e.Name(), scalar: e, typ: e.Type(b.ctx), nullable: e.IsNullable(b.ctx)}
+				col = scopeColumn{col: e.Name(), scalar: e, typ: transform.ResultColumnType(b.ctx, e), nullable: e.IsNullable(b.ctx)}
 			}
 
 			id := outScope.newColumn(col)

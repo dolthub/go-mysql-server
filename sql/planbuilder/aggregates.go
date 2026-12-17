@@ -64,7 +64,8 @@ func (g *groupBy) registerAggregate(ctx *sql.Context, name string, agg sql.Aggre
 		return col.scalarGf().(*expression.GetField)
 	}
 
-	col := scopeColumn{col: name, scalar: agg, typ: agg.Type(ctx), nullable: agg.IsNullable(ctx)}
+	// Like MySQL, an aggregate of a ZEROFILL column returns its values unpadded.
+	col := scopeColumn{col: name, scalar: agg, typ: types.WithoutZerofill(agg.Type(ctx)), nullable: agg.IsNullable(ctx)}
 	id := g.outScope.newColumn(col)
 	agg = agg.WithId(sql.ColumnId(id)).(sql.Aggregation)
 	g.outScope.cols[len(g.outScope.cols)-1].scalar = agg
@@ -833,7 +834,7 @@ func (b *Builder) buildWindowFunc(inScope *scope, name string, e *ast.FuncExpr, 
 		win = w.WithWindow(b.ctx, def)
 	}
 
-	col := scopeColumn{col: strings.ToLower(win.String()), scalar: win, typ: win.Type(b.ctx), nullable: win.IsNullable(b.ctx)}
+	col := scopeColumn{col: strings.ToLower(win.String()), scalar: win, typ: types.WithoutZerofill(win.Type(b.ctx)), nullable: win.IsNullable(b.ctx)}
 	id := inScope.newColumn(col)
 	col.id = id
 	win = win.WithId(sql.ColumnId(id)).(sql.WindowAdaptableExpression)

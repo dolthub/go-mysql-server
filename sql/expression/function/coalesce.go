@@ -69,6 +69,8 @@ func (c *Coalesce) Type(ctx *sql.Context) sql.Type {
 		if sysVarType, ok := argType.(sql.SystemVariableType); ok {
 			argType = sysVarType.UnderlyingType()
 		}
+		// This compares types with the standard number types, like Float64.
+		argType = types.WithoutNumericAttributes(argType)
 		if i == 0 {
 			retType = argType
 			continue
