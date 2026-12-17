@@ -233,7 +233,7 @@ func TestShowProcessList(t *testing.T) {
 	p.UpdateTableProgress(1, "b", 2)
 	p.UpdateTableProgress(2, "foo", 1)
 
-	n := plan.NewShowProcessList()
+	n := plan.NewShowProcessList(true)
 
 	iter, err := rowexec.NewBuilder(nil, sql.EngineOverrides{}).Build(ctx, n, nil)
 	require.NoError(err)

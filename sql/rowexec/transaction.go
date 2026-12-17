@@ -163,6 +163,19 @@ func (b *BaseBuilder) buildCommit(ctx *sql.Context, n *plan.Commit, row sql.Row)
 func (b *BaseBuilder) buildKill(ctx *sql.Context, n *plan.Kill, row sql.Row) (sql.RowIter, error) {
 	return &lazyRowIter{
 		func(ctx *sql.Context) (sql.Row, error) {
+			var target *sql.Process
+			for _, p := range ctx.ProcessList.Processes() {
+				if p.Connection == n.ConnID {
+					target = &p
+					break
+				}
+			}
+			if target == nil {
+				return nil, mysql.NewSQLError(mysql.ERNoSuchThread, mysql.SSUnknownSQLState, "Unknown thread id: %d", n.ConnID)
+			}
+			if !n.KillAny && !sql.ProcessOwnedBy(ctx, *target) {
+				return nil, mysql.NewSQLError(mysql.ERKillDenied, mysql.SSUnknownSQLState, "You are not owner of thread %d", n.ConnID)
+			}
 			ctx.ProcessList.Kill(n.ConnID)
 			if n.Kt == plan.KillType_Connection {
 				ctx.KillConnection(n.ConnID)

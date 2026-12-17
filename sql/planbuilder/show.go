@@ -31,14 +31,17 @@ import (
 )
 
 func (b *Builder) buildShow(inScope *scope, s *ast.Show) (outScope *scope) {
+	showType := strings.ToLower(s.Type)
+	if showType == "processlist" {
+		// Without PROCESS, a user sees only their own threads, so this is a filter rather than a gate.
+		outScope = inScope.push()
+		outScope.node = plan.NewShowProcessList(b.hasGlobalAuth(s.Auth))
+		return outScope
+	}
 	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, s.Auth); err != nil && b.authEnabled {
 		b.handleErr(err)
 	}
-	showType := strings.ToLower(s.Type)
 	switch showType {
-	case "processlist":
-		outScope = inScope.push()
-		outScope.node = plan.NewShowProcessList()
 	case ast.CreateTableStr:
 		return b.buildShowTable(inScope, s)
 	case ast.CreateViewStr:
