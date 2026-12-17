@@ -232,6 +232,20 @@ func (c *Call) GetStatements() []*procedures.InterpreterOperation {
 	return c.Procedure.Ops
 }
 
+// GetParamNames implements the procedures.InterpreterNode interface.
+func (c *Call) GetParamNames() []string {
+	if c.Procedure == nil || len(c.Procedure.Params) == 0 {
+		return nil
+	}
+
+	names := make([]string, len(c.Procedure.Params))
+	for i, p := range c.Procedure.Params {
+		names[i] = p.Name
+	}
+
+	return names
+}
+
 // SetSchema implements the sql.InterpreterNode interface.
 func (c *Call) SetSchema(sch sql.Schema) {
 	c.resSch = sch

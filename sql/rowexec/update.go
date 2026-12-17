@@ -25,6 +25,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/hash"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/sets"
 )
 
 type updateIter struct {
@@ -66,7 +67,7 @@ func (u *updateIter) Next(ctx *sql.Context) (sql.Row, error) {
 				}
 			}
 
-			err := u.validateNullability(ctx, newRow, u.schema)
+			err := u.validateNullability(ctx, newRow)
 			if err != nil {
 				return nil, u.ignoreOrError(ctx, newRow, err)
 			}
@@ -147,21 +148,8 @@ func (mysqlUpdateExpressionApplier) ApplyRowUpdate(ctx *sql.Context, updateExprs
 	return row, nil
 }
 
-func (u *updateIter) validateNullability(ctx *sql.Context, row sql.Row, schema sql.Schema) error {
-	for idx := 0; idx < len(row); idx++ {
-		col := schema[idx]
-		if !col.Nullable && row[idx] == nil {
-			// In the case of an IGNORE we set the nil value to a default and add a warning
-			if u.ignore {
-				row[idx] = col.Type.Zero()
-				_ = warnOnIgnorableError(ctx, row, sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)) // will always return nil
-			} else {
-				return sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)
-			}
-
-		}
-	}
-	return nil
+func (u *updateIter) validateNullability(ctx *sql.Context, row sql.Row) error {
+	return validateNullability(ctx, u.schema, row, u.ignore, sets.FastIntSet{})
 }
 
 func (u *updateIter) Close(ctx *sql.Context) error {

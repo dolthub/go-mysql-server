@@ -2447,6 +2447,24 @@ WHERE total <> fourcount + twosum;`,
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name: "ORDER BY ordinal with DISTINCT over window functions",
+		SetUpScript: []string{
+			"CREATE TABLE w (id INT PRIMARY KEY, g INT NOT NULL, k INT NOT NULL);",
+			"INSERT INTO w VALUES (1, 0, 0), (2, 0, 1), (3, 0, 2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT DISTINCT g, DENSE_RANK() OVER (PARTITION BY g ORDER BY k DESC) FROM w ORDER BY g, 2 DESC;",
+				Expected: []sql.Row{{0, uint64(3)}, {0, uint64(2)}, {0, uint64(1)}},
+			},
+			{
+				Query:    "SELECT DISTINCT g, RANK() OVER (PARTITION BY g ORDER BY k ASC) AS r FROM w ORDER BY g, 2;",
+				Expected: []sql.Row{{0, uint64(1)}, {0, uint64(2)}, {0, uint64(3)}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12684
 		Name:    "star arguments in window functions",
 		Dialect: "mysql",

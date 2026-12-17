@@ -321,6 +321,44 @@ var ExpressionsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name:    "concat and concat_ws of non-null arguments are nullable due to max_allowed_packet",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"set session max_allowed_packet = 1024;",
+			"set session sql_mode = '';",
+			"create table big_parts (a varchar(600) not null, b varchar(600) not null);",
+			"insert into big_parts values (repeat('a', 600), repeat('b', 600));",
+			"create table one_row (i int);",
+			"insert into one_row values (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where concat(big_parts.a, big_parts.b) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where concat_ws(',', big_parts.a, big_parts.b) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:            "create table concat_result as select concat(a, b) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from concat_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table concat_ws_result as select concat_ws(',', a, b) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from concat_ws_result;",
+				Expected: []sql.Row{{nil}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12514
 		Name:    "string functions respect max_allowed_packet",
 		Dialect: "mysql",
@@ -385,6 +423,42 @@ var ExpressionsScriptTests = []ScriptTest{
 				ExpectedWarning:                 1301,
 				ExpectedWarningsCount:           1,
 				ExpectedWarningMessageSubstring: "Result of rpad() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(concat(repeat('x', 1000), repeat('y', 24))), length(concat(repeat('x', 1000), repeat('y', 25)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(concat(repeat('é', 500), repeat('é', 12))), length(concat(repeat('é', 512), 'x'));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(concat_ws(',', repeat('x', 511), repeat('y', 512))), length(concat_ws(',', repeat('x', 512), repeat('y', 512)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat_ws() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:    "select length(concat_ws(',', repeat('x', 512), null, repeat('y', 511))), concat_ws(null, repeat('x', 1000), repeat('y', 1000));",
+				Expected: []sql.Row{{1024, nil}},
+			},
+			{
+				Query:                           "select concat(repeat('x', 1000), repeat('y', 1000), null), concat(repeat('x', 1000), null, repeat('y', 1000));",
+				Expected:                        []sql.Row{{nil, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (3, concat(repeat('x', 1000), repeat('y', 25)));",
+				ExpectedErrStr: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
 			},
 			{
 				Query:                           "select length(cast('abc' as binary(1024))), length(cast('abc' as binary(1025)));",

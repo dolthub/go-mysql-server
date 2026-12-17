@@ -203,6 +203,12 @@ func (i *groupByRollupIter) sort(ctx *sql.Context) error {
 // groupingKeyValue returns the value to hash for a grouping expression, as groupByGroupingIter does: values of
 // extended types that don't hash canonically are serialized first.
 func groupingKeyValue(ctx *sql.Context, expr sql.Expression, v interface{}) (interface{}, error) {
+	// Wrapped values must be unwrapped first, as equal values may be wrapped in one row but not in another.
+	v, err := sql.UnwrapAny(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+
 	if extTyp, ok := expr.Type(ctx).(sql.ExtendedType); ok && !hash.HashesCanonically(v) {
 		val, err := extTyp.SerializeValue(ctx, v)
 		if err != nil {
