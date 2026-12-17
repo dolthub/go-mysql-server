@@ -132,31 +132,9 @@ func (b *Builder) buildSetOpTree(inScope *scope, u *ast.SetOp) (*scope, *plan.Se
 
 	limit := b.buildLimit(inScope, u.Limit)
 	offset := b.buildOffset(inScope, u.Limit)
-	n, ok := leftScope.node.(*plan.SetOp)
-	if ok {
-		if len(n.SortConditions) > 0 {
-			if len(sortConditions) > 0 {
-				err := sql.ErrConflictingExternalQuery.New()
-				b.handleErr(err)
-			}
-			sortConditions = n.SortConditions
-		}
-		if n.Limit != nil {
-			if limit != nil {
-				err := fmt.Errorf("conflicing external LIMIT")
-				b.handleErr(err)
-			}
-			limit = n.Limit
-		}
-		if n.Offset != nil {
-			if offset != nil {
-				err := fmt.Errorf("conflicing external OFFSET")
-				b.handleErr(err)
-			}
-			offset = n.Offset
-		}
-		leftScope.node = plan.NewSetOp(n.SetOpType, n.Left(), n.Right(), n.Distinct, nil, nil, nil).WithColumns(n.Columns()).WithId(n.Id())
-	}
+	// A nested set operation's ORDER BY, LIMIT and OFFSET are scoped to that
+	// nested operand (e.g. `(a UNION b ORDER BY x LIMIT 1) EXCEPT c LIMIT 2`),
+	// so they stay on the nested [plan.SetOp] rather than merging into this one.
 
 	ret := plan.NewSetOp(setOpType, leftScope.node, rightScope.node, distinct, limit, offset, sortConditions).WithId(tabId).WithColumns(colSet)
 	setOp := ret.(*plan.SetOp)
