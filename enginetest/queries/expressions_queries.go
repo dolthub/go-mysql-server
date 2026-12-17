@@ -326,8 +326,8 @@ var ExpressionsScriptTests = []ScriptTest{
 		SetUpScript: []string{
 			"set session max_allowed_packet = 1024;",
 			"set session sql_mode = '';",
-			"create table big_parts (a varchar(600) not null, b varchar(600) not null, k int not null, s varchar(800) not null);",
-			"insert into big_parts values (repeat('a', 600), repeat('b', 600), 1025, repeat('a', 800));",
+			"create table big_parts (a varchar(600) not null, b varchar(600) not null, k int not null, s varchar(800) not null, q varchar(600) not null);",
+			"insert into big_parts values (repeat('a', 600), repeat('b', 600), 1025, repeat('a', 800), repeat('''', 600));",
 			"create table one_row (i int);",
 			"insert into one_row values (1);",
 		},
@@ -366,6 +366,10 @@ var ExpressionsScriptTests = []ScriptTest{
 			},
 			{
 				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where to_base64(big_parts.s) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where quote(big_parts.q) = 'z');",
 				Expected: []sql.Row{{600}},
 			},
 			{
@@ -438,6 +442,14 @@ var ExpressionsScriptTests = []ScriptTest{
 			},
 			{
 				Query:    "select c from to_base64_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table quote_result as select quote(q) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from quote_result;",
 				Expected: []sql.Row{{nil}},
 			},
 		},
@@ -576,6 +588,24 @@ var ExpressionsScriptTests = []ScriptTest{
 			{
 				Query:          "insert into max_packet_t values (3, to_base64(repeat('a', 757)));",
 				ExpectedErrStr: "Result of to_base64() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(quote(repeat('a', 1022))), length(quote(repeat('a', 1023)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of quote() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(quote(repeat('''', 511))), length(quote(repeat('''', 512)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of quote() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (3, quote(repeat('''', 512)));",
+				ExpectedErrStr: "Result of quote() was larger than max_allowed_packet (1024) - truncated",
 			},
 			{
 				Query:                           "select length(cast('abc' as binary(1024))), length(cast('abc' as binary(1025)));",
