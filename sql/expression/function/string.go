@@ -617,6 +617,12 @@ func NewQuote(ctx *sql.Context, arg sql.Expression) sql.Expression {
 	return &Quote{UnaryFunc: NewUnaryFunc(arg, "QUOTE", types.Text)}
 }
 
+// IsNullable implements [sql.Expression]. Results larger than
+// @@max_allowed_packet are NULL even when the argument is not.
+func (q *Quote) IsNullable(ctx *sql.Context) bool {
+	return true
+}
+
 // Eval implements [sql.Expression].
 func (q *Quote) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	arg, err := q.EvalChild(ctx, row)
@@ -636,7 +642,19 @@ func (q *Quote) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
+	size := int64(len(valBytes)) + 2
+	for _, c := range valBytes {
+		switch c {
+		case '\\', '\'', '\032', '\000':
+			size++
+		}
+	}
+	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, q.FunctionName(), size, 0, 1); err != nil || exceeded {
+		return nil, err
+	}
+
 	ret := new(bytes.Buffer)
+	ret.Grow(int(size))
 	ret.WriteByte('\'')
 	for _, c := range valBytes {
 		switch c {
