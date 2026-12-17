@@ -1902,7 +1902,7 @@ WHERE sub.region = 'West';`,
 				Query:    `SELECT COUNT(*) BETWEEN 1 AND 999 FROM r WHERE g > RAND() * 1000`,
 				Expected: []sql.Row{{true}},
 				ExpectedPlan: `Project
- ├─ columns: [(count(1):0!null BETWEEN 1 (tinyint) AND 999 (smallint))->COUNT(*) BETWEEN 1 AND 999:0]
+ ├─ columns: [(count(1):0!null BETWEEN 1 (tinyint) AND 999 (smallint))->COUNT(*) BETWEEN 1 AND 999]
  └─ GroupBy
      ├─ select: COUNT(1 (bigint))
      ├─ group: 
@@ -1923,7 +1923,7 @@ WHERE sub.region = 'West';`,
  ├─ columns: [GreaterThanOrEqual
  │   ├─ count(1):0!null
  │   └─ 1 (bigint)
- │  ->COUNT(*) >= 1:0]
+ │  ->COUNT(*) >= 1]
  └─ GroupBy
      ├─ select: COUNT(1 (bigint))
      ├─ group: 
@@ -1961,7 +1961,7 @@ WHERE sub.region = 'West';`,
 				Query:    `SELECT COUNT(*) BETWEEN 1 AND 999 FROM r WHERE CONCAT(FLOOR(RAND() * 2), 'a') LIKE '1%'`,
 				Expected: []sql.Row{{true}},
 				ExpectedPlan: `Project
- ├─ columns: [(count(1):0!null BETWEEN 1 (tinyint) AND 999 (smallint))->COUNT(*) BETWEEN 1 AND 999:0]
+ ├─ columns: [(count(1):0!null BETWEEN 1 (tinyint) AND 999 (smallint))->COUNT(*) BETWEEN 1 AND 999]
  └─ GroupBy
      ├─ select: COUNT(1 (bigint))
      ├─ group: 
@@ -1977,7 +1977,7 @@ WHERE sub.region = 'West';`,
 				Query:    `SELECT COUNT(*) FROM r WHERE SYSDATE() IS NOT NULL`,
 				Expected: []sql.Row{{1000}},
 				ExpectedPlan: `Project
- ├─ columns: [count(1):0!null->COUNT(*):0]
+ ├─ columns: [count(1):0!null->COUNT(*)]
  └─ GroupBy
      ├─ select: COUNT(1 (bigint))
      ├─ group: 
@@ -2002,7 +2002,7 @@ WHERE sub.region = 'West';`,
 				Query:    `SELECT COUNT(*) FROM r WHERE g = LAST_INSERT_ID()`,
 				Expected: []sql.Row{{0}},
 				ExpectedPlan: `Project
- ├─ columns: [count(1):0!null->COUNT(*):0]
+ ├─ columns: [count(1):0!null->COUNT(*)]
  └─ GroupBy
      ├─ select: COUNT(1 (bigint))
      ├─ group: 
