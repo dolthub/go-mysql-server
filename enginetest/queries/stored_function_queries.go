@@ -278,6 +278,54 @@ END`,
 		},
 	},
 	{
+		Name: "Unqualified calls in triggers and views resolve in the trigger's or view's database",
+		SetUpScript: []string{
+			`CREATE DATABASE other_udf_db`,
+			`CREATE FUNCTION f(x INT) RETURNS INT DETERMINISTIC RETURN x + 100`,
+			`CREATE FUNCTION only_mydb(x INT) RETURNS INT DETERMINISTIC RETURN f(x) + 1000`,
+			`CREATE FUNCTION other_udf_db.f(x INT) RETURNS INT DETERMINISTIC RETURN x + 200`,
+			`CREATE TABLE t (id INT PRIMARY KEY, a INT, b INT)`,
+			`CREATE TRIGGER t_bi BEFORE INSERT ON t FOR EACH ROW SET NEW.a = f(NEW.id), NEW.b = only_mydb(NEW.id)`,
+			`CREATE TRIGGER t_bu BEFORE UPDATE ON t FOR EACH ROW
+BEGIN
+	IF f(1) = 101 THEN
+		SET NEW.a = f(NEW.a);
+	END IF;
+	SET NEW.b = other_udf_db.f(0);
+END`,
+			`CREATE VIEW v AS SELECT id, f(id) AS fid, only_mydb(id) AS oid FROM t`,
+			`USE other_udf_db`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `INSERT INTO mydb.t VALUES (1, 0, 0)`,
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    `SELECT * FROM mydb.t`,
+				Expected: []sql.Row{{int32(1), int32(101), int32(1101)}},
+			},
+			{
+				Query:    `UPDATE mydb.t SET a = 1`,
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				// The view's calls resolve in mydb, and the statement's own in the session's database.
+				Query:    `SELECT a, b, fid, oid, f(1) FROM mydb.t JOIN mydb.v USING (id)`,
+				Expected: []sql.Row{{int32(101), int32(200), int32(101), int32(1101), int32(201)}},
+			},
+			{
+				Query:       `SELECT only_mydb(1)`,
+				ExpectedErr: sql.ErrFunctionNotFound,
+			},
+			{
+				Query:           `SELECT f(1), mydb.f(1)`,
+				Expected:        []sql.Row{{int32(201), int32(101)}},
+				ExpectedColumns: sql.Schema{{Name: "f(1)", Type: types.Int32}, {Name: "mydb.f(1)", Type: types.Int32}},
+			},
+		},
+	},
+	{
 		Name: "DROP FUNCTION, SHOW CREATE FUNCTION, SHOW FUNCTION STATUS, and information_schema",
 		SetUpScript: []string{
 			`CREATE FUNCTION f_meta(a INT, b VARCHAR(10)) RETURNS VARCHAR(50) DETERMINISTIC COMMENT 'test comment' RETURN CONCAT(b, a)`,

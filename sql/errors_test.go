@@ -38,6 +38,10 @@ func TestSQLErrorCast(t *testing.T) {
 		{err: dataTooLongErr, code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
 		{err: NewWrappedInsertError(Row{1, "long"}, dataTooLongErr), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
 		{err: NewWrappedTypeConversionError("long", 1, "value", dataTooLongErr), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
+		{err: ErrInTrigger.Wrap(ErrTableNotFound.New("t"), "trg"), code: mysql.ERNoSuchTable},
+		{err: ErrInTrigger.Wrap(dataTooLongErr, "trg"), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
+		{err: ErrInTrigger.Wrap(mysql.NewSQLError(mysql.ERDupEntry, mysql.SSConstraintViolation, "dup"), "trg"), code: mysql.ERDupEntry, sqlState: mysql.SSConstraintViolation},
+		{err: ErrInTrigger.Wrap(fmt.Errorf("generic error"), "trg"), code: mysql.ERUnknownError},
 		{err: regex.ErrTimeOut.New(), code: mysql.ERRegexpTimeOut, sqlState: mysql.SSUnknownSQLState},
 		{err: regex.ErrStackOverflow.New(), code: mysql.ERRegexpStackOverflow, sqlState: mysql.SSUnknownSQLState},
 	}

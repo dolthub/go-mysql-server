@@ -70,7 +70,8 @@ func loadTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope, 
 				dropTableDb = t.SqlDatabase
 			}
 
-			loadedTriggers, err := loadTriggersFromDb(ctx, a, dropTableDb, false)
+			// A trigger that can't be loaded mustn't stop its database's tables from being dropped.
+			loadedTriggers, err := loadTriggersFromDb(ctx, a, dropTableDb, true)
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
@@ -84,6 +85,9 @@ func loadTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope, 
 			}
 			var triggersForTable []string
 			for _, trigger := range loadedTriggers {
+				if trigger.Table == nil {
+					continue
+				}
 				if _, ok := lowercasedNames[strings.ToLower(trigger.Table.(sql.Nameable).Name())]; ok {
 					triggersForTable = append(triggersForTable, trigger.TriggerName)
 				}
@@ -109,13 +113,14 @@ func loadTriggersFromDb(ctx *sql.Context, a *Analyzer, db sql.Database, ignorePa
 			builder := planbuilder.New(ctx, a.Catalog, nil)
 			builder.SetParserOptions(sqlMode.ParserOptions())
 			builder.TriggerCtx().LoadOnly = true
+			builder.SetCurrentDatabase(db)
 			parsedTrigger, _, _, _, err = builder.Parse(trigger.CreateStatement, nil, false)
 			if err != nil {
 				// We want to be able to drop invalid triggers, so ignore any parser errors and return the name of the trigger
 				if !ignoreParseErrors {
-					return nil, err
+					return nil, errorInTrigger(trigger, err)
 				}
-				// TODO: we won't have TriggerOrder information for this unparseable trigger,
+				// TODO: we won't have TriggerOrder or Table information for this unparseable trigger,
 				//   but it will still be referenced by any valid triggers.
 				fakeTrigger := &plan.CreateTrigger{
 					TriggerName: trigger.Name,

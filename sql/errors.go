@@ -215,6 +215,17 @@ var (
 	// ErrTriggerTableInUse is returned when trigger or stored function execution writes to a table already used by the invoking statement
 	ErrTriggerTableInUse = newMySQLKind("Can't update table '%s' in stored function/trigger because it is already used by statement which invoked this stored function/trigger", 1442, mysql.SSUnknownSQLState)
 
+	// ErrErrorInTriggerBody is returned when a stored trigger that a statement might fire can't be parsed or built.
+	ErrErrorInTriggerBody = newMySQLKind("Trigger '%s' has an error in its body: '%s'", 1710, mysql.SSUnknownSQLState)
+
+	// ErrInTrigger wraps an error building a stored trigger, naming the trigger. It keeps the kind and the MySQL error
+	// code of its cause.
+	ErrInTrigger = errors.NewKind("error in trigger '%s'")
+
+	// ErrReferencedTriggerDoesNotExist is returned when a trigger is ordered relative to a trigger that doesn't fire
+	// for the same statement.
+	ErrReferencedTriggerDoesNotExist = newMySQLKind("Referenced trigger '%s' for the given action time and event type does not exist.", 3011, mysql.SSUnknownSQLState)
+
 	// ErrTriggerCannotBeDropped is returned when dropping a trigger would cause another trigger to reference a non-existent trigger.
 	ErrTriggerCannotBeDropped = errors.NewKind(`trigger "%s" cannot be dropped as it is referenced by trigger "%s"`)
 
@@ -1217,6 +1228,11 @@ func CastSQLError(err error) *mysql.SQLError {
 
 	if wm, ok := err.(WrappedTypeConversionError); ok {
 		return CastSQLError(wm.Err)
+	}
+
+	if e, ok := err.(*errors.Error); ok && e.Cause() != nil && ErrInTrigger.Is(e) && !ErrInTrigger.Is(e.Cause()) {
+		cause := CastSQLError(e.Cause())
+		return mysql.NewSQLError(cause.Num, cause.State, "%s", err.Error())
 	}
 
 	for _, mySQLErr := range mySQLErrors {

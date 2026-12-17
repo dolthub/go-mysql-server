@@ -56,7 +56,7 @@ func (b *Builder) resolveDb(name string) sql.Database {
 func (b *Builder) resolveDbForTable(table ast.TableName) (sql.Database, bool) {
 	dbName := table.DbQualifier.String()
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 
 	if dbName == "" {
