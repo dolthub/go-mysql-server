@@ -17,6 +17,7 @@ package queries
 import (
 	"time"
 
+	"github.com/dolthub/vitess/go/mysql"
 	"github.com/dolthub/vitess/go/sqltypes"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -375,6 +376,69 @@ var CreateTableQueries = []WriteQueryTest{
 }
 
 var CreateTableScriptTests = []ScriptTest{
+	{
+		// https://github.com/dolthub/dolt/issues/12664
+		// ZEROFILL isn't supported, so it's dropped with a warning. SHOW WARNINGS lists the most recent warning first.
+		Name:    "ZEROFILL is ignored with a warning",
+		Dialect: "mysql",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "create table t1 (pk int primary key, a int(11) unsigned zerofill, b bigint zerofill, c float zerofill, d decimal(8,2) zerofill);",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query: "show warnings;",
+				Expected: []sql.Row{
+					{"Warning", mysql.ERNotSupportedYet, "ZEROFILL is not supported and was ignored for column 'd'"},
+					{"Warning", mysql.ERNotSupportedYet, "ZEROFILL is not supported and was ignored for column 'c'"},
+					{"Warning", mysql.ERNotSupportedYet, "ZEROFILL is not supported and was ignored for column 'b'"},
+					{"Warning", mysql.ERNotSupportedYet, "ZEROFILL is not supported and was ignored for column 'a'"},
+				},
+			},
+			{
+				Query: "show create table t1;",
+				Expected: []sql.Row{{"t1", "CREATE TABLE `t1` (\n" +
+					"  `pk` int NOT NULL,\n" +
+					"  `a` int unsigned,\n" +
+					"  `b` bigint,\n" +
+					"  `c` float,\n" +
+					"  `d` decimal(8,2),\n" +
+					"  PRIMARY KEY (`pk`)\n" +
+					") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query:                 "create table t2 (pk int primary key, a int(11) unsigned, b tinyint(1));",
+				Expected:              []sql.Row{{types.NewOkResult(0)}},
+				ExpectedWarningsCount: 0,
+			},
+			{
+				Query:    "alter table t2 add column c int zerofill, modify a int zerofill;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query: "show warnings;",
+				Expected: []sql.Row{
+					{"Warning", mysql.ERNotSupportedYet, "ZEROFILL is not supported and was ignored for column 'a'"},
+					{"Warning", mysql.ERNotSupportedYet, "ZEROFILL is not supported and was ignored for column 'c'"},
+				},
+			},
+			{
+				// A statement's warnings replace the warnings of the statement before it.
+				Query:    "drop table if exists not_a_table;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "create table t3 (pk int primary key, a int zerofill);",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query: "show warnings;",
+				Expected: []sql.Row{
+					{"Warning", mysql.ERNotSupportedYet, "ZEROFILL is not supported and was ignored for column 'a'"},
+				},
+			},
+		},
+	},
 	{
 		// https://github.com/dolthub/dolt/issues/11551
 		Name:    "user invisible columns are omitted from qualified and unqualified stars",
