@@ -1289,7 +1289,7 @@ func schemaToFields(ctx *sql.Context, s sql.Schema) []*querypb.Field {
 		if c.PrimaryKey {
 			flags = flags | querypb.MySqlFlag_PRI_KEY_FLAG
 		}
-		if types.IsUnsigned(c.Type) {
+		if types.HasUnsignedAttribute(c.Type) {
 			flags = flags | querypb.MySqlFlag_UNSIGNED_FLAG
 		}
 		if types.IsZerofill(c.Type) {

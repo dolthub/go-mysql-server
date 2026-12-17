@@ -473,6 +473,8 @@ func TestServerZerofill(t *testing.T) {
 		"use zerofill_db",
 		"create table z (pk int primary key, a tinyint(1) unsigned zerofill, c int(11) unsigned zerofill, e bigint(20) zerofill, h int(4) zerofill)",
 		"insert into z values (1, 5, 42, 7, 123456), (2, null, 0, null, 12)",
+		"create table fz (pk int primary key, f float zerofill, d double zerofill, n decimal(8,2) zerofill, n2 decimal(10,0) zerofill, fu float unsigned, nu decimal(6,2) unsigned)",
+		"insert into fz values (1, 1.5, 1.5, 1.5, 42, 1.5, 1.5), (2, 0, 0, 0, 0, 0, 0), (3, 123.25, 0.25, 123456.78, 9999999999, 2, 3)",
 	} {
 		_, err = conn.ExecuteFetch(stmt, 0, false)
 		require.NoError(t, err)
@@ -532,4 +534,26 @@ func TestServerZerofill(t *testing.T) {
 	fields, rows = query("select c, count(*) from z group by c order by c")
 	require.Equal(t, []bool{true, false}, zerofillFlags(fields))
 	require.Equal(t, [][]string{{"00000000000", "1"}, {"00000000042", "1"}}, rows)
+
+	// FLOAT, DOUBLE and DECIMAL are padded to the width of their column: 12 for FLOAT, 22 for DOUBLE, and the
+	// digits and decimal point of a DECIMAL.
+	fields, rows = query("select f, d, n, n2, fu, nu from fz order by pk")
+	require.Equal(t, []field{{"f", 12, true}, {"d", 22, true}, {"n", 9, true}, {"n2", 10, true}, {"fu", 12, false}, {"nu", 7, false}}, fields)
+	require.Equal(t, [][]string{
+		{"0000000001.5", "00000000000000000001.5", "000001.50", "0000000042", "1.5", "1.50"},
+		{"000000000000", "0000000000000000000000", "000000.00", "0000000000", "0", "0.00"},
+		{"000000123.25", "0000000000000000000.25", "123456.78", "9999999999", "2", "3.00"},
+	}, rows)
+
+	fields, rows = query("select n, max(n), abs(n), n + 0 from fz where pk = 1 group by n")
+	require.Equal(t, []bool{true, false, false, false}, zerofillFlags(fields))
+	require.Equal(t, [][]string{{"000001.50", "1.50", "1.50", "1.50"}}, rows)
+
+	res, err := conn.ExecuteFetch("select f, n, fu, f + 0 from fz limit 1", 1, true)
+	require.NoError(t, err)
+	unsigned := func(f *querypb.Field) bool { return f.Flags&uint32(querypb.MySqlFlag_UNSIGNED_FLAG) != 0 }
+	require.True(t, unsigned(res.Fields[0]))
+	require.True(t, unsigned(res.Fields[1]))
+	require.True(t, unsigned(res.Fields[2]))
+	require.False(t, unsigned(res.Fields[3]))
 }

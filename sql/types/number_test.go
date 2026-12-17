@@ -20,6 +20,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -2307,11 +2308,73 @@ func TestZerofillNumberType(t *testing.T) {
 	}
 
 	t.Run("invalid", func(t *testing.T) {
-		_, err := CreateZerofillNumberType(sqltypes.Float64, 0)
+		_, err := CreateZerofillNumberType(sqltypes.VarChar, 0)
 		assert.Error(t, err)
 		_, err = CreateZerofillNumberType(sqltypes.Uint32, MaxDisplayWidth+1)
 		assert.Error(t, err)
 		assert.False(t, IsZerofill(Uint32))
 		assert.Equal(t, Uint32, WithoutZerofill(Uint32))
 	})
+}
+
+func TestUnsignedFloat(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	tests := []struct {
+		typ    sql.NumberType
+		str    string
+		length uint32
+		val    any
+		text   string
+	}{
+		{typ: MustCreateZerofillNumberType(sqltypes.Float32, 0), str: "float unsigned zerofill", length: 12, val: float32(1.5), text: "0000000001.5"},
+		{typ: MustCreateZerofillNumberType(sqltypes.Float64, 0), str: "double unsigned zerofill", length: 22, val: 1.5, text: "00000000000000000001.5"},
+		{typ: MustCreateZerofillNumberType(sqltypes.Float64, 0), str: "double unsigned zerofill", length: 22, val: float64(0), text: "0000000000000000000000"},
+		{typ: mustCreateUnsignedFloatType(sqltypes.Float32), str: "float unsigned", length: 12, val: float32(1.5), text: "1.5"},
+		{typ: mustCreateUnsignedFloatType(sqltypes.Float64), str: "double unsigned", length: 22, val: 1.5, text: "1.5"},
+	}
+	for _, test := range tests {
+		t.Run(fmt.Sprintf("%s %v", test.str, test.val), func(t *testing.T) {
+			assert.Equal(t, test.str, test.typ.String())
+			assert.Equal(t, test.length, test.typ.MaxTextResponseByteLength(ctx))
+			assert.True(t, IsFloat(test.typ))
+			assert.True(t, HasUnsignedAttribute(test.typ))
+			assert.False(t, IsUnsigned(test.typ))
+			assert.False(t, IsInteger(test.typ))
+			assert.False(t, test.typ.(NumberTypeImpl_).IsSigned())
+
+			converted, inRange, err := test.typ.Convert(ctx, test.val)
+			require.NoError(t, err)
+			assert.Equal(t, sql.InRange, inRange)
+			val, err := test.typ.SQL(ctx, nil, converted)
+			require.NoError(t, err)
+			assert.Equal(t, test.text, val.ToString())
+
+			_, inRange, err = test.typ.Convert(ctx, -1)
+			require.NoError(t, err)
+			assert.Equal(t, sql.Underflow, inRange)
+
+			// A negative zero is stored without its sign.
+			converted, inRange, err = test.typ.Convert(ctx, math.Copysign(0, -1))
+			require.NoError(t, err)
+			assert.Equal(t, sql.InRange, inRange)
+			val, err = test.typ.SQL(ctx, nil, converted)
+			require.NoError(t, err)
+			assert.False(t, strings.HasPrefix(val.ToString(), "-"))
+
+			assert.Equal(t, NumberTypeImpl_{baseType: test.typ.Type()}, WithoutNumericAttributes(test.typ))
+		})
+	}
+
+	_, err := CreateZerofillNumberType(sqltypes.Float64, 10)
+	assert.Error(t, err)
+	_, err = CreateUnsignedFloatType(sqltypes.Int32)
+	assert.Error(t, err)
+}
+
+func mustCreateUnsignedFloatType(baseType query.Type) sql.NumberType {
+	t, err := CreateUnsignedFloatType(baseType)
+	if err != nil {
+		panic(err)
+	}
+	return t
 }
