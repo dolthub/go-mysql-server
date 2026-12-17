@@ -40,6 +40,7 @@ var _ sql.WindowFunction = (*WindowedJSONObjectAgg)(nil)
 var _ sql.WindowFunction = (*StdDevPopAgg)(nil)
 var _ sql.WindowFunction = (*VarSampAgg)(nil)
 
+var _ sql.WindowFunction = (*CumeDist)(nil)
 var _ sql.WindowFunction = (*PercentRank)(nil)
 var _ sql.WindowFunction = (*RowNumber)(nil)
 var _ sql.WindowFunction = (*Lag)(nil)
@@ -1290,6 +1291,38 @@ func (a *PercentRank) Compute(ctx *sql.Context, interval sql.WindowInterval, buf
 		return float64(0), nil
 	}
 	return float64(rank.(uint64)-1) / float64(a.partitionEnd-a.partitionStart-1), nil
+}
+
+type CumeDist struct {
+	*rankBase
+}
+
+func NewCumeDist(orderBy []sql.Expression) *CumeDist {
+	return &CumeDist{
+		&rankBase{
+			partitionStart: -1,
+			partitionEnd:   -1,
+			pos:            -1,
+			orderBy:        orderBy,
+		},
+	}
+}
+
+func (a *CumeDist) WithWindow(ctx *sql.Context, w *sql.WindowDefinition) (sql.WindowFunction, error) {
+	rb := *a.rankBase
+	if w != nil {
+		rb.orderBy = w.OrderBy.ToExpressions()
+	}
+	return &CumeDist{rankBase: &rb}, nil
+}
+
+// Compute returns the fraction of partition rows less than or equal to the current peer group.
+func (a *CumeDist) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
+	if interval.End-interval.Start < 1 || a.partitionEnd-a.partitionStart < 1 {
+		return nil, nil
+	}
+	a.pos++
+	return float64(interval.End-a.partitionStart) / float64(a.partitionEnd-a.partitionStart), nil
 }
 
 type DenseRank struct {

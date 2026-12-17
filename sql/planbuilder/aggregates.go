@@ -744,7 +744,7 @@ func IsMySQLWindowFuncName(ctx *sql.Context, name string) (bool, error) {
 	switch name {
 	case "first", "last", "count", "sum", "bit_and", "bit_or", "bit_xor",
 		"avg", "max", "min", "count_distinct", "json_arrayagg",
-		"row_number", "percent_rank", "lead", "lag",
+		"row_number", "percent_rank", "cume_dist", "lead", "lag",
 		"first_value", "last_value",
 		"rank", "dense_rank",
 		"ntile",

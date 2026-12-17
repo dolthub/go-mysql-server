@@ -520,6 +520,20 @@ func TestNTileString(t *testing.T) {
 	require.Nil(t, parsed.Over.Frame)
 }
 
+func TestCumeDistString(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	expr := window.NewCumeDist(ctx)
+	expr = expr.(sql.WindowAdaptableExpression).WithWindow(ctx, sql.NewWindowDefinition(nil, nil, nil, "", ""))
+	require.Equal(t, "cume_dist() over ()", expr.String())
+	parsed := requireFunction(t, parseExpression(t, expr))
+	require.Equal(t, strings.ToLower(expr.(sql.FunctionExpression).FunctionName()), parsed.Name.Lowered())
+	require.Empty(t, parsed.Exprs)
+	require.NotNil(t, parsed.Over)
+	require.Empty(t, parsed.Over.PartitionBy)
+	require.Empty(t, parsed.Over.OrderBy)
+	require.Nil(t, parsed.Over.Frame)
+}
+
 func TestNestedInSubqueryDescription(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 	subquery := plan.NewSubquery(plan.NewUnresolvedTable("t", ""), "select j from t")

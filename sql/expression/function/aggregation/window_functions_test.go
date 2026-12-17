@@ -434,6 +434,24 @@ func TestWindowedAggFuncs(t *testing.T) {
 				float64(0), float64(1) / float64(5), float64(1) / float64(5), float64(3) / float64(5), float64(3) / float64(5), float64(1),
 			},
 		},
+		{
+			Name: "cume dist no order by",
+			Agg:  NewCumeDist([]sql.Expression{}),
+			Expected: sql.Row{
+				float64(1), float64(1), float64(1), float64(1),
+				float64(1), float64(1), float64(1), float64(1),
+				float64(1), float64(1), float64(1), float64(1), float64(1), float64(1),
+			},
+		},
+		{
+			Name: "cume dist peer groups",
+			Agg:  NewCumeDist([]sql.Expression{expression.NewGetField(5, types.LongText, "x", true)}),
+			Expected: sql.Row{
+				float64(2) / float64(4), float64(2) / float64(4), float64(3) / float64(4), float64(1),
+				float64(1) / float64(4), float64(3) / float64(4), float64(3) / float64(4), float64(1),
+				float64(1) / float64(6), float64(3) / float64(6), float64(3) / float64(6), float64(5) / float64(6), float64(5) / float64(6), float64(1),
+			},
+		},
 	}
 
 	buf := []sql.Row{
