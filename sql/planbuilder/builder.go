@@ -223,6 +223,29 @@ func (b *Builder) SetCurrentDatabase(db sql.Database) {
 	b.ViewCtx().DbName = db.Name()
 }
 
+// defaultDbName returns the name of the database that unqualified names resolve in: that of the view or trigger being
+// bound, or else the session's current database, which may be empty.
+func (b *Builder) defaultDbName() string {
+	if dbName := b.ViewCtx().DbName; dbName != "" {
+		return dbName
+	}
+	return b.ctx.GetCurrentDatabase()
+}
+
+// resolveFunction returns the function |name|. An unqualified name is a built-in function if there is one, or else a
+// stored function of the default database. An overriding FunctionProvider resolves unqualified names itself.
+func (b *Builder) resolveFunction(schemaName, name string) (sql.Function, bool) {
+	f, ok := b.cat.Function(b.ctx, schemaName, name)
+	if ok || schemaName != "" || b.overrides.FunctionProvider != nil {
+		return f, ok
+	}
+	dbName := b.defaultDbName()
+	if dbName == "" {
+		return nil, false
+	}
+	return b.cat.Function(b.ctx, dbName, name)
+}
+
 func (b *Builder) ViewCtx() *ViewContext {
 	if b.viewCtx == nil {
 		b.viewCtx = &ViewContext{}

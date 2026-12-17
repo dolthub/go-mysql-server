@@ -272,7 +272,7 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			}
 		}
 
-		f, ok := b.cat.Function(b.ctx, schemaName, name)
+		f, ok := b.resolveFunction(schemaName, name)
 		if !ok {
 			if !isMySqlFunc && b.overrides.FunctionProvider == nil {
 				b.handleErr(sql.ErrStoredFunctionDoesNotExist.New(fmt.Sprintf("%s.%s", schemaName, name)))
@@ -316,6 +316,9 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 				if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil {
 					b.handleErr(err)
 				}
+			}
+			if schemaName != "" {
+				rf = sfc.WithQualifiedName()
 			}
 		}
 		if v.Over != nil && v.Distinct {

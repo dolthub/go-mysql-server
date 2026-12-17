@@ -26,7 +26,6 @@ import (
 	dtablefunctions "github.com/dolthub/go-mysql-server/sql/expression/tablefunction"
 	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
-	"github.com/dolthub/go-mysql-server/sql/procedures"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -562,7 +561,7 @@ func (b *Builder) buildTableFunc(inScope *scope, t *ast.TableFuncExpr) (outScope
 	tableFunction, found := b.cat.TableFunction(b.ctx, utf.Name())
 	if !found {
 		// try getting regular function
-		f, funcFound := b.cat.Function(b.ctx, "", utf.Name())
+		f, funcFound := b.resolveFunction("", utf.Name())
 		if !funcFound {
 			b.handleErr(sql.ErrTableFunctionNotFound.New(utf.Name()))
 		}
@@ -1079,15 +1078,10 @@ func (b *Builder) resolveView(name string, database sql.Database, asOf interface
 // database after binding. This function is used for binding a subquery using the same database as the original query.
 func (b *Builder) bindOnlyWithDatabase(db sql.Database, stmt ast.Statement, s string) (*scope, *sql.QueryFlags, error) {
 	curDb := b.currentDb()
-	curCtx := b.ctx
 	defer func() {
 		b.currentDatabase = curDb
-		b.ctx = curCtx
 	}()
 	b.currentDatabase = db
-	if db != nil {
-		b.ctx = procedures.WithFunctionDatabase(b.ctx, db.Name())
-	}
 	outScope, err := b.bindOnly(stmt, s, nil)
 	return outScope, b.qFlags, err
 }

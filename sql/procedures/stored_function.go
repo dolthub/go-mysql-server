@@ -15,7 +15,6 @@
 package procedures
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -25,32 +24,6 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
-
-type defaultFunctionDbKey struct{}
-
-// WithFunctionDatabase returns a context whose default database for unqualified stored function
-// resolution is dbName (for example, when binding a view defined in another database or branch).
-func WithFunctionDatabase(ctx *sql.Context, dbName string) *sql.Context {
-	if ctx == nil || dbName == "" {
-		return ctx
-	}
-
-	return ctx.WithContext(context.WithValue(ctx.Context, defaultFunctionDbKey{}, dbName))
-}
-
-// FunctionDatabaseFromContext returns the overridden default database for unqualified stored function
-// resolution, or ctx.GetCurrentDatabase() if none is set.
-func FunctionDatabaseFromContext(ctx *sql.Context) string {
-	if ctx == nil {
-		return ""
-	}
-
-	if dbName, ok := ctx.Context.Value(defaultFunctionDbKey{}).(string); ok && dbName != "" {
-		return dbName
-	}
-
-	return ctx.GetCurrentDatabase()
-}
 
 // StoredFunctionParam represents a parameter of a stored function.
 type StoredFunctionParam struct {
@@ -181,15 +154,21 @@ var _ InterpreterExpr = (*StoredFunctionCall)(nil)
 func NewStoredFunctionCall(
 	fn *CompiledStoredFunction,
 	args []sql.Expression,
-	qualified bool,
 	procs sql.ExternalStoredProcedureProvider,
 ) *StoredFunctionCall {
 	return &StoredFunctionCall{
-		fn:        fn,
-		args:      args,
-		qualified: qualified,
-		procs:     procs,
+		fn:    fn,
+		args:  args,
+		procs: procs,
 	}
+}
+
+// WithQualifiedName returns a copy of this call that prints with its function's database name, for a call that was
+// written with one.
+func (c *StoredFunctionCall) WithQualifiedName() *StoredFunctionCall {
+	cp := *c
+	cp.qualified = true
+	return &cp
 }
 
 // Resolved implements sql.Expression.
@@ -326,21 +305,14 @@ func (c *StoredFunctionCall) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 }
 
 // ResolveStoredFunction resolves a MySQL stored function from the given DatabaseProvider using the standard
-// sql.FunctionProvider contract. Both GMS's in-memory provider and Dolt's provider delegate to this helper.
+// sql.FunctionProvider contract. Both GMS's in-memory provider and Dolt's provider delegate to this helper. A stored
+// function always belongs to a database, so it isn't found when |schema| is empty.
 func ResolveStoredFunction(ctx *sql.Context, pro sql.DatabaseProvider, schema, name string) (sql.Function, bool) {
-	if ctx == nil || pro == nil {
+	if ctx == nil || pro == nil || schema == "" {
 		return nil, false
 	}
 
-	dbName := schema
-	if dbName == "" {
-		dbName = FunctionDatabaseFromContext(ctx)
-	}
-	if dbName == "" {
-		return nil, false
-	}
-
-	db, err := pro.Database(ctx, dbName)
+	db, err := pro.Database(ctx, schema)
 	if err != nil {
 		return nil, false
 	}
@@ -363,7 +335,6 @@ func ResolveStoredFunction(ctx *sql.Context, pro sql.DatabaseProvider, schema, n
 		return nil, false
 	}
 
-	qualified := schema != ""
 	procs, _ := pro.(sql.ExternalStoredProcedureProvider)
 
 	return sql.FunctionN{
@@ -379,7 +350,7 @@ func ResolveStoredFunction(ctx *sql.Context, pro sql.DatabaseProvider, schema, n
 				return nil, sql.ErrStoredFunctionIncorrectArgs.New(qualName, len(compiled.Params), len(args))
 			}
 
-			return NewStoredFunctionCall(compiled, args, qualified, procs), nil
+			return NewStoredFunctionCall(compiled, args, procs), nil
 		},
 	}, true
 }
