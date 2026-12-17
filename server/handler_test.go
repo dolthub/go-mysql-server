@@ -2572,19 +2572,13 @@ select n, concat('row-', n, '-', repeat(char(65 + (n %% 26)), 4096)) from t`, nu
 		require.Greater(t, batches, 4)
 	})
 
-	t.Run("ComStmtExecute retained batches", func(t *testing.T) {
-		var retained []*sqltypes.Result
-		prepare := &mysql.PrepareData{
-			PrepareStmt: query,
-		}
-		err := handler.ComStmtExecute(context.Background(), conn, prepare, func(r *sqltypes.Result) error {
-			retained = append(retained, r)
-			return nil
-		})
-		require.NoError(t, err)
-
+	t.Run("ComStmtExecute cursor pending batch", func(t *testing.T) {
+		// Model Vitess server-side cursor behavior: the cursor retains the most
+		// recently delivered batch until the next callback call delivers the
+		// following batch, and retains the final batch after ComStmtExecute returns.
+		var pending *sqltypes.Result
 		var seen int
-		for _, r := range retained {
+		verifyBatch := func(r *sqltypes.Result) {
 			for _, row := range r.Rows {
 				seen++
 				expectedID := fmt.Sprintf("%d", seen)
@@ -2593,6 +2587,24 @@ select n, concat('row-', n, '-', repeat(char(65 + (n %% 26)), 4096)) from t`, nu
 				require.Equal(t, expectedText, row[1].ToString())
 			}
 		}
+
+		prepare := &mysql.PrepareData{
+			PrepareStmt: query,
+		}
+		err := handler.ComStmtExecute(context.Background(), conn, prepare, func(r *sqltypes.Result) error {
+			if pending != nil {
+				verifyBatch(pending)
+			}
+			pending = r
+			return nil
+		})
+		require.NoError(t, err)
+
+		// Even after another query reuses ByteBufPool, the final pending batch must remain intact.
+		err = handler.ComQuery(context.Background(), conn, "SELECT 1, repeat('Z', 4096)", func(*sqltypes.Result, bool) error { return nil })
+		require.NoError(t, err)
+		require.NotNil(t, pending)
+		verifyBatch(pending)
 		require.Equal(t, numRows, seen)
 	})
 }
