@@ -373,6 +373,10 @@ var ExpressionsScriptTests = []ScriptTest{
 				Expected: []sql.Row{{600}},
 			},
 			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where export_set(big_parts.k, big_parts.a, big_parts.b, ',', 2) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
 				Query:            "create table concat_result as select concat(a, b) as c from big_parts;",
 				SkipResultsCheck: true,
 			},
@@ -450,6 +454,14 @@ var ExpressionsScriptTests = []ScriptTest{
 			},
 			{
 				Query:    "select c from quote_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table export_set_result as select export_set(k, a, b, ',', 2) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from export_set_result;",
 				Expected: []sql.Row{{nil}},
 			},
 		},
@@ -606,6 +618,17 @@ var ExpressionsScriptTests = []ScriptTest{
 			{
 				Query:          "insert into max_packet_t values (3, quote(repeat('''', 512)));",
 				ExpectedErrStr: "Result of quote() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(export_set(1, repeat('a', 511), repeat('b', 511), ',,', 2)), length(export_set(1, repeat('a', 511), repeat('b', 511), ',,,', 2));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of export_set() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (3, export_set(1, repeat('a', 511), repeat('b', 511), ',,,', 2));",
+				ExpectedErrStr: "Result of export_set() was larger than max_allowed_packet (1024) - truncated",
 			},
 			{
 				Query:                           "select length(cast('abc' as binary(1024))), length(cast('abc' as binary(1025)));",
