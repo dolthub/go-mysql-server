@@ -840,30 +840,7 @@ func newSystemVars(startTime time.Time) map[string]sql.SystemVariable {
 			Type:              types.NewSystemIntType("eq_range_index_dive_limit", 0, 4294967295, false),
 			Default:           int64(200),
 		},
-		"event_scheduler": &sql.MysqlSystemVariable{
-			Name:              "event_scheduler",
-			Scope:             sql.GetMysqlScope(sql.SystemVariableScope_Global),
-			Dynamic:           true,
-			SetVarHintApplies: false,
-			Type:              types.NewSystemEnumType("event_scheduler", "ON", "OFF", "DISABLED"),
-			Default:           "ON",
-			NotifyChanged: func(ctx *sql.Context, _ sql.SystemVariableScope, value sql.SystemVarValue) error {
-				convertedVal, _, err := value.Var.GetType().Convert(ctx, value.Val)
-				if err == nil {
-					// TODO: need to update EventScheduler state at runtime if applicable
-					s := strings.ToLower(convertedVal.(string))
-					switch s {
-					case "on", "1":
-						// need access to valid analyzer and ctx to call eventscheduler.TurnOnEventScheduler()
-					case "off", "0":
-						// need to call eventscheduler.TurnOffEventScheduler()
-					default:
-						return fmt.Errorf("variable 'event_scheduler' can't be set to the value '%s'", s)
-					}
-				}
-				return nil
-			},
-		},
+		"event_scheduler": NewEventSchedulerSystemVariable("ON", nil),
 		"explicit_defaults_for_timestamp": &sql.MysqlSystemVariable{
 			Name:              "explicit_defaults_for_timestamp",
 			Scope:             sql.GetMysqlScope(sql.SystemVariableScope_Both),
@@ -3206,3 +3183,18 @@ func newMariadbSystemVars() map[string]sql.SystemVariable {
 }
 
 // TODO: need to implement SystemDateTime type
+
+// NewEventSchedulerSystemVariable returns a definition of the `event_scheduler` system variable with the given default.
+// |notifyChanged|, if not nil, is called when the variable is set. Values are ordered so that 0 and 1 mean OFF and ON,
+// as in MySQL. Without a callback, any value is accepted; DISABLED is only meaningful at startup.
+func NewEventSchedulerSystemVariable(defaultVal string, notifyChanged func(*sql.Context, sql.SystemVariableScope, sql.SystemVarValue) error) *sql.MysqlSystemVariable {
+	return &sql.MysqlSystemVariable{
+		Name:              "event_scheduler",
+		Scope:             sql.GetMysqlScope(sql.SystemVariableScope_Global),
+		Dynamic:           true,
+		SetVarHintApplies: false,
+		Type:              types.NewSystemEnumType("event_scheduler", "OFF", "ON", "DISABLED"),
+		Default:           defaultVal,
+		NotifyChanged:     notifyChanged,
+	}
+}

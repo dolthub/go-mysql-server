@@ -56,6 +56,10 @@ var (
 	// ErrInvalidSystemVariableValue is returned when a system variable is assigned a value that it does not accept.
 	ErrInvalidSystemVariableValue = errors.NewKind("Variable '%s' can't be set to the value of '%v'")
 
+	// ErrEventSchedulerDisabled is returned when setting `event_scheduler` to ON or OFF on a server that started with
+	// the event scheduler DISABLED.
+	ErrEventSchedulerDisabled = errors.NewKind("The server is running with the --event-scheduler=DISABLED or --skip-grant-tables option and the event scheduler cannot be enabled")
+
 	// ErrSystemVariableCodeFail is returned when failing to encode/decode a system variable.
 	ErrSystemVariableCodeFail = errors.NewKind("unable to encode/decode value '%v' for '%s'")
 
@@ -1268,6 +1272,10 @@ func CastSQLError(err error) *mysql.SQLError {
 		code = mysql.ERDropIndexFK
 	case ErrIncorrectValue.Is(err):
 		code = mysql.ERWrongValue
+	case ErrInvalidSystemVariableValue.Is(err):
+		code = mysql.ERWrongValueForVar
+	case ErrEventSchedulerDisabled.Is(err):
+		code = mysql.EROptionPreventsStatement
 	case ErrEventInvalidInterval.Is(err):
 		code = mysql.EREventIntervalNotPositiveOrTooBig
 	case ErrEventEndsBeforeStarts.Is(err):
