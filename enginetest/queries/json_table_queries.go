@@ -15,6 +15,8 @@
 package queries
 
 import (
+	"time"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -582,8 +584,22 @@ var JSONTableScriptTests = []ScriptTest{
 				},
 			},
 			{
+				Query: "SELECT * FROM JSON_TABLE('{\"c1\":[1,2]}', '$' COLUMNS(c1 VARCHAR(10) PATH '$.c1' DEFAULT '\"err\"' ON ERROR)) as jt;",
+				Expected: []sql.Row{
+					{"err"},
+				},
+			},
+			{
 				Query:          "SELECT * FROM JSON_TABLE('{\"c1\":\"abc\"}', '$' COLUMNS(c1 INT PATH '$.c1' DEFAULT 'def' ON ERROR)) as jt;",
 				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query:          "SELECT * FROM JSON_TABLE('{\"c1\":\"abc\"}', '$' COLUMNS(c1 INT PATH '$.c1' DEFAULT '\"def\"' ON ERROR)) as jt;",
+				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query:       "SELECT * FROM JSON_TABLE('{\"c1\":1}', '$' COLUMNS(c1 VARCHAR(10) PATH '$.c1' DEFAULT '[99]' ON ERROR)) as jt;",
+				ExpectedErr: sql.ErrInvalidColumnDefaultValue,
 			},
 		},
 	},
@@ -604,10 +620,105 @@ var JSONTableScriptTests = []ScriptTest{
 				},
 			},
 			{
-				// MySQL only supports string type for DEFAULT
-				Query: "SELECT * FROM JSON_TABLE('{}', '$' COLUMNS(c1 INT PATH '$.c1' DEFAULT 123 ON EMPTY)) as jt;",
+				Query: "SELECT v from JSON_TABLE('[[]]', '$[*]' COLUMNS (v VARCHAR(10) PATH '$[0]' DEFAULT '\"1\"' ON EMPTY)) as t;",
 				Expected: []sql.Row{
-					{123},
+					{"1"},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT '\"hello\"' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{"hello"},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT '\"\"' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{""},
+				},
+			},
+			{
+				Query: `SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT '"a\\"b"' ON EMPTY)) as t;`,
+				Expected: []sql.Row{
+					{`a"b`},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v DATE PATH '$.a' DEFAULT '\"2001-01-01\"' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v JSON PATH '$.a' DEFAULT '\"1\"' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{types.MustJSON(`"1"`)},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v JSON PATH '$.a' DEFAULT '\"hello\"' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{types.MustJSON(`"hello"`)},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v JSON PATH '$.a' DEFAULT '[1, 2]' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{types.MustJSON(`[1, 2]`)},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v JSON PATH '$.a' DEFAULT 'null' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{types.MustJSON(`null`)},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v JSON PATH '$.a' NULL ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT 'null' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{"null"},
+				},
+			},
+			{
+				Query: "SELECT * FROM JSON_TABLE('[{\"a\":\"ok\"},{\"b\":1},{\"a\":[1,2]}]', '$[*]' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT '\"empty\"' ON EMPTY DEFAULT '\"err\"' ON ERROR)) as t;",
+				Expected: []sql.Row{
+					{"ok"},
+					{"empty"},
+					{"err"},
+				},
+			},
+			{
+				Query: "SELECT * FROM JSON_TABLE('[{\"a\":1, \"b\":[{}]}]', '$[*]' COLUMNS (a INT PATH '$.a', NESTED PATH '$.b[*]' COLUMNS (v VARCHAR(10) PATH '$.x' DEFAULT '\"missing\"' ON EMPTY))) as t;",
+				Expected: []sql.Row{
+					{1, "missing"},
+				},
+			},
+			{
+				Query:          "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT 'notjson' ON EMPTY)) as t;",
+				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query:          "SELECT v from JSON_TABLE('{\"a\":\"ok\"}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT 'notjson' ON EMPTY)) as t;",
+				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query:       "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT '[1, 2]' ON EMPTY)) as t;",
+				ExpectedErr: sql.ErrInvalidColumnDefaultValue,
+			},
+			{
+				Query:          "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v INT PATH '$.a' DEFAULT '\"abc\"' ON EMPTY DEFAULT '999' ON ERROR)) as t;",
+				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query: "SELECT v FROM JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.x' DEFAULT 'true' ON EMPTY)) AS jt;",
+				Expected: []sql.Row{
+					{"true"},
 				},
 			},
 		},

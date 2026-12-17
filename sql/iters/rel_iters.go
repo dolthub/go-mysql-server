@@ -206,7 +206,8 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 		if c.Opts.ErrOnEmp {
 			return nil, fmt.Errorf("missing value for JSON_TABLE column '%s'", c.Opts.Name)
 		}
-		val = c.Opts.DefEmpVal
+		c.finished = true
+		return sql.Row{c.Opts.DefEmpVal}, nil
 	}
 
 	val, _, err = c.Opts.Typ.Convert(ctx, val)
@@ -217,13 +218,7 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			}
 			return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", err.Error())
 		}
-		val, _, err = c.Opts.Typ.Convert(ctx, c.Opts.DefErrVal)
-		if err != nil {
-			if sql.ErrTruncatedIncorrect.Is(err) {
-				return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", "Invalid value.")
-			}
-			return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", err.Error())
-		}
+		val = c.Opts.DefErrVal
 	}
 
 	// Base columns are always finished
