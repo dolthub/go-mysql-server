@@ -151,7 +151,7 @@ func replanJoin(ctx *sql.Context, n *plan.JoinNode, a *Analyzer, scope *plan.Sco
 			switch r := r.(type) {
 			case memo.MemoErr:
 				err = r.Err
-				if errors.Is(err, memo.ErrUnsupportedReorderNode) {
+				if errors.Is(err, memo.ErrUnsupportedReorderNode) || errors.Is(err, memo.ErrTooManyGroups) {
 					err = nil
 					ret = n
 				}

@@ -302,6 +302,43 @@ func (b *BaseBuilder) buildShowCreateProcedure(ctx *sql.Context, n *plan.ShowCre
 	}
 }
 
+func (b *BaseBuilder) buildShowCreateFunction(ctx *sql.Context, n *plan.ShowCreateFunction, row sql.Row) (sql.RowIter, error) {
+	characterSetClient, err := ctx.GetSessionVariable(ctx, "character_set_client")
+	if err != nil {
+		return nil, err
+	}
+	collationConnection, err := ctx.GetSessionVariable(ctx, "collation_connection")
+	if err != nil {
+		return nil, err
+	}
+	collationServer, err := ctx.GetSessionVariable(ctx, "collation_server")
+	if err != nil {
+		return nil, err
+	}
+
+	funcDb, ok := n.Database().(sql.StoredFunctionDatabase)
+	if !ok {
+		return nil, sql.ErrStoredFunctionsNotSupported.New(n.Database().Name())
+	}
+
+	fn, found, err := funcDb.GetStoredFunction(ctx, n.FunctionName)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, sql.ErrStoredFunctionDoesNotExist.New(fmt.Sprintf("%s.%s", n.Database().Name(), n.FunctionName))
+	}
+
+	return sql.RowsToRowIter(sql.Row{
+		fn.Name,             // Function
+		fn.SqlMode,          // sql_mode
+		fn.CreateStatement,  // Create Function
+		characterSetClient,  // character_set_client
+		collationConnection, // collation_connection
+		collationServer,     // Database Collation
+	}), nil
+}
+
 func (b *BaseBuilder) buildShowCreateDatabase(ctx *sql.Context, n *plan.ShowCreateDatabase, row sql.Row) (sql.RowIter, error) {
 	var name = n.Database().Name()
 

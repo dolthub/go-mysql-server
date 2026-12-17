@@ -312,3 +312,52 @@ func TestEventSchedulerKeepsFutureAtEvent(t *testing.T) {
 		t.Fatalf("the event was not enabled, got %s", event.Status)
 	}
 }
+
+// TestEventExecutorRunUsesCopyOfEvent verifies that an event's run doesn't read the event while the executor updates
+// it after starting the run, as it does when a one-time ON COMPLETION PRESERVE event ends.
+func TestEventExecutorRunUsesCopyOfEvent(t *testing.T) {
+	db := &quiescableEventDatabase{
+		Database: memory.NewDatabase("db"),
+		loaded:   make(chan struct{}, 1),
+	}
+	// The run gets its context after a delay, so the executor updates the event while the run is starting.
+	newCtx := func() (*sql.Context, error) {
+		time.Sleep(50 * time.Millisecond)
+		return sql.NewContext(context.Background(), sql.WithSession(sql.NewBaseSession())), nil
+	}
+	statements := make(chan string, 1)
+	runQuery := func(_ *sql.Context, _ string, stmt string, _ string, _ string) error {
+		statements <- stmt
+		return nil
+	}
+	bThreads := sql.NewBackgroundThreads()
+	defer bThreads.Shutdown()
+	ee := newEventExecutor(bThreads, newCtx, runQuery, 30)
+
+	now := time.Now()
+	event := sql.EventDefinition{
+		Name:                 "event1",
+		EventBody:            "SELECT 1",
+		Status:               sql.EventStatus_Enable.String(),
+		Definer:              "`root`@`localhost`",
+		CreatedAt:            now,
+		LastAltered:          now,
+		HasExecuteAt:         true,
+		ExecuteAt:            now,
+		OnCompletionPreserve: true,
+	}
+	db.setEvents(0, event)
+	ctx := sql.NewContext(context.Background(), sql.WithSession(sql.NewBaseSession()))
+	enabled, created, err := newEnabledEvent(ctx, db, event, now.Add(-time.Second))
+	require.NoError(t, err)
+	require.True(t, created)
+
+	require.NoError(t, ee.executeEventAndUpdateList(ctx, enabled, now))
+	require.Equal(t, sql.EventStatus_Disable.String(), enabled.event.Status)
+	select {
+	case stmt := <-statements:
+		require.Contains(t, stmt, "DO SELECT 1")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the event didn't run")
+	}
+}
