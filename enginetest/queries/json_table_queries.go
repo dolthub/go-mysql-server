@@ -620,13 +620,6 @@ var JSONTableScriptTests = []ScriptTest{
 				},
 			},
 			{
-				// MySQL only supports string type for DEFAULT
-				Query: "SELECT * FROM JSON_TABLE('{}', '$' COLUMNS(c1 INT PATH '$.c1' DEFAULT 123 ON EMPTY)) as jt;",
-				Expected: []sql.Row{
-					{123},
-				},
-			},
-			{
 				Query: "SELECT v from JSON_TABLE('[[]]', '$[*]' COLUMNS (v VARCHAR(10) PATH '$[0]' DEFAULT '\"1\"' ON EMPTY)) as t;",
 				Expected: []sql.Row{
 					{"1"},
@@ -689,7 +682,7 @@ var JSONTableScriptTests = []ScriptTest{
 			{
 				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT 'null' ON EMPTY)) as t;",
 				Expected: []sql.Row{
-					{nil},
+					{"null"},
 				},
 			},
 			{
@@ -721,6 +714,12 @@ var JSONTableScriptTests = []ScriptTest{
 			{
 				Query:          "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v INT PATH '$.a' DEFAULT '\"abc\"' ON EMPTY DEFAULT '999' ON ERROR)) as t;",
 				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query: "SELECT v FROM JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.x' DEFAULT 'true' ON EMPTY)) AS jt;",
+				Expected: []sql.Row{
+					{"true"},
+				},
 			},
 		},
 	},

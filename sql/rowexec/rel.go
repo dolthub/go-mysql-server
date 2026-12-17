@@ -28,6 +28,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	jsonStrings "github.com/dolthub/go-mysql-server/internal/strings"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/aggregation"
@@ -180,16 +181,22 @@ func parseJSONTableDefault(ctx *sql.Context, val interface{}, colType sql.Type, 
 		val = parsed
 	}
 
+	var doc types.JSONDocument
 	if val == nil {
-		return nil, nil
+		doc = types.JSONDocument{Val: nil}
+	} else {
+		doc = types.JSONDocument{Val: val}
 	}
 
-	converted, _, err := colType.Convert(ctx, val)
+	converted, _, err := colType.Convert(ctx, doc)
 	if err != nil {
 		if sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, sql.ErrInvalidJSONText.New(1, "JSON_TABLE", "Invalid value.")
 		}
 		return nil, sql.ErrInvalidJSONText.New(1, "JSON_TABLE", err.Error())
+	}
+	if types.IsText(colType) {
+		return jsonStrings.Unquote(converted.(string))
 	}
 	return converted, nil
 }
