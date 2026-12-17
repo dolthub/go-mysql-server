@@ -1520,7 +1520,42 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
-		Name: "GRANT function privileges and EXECUTE enforcement",
+		Name: "GRANT function privileges",
+		SetUpScript: []string{
+			"CREATE USER tester1@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "GRANT EXECUTE ON FUNCTION mydb.func1 TO tester1@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "GRANT ALTER ROUTINE, GRANT OPTION ON FUNCTION mydb.func1 TO tester1@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT Routine_name, Routine_type, proc_priv FROM mysql.procs_priv WHERE User = 'tester1'",
+				Expected: []sql.Row{{"func1", "FUNCTION", "Grant,Execute,Alter Routine"}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "REVOKE EXECUTE ON FUNCTION mydb.func1 FROM tester1@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+}
+
+var StoredFunctionPrivTests = []UserPrivilegeTest{
+	{
+		Name: "Stored function EXECUTE privilege enforcement",
 		SetUpScript: []string{
 			"CREATE TABLE secret_tbl (id INT PRIMARY KEY, val VARCHAR(20));",
 			"INSERT INTO secret_tbl VALUES (1, 'top-secret');",

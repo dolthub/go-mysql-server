@@ -322,13 +322,17 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			b.validateDistinctWindow(v, name, rf)
 		}
 
-		switch nd := rf.(type) {
-		case *function.Sleep:
-			b.qFlags.Set(sql.QFlagUndeferrableExprs)
-		case sql.NonDeterministicExpression:
-			if nd.IsNonDeterministic() {
-				b.qFlags.Set(sql.QFlagUndeferrableExprs)
+		isNonDeterministic := false
+		if nd, ok := rf.(sql.NonDeterministicExpression); ok {
+			if _, isStoredFunc := rf.(*procedures.StoredFunctionCall); isStoredFunc {
+				isNonDeterministic = nd.IsNonDeterministic()
+			} else {
+				isNonDeterministic = true
 			}
+		}
+
+		if _, ok := rf.(*function.Sleep); ok || isNonDeterministic {
+			b.qFlags.Set(sql.QFlagUndeferrableExprs)
 		}
 		if _, ok := rf.(*function.LoadFile); ok {
 			b.checkFilePrivilege()
@@ -343,7 +347,7 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			args[0] = expression.NewDistinctExpression(args[0])
 		}
 
-		if nd, ok := rf.(sql.NonDeterministicExpression); ok && nd.IsNonDeterministic() && inScope.nearestSubquery() != nil {
+		if isNonDeterministic && inScope.nearestSubquery() != nil {
 			inScope.nearestSubquery().markVolatile()
 		}
 

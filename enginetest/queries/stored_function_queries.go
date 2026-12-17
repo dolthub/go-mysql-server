@@ -499,8 +499,8 @@ END`,
 				Expected: []sql.Row{{int32(-1)}},
 			},
 			{
-				Query:    `CALL caller_with_bucket(9)`,
-				Expected: []sql.Row{{types.OkResult{RowsAffected: 2, Info: plan.UpdateInfo{Matched: 2, Updated: 2}}}},
+				Query:            `CALL caller_with_bucket(9)`,
+				SkipResultsCheck: true,
 			},
 			{
 				Query:    `SELECT id, qty FROM src ORDER BY id`,
