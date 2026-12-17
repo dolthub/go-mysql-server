@@ -1883,6 +1883,7 @@ WHERE sub.region = 'West';`,
 			`SET cte_max_recursion_depth = 2000`,
 			`CREATE TABLE r (g INT PRIMARY KEY)`,
 			`INSERT INTO r WITH RECURSIVE c AS (SELECT 1 g UNION ALL SELECT g + 1 FROM c WHERE g < 1000) SELECT g FROM c`,
+			`CREATE FUNCTION f_rand() RETURNS DOUBLE NOT DETERMINISTIC NO SQL RETURN RAND()`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
@@ -1955,6 +1956,47 @@ WHERE sub.region = 'West';`,
 			{
 				Query:    `SELECT COUNT(*) BETWEEN 1 AND 999 FROM r a LEFT JOIN r b ON a.g = b.g AND RAND() > 0.5 WHERE b.g IS NULL`,
 				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    `SELECT COUNT(*) BETWEEN 1 AND 999 FROM r WHERE CONCAT(FLOOR(RAND() * 2), 'a') LIKE '1%'`,
+				Expected: []sql.Row{{true}},
+				ExpectedPlan: `Project
+ ├─ columns: [(count(1):0!null BETWEEN 1 (tinyint) AND 999 (smallint))->COUNT(*) BETWEEN 1 AND 999:0]
+ └─ GroupBy
+     ├─ select: COUNT(1 (bigint))
+     ├─ group: 
+     └─ Filter
+         ├─ concat(floor((rand() * 2)),'a') LIKE '1%'
+         └─ ProcessTable
+             └─ Table
+                 ├─ name: r
+                 └─ columns: []
+`,
+			},
+			{
+				Query:    `SELECT COUNT(*) FROM r WHERE SYSDATE() IS NOT NULL`,
+				Expected: []sql.Row{{1000}},
+				ExpectedPlan: `Project
+ ├─ columns: [count(1):0!null->COUNT(*):0]
+ └─ GroupBy
+     ├─ select: COUNT(1 (bigint))
+     ├─ group: 
+     └─ Filter
+         ├─ NOT
+         │   └─ SYSDATE() IS NULL
+         └─ ProcessTable
+             └─ Table
+                 ├─ name: r
+                 └─ columns: []
+`,
+			},
+			{
+				Query:    `SELECT COUNT(*) BETWEEN 1 AND 999 FROM r WHERE f_rand() > 0.5`,
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:       `CREATE TABLE t_sleep (a INT CHECK (SLEEP(0) = 0))`,
+				ExpectedErr: sql.ErrInvalidConstraintFunctionNotSupported,
 			},
 			{
 				Query:    `SELECT COUNT(*) FROM r WHERE g = LAST_INSERT_ID()`,
