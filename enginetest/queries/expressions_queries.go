@@ -357,6 +357,10 @@ var ExpressionsScriptTests = []ScriptTest{
 				Expected: []sql.Row{{600}},
 			},
 			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where replace(big_parts.a, 'a', 'bb') = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
 				Query:            "create table concat_result as select concat(a, b) as c from big_parts;",
 				SkipResultsCheck: true,
 			},
@@ -402,6 +406,14 @@ var ExpressionsScriptTests = []ScriptTest{
 			},
 			{
 				Query:    "select c from space_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table replace_result as select replace(a, 'a', 'bb') as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from replace_result;",
 				Expected: []sql.Row{{nil}},
 			},
 		},
@@ -507,6 +519,17 @@ var ExpressionsScriptTests = []ScriptTest{
 			{
 				Query:          "insert into max_packet_t values (3, concat(repeat('x', 1000), repeat('y', 25)));",
 				ExpectedErrStr: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(replace(repeat('a', 512), 'a', 'bb')), length(replace(concat(repeat('a', 512), 'c'), 'a', 'bb'));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of replace() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (3, replace(repeat('a', 600), 'a', 'bb'));",
+				ExpectedErrStr: "Result of replace() was larger than max_allowed_packet (1024) - truncated",
 			},
 			{
 				Query:                           "select length(cast('abc' as binary(1024))), length(cast('abc' as binary(1025)));",
