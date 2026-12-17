@@ -2491,6 +2491,218 @@ WHERE total <> fourcount + twosum;`,
 			},
 		},
 	},
+	{
+		Name: "cume_dist window function",
+		SetUpScript: []string{
+			"CREATE TABLE t1 (a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)",
+			"INSERT INTO t1 VALUES (0,0,0), (1,1,1), (2,2,0), (3,0,0), (4,1,0), (5,3,0)",
+			"CREATE TABLE t_null (a INTEGER PRIMARY KEY, b INTEGER)",
+			"INSERT INTO t_null VALUES (1, NULL), (2, NULL), (3, 1), (4, 2), (5, 2)",
+			"CREATE TABLE t_one (a INTEGER PRIMARY KEY)",
+			"INSERT INTO t_one VALUES (1)",
+			"CREATE TABLE t_empty (a INTEGER PRIMARY KEY)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6)},
+					{1, float64(4) / float64(6)},
+					{2, float64(5) / float64(6)},
+					{3, float64(2) / float64(6)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1)},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b DESC) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(1)},
+					{1, float64(4) / float64(6)},
+					{2, float64(2) / float64(6)},
+					{3, float64(1)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1) / float64(6)},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (PARTITION BY c ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0.4},
+					{1, 1.0},
+					{2, 0.8},
+					{3, 0.4},
+					{4, 0.6},
+					{5, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (PARTITION BY b ORDER BY c) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 1.0},
+					{2, 1.0},
+					{3, 1.0},
+					{4, 0.5},
+					{5, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (PARTITION BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 1.0},
+					{2, 1.0},
+					{3, 1.0},
+					{4, 1.0},
+					{5, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER () FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 1.0},
+					{2, 1.0},
+					{3, 1.0},
+					{4, 1.0},
+					{5, 1.0},
+				},
+			},
+			{
+				// Explicit frames are ignored for CUME_DIST().
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6)},
+					{1, float64(4) / float64(6)},
+					{2, float64(5) / float64(6)},
+					{3, float64(2) / float64(6)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1)},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b ROWS BETWEEN CURRENT ROW AND CURRENT ROW) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6)},
+					{1, float64(4) / float64(6)},
+					{2, float64(5) / float64(6)},
+					{3, float64(2) / float64(6)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1)},
+				},
+			},
+			{
+				Query: `SELECT a, b, cume_dist() OVER (ORDER BY b) FROM t_null ORDER BY a`,
+				Expected: []sql.Row{
+					{1, nil, 0.4},
+					{2, nil, 0.4},
+					{3, 1, 0.6},
+					{4, 2, 1.0},
+					{5, 2, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, b, cume_dist() OVER (ORDER BY b DESC) FROM t_null ORDER BY a`,
+				Expected: []sql.Row{
+					{1, nil, 1.0},
+					{2, nil, 1.0},
+					{3, 1, 0.6},
+					{4, 2, 0.4},
+					{5, 2, 0.4},
+				},
+			},
+			{
+				Query:    `SELECT a, cume_dist() OVER (ORDER BY a) FROM t_one`,
+				Expected: []sql.Row{{1, 1.0}},
+			},
+			{
+				Query:    `SELECT a, cume_dist() OVER () FROM t_one`,
+				Expected: []sql.Row{{1, 1.0}},
+			},
+			{
+				Query:    `SELECT a, cume_dist() OVER (ORDER BY a) FROM t_empty`,
+				Expected: []sql.Row{},
+			},
+			{
+				Query: `SELECT a, b, cume_dist() OVER w FROM t1 WINDOW w AS (ORDER BY b) ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0, float64(2) / float64(6)},
+					{1, 1, float64(4) / float64(6)},
+					{2, 2, float64(5) / float64(6)},
+					{3, 0, float64(2) / float64(6)},
+					{4, 1, float64(4) / float64(6)},
+					{5, 3, float64(1)},
+				},
+			},
+			{
+				Query: `SELECT a, b, cume_dist() OVER (w ORDER BY b) FROM t1 WINDOW w AS (PARTITION BY c) ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0, 0.4},
+					{1, 1, 1.0},
+					{2, 2, 0.8},
+					{3, 0, 0.4},
+					{4, 1, 0.6},
+					{5, 3, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b), percent_rank() OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6), 0.0},
+					{1, float64(4) / float64(6), 0.4},
+					{2, float64(5) / float64(6), 0.8},
+					{3, float64(2) / float64(6), 0.0},
+					{4, float64(4) / float64(6), 0.4},
+					{5, float64(1), 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, ROUND(cume_dist() OVER (ORDER BY b), 4) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0.3333},
+					{1, 0.6667},
+					{2, 0.8333},
+					{3, 0.3333},
+					{4, 0.6667},
+					{5, 1.0},
+				},
+			},
+			{
+				Query:       `SELECT cume_dist(1) OVER () FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       `SELECT cume_dist() FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       `SELECT cume_dist(DISTINCT a) OVER () FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+		},
+	},
+	{
+		Name:    "cume_dist CTAS type and nullability",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE cd_in (a INT PRIMARY KEY, b INT)",
+			"INSERT INTO cd_in VALUES (0, 0), (1, 1)",
+			"CREATE TABLE cd_out AS SELECT a, cume_dist() OVER (ORDER BY b) AS cd FROM cd_in",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT a, cd FROM cd_out ORDER BY a",
+				Expected: []sql.Row{{0, 0.5}, {1, 1.0}},
+			},
+			{
+				Query: "SHOW COLUMNS FROM cd_out WHERE Field = 'cd'",
+				Expected: []sql.Row{
+					{"cd", "double", "NO", "", nil, ""},
+				},
+			},
+		},
+	},
 }
 
 // WindowRowFramesScriptTests tests window functions using ROWS frame specifications.
