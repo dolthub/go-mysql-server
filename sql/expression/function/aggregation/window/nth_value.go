@@ -21,6 +21,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/aggregation"
+	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -58,7 +59,7 @@ func parseNthValueArg(ctx *sql.Context, e sql.Expression, allowDeferred bool) (i
 		if expr == nil {
 			return true
 		}
-		switch expr.(type) {
+		switch expr := expr.(type) {
 		case *expression.GetField, *expression.UnresolvedColumn, *expression.Star:
 			invalid = true
 			return false
@@ -66,10 +67,8 @@ func parseNthValueArg(ctx *sql.Context, e sql.Expression, allowDeferred bool) (i
 			hasBindVar = true
 		case *expression.ProcedureParam:
 			deferEval = true
-		case sql.ExpressionWithNodes:
-			// Match *plan.Subquery without importing sql/plan. Correlated subqueries are rejected
-			// immediately; uncorrelated subqueries defer evaluation until execution has attached a NodeExecBuilder.
-			if corr, ok := expr.(interface{ Correlated() sql.ColSet }); ok && !corr.Correlated().Empty() {
+		case *plan.Subquery:
+			if !expr.Correlated().Empty() {
 				invalid = true
 				return false
 			}
