@@ -24,6 +24,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 const OnDupValuesPrefix = "__new_ins"
@@ -147,7 +148,13 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 		}
 	}
 
-	srcScope, srcLiteralOnly := b.insertRowsToNode(inScope, insertRows, sourceColumns, i.Table.Name.String(), sch)
+	ignore := false
+	// TODO: make this a bool in vitess
+	if strings.Contains(strings.ToLower(i.Ignore), "ignore") {
+		ignore = true
+	}
+
+	srcScope, srcLiteralOnly := b.insertRowsToNode(inScope, insertRows, sourceColumns, i.Table.Name.String(), sch, ignore)
 
 	// rowScope names the destination's columns for the expressions that read its rows. When the destination has an
 	// alias, those expressions must refer to it by the alias rather than by the table name.
@@ -197,12 +204,6 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 			onDupWhere = b.buildScalar(combinedScope, i.OnDupWhere)
 		}
 		b.insertActive = false
-	}
-
-	ignore := false
-	// TODO: make this a bool in vitess
-	if strings.Contains(strings.ToLower(i.Ignore), "ignore") {
-		ignore = true
 	}
 
 	dest := destScope.node
@@ -295,12 +296,12 @@ func conflictTargetMatches(target, expressions []string) bool {
 	return true
 }
 
-func (b *Builder) insertRowsToNode(inScope *scope, ir ast.InsertRows, columnNames []string, tableName string, destSchema sql.Schema) (outScope *scope, literalOnly bool) {
+func (b *Builder) insertRowsToNode(inScope *scope, ir ast.InsertRows, columnNames []string, tableName string, destSchema sql.Schema, ignore bool) (outScope *scope, literalOnly bool) {
 	switch v := ir.(type) {
 	case ast.SelectStatement:
 		outScope = b.buildSelectStmt(inScope, v)
 	case *ast.AliasedValues:
-		outScope, literalOnly = b.buildInsertValues(inScope, v, columnNames, tableName, destSchema)
+		outScope, literalOnly = b.buildInsertValues(inScope, v, columnNames, tableName, destSchema, ignore)
 	default:
 		err := sql.ErrUnsupportedSyntax.New(ast.String(ir))
 		b.handleErr(err)
@@ -308,7 +309,9 @@ func (b *Builder) insertRowsToNode(inScope *scope, ir ast.InsertRows, columnName
 	return
 }
 
-func (b *Builder) buildInsertValues(inScope *scope, v *ast.AliasedValues, columnNames []string, tableName string, destSchema sql.Schema) (outScope *scope, literalOnly bool) {
+// buildInsertValues builds the VALUES rows of an insert. If |ignore| is set, an explicit DEFAULT for a column that has no
+// default value is not an error.
+func (b *Builder) buildInsertValues(inScope *scope, v *ast.AliasedValues, columnNames []string, tableName string, destSchema sql.Schema, ignore bool) (outScope *scope, literalOnly bool) {
 	columnDefaultValues := make([]*sql.ColumnDefaultValue, len(columnNames))
 
 	for i, columnName := range columnNames {
@@ -361,10 +364,21 @@ func (b *Builder) buildInsertValues(inScope *scope, v *ast.AliasedValues, column
 			e := vt[j]
 			switch e := e.(type) {
 			case *ast.Default:
+				insertSchema := reorderSchema(columnNames, destSchema)
+				// Integrators with other insert semantics, such as PostgreSQL's, keep inserting NULL, which a trigger may
+				// replace before the column's nullability is checked.
+				mysqlMode := b.overrides.InsertIgnoreMode == sql.InsertIgnoreModeMySQL
+				if col := insertSchema[j]; mysqlMode && columnDefaultValues[j] == nil && !col.Nullable && !col.AutoIncrement &&
+					!types.IsEnum(col.Type) && (e.ColName == "" || strings.EqualFold(e.ColName, col.Name)) {
+					// MySQL reports the missing default value, rather than inserting NULL into a NOT NULL column. NOT NULL
+					// enum columns are left out, since in MySQL their first element is an implicit default value.
+					exprs[j] = expression.NewNoDefaultValue(col.Name, ignore)
+					continue
+				}
 				exprs[j] = expression.WrapExpression(columnDefaultValues[j])
 				// explicit DEFAULT values need their column indexes assigned early, since we analyze the insert values in
 				// isolation (no access to the destination schema)
-				exprs[j] = assignColumnIndexes(b.ctx, exprs[j], reorderSchema(columnNames, destSchema))
+				exprs[j] = assignColumnIndexes(b.ctx, exprs[j], insertSchema)
 			case *ast.SQLVal:
 				// In the case of an unknown bindvar, give it a target type of the column it's targeting.
 				// We only do this for simple bindvars in tuples, not expressions that contain bindvars.
