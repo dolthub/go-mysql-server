@@ -5270,6 +5270,27 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{},
 	},
 	{
+		// https://github.com/dolthub/doltgresql/issues/4177
+		Query:    "((select 1 as a) intersect (select 1 as a) order by a limit 2) except (select 2 as a) limit 1",
+		Expected: []sql.Row{{1}},
+	},
+	{
+		Query:    "(select 1 as a union select 2 as a order by a desc limit 1) union select 1 as a order by a",
+		Expected: []sql.Row{{1}, {2}},
+	},
+	{
+		Query:    "(select 1 as a union select 2 as a union select 3 as a order by a limit 2 offset 1) except select 3 as a",
+		Expected: []sql.Row{{2}},
+	},
+	{
+		Query:    "(select 1 as a union select 2 as a order by a desc limit 1) union all (select 3 as a union select 4 as a order by a limit 1) order by a desc",
+		Expected: []sql.Row{{3}, {2}},
+	},
+	{
+		Query:    "with a(j) as (select 1), b(i) as (select 2) (select j from a union select i from b order by 1 desc) union select j from a order by 1 asc;",
+		Expected: []sql.Row{{1}, {2}},
+	},
+	{
 		Query:       "select 1, 2, 3 union select 4, 5;",
 		ExpectedErr: planbuilder.ErrSelectsDifferentLength,
 	},
@@ -7997,15 +8018,15 @@ SELECT * FROM cte WHERE  d = 2;`,
 	},
 	{
 		Query:    "with a(j) as (select 1), b(i) as (select 2) (select t1.j as k from a t1 join a t2 on t1.j = t2.j union select i from b order by k desc limit 1) union select j from a;",
-		Expected: []sql.Row{{2}},
+		Expected: []sql.Row{{2}, {1}},
 	},
 	{
 		Query:    "with a(j) as (select 1 union select 2 union select 3), b(i) as (select 2 union select 3) (select t1.j as k from a t1 join a t2 on t1.j = t2.j union select i from b order by k desc limit 2) union select j from a;",
-		Expected: []sql.Row{{3}, {2}},
+		Expected: []sql.Row{{3}, {2}, {1}},
 	},
 	{
 		Query:    "with a(j) as (select 1), b(i) as (select 2) (select j from a union select i from b order by j desc limit 1) union select j from a;",
-		Expected: []sql.Row{{2}},
+		Expected: []sql.Row{{2}, {1}},
 	},
 	{
 		Query:    "with a(j) as (select 1), b(i) as (select 2) (select j from a union select i from b order by 1 limit 1) union select j from a;",
@@ -10836,10 +10857,6 @@ var ErrorQueries = []QueryErrorTest{
 	{
 		Query:       "select table_name from information_schema.statistics AS OF '2023-08-31' WHERE table_schema='mydb'",
 		ExpectedErr: sql.ErrAsOfNotSupported,
-	},
-	{
-		Query:       "with a(j) as (select 1), b(i) as (select 2) (select j from a union select i from b order by 1 desc) union select j from a order by 1 asc;",
-		ExpectedErr: sql.ErrConflictingExternalQuery,
 	},
 	{
 		// Test for: https://github.com/dolthub/dolt/issues/3247
