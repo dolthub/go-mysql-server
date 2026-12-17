@@ -137,6 +137,12 @@ func (r *Repeat) Type(ctx *sql.Context) sql.Type {
 	return types.LongText
 }
 
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when no argument is.
+func (r *Repeat) IsNullable(ctx *sql.Context) bool {
+	return true
+}
+
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (r *Repeat) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
 	leftCollation, leftCoercibility := sql.GetCoercibility(ctx, r.LeftChild)
@@ -235,9 +241,10 @@ func (r *Replace) Resolved() bool {
 	return r.str.Resolved() && r.fromStr.Resolved() && r.toStr.Resolved()
 }
 
-// IsNullable implements the Expression interface.
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when no argument is.
 func (r *Replace) IsNullable(ctx *sql.Context) bool {
-	return r.str.IsNullable(ctx) || r.fromStr.IsNullable(ctx) || r.toStr.IsNullable(ctx)
+	return true
 }
 
 func (r *Replace) String() string {
@@ -316,6 +323,22 @@ func (r *Replace) Eval(
 
 		if fromStr == "" {
 			return str, nil
+		}
+
+		count := int64(strings.Count(str, fromStr))
+		if count == 0 {
+			return str, nil
+		}
+
+		var exceeded bool
+		if len(toStr) > len(fromStr) {
+			exceeded, err = sql.WarnIfMaxPacketSizeExceeded(ctx, r.FunctionName(), int64(len(str)), count, int64(len(toStr)-len(fromStr)))
+		} else {
+			resultLen := int64(len(str)) - count*int64(len(fromStr)-len(toStr))
+			exceeded, err = sql.WarnIfMaxPacketSizeExceeded(ctx, r.FunctionName(), resultLen, 0, 1)
+		}
+		if err != nil || exceeded {
+			return nil, err
 		}
 
 		return strings.Replace(str, fromStr, toStr, -1), nil

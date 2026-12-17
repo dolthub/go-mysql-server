@@ -131,9 +131,10 @@ func (p *pad) Resolved() bool {
 	return p.str.Resolved() && p.length.Resolved() && p.padStr.Resolved()
 }
 
-// IsNullable implements [sql.Expression].
+// IsNullable implements [sql.Expression]. Results larger than
+// @@max_allowed_packet or with a negative length are NULL.
 func (p *pad) IsNullable(ctx *sql.Context) bool {
-	return p.str.IsNullable(ctx) || p.length.IsNullable(ctx) || p.padStr.IsNullable(ctx)
+	return true
 }
 
 // Type implements [sql.Expression].
