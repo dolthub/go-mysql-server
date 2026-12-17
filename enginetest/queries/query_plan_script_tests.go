@@ -1359,7 +1359,7 @@ var QueryPlanScriptTests = []ScriptTest{
 					"                 │                                   ├─ name: issues\n" +
 					"                 │                                   └─ columns: [id status]\n" +
 					"                 └─ Project\n" +
-					"                     ├─ columns: [d.issue_id:0, (bt.depth:4!null + 1 (tinyint))->bt.depth + 1:0]\n" +
+					"                     ├─ columns: [d.issue_id:0, (bt.depth:4!null + 1 (tinyint))->bt.depth + 1]\n" +
 					"                     └─ Filter\n" +
 					"                         ├─ LessThan\n" +
 					"                         │   ├─ bt.depth:4!null\n" +
@@ -1473,7 +1473,7 @@ WHERE sub.region = 'West';`,
 					"         ├─ colSet: (14-18)\n" +
 					"         ├─ tableId: 4\n" +
 					"         └─ Project\n" +
-					"             ├─ columns: [o.id:3!null, o.region:4!null, o.product:5!null, o.amount:6!null, c.name:2!null->customer:0]\n" +
+					"             ├─ columns: [o.id:3!null, o.region:4!null, o.product:5!null, o.amount:6!null, c.name:2!null->customer:13]\n" +
 					"             └─ LookupJoin\n" +
 					"                 ├─ Eq\n" +
 					"                 │   ├─ o.region:4!null\n" +
@@ -1532,7 +1532,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{5, 5},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id), count(1):0!null->COUNT(*)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
 					"     ├─ group: \n" +
@@ -1552,7 +1552,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{5, 5},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id), count(1):0!null->COUNT(*)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
 					"     ├─ group: \n" +
@@ -1573,7 +1573,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{5},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(1):0!null->COUNT(*):0]\n" +
+					" ├─ columns: [count(1):0!null->COUNT(*)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(1 (bigint))\n" +
 					"     ├─ group: \n" +
@@ -1598,7 +1598,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{1, 1},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id), count(1):0!null->COUNT(*)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
 					"     ├─ group: \n" +
@@ -1618,7 +1618,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{0},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(1):0!null->COUNT(*):0]\n" +
+					" ├─ columns: [count(1):0!null->COUNT(*)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(1 (bigint))\n" +
 					"     ├─ group: \n" +
@@ -1643,7 +1643,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{0},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(1):0!null->COUNT(*):0]\n" +
+					" ├─ columns: [count(1):0!null->COUNT(*)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(1 (bigint))\n" +
 					"     ├─ group: \n" +
@@ -1663,7 +1663,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{10},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(DISTINCT s.id)\n" +
 					"     ├─ group: \n" +
@@ -1688,7 +1688,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{5},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(DISTINCT s.id)\n" +
 					"     ├─ group: \n" +
@@ -1713,7 +1713,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{5},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(DISTINCT s.id)\n" +
 					"     ├─ group: \n" +
@@ -1741,7 +1741,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{5},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(DISTINCT s.id)\n" +
 					"     ├─ group: \n" +
@@ -1798,7 +1798,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{1},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(DISTINCT s.id)\n" +
 					"     ├─ group: \n" +
@@ -1823,7 +1823,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{5, 5},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id):0, count(1):0!null->COUNT(*):0]\n" +
+					" ├─ columns: [count(distinct s.id):1!null->COUNT(DISTINCT id), count(1):0!null->COUNT(*)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(1 (bigint)), COUNT(DISTINCT s.id)\n" +
 					"     ├─ group: \n" +
@@ -1855,7 +1855,7 @@ WHERE sub.region = 'West';`,
 					sql.Row{1400},
 				},
 				ExpectedPlan: "Project\n" +
-					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id):0]\n" +
+					" ├─ columns: [count(distinct s.id):0!null->COUNT(DISTINCT id)]\n" +
 					" └─ GroupBy\n" +
 					"     ├─ select: COUNT(DISTINCT s.id)\n" +
 					"     ├─ group: \n" +
