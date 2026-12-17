@@ -67,6 +67,8 @@ func parseNthValueArg(ctx *sql.Context, e sql.Expression, allowDeferred bool) (i
 		case *expression.ProcedureParam:
 			deferEval = true
 		case sql.ExpressionWithNodes:
+			// Match *plan.Subquery without importing sql/plan. Correlated subqueries are rejected
+			// immediately; uncorrelated subqueries defer evaluation until execution has attached a NodeExecBuilder.
 			if corr, ok := expr.(interface{ Correlated() sql.ColSet }); ok && !corr.Correlated().Empty() {
 				invalid = true
 				return false
