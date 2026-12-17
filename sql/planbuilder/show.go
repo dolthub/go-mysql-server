@@ -49,6 +49,8 @@ func (b *Builder) buildShow(inScope *scope, s *ast.Show) (outScope *scope) {
 		return b.buildShowTrigger(inScope, s)
 	case ast.CreateProcedureStr:
 		return b.buildShowProcedure(inScope, s)
+	case ast.CreateFunctionStr:
+		return b.buildShowFunction(inScope, s)
 	case ast.CreateEventStr:
 		return b.buildShowEvent(inScope, s)
 	case "triggers":
@@ -400,6 +402,19 @@ func (b *Builder) buildShowProcedure(inScope *scope, s *ast.Show) (outScope *sco
 		db = b.currentDb()
 	}
 	outScope.node = plan.NewShowCreateProcedure(db, s.Table.Name.String())
+	return
+}
+
+func (b *Builder) buildShowFunction(inScope *scope, s *ast.Show) (outScope *scope) {
+	outScope = inScope.push()
+	var db sql.Database
+	dbName := s.Table.DbQualifier.String()
+	if dbName != "" {
+		db = b.resolveDb(dbName)
+	} else {
+		db = b.currentDb()
+	}
+	outScope.node = plan.NewShowCreateFunction(db, s.Table.Name.String())
 	return
 }
 

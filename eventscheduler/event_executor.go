@@ -367,7 +367,14 @@ func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
 		reAdd = false
 	}
 
-	taskName := fmt.Sprintf("executing %s", event.name())
+	// The scheduler updates |event| once this returns, while the run may still be going, so the run uses copies.
+	name := event.name()
+	dbName := event.edb.Name()
+	body := event.event.EventBody
+	stmt := event.event.CreateEventStatement()
+	username, address := event.username, event.address
+
+	taskName := fmt.Sprintf("executing %s", name)
 	addThreadErr := ee.bThreads.Add(taskName, func(ctx context.Context) {
 		logrus.Trace(taskName)
 		select {
@@ -378,7 +385,7 @@ func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
 			// get a new session sql.Context for each event definition execution
 			sqlCtx, err := ee.ctxGetterFunc()
 			if err != nil {
-				logrus.WithField("query", event.event.EventBody).Errorf("unable to get context for executed query: %v", err)
+				logrus.WithField("query", body).Errorf("unable to get context for executed query: %v", err)
 				return
 			}
 			defer sql.SessionEnd(sqlCtx.Session)
@@ -386,7 +393,7 @@ func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
 			defer sql.SessionCommandEnd(sqlCtx.Session)
 			err = beginTx(sqlCtx)
 			if err != nil {
-				logrus.WithField("query", event.event.EventBody).Errorf("unable to begin transaction on context for executed query: %v", err)
+				logrus.WithField("query", body).Errorf("unable to begin transaction on context for executed query: %v", err)
 				return
 			}
 
@@ -395,10 +402,10 @@ func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
 			// parse as a valid SQL statement on its own (e.g. when using a BEGIN/END block).
 			// The query execution pipeline commits the transaction via TransactionCommittingIter,
 			// so we do not call commitTx here.
-			logrus.WithField("query", event.event.EventBody).Debugf("executing event %s", event.name())
-			err = ee.queryRunFunc(sqlCtx, event.edb.Name(), event.event.CreateEventStatement(), event.username, event.address)
+			logrus.WithField("query", body).Debugf("executing event %s", name)
+			err = ee.queryRunFunc(sqlCtx, dbName, stmt, username, address)
 			if err != nil {
-				logrus.WithField("query", event.event.EventBody).Errorf("unable to execute query: %v", err)
+				logrus.WithField("query", body).Errorf("unable to execute query: %v", err)
 				rollbackTx(sqlCtx)
 				return
 			}

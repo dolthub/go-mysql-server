@@ -40,35 +40,36 @@ const (
 	validateNoHiddenSystemColumnsId // validateNoHiddenSystemColumns
 
 	// after default
-	hoistOutOfScopeFiltersId     // hoistOutOfScopeFilters
-	unnestInSubqueriesId         // unnestInSubqueries
-	unnestExistsSubqueriesId     // unnestExistsSubqueries
-	finalizeSubqueriesId         // finalizeSubqueries
-	finalizeUnionsId             // finalizeUnions
-	loadTriggersId               // loadTriggers
-	processTruncateId            // processTruncate
-	ResolveAlterColumnId         // ResolveAlterColumn
-	stripTableNameInDefaultsId   // stripTableNamesFromColumnDefaults
-	optimizeJoinsId              // optimizeJoins
-	pushFiltersId                // pushFilters
-	applyIndexesFromOuterScopeId // applyIndexesFromOuterScope
-	pruneTablesId                // pruneTables
-	assignExecIndexesId          // assignExecIndexes
-	inlineSubqueryAliasRefsId    // inlineSubqueryAliasRefs
-	eraseProjectionId            // eraseProjection
-	flattenDistinctId            // flattenDistinct
-	replaceMinMaxId              // replaceSortedMinMax
-	replaceIdxSortId             // replaceIdxSort
-	insertTopNId                 // insertTopNNodes
-	replaceIdxOrderByDistanceId  // replaceIdxOrderByDistance
-	applyHashInId                // applyHashIn
-	resolveInsertRowsId          // resolveInsertRows
-	applyTriggersId              // applyTriggers
-	applyProceduresId            // applyProcedures
-	assignRoutinesId             // assignRoutines
-	modifyUpdateExprsForJoinId   // modifyUpdateExprsForJoin
-	applyForeignKeysId           // applyForeignKeys
-	interpreterId                // interpreter
+	hoistOutOfScopeFiltersId      // hoistOutOfScopeFilters
+	unnestInSubqueriesId          // unnestInSubqueries
+	unnestExistsSubqueriesId      // unnestExistsSubqueries
+	finalizeSubqueriesId          // finalizeSubqueries
+	finalizeUnionsId              // finalizeUnions
+	loadTriggersId                // loadTriggers
+	processTruncateId             // processTruncate
+	ResolveAlterColumnId          // ResolveAlterColumn
+	stripTableNameInDefaultsId    // stripTableNamesFromColumnDefaults
+	optimizeJoinsId               // optimizeJoins
+	pushFiltersId                 // pushFilters
+	applyIndexesFromOuterScopeId  // applyIndexesFromOuterScope
+	pruneTablesId                 // pruneTables
+	expandSetReturningFunctionsId // expandSetReturningFunctions
+	assignExecIndexesId           // assignExecIndexes
+	inlineSubqueryAliasRefsId     // inlineSubqueryAliasRefs
+	eraseProjectionId             // eraseProjection
+	flattenDistinctId             // flattenDistinct
+	replaceMinMaxId               // replaceSortedMinMax
+	replaceIdxSortId              // replaceIdxSort
+	replaceLimitSortId            // replaceLimitSort
+	replaceIdxOrderByDistanceId   // replaceIdxOrderByDistance
+	applyHashInId                 // applyHashIn
+	resolveInsertRowsId           // resolveInsertRows
+	applyTriggersId               // applyTriggers
+	applyProceduresId             // applyProcedures
+	assignRoutinesId              // assignRoutines
+	modifyUpdateExprsForJoinId    // modifyUpdateExprsForJoin
+	applyForeignKeysId            // applyForeignKeys
+	interpreterId                 // interpreter
 
 	// validate
 	validateResolvedId          // validateResolved

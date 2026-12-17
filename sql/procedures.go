@@ -39,6 +39,17 @@ type StoredProcedureDetails struct {
 	SchemaName      string    // The name of the schema that this stored procedure belongs to, for databases that support schemas.
 }
 
+// StoredFunctionDetails are the details of a stored (user-defined) function. Integrators only need to store and
+// retrieve the given details for a stored function, as the engine handles all parsing and processing.
+type StoredFunctionDetails struct {
+	Name            string    // The name of this stored function. Names must be unique within a database.
+	CreateStatement string    // The CREATE statement for this stored function.
+	CreatedAt       time.Time // The time that the stored function was created.
+	ModifiedAt      time.Time // The time of the last modification to the stored function.
+	SqlMode         string    // The SQL_MODE when this function was defined.
+	SchemaName      string    // The name of the schema that this stored function belongs to, for databases that support schemas.
+}
+
 // ExternalStoredProcedureDetails are the details of an external stored procedure. Compared to standard stored
 // procedures, external ones are considered "built-in", in that they're not created by the user, and may not be modified
 // or deleted by a user. In addition, they're implemented as a function taking standard parameters, compared to stored

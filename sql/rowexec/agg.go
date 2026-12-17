@@ -254,6 +254,12 @@ func (i *groupByGroupingIter) groupingKey(ctx *sql.Context, row sql.Row) (uint64
 			return 0, err
 		}
 
+		// Wrapped values must be unwrapped first, as equal values may be wrapped in one row but not in another.
+		v, err = sql.UnwrapAny(ctx, v)
+		if err != nil {
+			return 0, err
+		}
+
 		// TODO: this should be moved into hash.HashOf
 		// Serialized values can differ for values that compare as equal, so we only serialize values that HashOf can't
 		// hash canonically by itself.

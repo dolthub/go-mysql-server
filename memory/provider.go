@@ -7,10 +7,12 @@ import (
 
 	"github.com/dolthub/go-mysql-server/internal/similartext"
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/procedures"
 )
 
 var _ sql.DatabaseProvider = (*DbProvider)(nil)
 var _ sql.MutableDatabaseProvider = (*DbProvider)(nil)
+var _ sql.FunctionProvider = (*DbProvider)(nil)
 var _ sql.TableFunctionProvider = (*DbProvider)(nil)
 var _ sql.ExternalStoredProcedureProvider = (*DbProvider)(nil)
 
@@ -175,6 +177,11 @@ func (pro *DbProvider) ExternalStoredProcedure(_ *sql.Context, name string, numO
 // ExternalStoredProcedures implements sql.ExternalStoredProcedureProvider
 func (pro *DbProvider) ExternalStoredProcedures(_ *sql.Context, name string) ([]sql.ExternalStoredProcedureDetails, error) {
 	return pro.externalProcedureRegistry.LookupByName(name)
+}
+
+// Function implements sql.FunctionProvider
+func (pro *DbProvider) Function(ctx *sql.Context, schema, name string) (sql.Function, bool) {
+	return procedures.ResolveStoredFunction(ctx, pro, schema, name)
 }
 
 // TableFunction implements sql.TableFunctionProvider

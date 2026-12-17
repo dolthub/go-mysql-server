@@ -16,7 +16,9 @@ package sql
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -97,4 +99,32 @@ func TestSessionIterator(t *testing.T) {
 
 		counter++
 	}
+}
+
+// TestBaseSessionLocksConcurrent checks that the session's lock set can be updated from several goroutines, and that
+// IterLocks callbacks can delete locks.
+func TestBaseSessionLocksConcurrent(t *testing.T) {
+	sess := NewBaseSession()
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 500; i++ {
+				name := fmt.Sprintf("lock-%d-%d", g, i)
+				_ = sess.AddLock(name)
+				_ = sess.IterLocks(func(string) error { return nil })
+				_ = sess.DelLock(name)
+			}
+		}()
+	}
+	wg.Wait()
+
+	for i := 0; i < 10; i++ {
+		require.NoError(t, sess.AddLock(fmt.Sprintf("lock-%d", i)))
+	}
+	require.NoError(t, sess.IterLocks(func(name string) error { return sess.DelLock(name) }))
+	var remaining int
+	require.NoError(t, sess.IterLocks(func(string) error { remaining++; return nil }))
+	require.Zero(t, remaining)
 }
