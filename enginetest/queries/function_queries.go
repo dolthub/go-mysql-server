@@ -33,6 +33,10 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{{"25", "25", "5"}},
 	},
 	{
+		Query:    `SELECT TIME_FORMAT('100:00:00', '%H %k %h %I %l'), TIME_FORMAT('838:59:59', '%T'), TIME_FORMAT('-01:30:00', '%H:%i')`,
+		Expected: []sql.Row{{"100 100 04 04 4", "838:59:59", "-01:30"}},
+	},
+	{
 		Query:    `SELECT FIRST_VALUE(TIME_TO_SEC('25:00:00')) OVER ()`,
 		Expected: []sql.Row{{int64(90000)}},
 	},
