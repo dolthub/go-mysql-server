@@ -27,6 +27,10 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 )
 
+// base64MaxLineLen is the line-wrap width used by MySQL TO_BASE64, which
+// inserts a '\n' after every 76 encoded characters.
+const base64MaxLineLen = 76
+
 // ToBase64 is a function to encode a string to the Base64 format
 // using the same dialect that MySQL's TO_BASE64 uses
 type ToBase64 struct {
@@ -91,9 +95,8 @@ func (t *ToBase64) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return "", nil
 	}
 
-	// MySQL TO_BASE64 wraps output at 76 characters per line with '\n'.
 	encodedLen := int64(base64.StdEncoding.EncodedLen(len(strBytes)))
-	newlines := (encodedLen - 1) / 76
+	newlines := (encodedLen - 1) / base64MaxLineLen
 	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, t.FunctionName(), encodedLen+newlines, 0, 1); err != nil || exceeded {
 		return nil, err
 	}
@@ -101,18 +104,17 @@ func (t *ToBase64) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	encoded := base64.StdEncoding.EncodeToString(strBytes)
 
 	lenEncoded := len(encoded)
-	if lenEncoded <= 76 {
+	if lenEncoded <= base64MaxLineLen {
 		return encoded, nil
 	}
 
-	// Split into max 76 chars lines
 	var out strings.Builder
 	start := 0
-	end := 76
+	end := base64MaxLineLen
 	for {
 		out.WriteString(encoded[start:end] + "\n")
-		start += 76
-		end += 76
+		start += base64MaxLineLen
+		end += base64MaxLineLen
 		if end >= lenEncoded {
 			out.WriteString(encoded[start:lenEncoded])
 			break
