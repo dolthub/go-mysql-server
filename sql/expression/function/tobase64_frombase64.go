@@ -87,6 +87,16 @@ func (t *ToBase64) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 	}
 
+	if len(strBytes) == 0 {
+		return "", nil
+	}
+
+	encodedLen := int64(base64.StdEncoding.EncodedLen(len(strBytes)))
+	newlines := (encodedLen - 1) / 76
+	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, t.FunctionName(), encodedLen+newlines, 0, 1); err != nil || exceeded {
+		return nil, err
+	}
+
 	encoded := base64.StdEncoding.EncodeToString(strBytes)
 
 	lenEncoded := len(encoded)
@@ -116,9 +126,10 @@ func (t *ToBase64) String() string {
 	return fmt.Sprintf("%s(%s)", t.FunctionName(), t.Child)
 }
 
-// IsNullable implements the Expression interface.
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when the argument is not.
 func (t *ToBase64) IsNullable(ctx *sql.Context) bool {
-	return t.Child.IsNullable(ctx)
+	return true
 }
 
 // WithChildren implements the Expression interface.
