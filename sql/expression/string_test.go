@@ -534,6 +534,25 @@ func TestCumeDistString(t *testing.T) {
 	require.Nil(t, parsed.Over.Frame)
 }
 
+func TestNthValueString(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	col := expression.NewUnresolvedColumn("a")
+	n := expression.NewLiteral(2, types.Int64)
+	expr, err := window.NewNthValue(ctx, col, n)
+	require.NoError(t, err)
+	expr = expr.(sql.WindowAdaptableExpression).WithWindow(ctx, sql.NewWindowDefinition(nil, nil, nil, "", ""))
+	require.Equal(t, "nth_value(a, 2) over ()", expr.String())
+	parsed := requireFunction(t, parseExpression(t, expr))
+	require.Equal(t, strings.ToLower(expr.(sql.FunctionExpression).FunctionName()), parsed.Name.Lowered())
+	require.Len(t, parsed.Exprs, 2)
+	assertExpressionValue(t, requireFunctionArgument(t, parsed, 0), col)
+	assertExpressionValue(t, requireFunctionArgument(t, parsed, 1), n)
+	require.NotNil(t, parsed.Over)
+	require.Empty(t, parsed.Over.PartitionBy)
+	require.Empty(t, parsed.Over.OrderBy)
+	require.Nil(t, parsed.Over.Frame)
+}
+
 func TestNestedInSubqueryDescription(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 	subquery := plan.NewSubquery(plan.NewUnresolvedTable("t", ""), "select j from t")

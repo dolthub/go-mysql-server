@@ -33,6 +33,7 @@ var _ sql.WindowFunction = (*MinAgg)(nil)
 var _ sql.WindowFunction = (*AvgAgg)(nil)
 var _ sql.WindowFunction = (*LastAgg)(nil)
 var _ sql.WindowFunction = (*FirstAgg)(nil)
+var _ sql.WindowFunction = (*NthValueAgg)(nil)
 var _ sql.WindowFunction = (*CountAgg)(nil)
 var _ sql.WindowFunction = (*GroupConcatAgg)(nil)
 var _ sql.WindowFunction = (*WindowedJSONArrayAgg)(nil)
@@ -746,6 +747,65 @@ func (a *FirstAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer
 	}
 	row := buffer[rowIdx]
 	v, err := a.expr.Eval(ctx, row)
+	if err != nil {
+		return nil, err
+	}
+	if a.values == nil {
+		a.values = make(map[int]interface{})
+	}
+	a.values[rowIdx] = v
+	return v, nil
+}
+
+type NthValueAgg struct {
+	baseWindowFunction
+	n      int64
+	values map[int]interface{}
+}
+
+func NewNthValueAgg(e sql.Expression, n int64) *NthValueAgg {
+	return &NthValueAgg{
+		baseWindowFunction: newBaseWindowFunction(e),
+		n:                  n,
+	}
+}
+
+func (a *NthValueAgg) WithWindow(ctx *sql.Context, w *sql.WindowDefinition) (sql.WindowFunction, error) {
+	na := *a
+	if w != nil {
+		if err := na.configureWindow(w); err != nil {
+			return nil, err
+		}
+	}
+	return &na, nil
+}
+
+func (a *NthValueAgg) Dispose(ctx *sql.Context) {
+	expression.Dispose(ctx, a.expr)
+}
+
+func (a *NthValueAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) error {
+	a.Dispose(ctx)
+	clear(a.values)
+	return nil
+}
+
+func (a *NthValueAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
+	panic("sliding window interface not implemented yet")
+}
+
+func (a *NthValueAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) (interface{}, error) {
+	if a.n <= 0 || a.n-1 >= int64(interval.End-interval.Start) {
+		return nil, nil
+	}
+	rowIdx, ok := interval.Nth(int(a.n - 1))
+	if !ok {
+		return nil, nil
+	}
+	if v, ok := a.values[rowIdx]; ok {
+		return v, nil
+	}
+	v, err := a.expr.Eval(ctx, buffer[rowIdx])
 	if err != nil {
 		return nil, err
 	}
