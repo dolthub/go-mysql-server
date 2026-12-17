@@ -126,6 +126,15 @@ func JsonExtractTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 		{f: f2, row: sql.Row{prepare(t, `{"b\n": 1}`), `$."b\n".c`}, expected: nil},
 		{f: f2, row: sql.Row{prepare(t, `{"b\n": [10, 20]}`), `$."b\u000A"[1]`}, expected: types.JSONDocument{Val: float64(20)}},
 		{f: f2, row: sql.Row{prepare(t, `[{"b\n": 1}, {"b\n": 2}]`), `$[*]."b\u000A"`}, expected: types.JSONDocument{Val: []interface{}{float64(1), float64(2)}}},
+		{f: f2, row: sql.Row{prepare(t, `{"*": 9, "other": 1}`), `$."*"`}, expected: types.JSONDocument{Val: float64(9)}},
+		{f: f2, row: sql.Row{prepare(t, `{"*": 9, "other": 1}`), `$."\u002A"`}, expected: types.JSONDocument{Val: float64(9)}},
+		{f: f2, row: sql.Row{prepare(t, `{"*": {"a": 1, "b": 2}}`), `$."*".*`}, expected: types.JSONDocument{Val: []interface{}{float64(1), float64(2)}}},
+		{f: f2, row: sql.Row{prepare(t, `{"$": 5}`), `$."$"`}, expected: types.JSONDocument{Val: float64(5)}},
+		{f: f2, row: sql.Row{prepare(t, `{"$": 5}`), `$."\u0024"`}, expected: types.JSONDocument{Val: float64(5)}},
+		{f: f2, row: sql.Row{prepare(t, `{"a[0]": 7}`), `$."a[0]"`}, expected: types.JSONDocument{Val: float64(7)}},
+		{f: f2, row: sql.Row{prepare(t, `{"a[0]": 7}`), `$."a\u005B0\u005D"`}, expected: types.JSONDocument{Val: float64(7)}},
+		{f: f2, row: sql.Row{prepare(t, `{"a[b]": 8}`), `$."a[b]"`}, expected: types.JSONDocument{Val: float64(8)}},
+		{f: f2, row: sql.Row{prepare(t, `{"a[": 6}`), `$."a["`}, expected: types.JSONDocument{Val: float64(6)}},
 		{f: f2, row: sql.Row{prepare(t, `{"a": 1}`), `$."a\q"`}, err: fmt.Errorf("Invalid JSON path expression")},
 
 		// TODO: Fix these. They work in mysql
