@@ -23,6 +23,51 @@ import (
 // SubqueriesScriptTests contains self-contained subqueries script tests.
 var SubqueriesScriptTests = []ScriptTest{
 	{
+		// Aliases keep their column id when their child is replaced, which must not let IN and NOT IN subqueries that
+		// project an alias be unnested into joins that cannot reference the alias.
+		Name: "IN and NOT IN subqueries projecting an alias",
+		SetUpScript: []string{
+			"CREATE TABLE in_alias_a (pk INT PRIMARY KEY, v INT);",
+			"CREATE TABLE in_alias_b (pk INT PRIMARY KEY, v INT);",
+			"INSERT INTO in_alias_a VALUES (0, 0), (1, 1), (2, 2), (3, 3), (4, NULL);",
+			"INSERT INTO in_alias_b VALUES (0, 0), (1, 1), (2, 1), (3, NULL);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT v + 1 AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk NOT IN (SELECT v + 1 AS x FROM in_alias_b WHERE v IS NOT NULL) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {3}, {4}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT (SELECT MAX(v) FROM in_alias_b b2) AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk NOT IN (SELECT (SELECT MAX(v) FROM in_alias_b b2) AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {2}, {3}, {4}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT (SELECT b2.v FROM in_alias_b b2 WHERE b2.pk = in_alias_b.pk) AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT MAX(v) AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT SUM(v) AS x FROM in_alias_b GROUP BY pk) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE (pk, v) IN (SELECT v + 1 AS u, v + 1 AS w FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/doltgresql/issues/4170
 		Name: "lateral derived table projecting outer columns with EXISTS and NOT EXISTS",
 		SetUpScript: []string{

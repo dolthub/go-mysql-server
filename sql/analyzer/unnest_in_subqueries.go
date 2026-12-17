@@ -412,16 +412,16 @@ func getHighestProjection(ctx *sql.Context, n sql.Node) (sql.Expression, bool, e
 		if proj == nil {
 			break
 		}
-		projCopy := make([]sql.Expression, len(proj))
-		copy(projCopy, proj)
-		for i, p := range projCopy {
-			if a, ok := p.(*expression.Alias); ok {
-				if a.Unreferencable() || a.Id() == 0 {
-					return nil, false, nil
-				}
-				projCopy[i] = expression.NewGetField(int(a.Id()), a.Type(ctx), a.Name(), a.IsNullable(ctx))
+		for _, p := range proj {
+			// The GetField that would reference an alias has no table, so the join planner cannot tell which side of the
+			// join it comes from, and plans the semi or anti join incorrectly.
+			// TODO: support aliases once join planning can attribute columns that have no table
+			if _, ok := p.(*expression.Alias); ok {
+				return nil, false, nil
 			}
 		}
+		projCopy := make([]sql.Expression, len(proj))
+		copy(projCopy, proj)
 		if len(projCopy) == 1 {
 			return projCopy[0], true, nil
 		}

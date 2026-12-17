@@ -2982,25 +2982,27 @@ WHERE
 	`,
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [tdrvg.id:0!null, tdrvg.FGG57:1!null, tdrvg.SSHPJ:2!null, tdrvg.SFJ6L:3!null]\n" +
-			" └─ LookupJoin\n" +
-			"     ├─ OrderedDistinct\n" +
-			"     │   └─ Project\n" +
-			"     │       ├─ columns: []\n" +
+			" └─ Filter\n" +
+			"     ├─ InSubquery\n" +
+			"     │   ├─ left: tdrvg.id:0!null\n" +
+			"     │   └─ right: Subquery\n" +
+			"     │       ├─ cacheable: true\n" +
+			"     │       ├─ alias-string: select (select id from TDRVG where SSHPJ = S7BYT.SSHPJ order by id asc limit 1) id from (select distinct S5KBM.SSHPJ as SSHPJ, S5KBM.SFJ6L as SFJ6L from TDRVG as S5KBM join E2I7U as nd on nd.FGG57 = S5KBM.FGG57) as S7BYT where S7BYT.SSHPJ not in (select SSHPJ from WE72E)\n" +
 			"     │       └─ Project\n" +
 			"     │           ├─ columns: [Subquery\n" +
 			"     │           │   ├─ cacheable: false\n" +
 			"     │           │   ├─ alias-string: select id from TDRVG where SSHPJ = S7BYT.SSHPJ order by id asc limit 1\n" +
 			"     │           │   └─ Limit(1)\n" +
 			"     │           │       └─ Project\n" +
-			"     │           │           ├─ columns: [tdrvg.id:3!null]\n" +
-			"     │           │           └─ TopN(Limit: [1 (bigint)]; tdrvg.id:3!null ASC nullsFirst)\n" +
+			"     │           │           ├─ columns: [tdrvg.id:8!null]\n" +
+			"     │           │           └─ TopN(Limit: [1 (bigint)]; tdrvg.id:8!null ASC nullsFirst)\n" +
 			"     │           │               └─ Filter\n" +
 			"     │           │                   ├─ Eq\n" +
-			"     │           │                   │   ├─ tdrvg.SSHPJ:4!null\n" +
-			"     │           │                   │   └─ s7byt.SSHPJ:0!null\n" +
+			"     │           │                   │   ├─ tdrvg.SSHPJ:9!null\n" +
+			"     │           │                   │   └─ s7byt.SSHPJ:5!null\n" +
 			"     │           │                   └─ IndexedTableAccess(TDRVG)\n" +
 			"     │           │                       ├─ index: [TDRVG.SSHPJ]\n" +
-			"     │           │                       ├─ keys: [s7byt.SSHPJ:0!null]\n" +
+			"     │           │                       ├─ keys: [s7byt.SSHPJ:5!null]\n" +
 			"     │           │                       ├─ colSet: (36,38)\n" +
 			"     │           │                       ├─ tableId: 6\n" +
 			"     │           │                       └─ Table\n" +
@@ -3008,20 +3010,20 @@ WHERE
 			"     │           │                           └─ columns: [id sshpj]\n" +
 			"     │           │  ->id:41]\n" +
 			"     │           └─ Project\n" +
-			"     │               ├─ columns: [s7byt.SSHPJ:0!null, s7byt.SFJ6L:1!null, Subquery\n" +
+			"     │               ├─ columns: [s7byt.SSHPJ:5!null, s7byt.SFJ6L:6!null, Subquery\n" +
 			"     │               │   ├─ cacheable: false\n" +
 			"     │               │   ├─ alias-string: select id from TDRVG where SSHPJ = S7BYT.SSHPJ order by id asc limit 1\n" +
 			"     │               │   └─ Limit(1)\n" +
 			"     │               │       └─ Project\n" +
-			"     │               │           ├─ columns: [tdrvg.id:2!null]\n" +
-			"     │               │           └─ TopN(Limit: [1 (bigint)]; tdrvg.id:2!null ASC nullsFirst)\n" +
+			"     │               │           ├─ columns: [tdrvg.id:7!null]\n" +
+			"     │               │           └─ TopN(Limit: [1 (bigint)]; tdrvg.id:7!null ASC nullsFirst)\n" +
 			"     │               │               └─ Filter\n" +
 			"     │               │                   ├─ Eq\n" +
-			"     │               │                   │   ├─ tdrvg.SSHPJ:3!null\n" +
-			"     │               │                   │   └─ s7byt.SSHPJ:0!null\n" +
+			"     │               │                   │   ├─ tdrvg.SSHPJ:8!null\n" +
+			"     │               │                   │   └─ s7byt.SSHPJ:5!null\n" +
 			"     │               │                   └─ IndexedTableAccess(TDRVG)\n" +
 			"     │               │                       ├─ index: [TDRVG.SSHPJ]\n" +
-			"     │               │                       ├─ keys: [s7byt.SSHPJ:0!null]\n" +
+			"     │               │                       ├─ keys: [s7byt.SSHPJ:5!null]\n" +
 			"     │               │                       ├─ colSet: (36,38)\n" +
 			"     │               │                       ├─ tableId: 6\n" +
 			"     │               │                       └─ Table\n" +
@@ -3029,20 +3031,20 @@ WHERE
 			"     │               │                           └─ columns: [id sshpj]\n" +
 			"     │               │  ->id:41]\n" +
 			"     │               └─ Project\n" +
-			"     │                   ├─ columns: [s7byt.SSHPJ:0!null, s7byt.SFJ6L:1!null]\n" +
+			"     │                   ├─ columns: [s7byt.SSHPJ:5!null, s7byt.SFJ6L:6!null]\n" +
 			"     │                   └─ Filter\n" +
-			"     │                       ├─ we72e.SSHPJ:2!null IS NULL\n" +
+			"     │                       ├─ we72e.SSHPJ:7!null IS NULL\n" +
 			"     │                       └─ LeftOuterLookupJoin\n" +
 			"     │                           ├─ SubqueryAlias\n" +
 			"     │                           │   ├─ name: s7byt\n" +
-			"     │                           │   ├─ outerVisibility: false\n" +
+			"     │                           │   ├─ outerVisibility: true\n" +
 			"     │                           │   ├─ isLateral: false\n" +
 			"     │                           │   ├─ cacheable: true\n" +
 			"     │                           │   ├─ colSet: (30,31)\n" +
 			"     │                           │   ├─ tableId: 4\n" +
 			"     │                           │   └─ Distinct\n" +
 			"     │                           │       └─ Project\n" +
-			"     │                           │           ├─ columns: [s5kbm.SSHPJ:2!null->SSHPJ:28, s5kbm.SFJ6L:3!null->SFJ6L:29]\n" +
+			"     │                           │           ├─ columns: [s5kbm.SSHPJ:7!null->SSHPJ:28, s5kbm.SFJ6L:8!null->SFJ6L:29]\n" +
 			"     │                           │           └─ LookupJoin\n" +
 			"     │                           │               ├─ TableAlias(nd)\n" +
 			"     │                           │               │   └─ Table\n" +
@@ -3053,37 +3055,32 @@ WHERE
 			"     │                           │               └─ TableAlias(s5kbm)\n" +
 			"     │                           │                   └─ IndexedTableAccess(TDRVG)\n" +
 			"     │                           │                       ├─ index: [TDRVG.FGG57]\n" +
-			"     │                           │                       ├─ keys: [nd.FGG57:0]\n" +
+			"     │                           │                       ├─ keys: [nd.FGG57:5]\n" +
 			"     │                           │                       ├─ colSet: (7-9)\n" +
 			"     │                           │                       ├─ tableId: 2\n" +
 			"     │                           │                       └─ Table\n" +
 			"     │                           │                           ├─ name: TDRVG\n" +
 			"     │                           │                           └─ columns: [fgg57 sshpj sfj6l]\n" +
-			"     │                           └─ Project\n" +
-			"     │                               ├─ columns: [we72e.SSHPJ:2!null]\n" +
-			"     │                               └─ IndexedTableAccess(WE72E)\n" +
-			"     │                                   ├─ index: [WE72E.SSHPJ]\n" +
-			"     │                                   ├─ keys: [s7byt.SSHPJ:0!null]\n" +
-			"     │                                   ├─ colSet: (32-35)\n" +
-			"     │                                   ├─ tableId: 5\n" +
-			"     │                                   └─ Table\n" +
-			"     │                                       ├─ name: WE72E\n" +
-			"     │                                       └─ columns: [id qz7e7 sshpj fhcyt]\n" +
-			"     └─ IndexedTableAccess(TDRVG)\n" +
-			"         ├─ index: [TDRVG.id]\n" +
-			"         ├─ keys: [id:41]\n" +
-			"         ├─ colSet: (1-5)\n" +
-			"         ├─ tableId: 1\n" +
+			"     │                           └─ IndexedTableAccess(WE72E)\n" +
+			"     │                               ├─ index: [WE72E.SSHPJ]\n" +
+			"     │                               ├─ keys: [s7byt.SSHPJ:5!null]\n" +
+			"     │                               ├─ colSet: (34)\n" +
+			"     │                               ├─ tableId: 5\n" +
+			"     │                               └─ Table\n" +
+			"     │                                   ├─ name: WE72E\n" +
+			"     │                                   └─ columns: [sshpj]\n" +
+			"     └─ ProcessTable\n" +
 			"         └─ Table\n" +
 			"             ├─ name: TDRVG\n" +
 			"             └─ columns: [id fgg57 sshpj sfj6l zh72s]\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [tdrvg.id, tdrvg.FGG57, tdrvg.SSHPJ, tdrvg.SFJ6L]\n" +
-			" └─ LookupJoin (estimated cost=285.075 rows=85)\n" +
-			"     ├─ OrderedDistinct\n" +
-			"     │   └─ Project\n" +
-			"     │       ├─ columns: []\n" +
+			" └─ Filter\n" +
+			"     ├─ InSubquery\n" +
+			"     │   ├─ left: tdrvg.id\n" +
+			"     │   └─ right: Subquery\n" +
+			"     │       ├─ cacheable: true\n" +
 			"     │       └─ Project\n" +
 			"     │           ├─ columns: [Subquery\n" +
 			"     │           │   ├─ cacheable: false\n" +
@@ -3116,10 +3113,10 @@ WHERE
 			"     │                   ├─ columns: [s7byt.SSHPJ, s7byt.SFJ6L]\n" +
 			"     │                   └─ Filter\n" +
 			"     │                       ├─ we72e.SSHPJ IS NULL\n" +
-			"     │                       └─ LeftOuterLookupJoin\n" +
+			"     │                       └─ LeftOuterLookupJoin (estimated cost=334.032 rows=100)\n" +
 			"     │                           ├─ SubqueryAlias\n" +
 			"     │                           │   ├─ name: s7byt\n" +
-			"     │                           │   ├─ outerVisibility: false\n" +
+			"     │                           │   ├─ outerVisibility: true\n" +
 			"     │                           │   ├─ isLateral: false\n" +
 			"     │                           │   ├─ cacheable: true\n" +
 			"     │                           │   ├─ colSet: (30,31)\n" +
@@ -3127,7 +3124,7 @@ WHERE
 			"     │                           │   └─ Distinct\n" +
 			"     │                           │       └─ Project\n" +
 			"     │                           │           ├─ columns: [s5kbm.SSHPJ as SSHPJ, s5kbm.SFJ6L as SFJ6L]\n" +
-			"     │                           │           └─ LookupJoin\n" +
+			"     │                           │           └─ LookupJoin (estimated cost=12885.375 rows=3842)\n" +
 			"     │                           │               ├─ TableAlias(nd)\n" +
 			"     │                           │               │   └─ Table\n" +
 			"     │                           │               │       ├─ name: E2I7U\n" +
@@ -3137,21 +3134,20 @@ WHERE
 			"     │                           │                       ├─ index: [TDRVG.FGG57]\n" +
 			"     │                           │                       ├─ columns: [fgg57 sshpj sfj6l]\n" +
 			"     │                           │                       └─ keys: nd.FGG57\n" +
-			"     │                           └─ Project\n" +
-			"     │                               ├─ columns: [we72e.SSHPJ]\n" +
-			"     │                               └─ IndexedTableAccess(WE72E)\n" +
-			"     │                                   ├─ index: [WE72E.SSHPJ]\n" +
-			"     │                                   └─ keys: s7byt.SSHPJ\n" +
-			"     └─ IndexedTableAccess(TDRVG)\n" +
-			"         ├─ index: [TDRVG.id]\n" +
-			"         └─ keys: id\n" +
+			"     │                           └─ IndexedTableAccess(WE72E)\n" +
+			"     │                               ├─ index: [WE72E.SSHPJ]\n" +
+			"     │                               ├─ columns: [sshpj]\n" +
+			"     │                               └─ keys: s7byt.SSHPJ\n" +
+			"     └─ Table\n" +
+			"         └─ name: TDRVG\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [tdrvg.id, tdrvg.FGG57, tdrvg.SSHPJ, tdrvg.SFJ6L]\n" +
-			" └─ LookupJoin (estimated cost=285.075 rows=85) (actual rows=0 loops=1)\n" +
-			"     ├─ OrderedDistinct\n" +
-			"     │   └─ Project\n" +
-			"     │       ├─ columns: []\n" +
+			" └─ Filter\n" +
+			"     ├─ InSubquery\n" +
+			"     │   ├─ left: tdrvg.id\n" +
+			"     │   └─ right: Subquery\n" +
+			"     │       ├─ cacheable: true\n" +
 			"     │       └─ Project\n" +
 			"     │           ├─ columns: [Subquery\n" +
 			"     │           │   ├─ cacheable: false\n" +
@@ -3184,10 +3180,10 @@ WHERE
 			"     │                   ├─ columns: [s7byt.SSHPJ, s7byt.SFJ6L]\n" +
 			"     │                   └─ Filter\n" +
 			"     │                       ├─ we72e.SSHPJ IS NULL\n" +
-			"     │                       └─ LeftOuterLookupJoin\n" +
+			"     │                       └─ LeftOuterLookupJoin (estimated cost=334.032 rows=100)\n" +
 			"     │                           ├─ SubqueryAlias\n" +
 			"     │                           │   ├─ name: s7byt\n" +
-			"     │                           │   ├─ outerVisibility: false\n" +
+			"     │                           │   ├─ outerVisibility: true\n" +
 			"     │                           │   ├─ isLateral: false\n" +
 			"     │                           │   ├─ cacheable: true\n" +
 			"     │                           │   ├─ colSet: (30,31)\n" +
@@ -3195,7 +3191,7 @@ WHERE
 			"     │                           │   └─ Distinct\n" +
 			"     │                           │       └─ Project\n" +
 			"     │                           │           ├─ columns: [s5kbm.SSHPJ as SSHPJ, s5kbm.SFJ6L as SFJ6L]\n" +
-			"     │                           │           └─ LookupJoin\n" +
+			"     │                           │           └─ LookupJoin (estimated cost=12885.375 rows=3842)\n" +
 			"     │                           │               ├─ TableAlias(nd)\n" +
 			"     │                           │               │   └─ Table\n" +
 			"     │                           │               │       ├─ name: E2I7U\n" +
@@ -3205,14 +3201,12 @@ WHERE
 			"     │                           │                       ├─ index: [TDRVG.FGG57]\n" +
 			"     │                           │                       ├─ columns: [fgg57 sshpj sfj6l]\n" +
 			"     │                           │                       └─ keys: nd.FGG57\n" +
-			"     │                           └─ Project\n" +
-			"     │                               ├─ columns: [we72e.SSHPJ]\n" +
-			"     │                               └─ IndexedTableAccess(WE72E)\n" +
-			"     │                                   ├─ index: [WE72E.SSHPJ]\n" +
-			"     │                                   └─ keys: s7byt.SSHPJ\n" +
-			"     └─ IndexedTableAccess(TDRVG)\n" +
-			"         ├─ index: [TDRVG.id]\n" +
-			"         └─ keys: id\n" +
+			"     │                           └─ IndexedTableAccess(WE72E)\n" +
+			"     │                               ├─ index: [WE72E.SSHPJ]\n" +
+			"     │                               ├─ columns: [sshpj]\n" +
+			"     │                               └─ keys: s7byt.SSHPJ\n" +
+			"     └─ Table\n" +
+			"         └─ name: TDRVG\n" +
 			"",
 	},
 	{

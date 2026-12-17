@@ -5032,97 +5032,105 @@ Select * from (
 		Query: `SELECT pk FROM one_pk WHERE (pk, 123) IN (SELECT count(*) AS u, 123 AS v FROM emptytable);`,
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [one_pk.pk:0!null]\n" +
-			" └─ SemiJoin\n" +
-			"     ├─ Eq\n" +
-			"     │   ├─ TUPLE(one_pk.pk:0!null, 123 (tinyint))\n" +
-			"     │   └─ TUPLE(u:6!null, v:7!null)\n" +
-			"     ├─ ProcessTable\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: one_pk\n" +
-			"     │       └─ columns: [pk c1 c2 c3 c4 c5]\n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [count(1):0!null->u:10, 123 (tinyint)->v:11]\n" +
-			"         └─ GroupBy\n" +
-			"             ├─ select: COUNT(1 (bigint))\n" +
-			"             ├─ group: \n" +
-			"             └─ ProcessTable\n" +
-			"                 └─ Table\n" +
-			"                     ├─ name: emptytable\n" +
-			"                     └─ columns: [i s]\n" +
+			" └─ Filter\n" +
+			"     ├─ InSubquery\n" +
+			"     │   ├─ left: TUPLE(one_pk.pk:0!null, 123 (tinyint))\n" +
+			"     │   └─ right: Subquery\n" +
+			"     │       ├─ cacheable: true\n" +
+			"     │       ├─ alias-string: select count(*) u, 123 v from emptytable\n" +
+			"     │       └─ Project\n" +
+			"     │           ├─ columns: [count(1):6!null->u:10, 123 (tinyint)->v:11]\n" +
+			"     │           └─ Project\n" +
+			"     │               ├─ columns: [emptytable.COUNT(1):6!null]\n" +
+			"     │               └─ table_count(emptytable) as COUNT(1)\n" +
+			"     └─ ProcessTable\n" +
+			"         └─ Table\n" +
+			"             ├─ name: one_pk\n" +
+			"             └─ columns: [pk c1 c2 c3 c4 c5]\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [one_pk.pk]\n" +
-			" └─ SemiJoin (No stats)\n" +
-			"     ├─ ((one_pk.pk, 123) = (u, v))\n" +
-			"     ├─ Table\n" +
-			"     │   └─ name: one_pk\n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [count(1) as u, 123 as v]\n" +
-			"         └─ GroupBy\n" +
-			"             ├─ select: COUNT(1)\n" +
-			"             ├─ group: \n" +
-			"             └─ Table\n" +
-			"                 └─ name: emptytable\n" +
+			" └─ Filter\n" +
+			"     ├─ InSubquery\n" +
+			"     │   ├─ left: (one_pk.pk, 123)\n" +
+			"     │   └─ right: Subquery\n" +
+			"     │       ├─ cacheable: true\n" +
+			"     │       └─ Project\n" +
+			"     │           ├─ columns: [count(1) as u, 123 as v]\n" +
+			"     │           └─ Project\n" +
+			"     │               ├─ columns: [emptytable.COUNT(1)]\n" +
+			"     │               └─ table_count(emptytable) as COUNT(1)\n" +
+			"     └─ Table\n" +
+			"         └─ name: one_pk\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [one_pk.pk]\n" +
-			" └─ SemiJoin (No stats)\n" +
-			"     ├─ ((one_pk.pk, 123) = (u, v))\n" +
-			"     ├─ Table\n" +
-			"     │   └─ name: one_pk\n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [count(1) as u, 123 as v]\n" +
-			"         └─ GroupBy\n" +
-			"             ├─ select: COUNT(1)\n" +
-			"             ├─ group: \n" +
-			"             └─ Table\n" +
-			"                 └─ name: emptytable\n" +
+			" └─ Filter\n" +
+			"     ├─ InSubquery\n" +
+			"     │   ├─ left: (one_pk.pk, 123)\n" +
+			"     │   └─ right: Subquery\n" +
+			"     │       ├─ cacheable: true\n" +
+			"     │       └─ Project\n" +
+			"     │           ├─ columns: [count(1) as u, 123 as v]\n" +
+			"     │           └─ Project\n" +
+			"     │               ├─ columns: [emptytable.COUNT(1)]\n" +
+			"     │               └─ table_count(emptytable) as COUNT(1)\n" +
+			"     └─ Table\n" +
+			"         └─ name: one_pk\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk FROM one_pk WHERE (pk, 123) IN (SELECT count(*) AS u, 123 AS v FROM mytable WHERE false);`,
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [one_pk.pk:0!null]\n" +
-			" └─ SemiJoin\n" +
-			"     ├─ Eq\n" +
-			"     │   ├─ TUPLE(one_pk.pk:0!null, 123 (tinyint))\n" +
-			"     │   └─ TUPLE(u:6!null, v:7!null)\n" +
-			"     ├─ ProcessTable\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: one_pk\n" +
-			"     │       └─ columns: [pk c1 c2 c3 c4 c5]\n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [count(1):0!null->u:10, 123 (tinyint)->v:11]\n" +
-			"         └─ GroupBy\n" +
-			"             ├─ select: COUNT(1 (bigint))\n" +
-			"             ├─ group: \n" +
-			"             └─ EmptyTable\n" +
+			" └─ Filter\n" +
+			"     ├─ InSubquery\n" +
+			"     │   ├─ left: TUPLE(one_pk.pk:0!null, 123 (tinyint))\n" +
+			"     │   └─ right: Subquery\n" +
+			"     │       ├─ cacheable: true\n" +
+			"     │       ├─ alias-string: select count(*) u, 123 v from mytable where false\n" +
+			"     │       └─ Project\n" +
+			"     │           ├─ columns: [count(1):6!null->u:10, 123 (tinyint)->v:11]\n" +
+			"     │           └─ GroupBy\n" +
+			"     │               ├─ select: COUNT(1 (bigint))\n" +
+			"     │               ├─ group: \n" +
+			"     │               └─ EmptyTable\n" +
+			"     └─ ProcessTable\n" +
+			"         └─ Table\n" +
+			"             ├─ name: one_pk\n" +
+			"             └─ columns: [pk c1 c2 c3 c4 c5]\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [one_pk.pk]\n" +
-			" └─ SemiJoin (No stats)\n" +
-			"     ├─ ((one_pk.pk, 123) = (u, v))\n" +
-			"     ├─ Table\n" +
-			"     │   └─ name: one_pk\n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [count(1) as u, 123 as v]\n" +
-			"         └─ GroupBy\n" +
-			"             ├─ select: COUNT(1)\n" +
-			"             ├─ group: \n" +
-			"             └─ EmptyTable\n" +
+			" └─ Filter\n" +
+			"     ├─ InSubquery\n" +
+			"     │   ├─ left: (one_pk.pk, 123)\n" +
+			"     │   └─ right: Subquery\n" +
+			"     │       ├─ cacheable: true\n" +
+			"     │       └─ Project\n" +
+			"     │           ├─ columns: [count(1) as u, 123 as v]\n" +
+			"     │           └─ GroupBy\n" +
+			"     │               ├─ select: COUNT(1)\n" +
+			"     │               ├─ group: \n" +
+			"     │               └─ EmptyTable\n" +
+			"     └─ Table\n" +
+			"         └─ name: one_pk\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [one_pk.pk]\n" +
-			" └─ SemiJoin (No stats)\n" +
-			"     ├─ ((one_pk.pk, 123) = (u, v))\n" +
-			"     ├─ Table\n" +
-			"     │   └─ name: one_pk\n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [count(1) as u, 123 as v]\n" +
-			"         └─ GroupBy\n" +
-			"             ├─ select: COUNT(1)\n" +
-			"             ├─ group: \n" +
-			"             └─ EmptyTable\n" +
+			" └─ Filter\n" +
+			"     ├─ InSubquery\n" +
+			"     │   ├─ left: (one_pk.pk, 123)\n" +
+			"     │   └─ right: Subquery\n" +
+			"     │       ├─ cacheable: true\n" +
+			"     │       └─ Project\n" +
+			"     │           ├─ columns: [count(1) as u, 123 as v]\n" +
+			"     │           └─ GroupBy\n" +
+			"     │               ├─ select: COUNT(1)\n" +
+			"     │               ├─ group: \n" +
+			"     │               └─ EmptyTable\n" +
+			"     └─ Table\n" +
+			"         └─ name: one_pk\n" +
 			"",
 	},
 	{
