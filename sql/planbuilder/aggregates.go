@@ -746,8 +746,8 @@ func IsMySQLWindowFuncName(ctx *sql.Context, name string) (bool, error) {
 		"avg", "max", "min", "count_distinct", "json_arrayagg",
 		"row_number", "percent_rank", "lead", "lag",
 		"first_value", "last_value",
-		"rank", "dense_rank",
-		"ntile",
+		"rank", "dense_rank", "cume_dist",
+		"ntile", "nth_value",
 		"std", "stddev", "stddev_pop", "stddev_samp",
 		"variance", "var_pop", "var_samp":
 		return true, nil

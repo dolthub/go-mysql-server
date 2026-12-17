@@ -2491,6 +2491,164 @@ WHERE total <> fourcount + twosum;`,
 			},
 		},
 	},
+	{
+		Name: "window functions, cume_dist/nth_value",
+		SetUpScript: []string{
+			"CREATE TABLE t1 (a INTEGER PRIMARY KEY, b INTEGER, c integer)",
+			"INSERT INTO t1 VALUES (0,0,0), (1,1,1), (2,2,0), (3,0,0), (4,1,0), (5,3,0)",
+			"CREATE TABLE empty_tbl (a int, b int)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT a, cume_dist() over (order by b) FROM t1 order by a`,
+				Expected: []sql.Row{
+					{0, 2.0 / 6},
+					{1, 4.0 / 6},
+					{2, 5.0 / 6},
+					{3, 2.0 / 6},
+					{4, 4.0 / 6},
+					{5, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() over (order by b desc) FROM t1 order by a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 4.0 / 6},
+					{2, 2.0 / 6},
+					{3, 1.0},
+					{4, 4.0 / 6},
+					{5, 1.0 / 6},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() over (partition by c order by b) FROM t1 order by a`,
+				Expected: []sql.Row{
+					{0, 0.4},
+					{1, 1.0},
+					{2, 0.8},
+					{3, 0.4},
+					{4, 0.6},
+					{5, 1.0},
+				},
+			},
+			{
+				// no order by clause -> all rows are peers
+				Query: `SELECT a, cume_dist() over (partition by b) FROM t1 order by a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 1.0},
+					{2, 1.0},
+					{3, 1.0},
+					{4, 1.0},
+					{5, 1.0},
+				},
+			},
+			{
+				Query:    `SELECT a, cume_dist() over (order by b), nth_value(a, 1) over () FROM empty_tbl`,
+				Expected: []sql.Row{},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) over (order by a) FROM t1 order by a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				// the default frame with ORDER BY ends at the last peer of the current row
+				Query: `SELECT a, nth_value(b, 2) over (order by b, c) FROM t1 order by a`,
+				Expected: []sql.Row{
+					{0, 0},
+					{1, 0},
+					{2, 0},
+					{3, 0},
+					{4, 0},
+					{5, 0},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) over (partition by c order by a) FROM t1 order by a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, 2},
+					{3, 2},
+					{4, 2},
+					{5, 2},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 3) over (order by a rows between 1 preceding and 1 following) FROM t1 order by a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 2},
+					{2, 3},
+					{3, 4},
+					{4, 5},
+					{5, nil},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a-1, 2) over (order by a range between unbounded preceding and unbounded following) FROM t1 order by a`,
+				Expected: []sql.Row{
+					{0, 0},
+					{1, 0},
+					{2, 0},
+					{3, 0},
+					{4, 0},
+					{5, 0},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 7) over (order by a rows between unbounded preceding and unbounded following) FROM t1 order by a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, nil},
+					{3, nil},
+					{4, nil},
+					{5, nil},
+				},
+			},
+			{
+				// nth_value with different N over the same window must not be deduplicated
+				Query: `SELECT a, nth_value(a, 2) over w, nth_value(a, 3) over w FROM t1 window w as (order by a) order by a`,
+				Expected: []sql.Row{
+					{0, nil, nil},
+					{1, 1, nil},
+					{2, 1, 2},
+					{3, 1, 2},
+					{4, 1, 2},
+					{5, 1, 2},
+				},
+			},
+			{
+				Query:       `SELECT nth_value(a, 0) over () FROM t1`,
+				ExpectedErr: sql.ErrInvalidArgument,
+			},
+			{
+				Query:       `SELECT nth_value(a, -1) over () FROM t1`,
+				ExpectedErr: sql.ErrInvalidArgument,
+			},
+			{
+				Query:       `SELECT nth_value(a, null) over () FROM t1`,
+				ExpectedErr: sql.ErrInvalidArgument,
+			},
+			{
+				Query:       `SELECT nth_value(a, 1.5) over () FROM t1`,
+				ExpectedErr: sql.ErrInvalidArgument,
+			},
+			{
+				Query:       `SELECT nth_value(a, b) over () FROM t1`,
+				ExpectedErr: sql.ErrInvalidArgument,
+			},
+		},
+	},
 }
 
 // WindowRowFramesScriptTests tests window functions using ROWS frame specifications.
