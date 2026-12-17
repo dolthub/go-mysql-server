@@ -20837,9 +20837,9 @@ inner join pq on true
 	{
 		Query: `with a(j) as (select 1), b(i) as (select 2) (select t1.j as k from a t1 join a t2 on t1.j = t2.j union select i from b order by k desc limit 1) union select j from a;`,
 		ExpectedPlan: "Union distinct\n" +
-			" ├─ sortFields: k:0!null\n" +
-			" ├─ limit: 1\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: k:0!null\n" +
+			" │   ├─ limit: 1\n" +
 			" │   ├─ Project\n" +
 			" │   │   ├─ columns: [t1.j:0!null->k:7]\n" +
 			" │   │   └─ HashJoin\n" +
@@ -20908,9 +20908,9 @@ inner join pq on true
 			"             └─ tableId: 0\n" +
 			"",
 		ExpectedEstimates: "Union distinct\n" +
-			" ├─ sortFields: [k]\n" +
-			" ├─ limit: 1\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: [k]\n" +
+			" │   ├─ limit: 1\n" +
 			" │   ├─ Project\n" +
 			" │   │   ├─ columns: [t1.j as k]\n" +
 			" │   │   └─ HashJoin\n" +
@@ -20959,9 +20959,9 @@ inner join pq on true
 			"             └─ name: \n" +
 			"",
 		ExpectedAnalysis: "Union distinct\n" +
-			" ├─ sortFields: [k]\n" +
-			" ├─ limit: 1\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: [k]\n" +
+			" │   ├─ limit: 1\n" +
 			" │   ├─ Project\n" +
 			" │   │   ├─ columns: [t1.j as k]\n" +
 			" │   │   └─ HashJoin\n" +
@@ -21013,9 +21013,9 @@ inner join pq on true
 	{
 		Query: `with a(j) as (select 1 union select 2 union select 3), b(i) as (select 2 union select 3) (select t1.j as k from a t1 join a t2 on t1.j = t2.j union select i from b order by k desc limit 2) union select j from a;`,
 		ExpectedPlan: "Union distinct\n" +
-			" ├─ sortFields: k:0!null\n" +
-			" ├─ limit: 2\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: k:0!null\n" +
+			" │   ├─ limit: 2\n" +
 			" │   ├─ Project\n" +
 			" │   │   ├─ columns: [t1.j:0!null->k:10]\n" +
 			" │   │   └─ HashJoin\n" +
@@ -21140,9 +21140,9 @@ inner join pq on true
 			"                 └─ tableId: 0\n" +
 			"",
 		ExpectedEstimates: "Union distinct\n" +
-			" ├─ sortFields: [k]\n" +
-			" ├─ limit: 2\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: [k]\n" +
+			" │   ├─ limit: 2\n" +
 			" │   ├─ Project\n" +
 			" │   │   ├─ columns: [t1.j as k]\n" +
 			" │   │   └─ HashJoin\n" +
@@ -21226,9 +21226,9 @@ inner join pq on true
 			"                 └─ name: \n" +
 			"",
 		ExpectedAnalysis: "Union distinct\n" +
-			" ├─ sortFields: [k]\n" +
-			" ├─ limit: 2\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: [k]\n" +
+			" │   ├─ limit: 2\n" +
 			" │   ├─ Project\n" +
 			" │   │   ├─ columns: [t1.j as k]\n" +
 			" │   │   └─ HashJoin\n" +
@@ -21315,9 +21315,9 @@ inner join pq on true
 	{
 		Query: `with a(j) as (select 1), b(i) as (select 2) (select j from a union select i from b order by j desc limit 1) union select j from a;`,
 		ExpectedPlan: "Union distinct\n" +
-			" ├─ sortFields: a.j:0!null\n" +
-			" ├─ limit: 1\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: a.j:0!null\n" +
+			" │   ├─ limit: 1\n" +
 			" │   ├─ SubqueryAlias\n" +
 			" │   │   ├─ name: a\n" +
 			" │   │   ├─ outerVisibility: false\n" +
@@ -21362,9 +21362,9 @@ inner join pq on true
 			"             └─ tableId: 0\n" +
 			"",
 		ExpectedEstimates: "Union distinct\n" +
-			" ├─ sortFields: [a.j]\n" +
-			" ├─ limit: 1\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: [a.j]\n" +
+			" │   ├─ limit: 1\n" +
 			" │   ├─ SubqueryAlias\n" +
 			" │   │   ├─ name: a\n" +
 			" │   │   ├─ outerVisibility: false\n" +
@@ -21394,9 +21394,9 @@ inner join pq on true
 			"             └─ name: \n" +
 			"",
 		ExpectedAnalysis: "Union distinct\n" +
-			" ├─ sortFields: [a.j]\n" +
-			" ├─ limit: 1\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: [a.j]\n" +
+			" │   ├─ limit: 1\n" +
 			" │   ├─ SubqueryAlias\n" +
 			" │   │   ├─ name: a\n" +
 			" │   │   ├─ outerVisibility: false\n" +
@@ -21429,9 +21429,9 @@ inner join pq on true
 	{
 		Query: `with a(j) as (select 1), b(i) as (select 2) (select j from a union select i from b order by 1 limit 1) union select j from a;`,
 		ExpectedPlan: "Union distinct\n" +
-			" ├─ sortFields: j:0!null\n" +
-			" ├─ limit: 1\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: j:0!null\n" +
+			" │   ├─ limit: 1\n" +
 			" │   ├─ SubqueryAlias\n" +
 			" │   │   ├─ name: a\n" +
 			" │   │   ├─ outerVisibility: false\n" +
@@ -21476,9 +21476,9 @@ inner join pq on true
 			"             └─ tableId: 0\n" +
 			"",
 		ExpectedEstimates: "Union distinct\n" +
-			" ├─ sortFields: [j]\n" +
-			" ├─ limit: 1\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: [j]\n" +
+			" │   ├─ limit: 1\n" +
 			" │   ├─ SubqueryAlias\n" +
 			" │   │   ├─ name: a\n" +
 			" │   │   ├─ outerVisibility: false\n" +
@@ -21508,9 +21508,9 @@ inner join pq on true
 			"             └─ name: \n" +
 			"",
 		ExpectedAnalysis: "Union distinct\n" +
-			" ├─ sortFields: [j]\n" +
-			" ├─ limit: 1\n" +
 			" ├─ Union distinct\n" +
+			" │   ├─ sortFields: [j]\n" +
+			" │   ├─ limit: 1\n" +
 			" │   ├─ SubqueryAlias\n" +
 			" │   │   ├─ name: a\n" +
 			" │   │   ├─ outerVisibility: false\n" +
