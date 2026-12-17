@@ -91,6 +91,7 @@ func (t *ToBase64) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return "", nil
 	}
 
+	// MySQL TO_BASE64 wraps output at 76 characters per line with '\n'.
 	encodedLen := int64(base64.StdEncoding.EncodedLen(len(strBytes)))
 	newlines := (encodedLen - 1) / 76
 	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, t.FunctionName(), encodedLen+newlines, 0, 1); err != nil || exceeded {
