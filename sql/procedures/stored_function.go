@@ -239,6 +239,11 @@ func (c *StoredFunctionCall) IsNonDeterministic() bool {
 	return !c.fn.IsDeterministic
 }
 
+// IsVolatile implements [sql.VolatileExpression].
+func (c *StoredFunctionCall) IsVolatile() bool {
+	return c.IsNonDeterministic()
+}
+
 // CollationCoercibility implements sql.CollationCoercible.
 func (c *StoredFunctionCall) CollationCoercibility(ctx *sql.Context) (sql.CollationID, byte) {
 	if st, ok := c.fn.ReturnType.(sql.StringType); ok {

@@ -403,21 +403,30 @@ func extractJoinColumnExpr(ctx *sql.Context, e sql.Expression) (leftCol *joinCol
 	}
 }
 
-// isEvaluable determines if sql.Expression has/contains columns, subqueries, bindvars, or procedure params.
-// Those expressions are NOT evaluable.
+// isEvaluable reports whether |e| can be evaluated once during planning without
+// a row, returning false for column references, subqueries, parameters, and
+// [sql.VolatileExpression] nodes.
 func isEvaluable(ctx *sql.Context, e sql.Expression) bool {
-	var hasUnevaluable bool
-	sql.Inspect(ctx, e, func(ctx *sql.Context, e sql.Expression) bool {
-		switch e.(type) {
+	return !transform.InspectExpr(ctx, e, func(_ *sql.Context, e sql.Expression) bool {
+		switch e := e.(type) {
 		case *expression.GetField, *expression.UnresolvedColumn,
 			*plan.Subquery,
 			*expression.BindVar,
 			*expression.ProcedureParam:
-			hasUnevaluable = true
-			return false
-		default:
 			return true
+		case sql.VolatileExpression:
+			return e.IsVolatile()
+		default:
+			return false
 		}
 	})
-	return !hasUnevaluable
+}
+
+// hasVolatileExpr reports whether |e| contains a [sql.VolatileExpression] for
+// which IsVolatile is true.
+func hasVolatileExpr(ctx *sql.Context, e sql.Expression) bool {
+	return transform.InspectExpr(ctx, e, func(_ *sql.Context, e sql.Expression) bool {
+		v, ok := e.(sql.VolatileExpression)
+		return ok && v.IsVolatile()
+	})
 }
