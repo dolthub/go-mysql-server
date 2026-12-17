@@ -57,7 +57,8 @@ var _ sql.EventScheduler = (*EventScheduler)(nil)
 // The scheduler's status follows the `event_scheduler` system variable at runtime (see SetStatus). Turning it OFF stops
 // the executor before SetStatus returns, so no new event run starts afterwards; event bodies already running finish in
 // the background. Turning it ON starts a goroutine that waits for any previous executor to exit, reloads all events and
-// starts a new executor, so SetStatus never blocks on event execution.
+// starts a new executor, so SetStatus never blocks on event execution. Events created in the meantime that are due
+// immediately run right away. If loading events fails, the new executor retries until it succeeds.
 type EventScheduler struct {
 	executor      *eventExecutor
 	ctxGetterFunc func() (*sql.Context, error)
@@ -96,6 +97,7 @@ func InitEventScheduler(
 		ctxGetterFunc: getSqlCtxFunc,
 	}
 	es.executor.catalog = a.Catalog
+	es.executor.setRunning(status == SchedulerOn)
 
 	// Ensure the event_scheduler superuser exists so that the event scheduler can read
 	// events from all databases.
@@ -229,7 +231,11 @@ func (es *EventScheduler) SetStatus(status SchedulerStatus) error {
 	es.status = status
 	if status == SchedulerOff {
 		es.stopExecutorLocked()
-	} else if !es.reconciling {
+		return nil
+	}
+	// Runs may start before the executor does, so that an event created in between isn't skipped.
+	es.executor.setRunning(true)
+	if !es.reconciling {
 		es.reconciling = true
 		es.reconcileWg.Go(es.reconcile)
 	}
@@ -239,7 +245,23 @@ func (es *EventScheduler) SetStatus(status SchedulerStatus) error {
 // reconcile starts the executor if the status is ON, after waiting for any previous executor to exit. Only one
 // reconcile goroutine runs at a time.
 func (es *EventScheduler) reconcile() {
+	// A recovered panic here leaves the scheduler's status as ON without an executor, so stored events don't run until
+	// it is turned off and back on again.
 	defer errguard.RecoverAndLog("event scheduler start")
+	panicked := true
+	defer func() {
+		if panicked {
+			es.mu.Lock()
+			defer es.mu.Unlock()
+			es.reconciling = false
+		}
+	}()
+	es.startExecutorWhileOn()
+	panicked = false
+}
+
+// startExecutorWhileOn does the work of reconcile. When it returns, it has set reconciling to false.
+func (es *EventScheduler) startExecutorWhileOn() {
 	for {
 		// Only reconcile starts an executor after initialization, so none can start while it waits here.
 		es.wg.Wait()
@@ -247,7 +269,7 @@ func (es *EventScheduler) reconcile() {
 			return
 		}
 		if err := es.loadEvents(); err != nil {
-			logrus.Errorf("unable to load events when starting the event scheduler: %s", err)
+			logrus.Errorf("unable to load events when starting the event scheduler, will retry: %s", err)
 		}
 		es.mu.Lock()
 		if es.closed || es.status != SchedulerOn {
@@ -258,6 +280,9 @@ func (es *EventScheduler) reconcile() {
 		es.startExecutorLocked()
 		es.reconciling = false
 		es.mu.Unlock()
+		// An event change made since the status was set to ON may have been missed by the load, because its transaction
+		// hadn't committed, and its wake may have been consumed by the previous executor.
+		es.executor.notify()
 		return
 	}
 }
@@ -295,8 +320,10 @@ func (es *EventScheduler) TurnOffEventScheduler() error {
 }
 
 // loadEvents evaluates all events in all databases and loads the enabled events with a valid schedule into the
-// eventExecutor.
+// eventExecutor. If it can't load them, the executor retries once it is started. A failure to load from a database is
+// only logged, so that it doesn't prevent the server from starting.
 func (es *EventScheduler) loadEvents() error {
+	es.executor.reloadPending = true
 	ctx, err := es.ctxGetterFunc()
 	if err != nil {
 		return err
@@ -314,7 +341,10 @@ func (es *EventScheduler) loadEvents() error {
 		return err
 	}
 	// TODO: a database whose events fail to load stops events from loading for every database.
-	es.executor.loadAllEvents(ctx)
+	if err = es.executor.loadAllEvents(ctx); err != nil {
+		ctx.GetLogger().Errorf("unable to load events, will retry: %s", err)
+		return rollbackTx(ctx)
+	}
 	return commitTx(ctx)
 }
 
@@ -322,7 +352,6 @@ func (es *EventScheduler) loadEvents() error {
 func (es *EventScheduler) startExecutorLocked() {
 	bgCtx, cancel := context.WithCancel(context.Background())
 	es.cancel = cancel
-	es.executor.setRunning(true)
 	// A recovered panic here leaves the scheduler's status as ON, but no further
 	// events execute until it is turned off and back on again.
 	es.wg.Go(func() {
@@ -334,10 +363,10 @@ func (es *EventScheduler) startExecutorLocked() {
 // stopExecutorLocked stops the executor, if one is running, without waiting for its goroutine to exit. No new event
 // run starts once this returns. es.mu must be held.
 func (es *EventScheduler) stopExecutorLocked() {
+	es.executor.setRunning(false)
 	if es.cancel == nil {
 		return
 	}
-	es.executor.setRunning(false)
 	es.cancel()
 	es.cancel = nil
 }

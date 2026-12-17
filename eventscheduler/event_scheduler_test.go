@@ -16,6 +16,7 @@ package eventscheduler
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,9 +27,30 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 )
 
+// hookedEventDatabase is a quiescableEventDatabase that calls |onGetEvents|, if set, before loading its events.
+type hookedEventDatabase struct {
+	*quiescableEventDatabase
+	onGetEvents atomic.Pointer[func() error]
+}
+
+func (db *hookedEventDatabase) GetEvents(ctx *sql.Context) ([]sql.EventDefinition, interface{}, error) {
+	if hook := db.onGetEvents.Load(); hook != nil {
+		if err := (*hook)(); err != nil {
+			return nil, nil, err
+		}
+	}
+	return db.quiescableEventDatabase.GetEvents(ctx)
+}
+
+func newHookedEventDatabase() *hookedEventDatabase {
+	return &hookedEventDatabase{
+		quiescableEventDatabase: &quiescableEventDatabase{Database: memory.NewDatabase("db"), loaded: make(chan struct{}, 1)},
+	}
+}
+
 // newTestEventScheduler returns an EventScheduler with status OFF over |db|, polling every second, whose event runs
 // increment |runs|.
-func newTestEventScheduler(t *testing.T, db *quiescableEventDatabase, runs *atomic.Int32) *EventScheduler {
+func newTestEventScheduler(t *testing.T, db sql.Database, runs *atomic.Int32) *EventScheduler {
 	bThreads := sql.NewBackgroundThreads()
 	t.Cleanup(func() { bThreads.Shutdown() })
 	newCtx := func() (*sql.Context, error) {
@@ -40,6 +62,7 @@ func newTestEventScheduler(t *testing.T, db *quiescableEventDatabase, runs *atom
 	}
 	ee := newEventExecutor(bThreads, newCtx, runQuery, 1)
 	ee.catalog = singleDatabaseCatalog{db: db}
+	ee.setRunning(false)
 	es := &EventScheduler{status: SchedulerOff, executor: ee, ctxGetterFunc: newCtx}
 	t.Cleanup(es.Close)
 	return es
@@ -49,6 +72,12 @@ func (es *EventScheduler) executorStarted() bool {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 	return es.cancel != nil
+}
+
+func (es *EventScheduler) reconcileRunning() bool {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	return es.reconciling
 }
 
 func recurringEvent(name string, starts time.Time, every string) sql.EventDefinition {
@@ -153,4 +182,119 @@ func TestEventSchedulerDisabledRejectsStatusChanges(t *testing.T) {
 	require.Equal(t, SchedulerDisabled, es.Status())
 	es.Close()
 	require.Equal(t, SchedulerDisabled, es.Status())
+}
+
+// TestEventSchedulerRunsEventCreatedWhileStarting checks that an event created after the scheduler is turned ON, but
+// before its executor has started, runs when it is created and stays scheduled.
+func TestEventSchedulerRunsEventCreatedWhileStarting(t *testing.T) {
+	db := newHookedEventDatabase()
+	var runs atomic.Int32
+	es := newTestEventScheduler(t, db, &runs)
+
+	loading, finishLoad := make(chan struct{}), make(chan struct{})
+	hook := func() error {
+		close(loading)
+		<-finishLoad
+		db.onGetEvents.Store(nil)
+		return nil
+	}
+	db.onGetEvents.Store(&hook)
+	require.NoError(t, es.SetStatus(SchedulerOn))
+	<-loading
+
+	// The events are created while the executor is starting, in a transaction that hasn't committed.
+	now := time.Now()
+	once := recurringEvent("once", now, "")
+	once.HasExecuteAt, once.ExecuteAt = true, now
+	recurring := recurringEvent("every_second", now, "1 SECOND")
+	ctx := sql.NewContext(context.Background(), sql.WithSession(sql.NewBaseSession()))
+	es.AddEvent(ctx, db, once)
+	es.AddEvent(ctx, db, recurring)
+	started := es.executorStarted()
+	// The previous executor can consume the wake for these events while it exits.
+	<-es.executor.wake
+	close(finishLoad)
+	require.False(t, started)
+	require.Eventually(t, func() bool { return runs.Load() == 2 }, 5*time.Second, 10*time.Millisecond)
+
+	// The transaction commits after the starting scheduler has loaded events.
+	require.Eventually(t, es.executorStarted, 5*time.Second, 10*time.Millisecond)
+	recurring.LastExecuted = now
+	db.setEvents(1, recurring)
+	require.Eventually(t, func() bool { return runs.Load() >= 4 }, 5*time.Second, 10*time.Millisecond)
+}
+
+// TestEventSchedulerRetriesFailedLoad checks that events run after a load fails while the scheduler is turned back on,
+// even though the stored events are unchanged since they were last loaded.
+func TestEventSchedulerRetriesFailedLoad(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// failOnce makes the next load fail, and returns whether it has.
+		failOnce func(es *EventScheduler, db *hookedEventDatabase) func() bool
+	}{
+		{
+			name: "GetEvents",
+			failOnce: func(_ *EventScheduler, db *hookedEventDatabase) func() bool {
+				hook := func() error {
+					db.onGetEvents.Store(nil)
+					return errors.New("transient error")
+				}
+				db.onGetEvents.Store(&hook)
+				return func() bool { return db.onGetEvents.Load() == nil }
+			},
+		},
+		{
+			name: "context",
+			failOnce: func(es *EventScheduler, _ *hookedEventDatabase) func() bool {
+				var failed atomic.Bool
+				newCtx := es.ctxGetterFunc
+				es.ctxGetterFunc = func() (*sql.Context, error) {
+					if failed.CompareAndSwap(false, true) {
+						return nil, errors.New("transient error")
+					}
+					return newCtx()
+				}
+				return failed.Load
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db := newHookedEventDatabase()
+			var runs atomic.Int32
+			es := newTestEventScheduler(t, db, &runs)
+			db.setEvents(1, recurringEvent("every_second", time.Now().Add(-time.Hour), "1 SECOND"))
+			require.NoError(t, es.SetStatus(SchedulerOn))
+			require.Eventually(t, func() bool { return runs.Load() >= 1 }, 5*time.Second, 10*time.Millisecond)
+			require.NoError(t, es.SetStatus(SchedulerOff))
+			es.wg.Wait()
+			stopped := runs.Load()
+
+			failed := test.failOnce(es, db)
+			require.NoError(t, es.SetStatus(SchedulerOn))
+			require.Eventually(t, failed, 5*time.Second, 10*time.Millisecond)
+			require.Eventually(t, func() bool { return runs.Load() >= stopped+2 }, 5*time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
+// TestEventSchedulerRestartsAfterLoadPanics checks that a panic while the scheduler is starting doesn't prevent it from
+// being turned off and back on.
+func TestEventSchedulerRestartsAfterLoadPanics(t *testing.T) {
+	db := newHookedEventDatabase()
+	var runs atomic.Int32
+	es := newTestEventScheduler(t, db, &runs)
+	db.setEvents(1, recurringEvent("every_second", time.Now().Add(-time.Hour), "1 SECOND"))
+
+	hook := func() error {
+		db.onGetEvents.Store(nil)
+		panic("boom")
+	}
+	db.onGetEvents.Store(&hook)
+	require.NoError(t, es.SetStatus(SchedulerOn))
+	require.Eventually(t, func() bool { return !es.reconcileRunning() }, 5*time.Second, 10*time.Millisecond)
+	require.False(t, es.executorStarted())
+
+	require.NoError(t, es.SetStatus(SchedulerOff))
+	require.NoError(t, es.SetStatus(SchedulerOn))
+	require.Eventually(t, func() bool { return runs.Load() >= 1 }, 5*time.Second, 10*time.Millisecond)
 }

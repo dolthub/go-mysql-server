@@ -113,7 +113,6 @@ func TestEventExecutorLoadsEventEnabledBeforeCommit(t *testing.T) {
 	bThreads := sql.NewBackgroundThreads()
 	defer bThreads.Shutdown()
 	ee := newEventExecutor(bThreads, newCtx, runQuery, 1)
-	ee.setRunning(true)
 	ee.catalog = singleDatabaseCatalog{db: db}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -179,7 +178,6 @@ func TestEventExecutorRunsEventsWhenDue(t *testing.T) {
 	bThreads := sql.NewBackgroundThreads()
 	defer bThreads.Shutdown()
 	ee := newEventExecutor(bThreads, newCtx, runQuery, 30)
-	ee.setRunning(true)
 	ee.catalog = singleDatabaseCatalog{db: db}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -234,7 +232,6 @@ func TestEventSchedulerRunsEveryEventOnCreation(t *testing.T) {
 	bThreads := sql.NewBackgroundThreads()
 	defer bThreads.Shutdown()
 	ee := newEventExecutor(bThreads, newCtx, runQuery, 30)
-	ee.setRunning(true)
 	ee.catalog = singleDatabaseCatalog{db: db}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -285,7 +282,6 @@ func TestEventSchedulerKeepsFutureAtEvent(t *testing.T) {
 	bThreads := sql.NewBackgroundThreads()
 	defer bThreads.Shutdown()
 	ee := newEventExecutor(bThreads, newCtx, runQuery, 30)
-	ee.setRunning(true)
 	ee.catalog = singleDatabaseCatalog{db: db}
 
 	ctx, cancel := context.WithCancel(context.Background())

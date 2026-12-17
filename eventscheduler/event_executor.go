@@ -40,6 +40,11 @@ type eventExecutor struct {
 	period              int
 	wake                chan struct{}
 
+	// reloadPending is true from the start of a load of all events until it succeeds. While it is true, the executor
+	// reloads on every check and doesn't quiesce, whatever the tracked tokens say. It is not guarded: it is only used
+	// by the executor goroutine, or while starting the executor, when no executor goroutine is running.
+	reloadPending bool
+
 	// runMu guards running. An event run starts only while running is true, so once setRunning(false) returns, no
 	// new event run starts.
 	runMu   sync.Mutex
@@ -58,6 +63,7 @@ func newEventExecutor(bgt *sql.BackgroundThreads, ctxFunc func() (*sql.Context, 
 		tokenTracker:        newTokenTracker(),
 		period:              period,
 		wake:                make(chan struct{}, 1),
+		running:             true,
 	}
 }
 
@@ -84,7 +90,7 @@ func (ee *eventExecutor) start(ctx context.Context) {
 		// Determine how long to sleep before the next check. If all databases support
 		// quiescing and there are no events, we block indefinitely on the wake channel,
 		// only waking when an event is created or the executor is shut down.
-		if ee.list.len() == 0 && !pollAgain && ee.canQuiesce() {
+		if ee.list.len() == 0 && !pollAgain && !ee.reloadPending && ee.canQuiesce() {
 			logrus.Trace("eventExecutor quiescing (no events, all databases quiescable)")
 			select {
 			case <-ee.wake:
@@ -141,7 +147,7 @@ func (ee *eventExecutor) start(ctx context.Context) {
 			if err != nil {
 				lgr.Errorf("unable to determine if events need to be reloaded: %s", err)
 			}
-			if needsToReloadEvents {
+			if needsToReloadEvents || ee.reloadPending {
 				err := ee.loadAllEvents(sqlCtx)
 				if err != nil {
 					lgr.Errorf("unable to reload events: %s", err)
@@ -296,7 +302,10 @@ func (ee *eventExecutor) needsToReloadEvents(ctx *sql.Context) (bool, error) {
 
 // loadAllEvents reloads all events from all known EventDatabases. This is necessary when out-of-band
 // changes have modified event definitions without going through the CREATE EVENT, ALTER EVENT code paths.
+// If it fails, the events list is unchanged and reloadPending stays set, so that the executor tries again. The tracked
+// tokens aren't enough for that, since they may already match the stored events.
 func (ee *eventExecutor) loadAllEvents(ctx *sql.Context) error {
+	ee.reloadPending = true
 	ctx.GetLogger().Debug("Loading events")
 
 	enabledEvents := make([]*enabledEvent, 0)
@@ -328,6 +337,7 @@ func (ee *eventExecutor) loadAllEvents(ctx *sql.Context) error {
 	}
 
 	ee.list.reset(enabledEvents)
+	ee.reloadPending = false
 	return nil
 }
 
@@ -356,7 +366,9 @@ func (ee *eventExecutor) executeEventAndUpdateList(ctx *sql.Context, event *enab
 	return nil
 }
 
-// setRunning sets whether event runs may start. Once setRunning(false) returns, no new event run starts.
+// setRunning sets whether event runs may start, which doesn't depend on whether the executor goroutine has started: a
+// new event that is due immediately is run by the statement that creates it. Once setRunning(false) returns, no new
+// event run starts.
 func (ee *eventExecutor) setRunning(running bool) {
 	ee.runMu.Lock()
 	defer ee.runMu.Unlock()
