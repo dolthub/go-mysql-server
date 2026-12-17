@@ -461,6 +461,12 @@ func (c *countDistinctBuffer) Update(ctx *sql.Context, row sql.Row) error {
 			return nil
 		}
 
+		// Wrapped values must be unwrapped first, as equal values may be wrapped in one row but not in another.
+		v, err = sql.UnwrapAny(ctx, v)
+		if err != nil {
+			return err
+		}
+
 		// Serialized values can differ for values that compare as equal, so we only serialize values that HashOf can't
 		// hash canonically by itself.
 		if extendedType, ok := expr.Type(ctx).(sql.ExtendedType); ok && !hash.HashesCanonically(v) {

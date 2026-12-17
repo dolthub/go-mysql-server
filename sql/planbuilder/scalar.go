@@ -33,6 +33,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression/function/json"
 	"github.com/dolthub/go-mysql-server/sql/fulltext"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/procedures"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -248,24 +249,34 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			}
 			return args
 		}
-		if name == "name_const" {
+		// Built-in MySQL functions (including special forms, aggregates, and window functions) cannot be
+		// schema-qualified. A non-empty schemaName indicates a schema-qualified stored function call (unless
+		// overridden by a custom FunctionProvider such as Doltgres, which supports schema-qualified built-ins
+		// like pg_catalog.sum).
+		isMySqlFunc := schemaName == ""
+		if isMySqlFunc && name == "name_const" {
 			return b.buildNameConst(inScope, v)
-		} else if name == "icu_version" {
+		} else if isMySqlFunc && name == "icu_version" {
 			return expression.NewLiteral(icuVersion, types.MustCreateString(query.Type_VARCHAR, int64(len(icuVersion)), sql.Collation_Default))
-		} else if isAggregate, err := IsAggregateFunc(b.ctx, name); err != nil {
-			b.handleErr(err)
-		} else if v.Over == nil && isAggregate && b.callsAggregate(schemaName, name, buildArgs) {
-			// TODO this assumes aggregate is in the same scope
-			// also need to avoid nested aggregates
-			return b.buildAggregateFunc(inScope, name, v)
-		} else if isWindow, err := IsWindowFunc(b.ctx, name); err != nil {
-			b.handleErr(err)
-		} else if isWindow && (v.Over != nil || !isAggregate) {
-			return b.buildWindowFunc(inScope, name, v, (*ast.WindowDef)(v.Over))
+		} else if isMySqlFunc || b.overrides.FunctionProvider != nil {
+			if isAggregate, err := IsAggregateFunc(b.ctx, name); err != nil {
+				b.handleErr(err)
+			} else if v.Over == nil && isAggregate && b.callsAggregate(schemaName, name, buildArgs) {
+				// TODO this assumes aggregate is in the same scope
+				// also need to avoid nested aggregates
+				return b.buildAggregateFunc(inScope, name, v)
+			} else if isWindow, err := IsWindowFunc(b.ctx, name); err != nil {
+				b.handleErr(err)
+			} else if isWindow && (v.Over != nil || !isAggregate) {
+				return b.buildWindowFunc(inScope, name, v, (*ast.WindowDef)(v.Over))
+			}
 		}
 
 		f, ok := b.cat.Function(b.ctx, schemaName, name)
 		if !ok {
+			if !isMySqlFunc && b.overrides.FunctionProvider == nil {
+				b.handleErr(sql.ErrStoredFunctionDoesNotExist.New(fmt.Sprintf("%s.%s", schemaName, name)))
+			}
 			// check if this a table function accidentally used in a scalar context
 			_, ok := b.cat.TableFunction(b.ctx, name)
 			if ok {
@@ -294,12 +305,33 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 		if err != nil {
 			b.handleErr(err)
 		}
+		if sfc, ok := rf.(*procedures.StoredFunctionCall); ok {
+			b.qFlags.Set(sql.QFlagStoredFunction)
+			if b.authEnabled {
+				auth := ast.AuthInformation{
+					AuthType:    authTypeExecuteFunction,
+					TargetType:  ast.AuthTargetType_Ignore,
+					TargetNames: []string{sfc.DatabaseName(), sfc.FunctionName()},
+				}
+				if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil {
+					b.handleErr(err)
+				}
+			}
+		}
 		if v.Over != nil && v.Distinct {
 			b.validateDistinctWindow(v, name, rf)
 		}
 
-		switch rf.(type) {
-		case *function.Sleep, sql.NonDeterministicExpression:
+		isNonDeterministic := false
+		if nd, ok := rf.(sql.NonDeterministicExpression); ok {
+			if _, isStoredFunc := rf.(*procedures.StoredFunctionCall); isStoredFunc {
+				isNonDeterministic = nd.IsNonDeterministic()
+			} else {
+				isNonDeterministic = true
+			}
+		}
+
+		if _, ok := rf.(*function.Sleep); ok || isNonDeterministic {
 			b.qFlags.Set(sql.QFlagUndeferrableExprs)
 		}
 		if _, ok := rf.(*function.LoadFile); ok {
@@ -315,7 +347,7 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			args[0] = expression.NewDistinctExpression(args[0])
 		}
 
-		if _, ok := rf.(sql.NonDeterministicExpression); ok && inScope.nearestSubquery() != nil {
+		if isNonDeterministic && inScope.nearestSubquery() != nil {
 			inScope.nearestSubquery().markVolatile()
 		}
 

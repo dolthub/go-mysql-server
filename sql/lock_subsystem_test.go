@@ -15,6 +15,7 @@
 package sql
 
 import (
+	"context"
 	"math/rand"
 	"sync"
 	"testing"
@@ -193,6 +194,31 @@ func TestTimeout(t *testing.T) {
 	err = ls.Lock(user2, testLockName, time.Millisecond)
 	assert.True(t, ErrLockTimeout.Is(err))
 	assert.Nil(t, getLockDiffs(user2))
+}
+
+func TestLockCanceled(t *testing.T) {
+	ls := NewLockSubsystem()
+	user1 := NewEmptyContext()
+	err := ls.Lock(user1, testLockName, 0)
+	assert.NoError(t, err)
+
+	for _, timeout := range []time.Duration{-1, time.Hour} {
+		ctx, cancel := context.WithCancel(context.Background())
+		user2 := NewEmptyContext().WithContext(ctx)
+		done := make(chan error, 1)
+		go func() {
+			done <- ls.Lock(user2, testLockName, timeout)
+		}()
+		time.Sleep(10 * time.Millisecond)
+		cancel()
+		select {
+		case err := <-done:
+			assert.ErrorIs(t, err, context.Canceled)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("Lock with timeout %v did not return after its context was canceled", timeout)
+		}
+		assert.Nil(t, getLockDiffs(user2))
+	}
 }
 
 func TestErrLockNotOwned(t *testing.T) {

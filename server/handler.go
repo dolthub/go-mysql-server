@@ -389,9 +389,7 @@ func (h *Handler) ComParsedQuery(
 
 // ComRegisterReplica implements the mysql.BinlogReplicaHandler interface.
 func (h *Handler) ComRegisterReplica(c *mysql.Conn, replicaHost string, replicaPort uint16, replicaUser string, replicaPassword string) error {
-	// TODO: replicaUser and replicaPassword should be validated at this layer (GMS);
-	//       confirm if that has been done already (doesn't seem likely)
-
+	// Like MySQL, this ignores |replicaUser| and |replicaPassword| and checks the connection's own user.
 	logrus.StandardLogger().
 		WithField("connectionId", c.ConnectionID).
 		WithField("replicaHost", replicaHost).
@@ -404,6 +402,9 @@ func (h *Handler) ComRegisterReplica(c *mysql.Conn, replicaHost string, replicaP
 
 	newCtx, err := h.sm.NewContextWithQuery(context.Background(), c, "")
 	if err != nil {
+		return err
+	}
+	if err = h.checkReplicationPrivilege(newCtx); err != nil {
 		return err
 	}
 	primaryController := h.e.Analyzer.Catalog.GetBinlogPrimaryController()
@@ -425,8 +426,21 @@ func (h *Handler) ComBinlogDumpGTID(c *mysql.Conn, logFile string, logPos uint64
 	if err != nil {
 		return err
 	}
+	if err = h.checkReplicationPrivilege(newCtx); err != nil {
+		return err
+	}
 	primaryController := h.e.Analyzer.Catalog.GetBinlogPrimaryController()
 	return primaryController.BinlogDumpGtid(newCtx, c, gtidSet)
+}
+
+// checkReplicationPrivilege returns an error unless the connection's user has REPLICATION SLAVE, which MySQL requires to
+// register as a replica or read the binary log.
+func (h *Handler) checkReplicationPrivilege(ctx *sql.Context) error {
+	op := sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{}, sql.PrivilegeType_ReplicationSlave)
+	if h.e.Analyzer.Catalog.MySQLDb.UserHasPrivileges(ctx, op) {
+		return nil
+	}
+	return sql.ErrSpecificAccessDenied.New("REPLICATION SLAVE")
 }
 
 var queryLoggingRegex = regexp.MustCompile(`[\r\n\t ]+`)

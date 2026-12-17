@@ -29,7 +29,10 @@ import (
 	"github.com/dolthub/vitess/go/mysql"
 )
 
-const TriggerSavePointPrefix = "__go_mysql_server_trigger_savepoint__"
+const (
+	TriggerSavePointPrefix        = "__go_mysql_server_trigger_savepoint__"
+	StoredFunctionSavePointPrefix = "__go_mysql_server_stored_function_savepoint__"
+)
 
 type triggerRollbackIter struct {
 	child         sql.RowIter
@@ -37,7 +40,9 @@ type triggerRollbackIter struct {
 }
 
 func AddTriggerRollbackIter(ctx *sql.Context, qFlags *sql.QueryFlags, iter sql.RowIter) sql.RowIter {
-	if !qFlags.IsSet(sql.QFlagTrigger) {
+	isTrigger := qFlags.IsSet(sql.QFlagTrigger)
+	isStoredFunc := qFlags.IsSet(sql.QFlagStoredFunction) && !ctx.IsSubStatement()
+	if !isTrigger && !isStoredFunc {
 		return iter
 	}
 
@@ -46,14 +51,22 @@ func AddTriggerRollbackIter(ctx *sql.Context, qFlags *sql.QueryFlags, iter sql.R
 		return iter
 	}
 
-	ctx.GetLogger().Tracef("TriggerRollback creating savepoint: %s", TriggerSavePointPrefix)
-	if err := transSess.CreateSavepoint(ctx, ctx.GetTransaction(), TriggerSavePointPrefix); err != nil {
+	savePointName := TriggerSavePointPrefix
+	if !isTrigger {
+		savePointName = StoredFunctionSavePointPrefix
+	}
+
+	ctx.GetLogger().Tracef("TriggerRollback creating savepoint: %s", savePointName)
+	if err := transSess.CreateSavepoint(ctx, ctx.GetTransaction(), savePointName); err != nil {
+		if !isTrigger {
+			return iter
+		}
 		ctx.GetLogger().WithError(err).Errorf("CreateSavepoint failed")
 	}
 
 	return &triggerRollbackIter{
 		child:         iter,
-		savePointName: TriggerSavePointPrefix,
+		savePointName: savePointName,
 	}
 }
 

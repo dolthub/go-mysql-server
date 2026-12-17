@@ -97,28 +97,6 @@ func getResolvedTable(ctx *sql.Context, node sql.Node) *plan.ResolvedTable {
 	return table
 }
 
-// getResolvedTablesByName takes a node and returns all found resolved tables in a map.
-// This function will not look inside sql.OpaqueNodes (like plan.SubqueryAlias).
-func getResolvedTablesByName(ctx *sql.Context, node sql.Node) map[string]*plan.ResolvedTable {
-	ret := make(map[string]*plan.ResolvedTable)
-	transform.Inspect(node, func(n sql.Node) bool {
-		switch n := n.(type) {
-		case *plan.ResolvedTable:
-			ret[strings.ToLower(n.Table.Name())] = n
-		case *plan.IndexedTableAccess:
-			if rt, ok := n.TableNode.(*plan.ResolvedTable); ok {
-				ret[strings.ToLower(rt.Name())] = rt
-			}
-		case *plan.TableAlias:
-			if rt := getResolvedTable(ctx, n); rt != nil {
-				ret[n.Name()] = rt
-			}
-		}
-		return true
-	})
-	return ret
-}
-
 func getNamedChildren(node sql.Node) map[string]sql.NameableNode {
 	ret := make(map[string]sql.NameableNode)
 	transform.Inspect(node, func(n sql.Node) bool {

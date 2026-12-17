@@ -177,7 +177,7 @@ func (e *EventDefinition) CreateEventStatement() string {
 	if e.Definer != "" {
 		stmt = fmt.Sprintf("%s DEFINER = %s", stmt, e.Definer)
 	}
-	stmt = fmt.Sprintf("%s EVENT `%s`", stmt, e.Name)
+	stmt = fmt.Sprintf("%s EVENT %s", stmt, QuoteIdentifier(e.Name))
 
 	if e.HasExecuteAt {
 		stmt = fmt.Sprintf("%s ON SCHEDULE AT '%s'", stmt, e.ExecuteAt.Format(EventDateSpaceTimeFormat))
@@ -198,7 +198,7 @@ func (e *EventDefinition) CreateEventStatement() string {
 	stmt = fmt.Sprintf("%s %s", stmt, e.Status)
 
 	if e.Comment != "" {
-		stmt = fmt.Sprintf("%s COMMENT '%s'", stmt, e.Comment)
+		stmt = fmt.Sprintf("%s COMMENT '%s'", stmt, EscapeSpecialCharactersInComment(e.Comment))
 	}
 
 	return fmt.Sprintf("%s DO %s", stmt, e.EventBody)

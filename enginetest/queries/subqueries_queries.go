@@ -23,6 +23,52 @@ import (
 // SubqueriesScriptTests contains self-contained subqueries script tests.
 var SubqueriesScriptTests = []ScriptTest{
 	{
+		// https://github.com/dolthub/doltgresql/issues/4170
+		Name: "lateral derived table projecting outer columns with EXISTS and NOT EXISTS",
+		SetUpScript: []string{
+			"CREATE TABLE empty_t (id INT PRIMARY KEY);",
+			"CREATE TABLE full_t (id INT PRIMARY KEY);",
+			"INSERT INTO full_t VALUES (1);",
+			"CREATE TABLE o (id INT PRIMARY KEY, v VARCHAR(10));",
+			"INSERT INTO o VALUES (1, 'one'), (2, 'two');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT q0.val0, q2.val_filtered, q2.val_filtered - 0
+FROM ((SELECT 0 AS val0) AS q0
+  LEFT JOIN (SELECT 5 AS val) AS q1 ON TRUE)
+  LEFT JOIN LATERAL (
+    SELECT q1.val AS val_filtered WHERE NOT EXISTS (SELECT 1 FROM empty_t)
+  ) AS q2 ON TRUE;`,
+				Expected: []sql.Row{{0, 5, 5}},
+			},
+			{
+				Query:    "SELECT o.id, q.a, q.b FROM o LEFT JOIN LATERAL (SELECT o.v AS a, o.id + 10 AS b WHERE NOT EXISTS (SELECT 1 FROM empty_t)) AS q ON TRUE ORDER BY o.id;",
+				Expected: []sql.Row{{1, "one", 11}, {2, "two", 12}},
+			},
+			{
+				Query:    "SELECT o.id, q.a, q.b FROM o LEFT JOIN LATERAL (SELECT o.v AS a, o.id + 10 AS b WHERE NOT EXISTS (SELECT 1 FROM full_t)) AS q ON TRUE ORDER BY o.id;",
+				Expected: []sql.Row{{1, nil, nil}, {2, nil, nil}},
+			},
+			{
+				Query:    "SELECT o.id, q.a FROM o LEFT JOIN LATERAL (SELECT o.v AS a WHERE NOT EXISTS (SELECT 1 FROM full_t WHERE full_t.id = o.id)) AS q ON TRUE ORDER BY o.id;",
+				Expected: []sql.Row{{1, nil}, {2, "two"}},
+			},
+			{
+				Query:    "SELECT o.id, q.a FROM o LEFT JOIN LATERAL (SELECT o.v AS a WHERE EXISTS (SELECT 1 FROM full_t WHERE full_t.id = o.id)) AS q ON TRUE ORDER BY o.id;",
+				Expected: []sql.Row{{1, "one"}, {2, nil}},
+			},
+			{
+				Query:    "SELECT q.a, q.b FROM (SELECT v AS a, id + 10 AS b FROM o WHERE id = 1) AS q WHERE EXISTS (SELECT 1 FROM full_t WHERE full_t.id = q.b - 10);",
+				Expected: []sql.Row{{"one", 11}},
+			},
+			{
+				Query:    "SELECT o.id, q.a FROM o LEFT JOIN LATERAL (SELECT o.v AS a WHERE EXISTS (SELECT 1 FROM full_t)) AS q ON TRUE ORDER BY o.id;",
+				Expected: []sql.Row{{1, "one"}, {2, "two"}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11552
 		Name: "lateral derived table with a filter on the outer row",
 		SetUpScript: []string{
@@ -801,6 +847,36 @@ AND id NOT IN (SELECT item_id FROM tags WHERE tag = 'x')`,
 			{
 				Query:    "SELECT DISTINCT * FROM (WITH source AS (SELECT * FROM mytable) SELECT * FROM source) AS model_limit_subq;",
 				Expected: []sql.Row{{1, "tim"}, {2, "tom"}, {3, "tim"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name: "ORDER BY with DISTINCT on scalar subqueries and derived tables",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT);",
+			"INSERT INTO t VALUES (1, 1), (2, 2), (3, 4), (4, 3), (5, 1), (6, 7), (7, 2), (8, 0);",
+			"CREATE TABLE w (id INT PRIMARY KEY, g INT NOT NULL, k INT NOT NULL);",
+			"INSERT INTO w VALUES (1, 0, 0), (2, 0, 1), (3, 0, 2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Dialect:  "mysql",
+				Query:    "SELECT DISTINCT (SELECT MAX(k) FROM w WHERE w.g = t.a) FROM t ORDER BY 1;",
+				Expected: []sql.Row{{nil}, {2}},
+			},
+			{
+				Dialect:  "mysql",
+				Query:    "SELECT DISTINCT (SELECT MAX(k) FROM w WHERE w.g = t.a) AS mk FROM t ORDER BY 1;",
+				Expected: []sql.Row{{nil}, {2}},
+			},
+			{
+				Query:    "SELECT d.id AS x FROM (SELECT id FROM t) d ORDER BY 1 LIMIT 3;",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT DISTINCT d.id AS x FROM (SELECT id FROM t) d ORDER BY d.id LIMIT 3;",
+				Expected: []sql.Row{{1}, {2}, {3}},
 			},
 		},
 	},

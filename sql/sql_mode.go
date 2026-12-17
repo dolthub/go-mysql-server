@@ -184,18 +184,18 @@ type SqlMode struct {
 }
 
 // LoadSqlMode loads the SQL mode using the session data contained in |ctx| and returns a SqlMode
-// instance that can be used to query which modes are enabled.
+// instance that can be used to query which modes are enabled. A session without a usable sql_mode,
+// such as one created without engine variables, gets the default SQL mode.
 func LoadSqlMode(ctx *Context) *SqlMode {
 	sqlMode, err := ctx.Session.GetSessionVariable(ctx, SqlModeSessionVar)
 	if err != nil {
-		// if system variables are not initialized, assume default sqlMode
-		return &SqlMode{modes: nil, modeString: ""}
+		return defaultMode
 	}
 
 	sqlModeString, ok := sqlMode.(string)
 	if !ok {
 		ctx.GetLogger().Warnf("sqlMode system variable value is invalid: '%v'", sqlMode)
-		return &SqlMode{modes: nil, modeString: ""}
+		return defaultMode
 	}
 
 	return NewSqlModeFromString(sqlModeString)

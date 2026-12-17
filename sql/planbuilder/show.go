@@ -31,14 +31,17 @@ import (
 )
 
 func (b *Builder) buildShow(inScope *scope, s *ast.Show) (outScope *scope) {
+	showType := strings.ToLower(s.Type)
+	if showType == "processlist" {
+		// Without PROCESS, a user sees only their own threads, so this is a filter rather than a gate.
+		outScope = inScope.push()
+		outScope.node = plan.NewShowProcessList(b.hasGlobalAuth(s.Auth))
+		return outScope
+	}
 	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, s.Auth); err != nil && b.authEnabled {
 		b.handleErr(err)
 	}
-	showType := strings.ToLower(s.Type)
 	switch showType {
-	case "processlist":
-		outScope = inScope.push()
-		outScope.node = plan.NewShowProcessList()
 	case ast.CreateTableStr:
 		return b.buildShowTable(inScope, s)
 	case ast.CreateViewStr:
@@ -49,6 +52,8 @@ func (b *Builder) buildShow(inScope *scope, s *ast.Show) (outScope *scope) {
 		return b.buildShowTrigger(inScope, s)
 	case ast.CreateProcedureStr:
 		return b.buildShowProcedure(inScope, s)
+	case ast.CreateFunctionStr:
+		return b.buildShowFunction(inScope, s)
 	case ast.CreateEventStr:
 		return b.buildShowEvent(inScope, s)
 	case "triggers":
@@ -400,6 +405,19 @@ func (b *Builder) buildShowProcedure(inScope *scope, s *ast.Show) (outScope *sco
 		db = b.currentDb()
 	}
 	outScope.node = plan.NewShowCreateProcedure(db, s.Table.Name.String())
+	return
+}
+
+func (b *Builder) buildShowFunction(inScope *scope, s *ast.Show) (outScope *scope) {
+	outScope = inScope.push()
+	var db sql.Database
+	dbName := s.Table.DbQualifier.String()
+	if dbName != "" {
+		db = b.resolveDb(dbName)
+	} else {
+		db = b.currentDb()
+	}
+	outScope.node = plan.NewShowCreateFunction(db, s.Table.Name.String())
 	return
 }
 

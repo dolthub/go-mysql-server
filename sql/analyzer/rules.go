@@ -16,6 +16,7 @@ package analyzer
 
 func init() {
 	OnceAfterAll = []Rule{
+		{Id: expandSetReturningFunctionsId, Apply: expandSetReturningFunctions},
 		{Id: assignExecIndexesId, Apply: assignExecIndexes},
 		// resolveInsertRows inserts a projection wrapping values that cannot be seen by fixup
 		{Id: resolveInsertRowsId, Apply: resolveInsertRows},
@@ -32,6 +33,7 @@ func init() {
 // DefaultRules.
 var OnceBeforeDefault = []Rule{
 	{Id: engineOverridesId, Apply: engineOverrides},
+	{Id: interpreterId, Apply: interpreter},
 	{Id: applyDefaultSelectLimitId, Apply: applyDefaultSelectLimit},
 	{Id: replaceCountStarId, Apply: replaceCountStar},
 	{Id: validateOffsetAndLimitId, Apply: validateOffsetAndLimit},
@@ -87,9 +89,10 @@ var OnceAfterDefault = []Rule{
 	{Id: applyIndexesFromOuterScopeId, Apply: applyIndexesFromOuterScope},
 	{Id: replaceMinMaxId, Apply: replaceSortedMinMax},
 	{Id: replaceIdxSortId, Apply: replaceIdxSort},
+	{Id: pullUpSortId, Apply: pullUpSort},
 	{Id: eraseProjectionId, Apply: eraseProjection},
 	{Id: flattenDistinctId, Apply: flattenDistinct},
-	{Id: insertTopNId, Apply: insertTopNNodes},
+	{Id: replaceLimitSortId, Apply: replaceLimitSort},
 	{Id: replaceIdxOrderByDistanceId, Apply: replaceIdxOrderByDistance},
 	{Id: applyHashInId, Apply: applyHashIn},
 	{Id: assignRoutinesId, Apply: assignRoutines},

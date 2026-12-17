@@ -150,10 +150,13 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			innerObj = c.data[c.pos]
 		}
 
+		// If the lookup failed, return NULL for all child columns.
+		noMatch := c.err != nil
+
 		var row sql.Row
 		for i, col := range c.Cols {
 			innerPass := len(col.Cols) != 0 && i != c.currSib
-			rowPart, err := col.Next(ctx, innerObj, pass || innerPass, c.pos+1)
+			rowPart, err := col.Next(ctx, innerObj, pass || innerPass || noMatch, c.pos+1)
 			if err != nil {
 				return nil, err
 			}
@@ -164,7 +167,7 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			return row, nil
 		}
 
-		if c.NextSibling() {
+		if noMatch || c.NextSibling() {
 			for _, col := range c.Cols {
 				col.Reset()
 			}
@@ -203,7 +206,8 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 		if c.Opts.ErrOnEmp {
 			return nil, fmt.Errorf("missing value for JSON_TABLE column '%s'", c.Opts.Name)
 		}
-		val = c.Opts.DefEmpVal
+		c.finished = true
+		return sql.Row{c.Opts.DefEmpVal}, nil
 	}
 
 	val, _, err = c.Opts.Typ.Convert(ctx, val)
@@ -214,13 +218,7 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			}
 			return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", err.Error())
 		}
-		val, _, err = c.Opts.Typ.Convert(ctx, c.Opts.DefErrVal)
-		if err != nil {
-			if sql.ErrTruncatedIncorrect.Is(err) {
-				return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", "Invalid value.")
-			}
-			return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", err.Error())
-		}
+		val = c.Opts.DefErrVal
 	}
 
 	// Base columns are always finished

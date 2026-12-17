@@ -230,7 +230,7 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 		}
 	}
 
-	err = i.validateNullability(ctx, i.schema, row)
+	err = i.validateNullability(ctx, row)
 	if err != nil {
 		return nil, false, i.ignoreOrClose(ctx, row, err)
 	}
@@ -290,6 +290,10 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 					} else {
 						row = convertDataAndWarn(ctx, i.schema, row, idx, converted, cErr)
 					}
+					continue
+				} else if sql.ErrLengthBeyondLimit.Is(cErr) && !sql.LoadSqlMode(ctx).Strict() {
+					row[idx] = converted
+					ctx.Warn(mysql.ERWarnDataTruncated, "%s", types.ErrDataTruncatedForColumnAtRow.New(col.Name, i.rowNumber).Error())
 					continue
 				} else {
 					// Fill in error with information
@@ -449,6 +453,12 @@ func (h *directDuplicateKeyHandler) update(ctx *sql.Context, oldRow, newRow sql.
 			}
 			evalRow = updateAcc[:len(oldRow)]
 		}
+	}
+
+	// Deferred defaults only apply to the inserted row, not to an explicit NULL assignment.
+	err = validateNullability(ctx, i.schema, evalRow, i.ignore, sets.FastIntSet{})
+	if err != nil {
+		return nil, i.ignoreOrClose(ctx, newRow, err)
 	}
 
 	// TODO: we don't need to evaluate checks and perform the update if the oldRow and evalRow are the same. But doing
@@ -714,21 +724,9 @@ func (i *insertIter) evaluateChecks(ctx *sql.Context, row sql.Row) error {
 	return nil
 }
 
-func (i *insertIter) validateNullability(ctx *sql.Context, dstSchema sql.Schema, row sql.Row) error {
-	for count, col := range dstSchema {
-		if !col.Nullable && row[count] == nil {
-			// In the case of an IGNORE we set the nil value to a default and add a warning
-			if !i.ignore || i.ignoreMode == sql.InsertIgnoreModeDuplicateKeysOnly {
-				if i.deferredDefaults.Contains(count) {
-					return sql.ErrFieldNoDefaultValue.New(col.Name)
-				}
-				return sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)
-			}
-			row[count] = col.Type.Zero()
-			_ = warnOnIgnorableError(ctx, row, sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)) // will always return nil
-		}
-	}
-	return nil
+func (i *insertIter) validateNullability(ctx *sql.Context, row sql.Row) error {
+	ignore := i.ignore && i.ignoreMode != sql.InsertIgnoreModeDuplicateKeysOnly
+	return validateNullability(ctx, i.schema, row, ignore, i.deferredDefaults)
 }
 
 // duplicateKeyUpdateBuilder supplies the iterator for one execution's duplicate
