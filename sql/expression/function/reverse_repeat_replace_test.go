@@ -61,6 +61,7 @@ func TestRepeat(t *testing.T) {
 		expression.NewGetField(0, types.LongText, "", false),
 		expression.NewGetField(1, types.Int32, "", false),
 	)
+	require.True(t, f.IsNullable(sql.NewEmptyContext()))
 
 	testCases := []struct {
 		name     string

@@ -321,13 +321,13 @@ var ExpressionsScriptTests = []ScriptTest{
 		},
 	},
 	{
-		Name:    "concat and concat_ws of non-null arguments are nullable due to max_allowed_packet",
+		Name:    "string functions of non-null arguments are nullable due to max_allowed_packet",
 		Dialect: "mysql",
 		SetUpScript: []string{
 			"set session max_allowed_packet = 1024;",
 			"set session sql_mode = '';",
-			"create table big_parts (a varchar(600) not null, b varchar(600) not null);",
-			"insert into big_parts values (repeat('a', 600), repeat('b', 600));",
+			"create table big_parts (a varchar(600) not null, b varchar(600) not null, k int not null);",
+			"insert into big_parts values (repeat('a', 600), repeat('b', 600), 1025);",
 			"create table one_row (i int);",
 			"insert into one_row values (1);",
 		},
@@ -338,6 +338,22 @@ var ExpressionsScriptTests = []ScriptTest{
 			},
 			{
 				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where concat_ws(',', big_parts.a, big_parts.b) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where repeat(big_parts.a, 2) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where lpad(big_parts.a, 1025, 'x') = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where rpad(big_parts.a, 1025, 'x') = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where space(big_parts.k) = 'z');",
 				Expected: []sql.Row{{600}},
 			},
 			{
@@ -354,6 +370,38 @@ var ExpressionsScriptTests = []ScriptTest{
 			},
 			{
 				Query:    "select c from concat_ws_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table repeat_result as select repeat(a, 2) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from repeat_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table lpad_result as select lpad(a, 1025, 'x') as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from lpad_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table rpad_result as select rpad(a, 1025, 'x') as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from rpad_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table space_result as select space(k) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from space_result;",
 				Expected: []sql.Row{{nil}},
 			},
 		},
