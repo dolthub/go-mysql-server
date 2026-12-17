@@ -630,7 +630,19 @@ func (i *lateralJoinIterator) buildSecondary(ctx *sql.Context) error {
 	if err != nil {
 		return err
 	}
-	iter, err := i.builder.Build(ctx, prepended, i.primaryRow)
+	// i.primaryRow is laid out as [scopeColumns | parentLateralColumns | leftColumns].
+	// Inside a lateral join's right child, fix_exec_indexes promotes leftColumns into
+	// parentScopes while keeping any enclosing non-lateral join siblings in lateralScopes,
+	// so nodes built from the right child (such as lookup IndexedTableAccess or nested
+	// joins) expect [scopeColumns | leftColumns | parentLateralColumns].
+	secondaryRow := i.primaryRow
+	if i.scopeLen != i.parentLen {
+		secondaryRow = make(sql.Row, len(i.primaryRow))
+		copy(secondaryRow, i.primaryRow[:i.scopeLen])
+		copy(secondaryRow[i.scopeLen:], i.primaryRow[i.parentLen:])
+		copy(secondaryRow[i.scopeLen+i.leftLen:], i.primaryRow[i.scopeLen:i.parentLen])
+	}
+	iter, err := i.builder.Build(ctx, prepended, secondaryRow)
 	if err != nil {
 		return err
 	}
@@ -652,8 +664,7 @@ func (i *lateralJoinIterator) Next(ctx *sql.Context) (sql.Row, error) {
 		if err := i.loadSecondary(ctx); err != nil {
 			if errors.Is(err, io.EOF) {
 				if !i.foundMatch && i.joinType == plan.JoinTypeLateralLeft {
-					res := make(sql.Row, i.fullRowSize())
-					copy(res, i.primaryRow)
+					res := i.makeLeftOuterNonMatchingResult()
 					if resetErr := i.resetSecondaryIter(ctx); resetErr != nil {
 						return nil, resetErr
 					}
@@ -666,9 +677,8 @@ func (i *lateralJoinIterator) Next(ctx *sql.Context) (sql.Row, error) {
 			}
 			return nil, err
 		}
-		row := i.fullRow
 		if i.cond != nil {
-			if res, err := sql.EvaluateCondition(ctx, i.cond, row); err != nil {
+			if res, err := sql.EvaluateCondition(ctx, i.cond, i.fullRow); err != nil {
 				return nil, err
 			} else if !sql.IsTrue(res) {
 				continue
@@ -676,6 +686,6 @@ func (i *lateralJoinIterator) Next(ctx *sql.Context) (sql.Row, error) {
 		}
 
 		i.foundMatch = true
-		return row.Copy(), nil
+		return i.makeResultRow(), nil
 	}
 }
