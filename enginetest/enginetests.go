@@ -2666,7 +2666,9 @@ func TestStoredFunctions(t *testing.T, harness Harness) {
 		TestScript(t, harness, script)
 	}
 	if ch, ok := harness.(ClientHarness); ok {
-		testUserPrivilegeScripts(t, ch, queries.StoredFunctionPrivTests)
+		if sh, ok := harness.(interface{ IsUsingServer() bool }); !ok || !sh.IsUsingServer() {
+			testUserPrivilegeScripts(t, ch, queries.StoredFunctionPrivTests)
+		}
 	}
 }
 

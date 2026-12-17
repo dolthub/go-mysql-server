@@ -1551,82 +1551,6 @@ var UserPrivTests = []UserPrivilegeTest{
 			},
 		},
 	},
-}
-
-var StoredFunctionPrivTests = []UserPrivilegeTest{
-	{
-		Name: "Stored function EXECUTE privilege enforcement",
-		SetUpScript: []string{
-			"CREATE TABLE secret_tbl (id INT PRIMARY KEY, val VARCHAR(20));",
-			"INSERT INTO secret_tbl VALUES (1, 'top-secret');",
-			"CREATE USER owner@localhost;",
-			"CREATE USER tester1@localhost;",
-			"CREATE USER tester2@localhost;",
-			"GRANT CREATE ROUTINE, SELECT ON mydb.* TO owner@localhost;",
-			"GRANT EXECUTE ON FUNCTION mydb.func1 TO tester1@localhost;",
-			"GRANT EXECUTE ON mydb.* TO tester2@localhost;",
-		},
-		Assertions: []UserPrivilegeTestAssertion{
-			{
-				User:     "owner",
-				Host:     "localhost",
-				Query:    "CREATE FUNCTION mydb.func1() RETURNS INT DETERMINISTIC RETURN 42;",
-				Expected: []sql.Row{{types.NewOkResult(0)}},
-			},
-			{
-				User:     "owner",
-				Host:     "localhost",
-				Query:    "CREATE FUNCTION mydb.func2() RETURNS VARCHAR(20) READS SQL DATA BEGIN DECLARE v VARCHAR(20); SELECT val INTO v FROM secret_tbl WHERE id = 1; RETURN v; END;",
-				Expected: []sql.Row{{types.NewOkResult(0)}},
-			},
-			{
-				User:     "root",
-				Host:     "localhost",
-				Query:    "SELECT Routine_name, Routine_type, proc_priv FROM mysql.procs_priv WHERE User = 'tester1'",
-				Expected: []sql.Row{{"func1", "FUNCTION", "Execute"}},
-			},
-			{
-				// tester1 has EXECUTE on func1.
-				User:     "tester1",
-				Host:     "localhost",
-				Query:    "SELECT mydb.func1();",
-				Expected: []sql.Row{{int32(42)}},
-			},
-			{
-				// tester1 lacks EXECUTE on func2.
-				User:        "tester1",
-				Host:        "localhost",
-				Query:       "SELECT mydb.func2();",
-				ExpectedErr: sql.ErrPrivilegeCheckFailed,
-			},
-			{
-				// tester2 has EXECUTE on mydb.*, so scalar func1 succeeds.
-				User:     "tester2",
-				Host:     "localhost",
-				Query:    "SELECT mydb.func1();",
-				Expected: []sql.Row{{int32(42)}},
-			},
-			{
-				// Stored functions execute with caller privileges (like stored procedures), so tester2 lacks SELECT on secret_tbl.
-				User:        "tester2",
-				Host:        "localhost",
-				Query:       "SELECT mydb.func2();",
-				ExpectedErr: sql.ErrPrivilegeCheckFailed,
-			},
-			{
-				User:     "root",
-				Host:     "localhost",
-				Query:    "REVOKE EXECUTE ON FUNCTION mydb.func1 FROM tester1@localhost;",
-				Expected: []sql.Row{{types.NewOkResult(0)}},
-			},
-			{
-				User:        "tester1",
-				Host:        "localhost",
-				Query:       "SELECT mydb.func1();",
-				ExpectedErr: sql.ErrDatabaseAccessDeniedForUser,
-			},
-		},
-	},
 	{
 		Name: "Basic revoke SELECT privilege",
 		SetUpScript: []string{
@@ -4334,5 +4258,81 @@ var QuickPrivTests = []QuickPrivilegeTest{
 			"WITH a AS (SELECT pk FROM mydb.test), b AS (SELECT * FROM a) SELECT COUNT(*) FROM b",
 		},
 		Expected: []sql.Row{{2}},
+	},
+}
+
+var StoredFunctionPrivTests = []UserPrivilegeTest{
+	{
+		Name: "Stored function EXECUTE privilege enforcement",
+		SetUpScript: []string{
+			"CREATE TABLE secret_tbl (id INT PRIMARY KEY, val VARCHAR(20));",
+			"INSERT INTO secret_tbl VALUES (1, 'top-secret');",
+			"CREATE USER owner@localhost;",
+			"CREATE USER tester1@localhost;",
+			"CREATE USER tester2@localhost;",
+			"GRANT CREATE ROUTINE, SELECT ON mydb.* TO owner@localhost;",
+			"GRANT EXECUTE ON FUNCTION mydb.func1 TO tester1@localhost;",
+			"GRANT EXECUTE ON mydb.* TO tester2@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "owner",
+				Host:     "localhost",
+				Query:    "CREATE FUNCTION mydb.func1() RETURNS INT DETERMINISTIC RETURN 42;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "owner",
+				Host:     "localhost",
+				Query:    "CREATE FUNCTION mydb.func2() RETURNS VARCHAR(20) READS SQL DATA BEGIN DECLARE v VARCHAR(20); SELECT val INTO v FROM secret_tbl WHERE id = 1; RETURN v; END;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT Routine_name, Routine_type, proc_priv FROM mysql.procs_priv WHERE User = 'tester1'",
+				Expected: []sql.Row{{"func1", "FUNCTION", "Execute"}},
+			},
+			{
+				// tester1 has EXECUTE on func1.
+				User:     "tester1",
+				Host:     "localhost",
+				Query:    "SELECT mydb.func1();",
+				Expected: []sql.Row{{int32(42)}},
+			},
+			{
+				// tester1 lacks EXECUTE on func2.
+				User:        "tester1",
+				Host:        "localhost",
+				Query:       "SELECT mydb.func2();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				// tester2 has EXECUTE on mydb.*, so scalar func1 succeeds.
+				User:     "tester2",
+				Host:     "localhost",
+				Query:    "SELECT mydb.func1();",
+				Expected: []sql.Row{{int32(42)}},
+			},
+			{
+				// Stored functions execute with caller privileges (like stored procedures), so tester2 lacks SELECT on secret_tbl.
+				User:        "tester2",
+				Host:        "localhost",
+				Query:       "SELECT mydb.func2();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "REVOKE EXECUTE ON FUNCTION mydb.func1 FROM tester1@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "tester1",
+				Host:        "localhost",
+				Query:       "SELECT mydb.func1();",
+				ExpectedErr: sql.ErrDatabaseAccessDeniedForUser,
+			},
+		},
 	},
 }
