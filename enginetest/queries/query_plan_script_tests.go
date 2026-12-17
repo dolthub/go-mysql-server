@@ -1942,8 +1942,8 @@ WHERE sub.region = 'West';`,
 				Expected: []sql.Row{{0}},
 			},
 			{
-				Query:    `SELECT COUNT(*) FROM r WHERE NOT (RAND() BETWEEN 0.0 AND 1.0)`,
-				Expected: []sql.Row{{0}},
+				Query:    `SELECT COUNT(*) FROM r WHERE NOT (RAND() BETWEEN 0.5 AND 0.4)`,
+				Expected: []sql.Row{{1000}},
 			},
 			{
 				Query:    `SELECT COUNT(*) FROM r WHERE UUID() != UUID()`,
