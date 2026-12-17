@@ -1885,6 +1885,41 @@ func (c *createProcedureIter) Close(ctx *sql.Context) error {
 	return nil
 }
 
+// createFunctionIter is the row iterator for *CreateFunction.
+type createFunctionIter struct {
+	db   sql.Database
+	sfd  sql.StoredFunctionDetails
+	once sync.Once
+}
+
+// Next implements the sql.RowIter interface.
+func (c *createFunctionIter) Next(ctx *sql.Context) (sql.Row, error) {
+	run := false
+	c.once.Do(func() {
+		run = true
+	})
+	if !run {
+		return nil, io.EOF
+	}
+
+	fdb, ok := c.db.(sql.StoredFunctionDatabase)
+	if !ok {
+		return nil, sql.ErrStoredFunctionsNotSupported.New(c.db.Name())
+	}
+
+	err := fdb.SaveStoredFunction(ctx, c.sfd)
+	if err != nil {
+		return nil, err
+	}
+
+	return sql.Row{types.NewOkResult(0)}, nil
+}
+
+// Close implements the sql.RowIter interface.
+func (c *createFunctionIter) Close(ctx *sql.Context) error {
+	return nil
+}
+
 type createTriggerIter struct {
 	ctx        *sql.Context
 	db         sql.Database

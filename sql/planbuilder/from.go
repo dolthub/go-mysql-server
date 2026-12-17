@@ -26,6 +26,7 @@ import (
 	dtablefunctions "github.com/dolthub/go-mysql-server/sql/expression/tablefunction"
 	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/procedures"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -668,7 +669,7 @@ func (b *Builder) canEvalTableFuncSubquery(inScope *scope, sq *plan.Subquery) bo
 
 	if inScope.proc != nil || (b.procCtx != nil && b.procCtx.DbName != "") ||
 		(b.triggerCtx != nil && (b.triggerCtx.Active || b.triggerCtx.Call || b.triggerCtx.LoadOnly)) ||
-		b.qFlags.IsSet(sql.QFlagCreateProcedure) || b.qFlags.IsSet(sql.QFlagCreateTrigger) {
+		b.qFlags.IsSet(sql.QFlagCreateProcedure) || b.qFlags.IsSet(sql.QFlagCreateFunction) || b.qFlags.IsSet(sql.QFlagCreateTrigger) {
 		return false
 	}
 
@@ -1078,10 +1079,15 @@ func (b *Builder) resolveView(name string, database sql.Database, asOf interface
 // database after binding. This function is used for binding a subquery using the same database as the original query.
 func (b *Builder) bindOnlyWithDatabase(db sql.Database, stmt ast.Statement, s string) (*scope, *sql.QueryFlags, error) {
 	curDb := b.currentDb()
+	curCtx := b.ctx
 	defer func() {
 		b.currentDatabase = curDb
+		b.ctx = curCtx
 	}()
 	b.currentDatabase = db
+	if db != nil {
+		b.ctx = procedures.WithFunctionDatabase(b.ctx, db.Name())
+	}
 	outScope, err := b.bindOnly(stmt, s, nil)
 	return outScope, b.qFlags, err
 }

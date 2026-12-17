@@ -2009,60 +2009,7 @@ func TestInsertErrorScriptsPrepared(t *testing.T, harness Harness) {
 }
 
 func TestUserPrivileges(t *testing.T, harness ClientHarness) {
-	harness.Setup(setup.MydbData, setup.MytableData)
-	for _, script := range queries.UserPrivTests {
-		t.Run(script.Name, func(t *testing.T) {
-			engine := MustNewEngine(t, harness)
-			defer engine.Close()
-
-			ctx := NewContext(harness)
-			ctx.WithClient(sql.Client{
-				User:    "root",
-				Address: "localhost",
-			})
-			engine.EngineAnalyzer().Catalog.MySQLDb.AddRootAccount()
-			engine.EngineAnalyzer().Catalog.MySQLDb.SetPersister(&mysql_db.NoopPersister{})
-
-			for _, statement := range script.SetUpScript {
-				if sh, ok := harness.(SkippingHarness); ok {
-					if sh.SkipQueryTest(statement) {
-						t.Skip()
-					}
-				}
-				RunQueryWithContext(t, engine, harness, ctx, statement)
-			}
-			for _, assertion := range script.Assertions {
-				t.Run(assertion.Query, func(t *testing.T) {
-					if sh, ok := harness.(SkippingHarness); ok {
-						if sh.SkipQueryTest(assertion.Query) {
-							t.Skipf("Skipping query %s", assertion.Query)
-						}
-					}
-
-					user := assertion.User
-					host := assertion.Host
-					if user == "" {
-						user = "root"
-					}
-					if host == "" {
-						host = "localhost"
-					}
-					ctx := NewContextWithClient(harness, sql.Client{
-						User:    user,
-						Address: host,
-					})
-
-					if assertion.ExpectedErr != nil {
-						AssertErrWithCtx(t, engine, harness, ctx, assertion.Query, nil, assertion.ExpectedErr)
-					} else if assertion.ExpectedErrStr != "" {
-						AssertErrWithCtx(t, engine, harness, ctx, assertion.Query, nil, nil, assertion.ExpectedErrStr)
-					} else {
-						TestQueryWithContext(t, ctx, engine, harness, assertion.Query, assertion.Expected, nil, nil, nil)
-					}
-				})
-			}
-		})
-	}
+	testUserPrivilegeScripts(t, harness, queries.UserPrivTests)
 
 	// These tests are functionally identical to UserPrivTests, hence their inclusion in the same testing function.
 	// They're just written a little differently to ease the developer's ability to produce as many as possible.
@@ -2655,6 +2602,74 @@ func TestStoredProcedures(t *testing.T, harness Harness) {
 		RunQueryWithContext(t, e, harness, ctx, "drop procedure bp_broken")
 		RunQueryWithContext(t, e, harness, ctx, "drop procedure bp_ok")
 	})
+}
+
+func testUserPrivilegeScripts(t *testing.T, harness ClientHarness, scripts []queries.UserPrivilegeTest) {
+	harness.Setup(setup.MydbData, setup.MytableData)
+	for _, script := range scripts {
+		t.Run(script.Name, func(t *testing.T) {
+			engine := MustNewEngine(t, harness)
+			defer engine.Close()
+
+			ctx := NewContext(harness)
+			ctx.WithClient(sql.Client{
+				User:    "root",
+				Address: "localhost",
+			})
+			engine.EngineAnalyzer().Catalog.MySQLDb.AddRootAccount()
+			engine.EngineAnalyzer().Catalog.MySQLDb.SetPersister(&mysql_db.NoopPersister{})
+
+			for _, statement := range script.SetUpScript {
+				if sh, ok := harness.(SkippingHarness); ok {
+					if sh.SkipQueryTest(statement) {
+						t.Skip()
+					}
+				}
+				RunQueryWithContext(t, engine, harness, ctx, statement)
+			}
+			for _, assertion := range script.Assertions {
+				t.Run(assertion.Query, func(t *testing.T) {
+					if sh, ok := harness.(SkippingHarness); ok {
+						if sh.SkipQueryTest(assertion.Query) {
+							t.Skipf("Skipping query %s", assertion.Query)
+						}
+					}
+
+					user := assertion.User
+					host := assertion.Host
+					if user == "" {
+						user = "root"
+					}
+					if host == "" {
+						host = "localhost"
+					}
+					ctx := NewContextWithClient(harness, sql.Client{
+						User:    user,
+						Address: host,
+					})
+
+					if assertion.ExpectedErr != nil {
+						AssertErrWithCtx(t, engine, harness, ctx, assertion.Query, nil, assertion.ExpectedErr)
+					} else if assertion.ExpectedErrStr != "" {
+						AssertErrWithCtx(t, engine, harness, ctx, assertion.Query, nil, nil, assertion.ExpectedErrStr)
+					} else {
+						TestQueryWithContext(t, ctx, engine, harness, assertion.Query, assertion.Expected, nil, nil, nil)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestStoredFunctions(t *testing.T, harness Harness) {
+	for _, script := range queries.StoredFunctionTests {
+		TestScript(t, harness, script)
+	}
+	if ch, ok := harness.(ClientHarness); ok {
+		if sh, ok := harness.(interface{ IsUsingServer() bool }); !ok || !sh.IsUsingServer() {
+			testUserPrivilegeScripts(t, ch, queries.StoredFunctionPrivTests)
+		}
+	}
 }
 
 func TestEvents(t *testing.T, h Harness) {

@@ -823,6 +823,10 @@ func TestStoredProcedures(t *testing.T) {
 	enginetest.TestStoredProcedures(t, enginetest.NewDefaultMemoryHarness())
 }
 
+func TestStoredFunctions(t *testing.T) {
+	enginetest.TestStoredFunctions(t, enginetest.NewDefaultMemoryHarness())
+}
+
 func TestEvents(t *testing.T) {
 	enginetest.TestEvents(t, enginetest.NewDefaultMemoryHarness())
 }

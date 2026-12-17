@@ -72,7 +72,7 @@ func (b *Builder) buildPrepare(inScope *scope, n *ast.Prepare) (outScope *scope)
 	if !allowDDL {
 		switch stmt := childStmt.(type) {
 		case *ast.DDL:
-			if stmt.EventSpec != nil || stmt.ProcedureSpec != nil || stmt.TriggerSpec != nil {
+			if stmt.EventSpec != nil || stmt.ProcedureSpec != nil || stmt.FunctionSpec != nil || stmt.TriggerSpec != nil {
 				b.handleErr(sql.ErrUnsupportedPreparedStatement.New())
 			}
 		}

@@ -33,6 +33,7 @@ func init() {
 // DefaultRules.
 var OnceBeforeDefault = []Rule{
 	{Id: engineOverridesId, Apply: engineOverrides},
+	{Id: interpreterId, Apply: interpreter},
 	{Id: applyDefaultSelectLimitId, Apply: applyDefaultSelectLimit},
 	{Id: replaceCountStarId, Apply: replaceCountStar},
 	{Id: validateOffsetAndLimitId, Apply: validateOffsetAndLimit},

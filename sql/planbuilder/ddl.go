@@ -29,6 +29,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression/function/vector"
 	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/procedures"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -140,6 +141,9 @@ func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c 
 		if c.ProcedureSpec != nil {
 			return b.buildCreateProcedure(inScope, subQuery, fullQuery, c)
 		}
+		if c.FunctionSpec != nil {
+			return b.buildCreateFunction(inScope, subQuery, fullQuery, c)
+		}
 		if c.EventSpec != nil {
 			return b.buildCreateEvent(inScope, subQuery, fullQuery, c)
 		}
@@ -165,6 +169,15 @@ func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c 
 			}
 			procName := c.ProcedureSpec.ProcName.Name.String()
 			outScope.node = plan.NewDropProcedure(b.resolveDb(dbName), procName, c.IfExists)
+			return
+		}
+		if c.FunctionSpec != nil {
+			dbName := c.FunctionSpec.FuncName.Qualifier.String()
+			if dbName == "" {
+				dbName = b.ctx.GetCurrentDatabase()
+			}
+			funcName := c.FunctionSpec.FuncName.Name.String()
+			outScope.node = plan.NewDropFunction(b.resolveDb(dbName), funcName, c.IfExists)
 			return
 		}
 		if c.EventSpec != nil {
@@ -1314,7 +1327,7 @@ func (b *Builder) validateFunctionalIndexExpression(indexName string, expr sql.E
 	disallowed := false
 	sql.Inspect(b.ctx, expr, func(ctx *sql.Context, e sql.Expression) bool {
 		switch e := e.(type) {
-		case *plan.Subquery, *expression.UserVar, *expression.SystemVar,
+		case *plan.Subquery, *expression.UserVar, *expression.SystemVar, *procedures.StoredFunctionCall,
 			*function.GetLock, *function.IsUsedLock, *function.IsFreeLock, function.ReleaseAllLocks, *function.ReleaseLock:
 			disallowed = true
 		case sql.NonDeterministicExpression:
@@ -1422,6 +1435,7 @@ func (b *Builder) buildAlterDefault(inScope *scope, ddl *ast.DDL, table *plan.Re
 		for _, c := range table.Schema(b.ctx) {
 			if strings.EqualFold(c.Name, ddl.DefaultSpec.Column.String()) {
 				defaultExpr := b.convertDefaultExpression(inScope, ddl.DefaultSpec.Value, c.Name, c.Type, c.Nullable)
+				b.validateNoStoredFunctionInColumnExpr(c.Name, defaultExpr, false)
 				defSet := plan.NewAlterDefaultSet(table.Database(), table, ddl.DefaultSpec.Column.String(), defaultExpr)
 				outScope.node = b.modifySchemaTarget(inScope, defSet, table.Schema(b.ctx))
 				return
@@ -1715,6 +1729,7 @@ func (b *Builder) tableSpecToSchema(inScope, outScope *scope, db sql.Database, t
 		}
 
 		schema[i].Default = b.convertDefaultExpression(outScope, def, schema[i].Name, schema[i].Type, schema[i].Nullable)
+		b.validateNoStoredFunctionInColumnExpr(schema[i].Name, schema[i].Default, false)
 		err := validateDefaultExprs(schema[i])
 		if err != nil {
 			b.handleErr(err)
@@ -1728,6 +1743,7 @@ func (b *Builder) tableSpecToSchema(inScope, outScope *scope, db sql.Database, t
 		if gen != nil {
 			virtual := !bool(tableSpec.Columns[i].Type.Stored)
 			schema[i].Generated = b.convertDefaultExpression(outScope, gen, schema[i].Name, schema[i].Type, schema[i].Nullable)
+			b.validateNoStoredFunctionInColumnExpr(schema[i].Name, schema[i].Generated, true)
 			// generated expressions are always parenthesized, but we don't record this in the parser
 			schema[i].Generated.Parenthesized = true
 			schema[i].Generated.Literal = false
@@ -1737,6 +1753,7 @@ func (b *Builder) tableSpecToSchema(inScope, outScope *scope, db sql.Database, t
 
 	for i, onUpdateExpr := range updates {
 		schema[i].OnUpdate = b.convertDefaultExpression(outScope, onUpdateExpr, schema[i].Name, schema[i].Type, schema[i].Nullable)
+		b.validateNoStoredFunctionInColumnExpr(schema[i].Name, schema[i].OnUpdate, false)
 		err := validateOnUpdateExprs(schema[i])
 		if err != nil {
 			b.handleErr(err)
@@ -2108,6 +2125,30 @@ func (b *Builder) convertDefaultExpression(inScope *scope, defaultExpr ast.Expr,
 		ReturnNil:     nullable,
 		Parenthesized: isParenthesized,
 		ColName:       colName,
+	}
+}
+
+// validateNoStoredFunctionInColumnExpr rejects stored function calls inside generated column or column default
+// expressions, matching MySQL errors 3102 and 3770.
+func (b *Builder) validateNoStoredFunctionInColumnExpr(colName string, colExpr *sql.ColumnDefaultValue, isGenerated bool) {
+	if colExpr == nil || colExpr.Expr == nil {
+		return
+	}
+
+	var disallowedFn string
+	sql.Inspect(b.ctx, colExpr.Expr, func(ctx *sql.Context, e sql.Expression) bool {
+		if sfc, ok := e.(*procedures.StoredFunctionCall); ok {
+			disallowedFn = sfc.FunctionName()
+			return false
+		}
+		return true
+	})
+
+	if disallowedFn != "" {
+		if isGenerated {
+			b.handleErr(sql.ErrGeneratedColumnFunctionNotAllowed.New(colName, disallowedFn))
+		}
+		b.handleErr(sql.ErrDefaultValueFunctionNotAllowed.New(colName, disallowedFn))
 	}
 }
 
