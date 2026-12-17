@@ -137,6 +137,12 @@ func (r *Repeat) Type(ctx *sql.Context) sql.Type {
 	return types.LongText
 }
 
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when no argument is.
+func (r *Repeat) IsNullable(ctx *sql.Context) bool {
+	return true
+}
+
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (r *Repeat) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
 	leftCollation, leftCoercibility := sql.GetCoercibility(ctx, r.LeftChild)
