@@ -334,7 +334,7 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			}
 		}
 
-		if _, ok := rf.(*function.Sleep); ok || isNonDeterministic {
+		if isNonDeterministic {
 			b.qFlags.Set(sql.QFlagUndeferrableExprs)
 		}
 		if _, ok := rf.(*function.LoadFile); ok {

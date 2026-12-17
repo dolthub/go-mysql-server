@@ -1876,4 +1876,104 @@ WHERE sub.region = 'West';`,
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12960
+		Name: "volatile selection and join predicates skip constant folding and index scans",
+		SetUpScript: []string{
+			`SET cte_max_recursion_depth = 2000`,
+			`CREATE TABLE r (g INT PRIMARY KEY)`,
+			`INSERT INTO r WITH RECURSIVE c AS (SELECT 1 g UNION ALL SELECT g + 1 FROM c WHERE g < 1000) SELECT g FROM c`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT COUNT(*) BETWEEN 1 AND 999 FROM r WHERE RAND() > 0.5`,
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    `SELECT COUNT(*) BETWEEN 1 AND 999 FROM r a JOIN r b ON a.g = b.g AND RAND() > 0.5`,
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    `SELECT COUNT(*) BETWEEN 1 AND 999 FROM r WHERE RAND() * g > g / 2`,
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    `SELECT COUNT(*) BETWEEN 1 AND 999 FROM r WHERE g > RAND() * 1000`,
+				Expected: []sql.Row{{true}},
+				ExpectedPlan: `Project
+ ├─ columns: [(count(1):0!null BETWEEN 1 (tinyint) AND 999 (smallint))->COUNT(*) BETWEEN 1 AND 999:0]
+ └─ GroupBy
+     ├─ select: COUNT(1 (bigint))
+     ├─ group: 
+     └─ Filter
+         ├─ GreaterThan
+         │   ├─ r.g:0!null
+         │   └─ (rand() * 1000 (smallint))
+         └─ ProcessTable
+             └─ Table
+                 ├─ name: r
+                 └─ columns: [g]
+`,
+			},
+			{
+				Query:    `SELECT COUNT(*) >= 1 FROM r WHERE g IN (FLOOR(RAND() * 1000), 1)`,
+				Expected: []sql.Row{{true}},
+				ExpectedPlan: `Project
+ ├─ columns: [GreaterThanOrEqual
+ │   ├─ count(1):0!null
+ │   └─ 1 (bigint)
+ │  ->COUNT(*) >= 1:0]
+ └─ GroupBy
+     ├─ select: COUNT(1 (bigint))
+     ├─ group: 
+     └─ Filter
+         ├─ IN
+         │   ├─ left: r.g:0!null
+         │   └─ right: TUPLE(floor((rand() * 1000)), 1 (tinyint))
+         └─ ProcessTable
+             └─ Table
+                 ├─ name: r
+                 └─ columns: [g]
+`,
+			},
+			{
+				Query:    `SELECT COUNT(*) FROM r WHERE RAND() BETWEEN 0.6 AND 0.4`,
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    `SELECT COUNT(*) FROM r WHERE NOT (RAND() BETWEEN 0.0 AND 1.0)`,
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    `SELECT COUNT(*) FROM r WHERE UUID() != UUID()`,
+				Expected: []sql.Row{{1000}},
+			},
+			{
+				Query:    `SELECT COUNT(*) FROM r WHERE UUID() = UUID()`,
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    `SELECT COUNT(*) BETWEEN 1 AND 999 FROM r a LEFT JOIN r b ON a.g = b.g AND RAND() > 0.5 WHERE b.g IS NULL`,
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    `SELECT COUNT(*) FROM r WHERE g = LAST_INSERT_ID()`,
+				Expected: []sql.Row{{0}},
+				ExpectedPlan: `Project
+ ├─ columns: [count(1):0!null->COUNT(*):0]
+ └─ GroupBy
+     ├─ select: COUNT(1 (bigint))
+     ├─ group: 
+     └─ IndexedTableAccess(r)
+         ├─ index: [r.g]
+         ├─ static: [{[0, 0]}]
+         ├─ colSet: (1)
+         ├─ tableId: 1
+         └─ Table
+             ├─ name: r
+             └─ columns: [g]
+`,
+			},
+		},
+	},
 }

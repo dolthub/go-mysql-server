@@ -32,6 +32,8 @@ type Sleep struct {
 }
 
 var _ sql.FunctionExpression = (*Sleep)(nil)
+var _ sql.NonDeterministicExpression = (*Sleep)(nil)
+var _ sql.VolatileExpression = (*Sleep)(nil)
 var _ sql.CollationCoercible = (*Sleep)(nil)
 
 // NewSleep creates a new Sleep expression.
@@ -98,6 +100,16 @@ func (s *Sleep) WithChildren(ctx *sql.Context, children ...sql.Expression) (sql.
 // Type implements the Expression interface.
 func (s *Sleep) Type(ctx *sql.Context) sql.Type {
 	return types.Int32
+}
+
+// IsNonDeterministic implements [sql.NonDeterministicExpression].
+func (s *Sleep) IsNonDeterministic() bool {
+	return true
+}
+
+// IsVolatile implements [sql.VolatileExpression].
+func (s *Sleep) IsVolatile() bool {
+	return true
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
