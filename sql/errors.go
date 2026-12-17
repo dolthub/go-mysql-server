@@ -507,6 +507,9 @@ var (
 	// ErrInsertIntoNonNullableProvidedNull is called when a null value is inserted into a non-nullable column
 	ErrInsertIntoNonNullableProvidedNull = errors.NewKind("column name '%v' is non-nullable but attempted to set a value of null")
 
+	// ErrNullNotIgnorable is returned, even under IGNORE, for a NULL in a non-nullable column whose type has no zero value.
+	ErrNullNotIgnorable = newMySQLKind("Column '%s' cannot be null", 3673, mysql.SSConstraintViolation)
+
 	// ErrForeignKeyChildViolation is called when a rows is added but there is no parent row, and a foreign key constraint fails. Add the parent row first.
 	ErrForeignKeyChildViolation = errors.NewKind("cannot add or update a child row - Foreign key violation on fk: `%s`, table: `%s`, referenced table: `%s`, key: `%s`")
 

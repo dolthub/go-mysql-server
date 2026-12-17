@@ -504,6 +504,36 @@ var EventTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name: "event name and COMMENT are escaped in the CREATE EVENT statement",
+		SetUpScript: []string{
+			"USE mydb;",
+			"CREATE TABLE totals (num int);",
+			"CREATE EVENT `ev``x` ON SCHEDULE AT '2037-01-01 00:00:00' DISABLE COMMENT 'it''s a \\\\ \"q\" -- end' DO INSERT INTO totals VALUES (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SHOW CREATE EVENT `ev``x`;",
+				Expected: []sql.Row{{"ev`x", "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION", "SYSTEM", "CREATE DEFINER = `root`@`localhost` EVENT `ev``x` ON SCHEDULE AT '2037-01-01 00:00:00' ON COMPLETION NOT PRESERVE DISABLE COMMENT 'it''s a \\\\ \\\"q\\\" -- end' DO INSERT INTO totals VALUES (1)", "utf8mb4", "utf8mb4_0900_bin", "utf8mb4_0900_bin"}},
+			},
+			{
+				Query:    "SELECT event_name, event_comment, event_definition FROM information_schema.events;",
+				Expected: []sql.Row{{"ev`x", "it's a \\ \"q\" -- end", "INSERT INTO totals VALUES (1)"}},
+			},
+			{
+				Query:    "ALTER EVENT `ev``x` RENAME TO `ev'y` COMMENT 'line1\\nline2';",
+				Expected: []sql.Row{{types.OkResult{}}},
+			},
+			{
+				Query:    "SELECT event_name, event_comment, event_definition FROM information_schema.events;",
+				Expected: []sql.Row{{"ev'y", "line1\nline2", "INSERT INTO totals VALUES (1)"}},
+			},
+			{
+				Query:    "SHOW CREATE EVENT `ev'y`;",
+				Expected: []sql.Row{{"ev'y", "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION", "SYSTEM", "CREATE DEFINER = `root`@`localhost` EVENT `ev'y` ON SCHEDULE AT '2037-01-01 00:00:00' ON COMPLETION NOT PRESERVE DISABLE COMMENT 'line1\\nline2' DO INSERT INTO totals VALUES (1)", "utf8mb4", "utf8mb4_0900_bin", "utf8mb4_0900_bin"}},
+			},
+		},
+	},
 }
 
 var EventCreateInSubroutineTests = []ScriptTest{

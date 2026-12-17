@@ -253,8 +253,14 @@ func BuildProcedureHelper(ctx *sql.Context, cat sql.Catalog, isCreateProc bool, 
 		// TODO: we want to skip certain validations for CREATE PROCEDURE
 		b.qFlags.Set(sql.QFlagCreateProcedure)
 	}
-	stmt, _, _, _ := b.parser.ParseWithOptions(b.ctx, procDetails.CreateStatement, ';', false, b.parserOpts)
-	procStmt := stmt.(*ast.DDL)
+	stmt, _, _, err := b.parser.ParseWithOptions(b.ctx, procDetails.CreateStatement, ';', false, b.parserOpts)
+	if err != nil {
+		b.handleErr(sql.ErrSyntaxError.New(fmt.Sprintf("stored procedure %s.%s cannot be parsed: %s", db.Name(), procDetails.Name, err)))
+	}
+	procStmt, ok := stmt.(*ast.DDL)
+	if !ok || procStmt.ProcedureSpec == nil {
+		b.handleErr(sql.ErrProcedureCreateStatementInvalid.New(procDetails.CreateStatement))
+	}
 
 	ops, err := procedures.Parse(procStmt.ProcedureSpec.Body)
 	if err != nil {
