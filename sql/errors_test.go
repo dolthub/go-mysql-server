@@ -5,9 +5,10 @@ import (
 	"testing"
 
 	"github.com/dolthub/vitess/go/mysql"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dolthub/go-mysql-server/internal/regex"
 )
 
 func TestSQLErrorCast(t *testing.T) {
@@ -37,6 +38,8 @@ func TestSQLErrorCast(t *testing.T) {
 		{err: dataTooLongErr, code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
 		{err: NewWrappedInsertError(Row{1, "long"}, dataTooLongErr), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
 		{err: NewWrappedTypeConversionError("long", 1, "value", dataTooLongErr), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
+		{err: regex.ErrTimeOut.New(), code: mysql.ERRegexpTimeOut, sqlState: mysql.SSUnknownSQLState},
+		{err: regex.ErrStackOverflow.New(), code: mysql.ERRegexpStackOverflow, sqlState: mysql.SSUnknownSQLState},
 	}
 
 	for _, test := range tests {

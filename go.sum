@@ -14,8 +14,8 @@ github.com/denisenkom/go-mssqldb v0.10.0 h1:QykgLZBorFE95+gO3u9esLd0BmbvpWp0/waN
 github.com/denisenkom/go-mssqldb v0.10.0/go.mod h1:xbL0rPBG9cCiLr28tMa8zpbdarY27NDyej4t/EjAShU=
 github.com/dolthub/flatbuffers/v23 v23.3.3-dh.2 h1:u3PMzfF8RkKd3lB9pZ2bfn0qEG+1Gms9599cr0REMww=
 github.com/dolthub/flatbuffers/v23 v23.3.3-dh.2/go.mod h1:mIEZOHnFx4ZMQeawhw9rhsj+0zwQj7adVsnBX7t+eKY=
-github.com/dolthub/go-icu-regex v0.0.0-20261211175504-15faede7ff38 h1:hHAufcL74sHmlJE1AhSMyWTMnrKv6euYE3RgY06jq58=
-github.com/dolthub/go-icu-regex v0.0.0-20261211175504-15faede7ff38/go.mod h1:F3cnm+vMRK1HaU6+rNqQrOCyR03HHhR1GWG2gnPOqaE=
+github.com/dolthub/go-icu-regex v0.0.0-20261215145740-ba906af35fe7 h1:AEpTqKTF8TPI0H2Py7VKxfSv0piXG1VoI8K3ylCB5n4=
+github.com/dolthub/go-icu-regex v0.0.0-20261215145740-ba906af35fe7/go.mod h1:F3cnm+vMRK1HaU6+rNqQrOCyR03HHhR1GWG2gnPOqaE=
 github.com/dolthub/jsonpath v0.0.2-0.20261106005357-131d88a5ca62 h1:cvUCXsQdG/ptu1QCGPue/c4cMLM7H4aELmAKqUeTuXk=
 github.com/dolthub/jsonpath v0.0.2-0.20261106005357-131d88a5ca62/go.mod h1:IBk6HO+jYU+sgGEkodKY3V9mn9iTZWCmzecT8xIVBtE=
 github.com/dolthub/sqllogictest/go v0.0.0-20240618184124-ca47f9354216 h1:JWkKRE4EHUcEVQCMRBej8DYxjYjRz/9MdF/NNQh0o70=

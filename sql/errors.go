@@ -20,6 +20,8 @@ import (
 
 	"github.com/dolthub/vitess/go/mysql"
 	"gopkg.in/src-d/go-errors.v1"
+
+	"github.com/dolthub/go-mysql-server/internal/regex"
 )
 
 // ErrInvalidJson is returned when a JSON string doesn't represent valid JSON.
@@ -1220,6 +1222,10 @@ func CastSQLError(err error) *mysql.SQLError {
 	}
 
 	switch {
+	case regex.ErrTimeOut.Is(err):
+		code = mysql.ERRegexpTimeOut
+	case regex.ErrStackOverflow.Is(err):
+		code = mysql.ERRegexpStackOverflow
 	case ErrTableNotFound.Is(err):
 		code = mysql.ERNoSuchTable
 	case ErrDatabaseExists.Is(err):

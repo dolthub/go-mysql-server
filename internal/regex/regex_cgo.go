@@ -10,6 +10,8 @@ var (
 	ErrRegexNotYetSet = regex.ErrRegexNotYetSet
 	ErrMatchNotYetSet = regex.ErrMatchNotYetSet
 	ErrInvalidRegex   = regex.ErrInvalidRegex
+	ErrTimeOut        = regex.ErrTimeOut
+	ErrStackOverflow  = regex.ErrStackOverflow
 )
 
 type RegexFlags = regex.RegexFlags

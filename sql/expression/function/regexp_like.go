@@ -16,6 +16,7 @@ package function
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 
@@ -299,11 +300,42 @@ func compileRegex(ctx *sql.Context, pattern, text, flags sql.Expression, funcNam
 		ctx.Warn(1193, `System variable for regular expressions "regexp_buffer_size" is missing`)
 	}
 	re := regex.CreateRegex(bufferSize)
+	if err = setRegexLimits(ctx, re); err != nil {
+		_ = re.Close()
+		return nil, err
+	}
 	if err = re.SetRegexString(ctx, patternValStr, regexFlags); err != nil {
 		_ = re.Close()
 		return nil, err
 	}
 	return re, nil
+}
+
+// setRegexLimits applies the regexp_time_limit and regexp_stack_limit system variables to |re|. They are read when the
+// regex is compiled, as in MySQL. Without them, as in Doltgres, a regex has no time limit and ICU's default stack limit,
+// following Postgres, which has no regex step limit. Either way, a match stops when the query is cancelled.
+func setRegexLimits(ctx *sql.Context, re regex.Regex) error {
+	timeLimit, ok := regexLimit(ctx, "regexp_time_limit")
+	if !ok {
+		return nil
+	}
+	stackLimit, ok := regexLimit(ctx, "regexp_stack_limit")
+	if !ok {
+		return nil
+	}
+	return re.SetLimits(timeLimit, stackLimit)
+}
+
+func regexLimit(ctx *sql.Context, name string) (int32, bool) {
+	_, val, ok := ctx.SystemVariables().GetGlobal(name)
+	if !ok {
+		return 0, false
+	}
+	i, ok := val.(int64)
+	if !ok || i < 0 || i > math.MaxInt32 {
+		return 0, false
+	}
+	return int32(i), true
 }
 
 // consolidateRegexpFlags consolidates regexp flags by removing duplicates, resolving order of conflicting flags, and
