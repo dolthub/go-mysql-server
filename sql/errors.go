@@ -20,8 +20,6 @@ import (
 
 	"github.com/dolthub/vitess/go/mysql"
 	"gopkg.in/src-d/go-errors.v1"
-
-	"github.com/dolthub/go-mysql-server/internal/regex"
 )
 
 // ErrInvalidJson is returned when a JSON string doesn't represent valid JSON.
@@ -1207,6 +1205,12 @@ var (
 	// ErrAllowedPacketOverflowed is returned in strict SQL mode when a
 	// string function result exceeds @@max_allowed_packet.
 	ErrAllowedPacketOverflowed = newMySQLKind("%s", 1301, mysql.SSUnknownSQLState)
+
+	// ErrRegexpTimeOut is returned when a regular expression match exceeds regexp_time_limit.
+	ErrRegexpTimeOut = newMySQLKind("Timeout exceeded in regular expression match.", mysql.ERRegexpTimeOut, mysql.SSUnknownSQLState)
+
+	// ErrRegexpStackOverflow is returned when a regular expression match exceeds regexp_stack_limit.
+	ErrRegexpStackOverflow = newMySQLKind("Overflow in the regular expression backtrack stack.", mysql.ERRegexpStackOverflow, mysql.SSUnknownSQLState)
 )
 
 // CastSQLError returns a *mysql.SQLError with the error code and in some cases, also a SQL state, populated for the
@@ -1242,10 +1246,6 @@ func CastSQLError(err error) *mysql.SQLError {
 	}
 
 	switch {
-	case regex.ErrTimeOut.Is(err):
-		code = mysql.ERRegexpTimeOut
-	case regex.ErrStackOverflow.Is(err):
-		code = mysql.ERRegexpStackOverflow
 	case ErrTableNotFound.Is(err):
 		code = mysql.ERNoSuchTable
 	case ErrDatabaseExists.Is(err):

@@ -192,11 +192,11 @@ func (r *RegexpLike) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	err = r.re.SetMatchString(ctx, textStr)
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 	ok, err := r.re.Matches(ctx, 0, 0)
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 	var outVal int8
 	if ok {
@@ -306,9 +306,22 @@ func compileRegex(ctx *sql.Context, pattern, text, flags sql.Expression, funcNam
 	}
 	if err = re.SetRegexString(ctx, patternValStr, regexFlags); err != nil {
 		_ = re.Close()
-		return nil, err
+		return nil, regexpError(err)
 	}
 	return re, nil
+}
+
+// regexpError returns the [sql] error for a regex limit error. The sql package can't recognize these itself, because
+// internal/regex doesn't build without cgo or the gms_pure_go tag.
+func regexpError(err error) error {
+	switch {
+	case regex.ErrTimeOut.Is(err):
+		return sql.ErrRegexpTimeOut.New()
+	case regex.ErrStackOverflow.Is(err):
+		return sql.ErrRegexpStackOverflow.New()
+	default:
+		return err
+	}
 }
 
 // setRegexLimits applies the regexp_time_limit and regexp_stack_limit system variables to |re|. They are read when the

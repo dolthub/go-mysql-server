@@ -252,11 +252,11 @@ func (r *RegexpInstr) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	err = r.re.SetMatchString(ctx, text.(string))
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 	index, err := r.re.IndexOf(ctx, int(pos.(int32)), int(occurrence.(int32)), returnOption.(int32) == 1)
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 
 	outVal := int32(index)

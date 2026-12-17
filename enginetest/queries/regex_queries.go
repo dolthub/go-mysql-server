@@ -2177,41 +2177,41 @@ var RegexScriptTests = []ScriptTest{
 		Assertions: []ScriptTestAssertion{
 			{
 				Query:       "SELECT REGEXP_LIKE(REPEAT('a', 30), " + catastrophicRegex + ")",
-				ExpectedErr: regex.ErrTimeOut,
+				ExpectedErr: sql.ErrRegexpTimeOut,
 			},
 			{
 				Query:       "SELECT REPEAT('a', 30) REGEXP " + catastrophicRegex,
-				ExpectedErr: regex.ErrTimeOut,
+				ExpectedErr: sql.ErrRegexpTimeOut,
 			},
 			{
 				Query:       "SELECT REPEAT('a', 30) RLIKE " + catastrophicRegex,
-				ExpectedErr: regex.ErrTimeOut,
+				ExpectedErr: sql.ErrRegexpTimeOut,
 			},
 			{
 				Query:       "SELECT REPEAT('a', 30) NOT REGEXP " + catastrophicRegex,
-				ExpectedErr: regex.ErrTimeOut,
+				ExpectedErr: sql.ErrRegexpTimeOut,
 			},
 			{
 				Query:       "SELECT REGEXP_INSTR(REPEAT('a', 30), " + catastrophicRegex + ")",
-				ExpectedErr: regex.ErrTimeOut,
+				ExpectedErr: sql.ErrRegexpTimeOut,
 			},
 			{
 				Query:       "SELECT REGEXP_SUBSTR(REPEAT('a', 30), " + catastrophicRegex + ")",
-				ExpectedErr: regex.ErrTimeOut,
+				ExpectedErr: sql.ErrRegexpTimeOut,
 			},
 			{
 				Query:       "SELECT REGEXP_REPLACE(REPEAT('a', 30), " + catastrophicRegex + ", 'b')",
-				ExpectedErr: regex.ErrTimeOut,
+				ExpectedErr: sql.ErrRegexpTimeOut,
 			},
 			{
 				// A pattern compiled once and matched against each row.
 				Query:       "SELECT pk FROM evil WHERE s REGEXP " + catastrophicRegex,
-				ExpectedErr: regex.ErrTimeOut,
+				ExpectedErr: sql.ErrRegexpTimeOut,
 			},
 			{
 				// A pattern compiled per row.
 				Query:       "SELECT pk FROM evil WHERE REGEXP_LIKE(s, p)",
-				ExpectedErr: regex.ErrTimeOut,
+				ExpectedErr: sql.ErrRegexpTimeOut,
 			},
 			{
 				Query:    "SELECT REGEXP_LIKE('aaa', '^(a+)+$'), REGEXP_LIKE(REPEAT('a', 8), " + catastrophicRegex + ")",
@@ -2227,7 +2227,7 @@ var RegexScriptTests = []ScriptTest{
 			},
 			{
 				Query:       "SELECT REGEXP_LIKE(REPEAT('a', 16), " + catastrophicRegex + ")",
-				ExpectedErr: regex.ErrTimeOut,
+				ExpectedErr: sql.ErrRegexpTimeOut,
 			},
 			{
 				Query:    "SELECT REGEXP_LIKE(REPEAT('a', 8), " + catastrophicRegex + ")",
@@ -2257,20 +2257,20 @@ var RegexScriptTests = []ScriptTest{
 		Assertions: []ScriptTestAssertion{
 			{
 				Query:       "SELECT REGEXP_LIKE(REPEAT('a', 100000), '^(a|b)*c')",
-				ExpectedErr: regex.ErrStackOverflow,
+				ExpectedErr: sql.ErrRegexpStackOverflow,
 			},
 			{
 				// These returned 0, NULL and '' instead of an error.
 				Query:       "SELECT REGEXP_INSTR(REPEAT('a', 100000), '^(a|b)*c')",
-				ExpectedErr: regex.ErrStackOverflow,
+				ExpectedErr: sql.ErrRegexpStackOverflow,
 			},
 			{
 				Query:       "SELECT REGEXP_SUBSTR(REPEAT('a', 100000), '^(a|b)*c')",
-				ExpectedErr: regex.ErrStackOverflow,
+				ExpectedErr: sql.ErrRegexpStackOverflow,
 			},
 			{
 				Query:       "SELECT REGEXP_REPLACE(REPEAT('a', 100000), '^(a|b)*c', 'x')",
-				ExpectedErr: regex.ErrStackOverflow,
+				ExpectedErr: sql.ErrRegexpStackOverflow,
 			},
 			{
 				Query:    "SELECT REGEXP_LIKE(REPEAT('a', 1000), '^(a|b)*c')",
