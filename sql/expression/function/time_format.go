@@ -176,6 +176,10 @@ func (f *TimeFormat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, sql.ErrInvalidArgumentDetails.New("time_format", "format must be a string")
 	}
 
+	if formatStr == "" {
+		return nil, nil
+	}
+
 	// MySQL formats the absolute value and prefixes a negative time with '-'
 	sign := ""
 	if d < 0 {
@@ -204,9 +208,9 @@ func (*TimeFormat) CollationCoercibility(ctx *sql.Context) (collation sql.Collat
 	return ctx.GetCollation(), 4
 }
 
-// IsNullable implements the Expression interface.
+// IsNullable implements the Expression interface. An empty format gives NULL even when both arguments are non-null.
 func (f *TimeFormat) IsNullable(ctx *sql.Context) bool {
-	return f.LeftChild.IsNullable(ctx) || f.RightChild.IsNullable(ctx)
+	return true
 }
 
 func (f *TimeFormat) String() string {
