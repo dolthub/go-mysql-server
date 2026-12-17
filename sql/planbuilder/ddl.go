@@ -50,8 +50,7 @@ func (b *Builder) resolveDb(name string) sql.Database {
 }
 
 // resolveDbForTable attempts to resolve the database and schema name qualifiers
-// for a table. If the database is not specified, the database of the stored definition being bound is used, or else
-// the current database.
+// for a table. If the database is not specified, the current database is used.
 // If the specified schema is not found, `ok` will be false.
 func (b *Builder) resolveDbForTable(table ast.TableName) (sql.Database, bool) {
 	dbName := table.DbQualifier.String()
