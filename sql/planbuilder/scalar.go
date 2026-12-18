@@ -1230,6 +1230,24 @@ func (b *Builder) ConvertVal(v *ast.SQLVal) sql.Expression {
 		}
 
 		return expression.NewLiteral(res, types.Uint64)
+	case ast.DateVal:
+		tm, err := types.ParseDateLiteral(string(v.Val))
+		if err != nil {
+			b.handleErr(err)
+		}
+		return expression.NewLiteral(tm, types.Date)
+	case ast.TimeVal:
+		ts, timeType, err := types.ParseTimeLiteral(string(v.Val))
+		if err != nil {
+			b.handleErr(err)
+		}
+		return expression.NewLiteral(ts, timeType)
+	case ast.TimestampVal:
+		tm, dtType, err := types.ParseTimestampLiteral(string(v.Val))
+		if err != nil {
+			b.handleErr(err)
+		}
+		return expression.NewLiteral(tm, dtType)
 	}
 
 	b.handleErr(sql.ErrInvalidSQLValType.New(v.Type))

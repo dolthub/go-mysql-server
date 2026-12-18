@@ -109,13 +109,8 @@ var ExpressionsScriptTests = []ScriptTest{
 				},
 			},
 			{
-				Query: "select name_const('abc', date '2001-02-03')",
-				ExpectedColumns: sql.Schema{
-					{Name: "abc", Type: types.Text, Nullable: false},
-				},
-				Expected: []sql.Row{
-					{"2001-02-03"},
-				},
+				Query:          "select name_const('abc', date '2001-02-03')",
+				ExpectedErrStr: "incorrect arguments to: NAME_CONST",
 			},
 
 			{
