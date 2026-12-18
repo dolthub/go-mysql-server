@@ -25,9 +25,10 @@ import (
 
 // ShowTables is a node that shows the database tables.
 type ShowTables struct {
-	db   sql.Database
-	asOf sql.Expression
-	Full bool
+	db      sql.Database
+	asOf    sql.Expression
+	Catalog sql.Catalog
+	Full    bool
 }
 
 // NewShowTables creates a new show tables node given a database.

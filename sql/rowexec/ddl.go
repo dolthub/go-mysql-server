@@ -260,11 +260,7 @@ func (b *BaseBuilder) buildRenameTable(ctx *sql.Context, n *plan.RenameTable, ro
 	viewDb, _ := n.Db.(sql.ViewDatabase)
 	viewRegistry := ctx.GetViewRegistry()
 
-	db := n.Db
-	if pdb, ok := db.(mysql_db.PrivilegedDatabase); ok {
-		db = pdb.Unwrap()
-	}
-	if v, ok := db.(sql.SchemaObjectNameValidator); ok {
+	if v, ok := n.Db.(sql.SchemaObjectNameValidator); ok {
 		for _, newName := range n.NewNames {
 			_, err := v.ValidateNewTableName(ctx, newName, false)
 			if err != nil {
@@ -498,10 +494,6 @@ func (b *BaseBuilder) buildCreateSchema(ctx *sql.Context, n *plan.CreateSchema, 
 	db, err := n.Catalog.Database(ctx, database)
 	if err != nil {
 		return nil, err
-	}
-
-	if pdb, ok := db.(mysql_db.PrivilegedDatabase); ok {
-		db = pdb.Unwrap()
 	}
 
 	sdb, ok := db.(sql.SchemaDatabase)
@@ -959,10 +951,6 @@ func (b *BaseBuilder) buildDropSchema(ctx *sql.Context, n *plan.DropSchema, row 
 		return nil, err
 	}
 
-	if pdb, ok := db.(mysql_db.PrivilegedDatabase); ok {
-		db = pdb.Unwrap()
-	}
-
 	sdb, ok := db.(sql.SchemaDatabase)
 	if !ok || !sdb.SupportsDatabaseSchemas() {
 		// If schemas aren't supported, treat DROP SCHEMA as a synonym for DROP DATABASE (as is the case in MySQL)
@@ -1181,12 +1169,7 @@ func (b *BaseBuilder) buildCreateTable(ctx *sql.Context, n *plan.CreateTable, ro
 		return sql.RowsToRowIter(), err
 	}
 
-	maybePrivDb := n.Db
-	if privDb, ok := maybePrivDb.(mysql_db.PrivilegedDatabase); ok {
-		maybePrivDb = privDb.Unwrap()
-	}
-
-	if v, ok := maybePrivDb.(sql.SchemaObjectNameValidator); ok {
+	if v, ok := n.Db.(sql.SchemaObjectNameValidator); ok {
 		nameAlreadyUsed, err := v.ValidateNewTableName(ctx, n.Name(), n.IfNotExists())
 		if err != nil {
 			return nil, err
@@ -1197,13 +1180,13 @@ func (b *BaseBuilder) buildCreateTable(ctx *sql.Context, n *plan.CreateTable, ro
 
 	comment, _ := n.TableOpts["comment"].(string)
 	if n.Temporary() {
-		creatable, ok := maybePrivDb.(sql.TemporaryTableCreator)
+		creatable, ok := n.Db.(sql.TemporaryTableCreator)
 		if !ok {
 			return sql.RowsToRowIter(), sql.ErrTemporaryTableNotSupported.New()
 		}
 		err = creatable.CreateTemporaryTable(ctx, n.Name(), n.PkSchema(), n.Collation)
 	} else {
-		switch creatable := maybePrivDb.(type) {
+		switch creatable := n.Db.(type) {
 		case sql.IndexedTableCreator:
 			var pkIdxDef *sql.IndexDef
 			for _, idxDef := range n.Indexes() {
@@ -1224,7 +1207,7 @@ func (b *BaseBuilder) buildCreateTable(ctx *sql.Context, n *plan.CreateTable, ro
 					return sql.RowsToRowIter(), err
 				}
 			} else {
-				creatable, ok := maybePrivDb.(sql.TableCreator)
+				creatable, ok := n.Db.(sql.TableCreator)
 				if !ok {
 					return sql.RowsToRowIter(), sql.ErrCreateTableNotSupported.New(n.Db.Name())
 				}

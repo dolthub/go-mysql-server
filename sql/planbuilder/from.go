@@ -24,7 +24,6 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	dtablefunctions "github.com/dolthub/go-mysql-server/sql/expression/tablefunction"
-	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -524,9 +523,6 @@ func (b *Builder) resolveTable(tab, db string, asOf interface{}) *plan.ResolvedT
 		b.handleErr(err)
 	}
 
-	if privilegedDatabase, ok := database.(mysql_db.PrivilegedDatabase); ok {
-		database = privilegedDatabase.Unwrap()
-	}
 	return plan.NewResolvedTable(table, database, asOf)
 }
 

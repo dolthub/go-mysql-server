@@ -32,7 +32,6 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/fulltext"
-	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
 	"github.com/dolthub/go-mysql-server/sql/transform"
@@ -521,9 +520,6 @@ func handleFkColumnRename(ctx *sql.Context, fkTable sql.ForeignKeyTable, db sql.
 			if shouldUpdate {
 				childDb := db
 				if parentFk.SchemaName != "" {
-					if pdb, ok := childDb.(mysql_db.PrivilegedDatabase); ok {
-						childDb = pdb.Unwrap()
-					}
 					if sdb, ok := childDb.(sql.SchemaDatabase); ok && sdb.SupportsDatabaseSchemas() {
 						sch, found, err := sdb.GetSchema(ctx, parentFk.SchemaName)
 						if err != nil {
@@ -2257,16 +2253,10 @@ func getCheckAlterableTable(t sql.Table) (sql.CheckAlterableTable, error) {
 }
 
 // getIndexNameGenerator returns the IndexNameGenerator for the given database. It checks whether the database
-// (or its inner database when wrapped by a PrivilegedDatabase) implements sql.IndexNameGenerator, and falls
-// back to sql.MySQLIndexNameGenerator if not.
+// implements sql.IndexNameGenerator, and falls back to sql.MySQLIndexNameGenerator if not.
 func getIndexNameGenerator(db sql.Database) sql.IndexNameGenerator {
 	if gen, ok := db.(sql.IndexNameGenerator); ok {
 		return gen
-	}
-	if pdb, ok := db.(mysql_db.PrivilegedDatabase); ok {
-		if gen, ok := pdb.Unwrap().(sql.IndexNameGenerator); ok {
-			return gen
-		}
 	}
 	return sql.MySQLIndexNameGenerator{}
 }
@@ -2274,18 +2264,10 @@ func getIndexNameGenerator(db sql.Database) sql.IndexNameGenerator {
 // getFulltextDatabase returns the fulltext.Database from the given sql.Database, or an error if it is not supported.
 func getFulltextDatabase(db sql.Database) (fulltext.Database, error) {
 	fullTextDb, isFulltextDb := db.(fulltext.Database)
-	if isFulltextDb {
-		return fullTextDb, nil
+	if !isFulltextDb {
+		return nil, sql.ErrIncompleteFullTextIntegration.New()
 	}
-	privDb, isPrivDb := db.(mysql_db.PrivilegedDatabase)
-	if !isPrivDb {
-		return nil, sql.ErrCreateTableNotSupported.New()
-	}
-	fullTextDb, isFulltextDb = privDb.Unwrap().(fulltext.Database)
-	if isFulltextDb {
-		return fullTextDb, nil
-	}
-	return nil, sql.ErrIncompleteFullTextIntegration.New()
+	return fullTextDb, nil
 }
 
 // Execute inserts the rows in the database.
