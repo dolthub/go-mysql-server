@@ -71,7 +71,7 @@ func (t *Trim) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	}
 
 	// Convert pat into string and unwrap automatically
-	pat, _, err = types.LongText.Convert(ctx, pat)
+	pat, _, err = types.TypeAwareConversion(ctx, pat, t.pat.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func (t *Trim) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	}
 
 	// Convert str to text type and unwrap automatically
-	str, _, err = types.LongText.Convert(ctx, str)
+	str, _, err = types.TypeAwareConversion(ctx, str, t.str.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +153,7 @@ func (t *Trim) Resolved() bool {
 	return t.str.Resolved() && t.pat.Resolved() && t.pat.Resolved()
 }
 
-func (t *Trim) Type(ctx *sql.Context) sql.Type { return t.str.Type(ctx) }
+func (t *Trim) Type(ctx *sql.Context) sql.Type { return types.LongTextForType(t.str.Type(ctx)) }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (t *Trim) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
@@ -190,7 +190,7 @@ func (t *LeftTrim) Description() string {
 	return "returns the string str with leading space characters removed."
 }
 
-func (t *LeftTrim) Type(ctx *sql.Context) sql.Type { return t.Child.Type(ctx) }
+func (t *LeftTrim) Type(ctx *sql.Context) sql.Type { return types.LongTextForType(t.Child.Type(ctx)) }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (t *LeftTrim) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
@@ -222,7 +222,7 @@ func (t *LeftTrim) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	str, _, err = types.LongText.Convert(ctx, str)
+	str, _, err = types.TypeAwareConversion(ctx, str, t.Child.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, sql.ErrInvalidType.New(reflect.TypeOf(str))
 	}
@@ -259,7 +259,7 @@ func (t *RightTrim) Description() string {
 	return "returns the string str with trailing space characters removed."
 }
 
-func (t *RightTrim) Type(ctx *sql.Context) sql.Type { return t.Child.Type(ctx) }
+func (t *RightTrim) Type(ctx *sql.Context) sql.Type { return types.LongTextForType(t.Child.Type(ctx)) }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (t *RightTrim) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
@@ -291,7 +291,7 @@ func (t *RightTrim) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	str, _, err = types.LongText.Convert(ctx, str)
+	str, _, err = types.TypeAwareConversion(ctx, str, t.Child.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}

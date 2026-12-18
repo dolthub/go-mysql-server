@@ -1444,6 +1444,82 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name:    "DATE, DATETIME, and TIME text conversions",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE str_temporal (id INT PRIMARY KEY, n INT, d DATE, dt DATETIME, dt3 DATETIME(3), t TIME, t3 TIME(3), s VARCHAR(10));",
+			"INSERT INTO str_temporal VALUES (1, -5, '2020-02-29', '2020-02-29 12:34:56', '2020-02-29 12:34:56.789', '12:34:56', '12:34:56.789', 'x'), (2, 7, '0001-01-01', '9999-12-31 23:59:59', '9999-12-31 23:59:59.001', '-01:02:03', '-01:02:03.456', 'y');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, CONCAT(s, d), CONCAT_WS(',', s, d), LENGTH(d), REPLACE(d, '-', '/'), LPAD(d, 12, '*'), RPAD(d, 12, '*') FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "x2020-02-29", "x,2020-02-29", int32(10), "2020/02/29", "**2020-02-29", "2020-02-29**"},
+					{2, "y0001-01-01", "y,0001-01-01", int32(10), "0001/01/01", "**0001-01-01", "0001-01-01**"},
+				},
+			},
+			{
+				Query: "SELECT id, CONCAT(s, dt3), CONCAT(s, t), CONCAT(s, t3), LENGTH(dt3), LENGTH(t), LENGTH(t3) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "x2020-02-29 12:34:56.789", "x12:34:56", "x12:34:56.789", int32(23), int32(8), int32(12)},
+					{2, "y9999-12-31 23:59:59.001", "y-01:02:03", "y-01:02:03.456", int32(23), int32(9), int32(13)},
+				},
+			},
+			{
+				Query: "SELECT id, COALESCE(d, n), IFNULL(d, n), IF(id > 0, d, n), COALESCE(t, n), IFNULL(t, n), IF(id > 0, t, n) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020-02-29", "2020-02-29", "2020-02-29", "12:34:56", "12:34:56", "12:34:56"},
+					{2, "0001-01-01", "0001-01-01", "0001-01-01", "-01:02:03", "-01:02:03", "-01:02:03"},
+				},
+			},
+			{
+				Query: "SELECT GROUP_CONCAT(d ORDER BY id), GROUP_CONCAT(t ORDER BY id), GROUP_CONCAT(dt3 ORDER BY id), GROUP_CONCAT(t3 ORDER BY id) FROM str_temporal;",
+				Expected: []sql.Row{
+					{"2020-02-29,0001-01-01", "12:34:56,-01:02:03", "2020-02-29 12:34:56.789,9999-12-31 23:59:59.001", "12:34:56.789,-01:02:03.456"},
+				},
+			},
+			{
+				Query: "SELECT id, CONCAT(DATE(dt), 'z'), CONCAT(DATE_ADD(d, INTERVAL 1 DAY), 'z'), CONCAT('a', CAST('2020-02-29' AS DATE)) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020-02-29z", "2020-03-01z", "a2020-02-29"},
+					{2, "9999-12-31z", "0001-01-02z", "a2020-02-29"},
+				},
+			},
+			{
+				Query: "SELECT id, LEFT(d, 4), LEFT(d, 15), RIGHT(d, 4), SUBSTRING(d, 6), SUBSTRING_INDEX(d, '-', 2), REVERSE(d), REPEAT(d, 2), LOCATE('02', d), INSTR(d, '29'), TRIM(LEADING '20' FROM d) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020", "2020-02-29", "2-29", "02-29", "2020-02", "92-20-0202", "2020-02-292020-02-29", int64(2), int64(9), "-02-29"},
+					{2, "0001", "0001-01-01", "1-01", "01-01", "0001-01", "10-10-1000", "0001-01-010001-01-01", int64(0), int64(0), "0001-01-01"},
+				},
+			},
+			{
+				Query: "SELECT id, CASE WHEN id = 1 THEN d ELSE 'x' END, CASE WHEN id = 1 THEN d ELSE 1 END, CASE WHEN id = 1 THEN t ELSE 'x' END, CASE WHEN id = 1 THEN t ELSE 1 END, ELT(1, d, 'x'), ELT(1, t, 'x') FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020-02-29", "2020-02-29", "12:34:56", "12:34:56", "2020-02-29", "12:34:56"},
+					{2, "x", "1", "x", "1", "0001-01-01", "-01:02:03"},
+				},
+			},
+			{
+				Query: "SELECT id, FIELD(d, '2020-02-29', '0001-01-01'), FIELD(d, '2020-02-29 00:00:00'), FIELD(d, 20200229, 10101), FIELD(t, '12:34:56', '-01:02:03'), FIELD(t, 123456, -10203), FIELD(t3, 123456.789, -10203.456), FIELD(d, '2020-02-29', 20200229) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, int64(1), int64(0), int64(1), int64(1), int64(1), int64(1), int64(2)},
+					{2, int64(2), int64(0), int64(2), int64(2), int64(2), int64(2), int64(0)},
+				},
+			},
+			{
+				Query:    "SELECT INSERT(d, 5, 3, '-XX'), HEX(d), HEX(t), QUOTE(d), QUOTE(t), d LIKE '2020-02-29', d LIKE '%00:00:00%', t LIKE '12:34:%', MD5(d) = MD5('2020-02-29'), SHA1(d) = SHA1('2020-02-29'), SHA2(d, 256) = SHA2('2020-02-29', 256), CRC32(d) = CRC32('2020-02-29'), TO_BASE64(d) = TO_BASE64('2020-02-29'), STRCMP(d, '2020-02-29') FROM str_temporal WHERE id = 1;",
+				Expected: []sql.Row{{"2020-XX-29", "323032302D30322D3239", "31323A33343A3536", "'2020-02-29'", "'12:34:56'", true, false, true, true, true, true, true, true, int8(0)}},
+			},
+			{
+				Query: "SELECT id, GREATEST(d, -5), LEAST(d, -5), GREATEST(d, 20200228), LEAST(d, 20200228), GREATEST(t, 0), LEAST(t, 0), GREATEST(d, 9), LEAST(d, 9) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020-02-29", "-5", "2020-02-29", "2020-02-28", "12:34:56", "0", "2020-02-29", "2020-02-29"},
+					{2, "0001-01-01", "-5", "2020-02-28", "0001-01-01", "0", "-01:02:03", "0001-01-01", "0001-01-01"},
+				},
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{

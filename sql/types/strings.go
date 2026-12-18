@@ -671,6 +671,26 @@ func ConvertToCollatedString(ctx context.Context, val interface{}, typ sql.Type)
 				}
 			}
 		}
+	} else if dtType, ok := typ.(sql.DatetimeType); ok {
+		collation = sql.Collation_Default
+		if tm, ok := val.(time.Time); ok {
+			content, err = dtType.ToString(tm)
+		} else {
+			content, err = convertToLongTextString(ctx, val)
+		}
+		if err != nil {
+			return "", sql.Collation_Unspecified, err
+		}
+	} else if timeType, ok := typ.(TimeType); ok {
+		collation = sql.Collation_Default
+		if ts, ok := val.(Timespan); ok {
+			content, err = timeType.ToString(ts)
+		} else {
+			content, err = convertToLongTextString(ctx, val)
+		}
+		if err != nil {
+			return "", sql.Collation_Unspecified, err
+		}
 	} else {
 		collation = sql.Collation_Default
 		content, err = convertToLongTextString(ctx, val)
