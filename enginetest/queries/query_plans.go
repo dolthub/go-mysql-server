@@ -18,6 +18,103 @@ package queries
 
 var PlanTests = []QueryPlanTest{
 	{
+		Query: `select * from xy where x in (select u as z from uv)`,
+		ExpectedPlan: "Filter\n" +
+			" ├─ InSubquery\n" +
+			" │   ├─ left: xy.x:0!null\n" +
+			" │   └─ right: Subquery\n" +
+			" │       ├─ cacheable: true\n" +
+			" │       ├─ alias-string: select u as z from uv\n" +
+			" │       └─ Project\n" +
+			" │           ├─ columns: [uv.u:2!null->z:5]\n" +
+			" │           └─ Table\n" +
+			" │               ├─ name: uv\n" +
+			" │               ├─ columns: [u]\n" +
+			" │               ├─ colSet: (3)\n" +
+			" │               └─ tableId: 2\n" +
+			" └─ ProcessTable\n" +
+			"     └─ Table\n" +
+			"         ├─ name: xy\n" +
+			"         └─ columns: [x y]\n" +
+			"",
+		ExpectedEstimates: "Filter\n" +
+			" ├─ InSubquery\n" +
+			" │   ├─ left: xy.x\n" +
+			" │   └─ right: Subquery\n" +
+			" │       ├─ cacheable: true\n" +
+			" │       └─ Project\n" +
+			" │           ├─ columns: [uv.u as z]\n" +
+			" │           └─ Table\n" +
+			" │               ├─ name: uv\n" +
+			" │               └─ columns: [u]\n" +
+			" └─ Table\n" +
+			"     └─ name: xy\n" +
+			"",
+		ExpectedAnalysis: "Filter\n" +
+			" ├─ InSubquery\n" +
+			" │   ├─ left: xy.x\n" +
+			" │   └─ right: Subquery\n" +
+			" │       ├─ cacheable: true\n" +
+			" │       └─ Project\n" +
+			" │           ├─ columns: [uv.u as z]\n" +
+			" │           └─ Table\n" +
+			" │               ├─ name: uv\n" +
+			" │               └─ columns: [u]\n" +
+			" └─ Table\n" +
+			"     └─ name: xy\n" +
+			"",
+	},
+	{
+		Query: `select * from xy where x not in (select u as z from uv)`,
+		ExpectedPlan: "Filter\n" +
+			" ├─ NOT\n" +
+			" │   └─ InSubquery\n" +
+			" │       ├─ left: xy.x:0!null\n" +
+			" │       └─ right: Subquery\n" +
+			" │           ├─ cacheable: true\n" +
+			" │           ├─ alias-string: select u as z from uv\n" +
+			" │           └─ Project\n" +
+			" │               ├─ columns: [uv.u:2!null->z:5]\n" +
+			" │               └─ Table\n" +
+			" │                   ├─ name: uv\n" +
+			" │                   ├─ columns: [u]\n" +
+			" │                   ├─ colSet: (3)\n" +
+			" │                   └─ tableId: 2\n" +
+			" └─ ProcessTable\n" +
+			"     └─ Table\n" +
+			"         ├─ name: xy\n" +
+			"         └─ columns: [x y]\n" +
+			"",
+		ExpectedEstimates: "Filter\n" +
+			" ├─ (NOT(InSubquery\n" +
+			" │   ├─ left: xy.x\n" +
+			" │   └─ right: Subquery\n" +
+			" │       ├─ cacheable: true\n" +
+			" │       └─ Project\n" +
+			" │           ├─ columns: [uv.u as z]\n" +
+			" │           └─ Table\n" +
+			" │               ├─ name: uv\n" +
+			" │               └─ columns: [u]\n" +
+			" │  ))\n" +
+			" └─ Table\n" +
+			"     └─ name: xy\n" +
+			"",
+		ExpectedAnalysis: "Filter\n" +
+			" ├─ (NOT(InSubquery\n" +
+			" │   ├─ left: xy.x\n" +
+			" │   └─ right: Subquery\n" +
+			" │       ├─ cacheable: true\n" +
+			" │       └─ Project\n" +
+			" │           ├─ columns: [uv.u as z]\n" +
+			" │           └─ Table\n" +
+			" │               ├─ name: uv\n" +
+			" │               └─ columns: [u]\n" +
+			" │  ))\n" +
+			" └─ Table\n" +
+			"     └─ name: xy\n" +
+			"",
+	},
+	{
 		Query: `
 Select x
 from (select * from xy) sq1
