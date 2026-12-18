@@ -21,8 +21,8 @@ import (
 	"gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/sql"
-	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/vector"
+	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -174,49 +174,19 @@ func (p *AlterIndex) TargetSchema() sql.Schema {
 	return p.targetSchema
 }
 
-// Expressions on the AlterIndex object are specifically column default expresions, Nothing else.
+// Expressions returns the wrapped column default and generated expressions from the target schema.
 func (p *AlterIndex) Expressions() []sql.Expression {
-	newExprs := make([]sql.Expression, len(p.TargetSchema()))
-	for i, col := range p.TargetSchema() {
-		newExprs[i] = expression.WrapExpression(col.Default)
-	}
-
-	return newExprs
+	return transform.WrappedColumnDefaults(p.TargetSchema())
 }
 
-// WithExpressions implements the Node Interface. For AlterIndex, expressions represent  column defaults on the
-// targetSchema instance - required to be the same number of columns on the target schema.
+// WithExpressions updates the column default and generated expressions on the target schema.
 func (p *AlterIndex) WithExpressions(ctx *sql.Context, exprs ...sql.Expression) (sql.Node, error) {
-	columns := p.TargetSchema().Copy()
-
-	if len(columns) != len(exprs) {
-		return nil, fmt.Errorf("invariant failure: column count does not match expression count")
-	}
-
-	for i, expr := range exprs {
-		wrapper, ok := expr.(*expression.Wrapper)
-		if !ok {
-			return nil, fmt.Errorf("*expression.Wrapper cast failure unexpected: %v", expr)
-		}
-
-		wrapped := wrapper.Unwrap()
-		if wrapped == nil {
-			continue // No default for this column
-		}
-
-		newColDef, ok := wrapped.(*sql.ColumnDefaultValue)
-		if !ok {
-			return nil, fmt.Errorf("*sql.ColumnDefaultValue cast failure unexptected: %v", wrapped)
-		}
-
-		columns[i].Default = newColDef
-	}
-
-	newIdx, err := p.WithTargetSchema(columns)
+	columns, err := transform.SchemaWithDefaults(p.TargetSchema(), exprs)
 	if err != nil {
 		return nil, err
 	}
-	return newIdx, nil
+
+	return p.WithTargetSchema(columns)
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.

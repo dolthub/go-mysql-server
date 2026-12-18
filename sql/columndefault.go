@@ -183,6 +183,12 @@ func (e *ColumnDefaultValue) String() string {
 	if e.Literal {
 		return str
 	}
+	// An UnresolvedColumnDefault already holds the serialized default or generated expression string read from
+	// storage, so return it as-is rather than wrapping it in another set of parentheses.
+	switch e.Expr.(type) {
+	case *UnresolvedColumnDefault, UnresolvedColumnDefault:
+		return str
+	}
 
 	// There's a special case for NOW()
 	switch str {
