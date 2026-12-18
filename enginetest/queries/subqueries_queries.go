@@ -87,6 +87,36 @@ var SubqueriesScriptTests = []ScriptTest{
 				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT 1 AS x FROM in_alias_b) ORDER BY pk;",
 				Expected: []sql.Row{{1}},
 			},
+			{
+				// The subquery cross joins in_alias_b with one row of in_alias_a, which must not make the join planner treat
+				// the subquery as returning at most one row and leave out the Distinct that keeps outer rows from repeating.
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT b.v AS x FROM in_alias_b b, in_alias_a a2 WHERE a2.pk = 3) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT b.v AS v FROM in_alias_b b, in_alias_a a2 WHERE a2.pk = 3) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT b.v FROM in_alias_b b, in_alias_a a2 WHERE a2.pk = 3) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT 1 + 0 * b.v AS x FROM in_alias_b b, in_alias_a a2 WHERE a2.pk = 3) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT a2.v + 0 AS x FROM in_alias_a a2, in_alias_b b WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT a2.v FROM in_alias_a a2, in_alias_b b WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT a2.v FROM in_alias_a a2, in_alias_b b WHERE a2.pk = 1 AND b.v > a2.v - 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
 		},
 	},
 	{
