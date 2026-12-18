@@ -416,12 +416,12 @@ func applyTrigger(ctx *sql.Context, a *Analyzer, originalNode, n sql.Node, scope
 		}
 	}
 
-	return applyTriggerLogic(ctx, n, trigger, triggerLogic, qFlags)
+	return applyTriggerLogic(ctx, n, trigger, triggerLogic, qFlags, nil)
 }
 
 // applyTriggerLogic places the analyzed trigger body around its write operation.
 // Duplicate-key updates use the same Update wrapping as ordinary UPDATE queries.
-func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger, triggerLogic sql.Node, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
+func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger, triggerLogic sql.Node, qFlags *sql.QueryFlags, targetSchema sql.Schema) (sql.Node, transform.TreeIdentity, error) {
 	canApplyTriggerExecutor := func(ctx *sql.Context, c transform.Context) bool {
 		// Don't double-apply trigger executors to the bodies of triggers. To avoid this, don't apply the trigger if the
 		// parent is a trigger body. Having this as a selector function will also prevent walking the child nodes in the
@@ -444,21 +444,14 @@ func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger
 					nn.OnDup = update.WithChecks(n.Checks())
 				}
 				var err error
-				nn.OnDup, _, err = applyTriggerLogic(ctx, nn.OnDup, trigger, triggerLogic, qFlags)
+				nn.OnDup, _, err = applyTriggerLogic(ctx, nn.OnDup, trigger, triggerLogic, qFlags, n.Destination.Schema(ctx))
 				if err != nil {
 					return nil, transform.SameTree, err
 				}
-				if trigger.TriggerTime == sqlparser.BeforeStr {
-					// The update of a duplicate row has the destination's schema, whose generated columns are resolved.
-					nn.OnDup, err = withGeneratedColumnsOfBeforeTrigger(ctx, nn.OnDup, n.Destination.Schema(ctx))
-				}
-				return &nn, transform.NewTree, err
+				return &nn, transform.NewTree, nil
 			}
 			if trigger.TriggerTime == sqlparser.BeforeStr {
-				generated, err := generatedColumnExprs(ctx, n.Destination.Schema(ctx))
-				if err != nil {
-					return nil, transform.SameTree, err
-				}
+				generated := generatedColumnExprs(ctx, n.Destination.Schema(ctx))
 				triggerExecutor := plan.NewTriggerExecutor(withoutGeneratedColumns(n.Source), triggerLogic, plan.InsertTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
 					Name:            trigger.TriggerName,
 					CreateStatement: trigger.CreateTriggerString,
@@ -474,10 +467,7 @@ func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger
 		case *plan.Update:
 			qFlags.Set(sql.QFlagTrigger)
 			if trigger.TriggerTime == sqlparser.BeforeStr {
-				generated, err := updateGeneratedColumnExprs(ctx, n)
-				if err != nil {
-					return nil, transform.SameTree, err
-				}
+				generated := updateGeneratedColumnExprs(ctx, n, targetSchema)
 				triggerExecutor := plan.NewTriggerExecutor(withoutGeneratedColumns(n.Child), triggerLogic, plan.UpdateTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
 					Name:            trigger.TriggerName,
 					CreateStatement: trigger.CreateTriggerString,
@@ -529,32 +519,18 @@ func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger
 // generatedColumnExprs returns the expressions of the generated columns of |schema|, whose generated expressions must
 // be resolved, for plan.TriggerExecutor.GeneratedColumns: indexed by column position, with fields that index into a row
 // of |schema|. It returns nil if |schema| has no generated columns.
-func generatedColumnExprs(ctx *sql.Context, schema sql.Schema) ([]sql.Expression, error) {
+func generatedColumnExprs(ctx *sql.Context, schema sql.Schema) []sql.Expression {
 	var exprs []sql.Expression
 	for i, col := range schema {
 		if col.Generated == nil {
 			continue
 		}
-		expr, _, err := transform.Expr(ctx, col.Generated, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
-			gf, ok := e.(*expression.GetField)
-			if !ok {
-				return e, transform.SameTree, nil
-			}
-			idx := schema.IndexOfColName(gf.Name())
-			if idx < 0 {
-				return nil, transform.SameTree, fmt.Errorf("field not found: %s", gf.String())
-			}
-			return gf.WithIndex(idx), transform.NewTree, nil
-		})
-		if err != nil {
-			return nil, err
-		}
 		if exprs == nil {
 			exprs = make([]sql.Expression, len(schema))
 		}
-		exprs[i] = expr
+		exprs[i] = transform.AssignColumnIndexes(ctx, col.Generated, schema)
 	}
-	return exprs, nil
+	return exprs
 }
 
 // withoutGeneratedColumns returns |n| without the generated columns it would compute again, if it is a BEFORE trigger
@@ -569,20 +545,24 @@ func withoutGeneratedColumns(n sql.Node) sql.Node {
 }
 
 // updateGeneratedColumnExprs returns the generated columns of the table that the single-table UPDATE |n| updates, for
-// plan.TriggerExecutor.GeneratedColumns, or nil if there are none. The UPDATE sets every generated column from its
-// resolved expression, so the expressions are taken from those assignments. When |n| already wraps a BEFORE trigger
-// executor, its generated columns are returned, to be moved to the executor that wraps it.
-func updateGeneratedColumnExprs(ctx *sql.Context, n *plan.Update) ([]sql.Expression, error) {
+// plan.TriggerExecutor.GeneratedColumns, or nil if there are none. When |n| already wraps a BEFORE trigger executor,
+// its generated columns are returned, to be moved to the executor that wraps it. When |targetSchema| is non-nil (for
+// ON DUPLICATE KEY UPDATE), its resolved generated columns are used directly; otherwise they are taken from the
+// UPDATE's derived assignments.
+func updateGeneratedColumnExprs(ctx *sql.Context, n *plan.Update, targetSchema sql.Schema) []sql.Expression {
 	if executor, ok := n.Child.(*plan.TriggerExecutor); ok && executor.TriggerTime == plan.BeforeTrigger {
-		return executor.GeneratedColumns, nil
+		return executor.GeneratedColumns
+	}
+	if targetSchema != nil {
+		return generatedColumnExprs(ctx, targetSchema)
 	}
 	source, ok := n.Child.(*plan.UpdateSource)
 	if !ok || n.IsJoin || source.UpdateExprs == nil {
-		return nil, nil
+		return nil
 	}
 	table := getResolvedTable(ctx, source)
 	if table == nil {
-		return nil, nil
+		return nil
 	}
 	tableSchema := table.Schema(ctx)
 	schema := tableSchema.Copy()
@@ -611,44 +591,9 @@ func updateGeneratedColumnExprs(ctx *sql.Context, n *plan.Update) ([]sql.Express
 		found = true
 	}
 	if !found {
-		return nil, nil
+		return nil
 	}
 	return generatedColumnExprs(ctx, schema)
-}
-
-// withGeneratedColumnsOfBeforeTrigger sets the generated columns of |schema| on the BEFORE UPDATE trigger executor
-// that wraps the update source of the ON DUPLICATE KEY UPDATE node |onDup|.
-func withGeneratedColumnsOfBeforeTrigger(ctx *sql.Context, onDup sql.Node, schema sql.Schema) (sql.Node, error) {
-	update, ok := onDup.(*plan.Update)
-	if !ok {
-		return onDup, nil
-	}
-	executor, ok := update.Child.(*plan.TriggerExecutor)
-	if !ok || executor.TriggerTime != plan.BeforeTrigger {
-		return onDup, nil
-	}
-	generated, err := generatedColumnExprs(ctx, schema)
-	if err != nil || generated == nil {
-		return onDup, err
-	}
-	executor, err = withoutGeneratedColumnsOfChild(ctx, executor)
-	if err != nil {
-		return nil, err
-	}
-	return update.WithChildren(ctx, executor.WithGeneratedColumns(generated))
-}
-
-// withoutGeneratedColumnsOfChild returns |executor| with its wrapped node passed through withoutGeneratedColumns.
-func withoutGeneratedColumnsOfChild(ctx *sql.Context, executor *plan.TriggerExecutor) (*plan.TriggerExecutor, error) {
-	child := withoutGeneratedColumns(executor.Left())
-	if child == executor.Left() {
-		return executor, nil
-	}
-	n, err := executor.WithChildren(ctx, child, executor.Right())
-	if err != nil {
-		return nil, err
-	}
-	return n.(*plan.TriggerExecutor), nil
 }
 
 // getUpdateJoinSource looks for an UpdateJoin child in an Update node and get the UpdateSource and a map of table
