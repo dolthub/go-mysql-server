@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/testutils"
 )
 
 func TestStringCompare(t *testing.T) {
@@ -521,4 +522,75 @@ func TestStringComparePadAttribute(t *testing.T) {
 			assert.Equal(t, test.expected, cmp)
 		})
 	}
+}
+
+type bufferedStringWrapper struct {
+	*testutils.MockStringWrapper
+	payload         []byte
+	unwrapIntoCalls int
+}
+
+func (b *bufferedStringWrapper) UnwrapBytesInto(_ context.Context, buf *sql.ByteBuffer) ([]byte, error) {
+	b.unwrapIntoCalls++
+	dst := buf.Reserve(len(b.payload))
+	copy(dst, b.payload)
+	return dst, nil
+}
+
+func TestStringTypeSQLWithBuffer(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	payload := strings.Repeat("hello world ", 1000)
+
+	t.Run("text StringWrapper avoids ConvertToBytes copy", func(t *testing.T) {
+		buf := sql.NewByteBuffer(4096)
+		w := testutils.NewMockStringWrapper(payload)
+
+		val, err := Text.(StringType).SQLWithBuffer(ctx, buf, w)
+		require.NoError(t, err)
+		require.Equal(t, payload, val.ToString())
+	})
+
+	t.Run("text BufferedBytesUnwrapper writes into ByteBuffer", func(t *testing.T) {
+		buf := sql.NewByteBuffer(4096)
+		w := &bufferedStringWrapper{
+			MockStringWrapper: testutils.NewMockStringWrapper(payload),
+			payload:           []byte(payload),
+		}
+
+		val, err := Text.(StringType).SQLWithBuffer(ctx, buf, w)
+		require.NoError(t, err)
+		require.Equal(t, 1, w.unwrapIntoCalls)
+		require.Equal(t, payload, val.ToString())
+	})
+
+	t.Run("blob and varbinary handle wrappers and strings", func(t *testing.T) {
+		buf := sql.NewByteBuffer(4096)
+		w := &bufferedStringWrapper{
+			MockStringWrapper: testutils.NewMockStringWrapper(payload),
+			payload:           []byte(payload),
+		}
+
+		val, err := Blob.(StringType).SQLWithBuffer(ctx, buf, w)
+		require.NoError(t, err)
+		require.Equal(t, 1, w.unwrapIntoCalls)
+		require.Equal(t, []byte(payload), val.Raw())
+
+		val2, err := MustCreateBinary(sqltypes.VarBinary, 100).(StringType).SQLWithBuffer(ctx, buf, "abc")
+		require.NoError(t, err)
+		require.Equal(t, []byte("abc"), val2.Raw())
+
+		val3, err := MustCreateBinary(sqltypes.Binary, 5).(StringType).SQLWithBuffer(ctx, buf, "abc")
+		require.NoError(t, err)
+		require.Equal(t, []byte("abc\x00\x00"), val3.Raw())
+	})
+
+	t.Run("ConvertToBytes StringWrapper preserves non-empty dest prefix", func(t *testing.T) {
+		dest := append([]byte(nil), "prefix"...)
+		w := testutils.NewMockStringWrapper("val")
+
+		out, inRange, err := ConvertToBytes(ctx, w, Text, dest)
+		require.NoError(t, err)
+		require.Equal(t, sql.InRange, inRange)
+		require.Equal(t, []byte("val"), out)
+	})
 }

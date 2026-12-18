@@ -2526,3 +2526,85 @@ select cast(concat(n, 'x') as signed) from t where cast(concat(n, 'x') as signed
 		require.Equal(t, uint16(2*rows), handler.sm.sessions[1].session.WarningCount())
 	}
 }
+
+// TestHandlerWideRowsBatchRecycling verifies that streaming wide rows across
+// many batches recycles per-batch ByteBuffers safely without data races or
+// corruption, and that ComStmtExecute (which may back a server-side cursor)
+// keeps all retained batch results intact.
+func TestHandlerWideRowsBatchRecycling(t *testing.T) {
+	e, pro := setupMemDB(require.New(t))
+	handler := &Handler{
+		e: e,
+		sm: newTestSessionManager(e,
+			sql.NewContext,
+			testSessionBuilder(e, pro),
+			sql.NoopTracer,
+			pro.Database,
+			sql.NewMemoryManager(nil),
+			"foo",
+		),
+		readTimeout: 5 * time.Second,
+	}
+	conn := newConn(1)
+	handler.NewConnection(conn)
+
+	const numRows = 400
+	query := fmt.Sprintf(`with recursive t(n) as (select 1 union all select n + 1 from t where n < %d)
+select n, concat('row-', n, '-', repeat(char(65 + (n %% 26)), 4096)) from t`, numRows)
+
+	t.Run("ComQuery streaming", func(t *testing.T) {
+		var seen int
+		var batches int
+		err := handler.ComQuery(context.Background(), conn, query, func(r *sqltypes.Result, _ bool) error {
+			batches++
+			for _, row := range r.Rows {
+				seen++
+				expectedID := fmt.Sprintf("%d", seen)
+				expectedText := fmt.Sprintf("row-%d-%s", seen, strings.Repeat(string(rune('A'+(seen%26))), 4096))
+				require.Equal(t, expectedID, row[0].ToString())
+				require.Equal(t, expectedText, row[1].ToString())
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, numRows, seen)
+		// 400 rows * ~4KB = ~1.6MB should flush in multiple batches due to maxBatchBytes.
+		require.Greater(t, batches, 4)
+	})
+
+	t.Run("ComStmtExecute cursor pending batch", func(t *testing.T) {
+		// Model Vitess server-side cursor behavior: the cursor retains the most
+		// recently delivered batch until the next callback call delivers the
+		// following batch, and retains the final batch after ComStmtExecute returns.
+		var pending *sqltypes.Result
+		var seen int
+		verifyBatch := func(r *sqltypes.Result) {
+			for _, row := range r.Rows {
+				seen++
+				expectedID := fmt.Sprintf("%d", seen)
+				expectedText := fmt.Sprintf("row-%d-%s", seen, strings.Repeat(string(rune('A'+(seen%26))), 4096))
+				require.Equal(t, expectedID, row[0].ToString())
+				require.Equal(t, expectedText, row[1].ToString())
+			}
+		}
+
+		prepare := &mysql.PrepareData{
+			PrepareStmt: query,
+		}
+		err := handler.ComStmtExecute(context.Background(), conn, prepare, func(r *sqltypes.Result) error {
+			if pending != nil {
+				verifyBatch(pending)
+			}
+			pending = r
+			return nil
+		})
+		require.NoError(t, err)
+
+		// Even after another query reuses ByteBufPool, the final pending batch must remain intact.
+		err = handler.ComQuery(context.Background(), conn, "SELECT 1, repeat('Z', 4096)", func(*sqltypes.Result, bool) error { return nil })
+		require.NoError(t, err)
+		require.NotNil(t, pending)
+		verifyBatch(pending)
+		require.Equal(t, numRows, seen)
+	})
+}

@@ -623,3 +623,18 @@ func TestDatetimePrecisionFromString(t *testing.T) {
 		t.Run(tc.input, func(t *testing.T) { require.Equal(t, tc.precision, DatetimePrecisionFromString(tc.input)) })
 	}
 }
+
+func TestDatetimeCompareNoAllocs(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	var a any = time.Date(2026, 1, 10, 10, 0, 0, 0, time.UTC)
+	var b any = time.Date(2026, 2, 10, 10, 0, 0, 0, time.UTC)
+
+	cmp, err := Datetime.Compare(ctx, a, b)
+	require.NoError(t, err)
+	require.Equal(t, -1, cmp)
+
+	allocs := testing.AllocsPerRun(100, func() {
+		_, _ = Datetime.Compare(ctx, a, b)
+	})
+	require.Equal(t, float64(0), allocs)
+}

@@ -461,6 +461,9 @@ func (i *sortIter) Next(ctx *sql.Context) (sql.Row, error) {
 		return nil, io.EOF
 	}
 	row := i.sortedRows[i.idx]
+	// Release the reference to the yielded row so GC can reclaim it (and any
+	// lazily unwrapped out-of-line TEXT/BLOB buffers) while streaming remaining rows.
+	i.sortedRows[i.idx] = nil
 	i.idx++
 	return row, nil
 }
@@ -485,6 +488,9 @@ func (i *sortIter) WriteNextValueRow(ctx *sql.Context, row sql.ValueRow) error {
 		return io.EOF
 	}
 	src := i.sortedValueRows[i.idx]
+	// Release the reference to the yielded row so GC can reclaim it (and any
+	// lazily unwrapped out-of-line wrappers) while streaming remaining rows.
+	i.sortedValueRows[i.idx] = nil
 	// sortedValueRows only stores the columns from the child, so
 	// we must write them into the destination row.
 	sql.UnprojectValueRow(i.Columns(), src, row)
