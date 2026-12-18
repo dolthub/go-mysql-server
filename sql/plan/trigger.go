@@ -43,6 +43,11 @@ type TriggerExecutor struct {
 	TriggerEvent      TriggerEvent
 	TriggerTime       TriggerTime
 	TriggerDefinition sql.TriggerDefinition
+	// GeneratedColumns holds, for a BEFORE INSERT or BEFORE UPDATE trigger, the expression of each generated column of
+	// the target table, indexed by its position in the table schema, and nil for every other column. The expressions'
+	// fields index into a row of the table schema. Because the trigger may change the columns that generated columns
+	// depend on, the trigger executor computes these columns again on each row the trigger returns.
+	GeneratedColumns []sql.Expression
 }
 
 var _ sql.Node = (*TriggerExecutor)(nil)
@@ -87,7 +92,17 @@ func (t *TriggerExecutor) WithChildren(ctx *sql.Context, children ...sql.Node) (
 		return nil, sql.ErrInvalidChildrenNumber.New(t, len(children), 2)
 	}
 
-	return NewTriggerExecutor(children[0], children[1], t.TriggerEvent, t.TriggerTime, t.TriggerDefinition), nil
+	nt := NewTriggerExecutor(children[0], children[1], t.TriggerEvent, t.TriggerTime, t.TriggerDefinition)
+	nt.GeneratedColumns = t.GeneratedColumns
+	return nt, nil
+}
+
+// WithGeneratedColumns returns a copy of this node that computes the generated columns given again on each row its
+// trigger returns. See GeneratedColumns.
+func (t *TriggerExecutor) WithGeneratedColumns(generatedColumns []sql.Expression) *TriggerExecutor {
+	nt := *t
+	nt.GeneratedColumns = generatedColumns
+	return &nt
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.

@@ -25,6 +25,119 @@ import (
 var TriggerTests = []ScriptTest{
 	// INSERT triggers
 	{
+		// https://github.com/dolthub/dolt/issues/12988
+		Name: "before insert trigger changing a column recomputes the generated columns that depend on it",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int, c int generated always as (a * 2) stored, v int generated always as (a + 1) virtual)",
+			"create index idx_c on t (c)",
+			"create index idx_v on t (v)",
+			"create trigger tr_bi before insert on t for each row set new.a = new.a * 10",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into t (id, a) values (1, 5)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "insert into t (id, a) values (2, 5) on duplicate key update a = values(a)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "replace into t (id, a) values (3, 5)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "insert into t (id, a) select 4, 5",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select id, a, c, v from t order by id",
+				Expected: []sql.Row{{1, 50, 100, 51}, {2, 50, 100, 51}, {3, 50, 100, 51}, {4, 50, 100, 51}},
+			},
+			{
+				Query:    "select id from t where c = 100 order by id",
+				Expected: []sql.Row{{1}, {2}, {3}, {4}},
+			},
+			{
+				Query:    "select id from t where v = 51 order by id",
+				Expected: []sql.Row{{1}, {2}, {3}, {4}},
+			},
+			{
+				Query:    "insert into t (id, a) values (1, 7) on duplicate key update a = values(a)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select id, a, c, v from t where c = 140",
+				Expected: []sql.Row{{1, 70, 140, 71}},
+			},
+		},
+	},
+	{
+		Name: "multiple before insert triggers changing a column recompute the generated columns that depend on it",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int, c int generated always as (a * 2) stored, c2 int generated always as (c + 1) stored)",
+			"create index idx_c on t (c)",
+			"create index idx_c2 on t (c2)",
+			"create trigger tr_bi1 before insert on t for each row set new.a = new.a * 10",
+			"create trigger tr_bi2 before insert on t for each row begin if new.id > 0 then set new.a = new.a + 1; end if; end",
+			"create table log (c int)",
+			"create trigger tr_ai after insert on t for each row insert into log values (new.c)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into t (id, a) values (1, 5), (2, 6)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select id, a, c, c2 from t order by id",
+				Expected: []sql.Row{{1, 51, 102, 103}, {2, 61, 122, 123}},
+			},
+			{
+				Query:    "select id from t where c = 102",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "select id from t where c2 = 123",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "select c from log order by c",
+				Expected: []sql.Row{{102}, {122}},
+			},
+		},
+	},
+	{
+		Name: "before update trigger changing a column recomputes the generated columns that depend on it",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int, c int generated always as (a * 2) stored)",
+			"create index idx_c on t (c)",
+			"insert into t (id, a) values (1, 1), (2, 2)",
+			"create trigger tr_bu before update on t for each row set new.a = new.a + 1",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "update t set a = 10 where id = 1",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "insert into t (id, a) values (2, 20) on duplicate key update a = values(a)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select id, a, c from t order by id",
+				Expected: []sql.Row{{1, 11, 22}, {2, 21, 42}},
+			},
+			{
+				Query:    "select id from t where c = 22",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "select id from t where c = 42",
+				Expected: []sql.Row{{2}},
+			},
+		},
+	},
+	{
 		Name: "trigger before inserts, use updated reference to other table",
 		SetUpScript: []string{
 			"create table a (i int primary key, j int)",

@@ -198,6 +198,8 @@ type triggerIter struct {
 	b              *BaseBuilder
 	triggerTime    plan.TriggerTime
 	triggerEvent   plan.TriggerEvent
+	// generatedColumns are computed again on each row a BEFORE trigger returns. See plan.TriggerExecutor.
+	generatedColumns []sql.Expression
 }
 
 // prependRowInPlanForTriggerExecution returns a transformation function that prepends the row given to any row source in a query
@@ -319,10 +321,40 @@ func (t *triggerIter) Next(ctx *sql.Context) (row sql.Row, returnErr error) {
 	// For some logic statements, we want to return the result of the logic operation as our row, e.g. a Set that alters
 	// the fields of the new row
 	if ok, returnRow := shouldUseLogicResult(ctx, logic, logicRow); ok {
-		return returnRow, nil
+		return t.computeGeneratedColumns(ctx, returnRow)
 	}
 
 	return childRow, nil
+}
+
+// computeGeneratedColumns computes the generated columns of |row| again from its other columns, which a BEFORE trigger
+// may have changed. The table's row is the end of |row|: an UPDATE row puts the old row before it, and a row can also
+// carry outer scope values before it.
+func (t *triggerIter) computeGeneratedColumns(ctx *sql.Context, row sql.Row) (sql.Row, error) {
+	if len(t.generatedColumns) == 0 || len(row) < len(t.generatedColumns) {
+		return row, nil
+	}
+	offset := len(row) - len(t.generatedColumns)
+	tableRow := row[offset:]
+	var newRow sql.Row
+	for i, expr := range t.generatedColumns {
+		if expr == nil {
+			continue
+		}
+		val, err := expr.Eval(ctx, tableRow)
+		if err != nil {
+			return nil, err
+		}
+		if newRow == nil {
+			newRow = row.Copy()
+			tableRow = newRow[offset:]
+		}
+		tableRow[i] = val
+	}
+	if newRow == nil {
+		return row, nil
+	}
+	return newRow, nil
 }
 
 func (t *triggerIter) getReturningRow(ctx *sql.Context, row sql.Row) (sql.Row, error, bool) {
