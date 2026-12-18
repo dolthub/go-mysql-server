@@ -511,6 +511,14 @@ func (b *BaseBuilder) buildTriggerExecutor(ctx *sql.Context, n *plan.TriggerExec
 			return onDupRowSize == 0
 		})
 	}
+	var generatedWidth int
+	if len(n.GeneratedColumns) > 0 {
+		generatedWidth = len(n.Left().Schema(ctx))
+		if n.TriggerEvent == plan.UpdateTrigger {
+			// Update sources produce the old row followed by the new row
+			generatedWidth /= 2
+		}
+	}
 	return &triggerIter{
 		child:          childIter,
 		onDupRowSize:   onDupRowSize,
@@ -518,6 +526,9 @@ func (b *BaseBuilder) buildTriggerExecutor(ctx *sql.Context, n *plan.TriggerExec
 		triggerEvent:   n.TriggerEvent,
 		executionLogic: n.Right(),
 		b:              b,
+
+		generatedColumns: n.GeneratedColumns,
+		generatedWidth:   generatedWidth,
 	}, nil
 }
 

@@ -23,6 +23,312 @@ import (
 )
 
 var TriggerTests = []ScriptTest{
+	{
+		// https://github.com/dolthub/dolt/issues/12988
+		Name: "before insert trigger recomputes generated columns",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, c INT GENERATED ALWAYS AS (a * 2) STORED, v INT GENERATED ALWAYS AS (c + 1) VIRTUAL);",
+			"CREATE INDEX idx_c ON t (c);",
+			"CREATE INDEX idx_v ON t (v);",
+			"CREATE TRIGGER tr_bi BEFORE INSERT ON t FOR EACH ROW SET NEW.a = NEW.a * 10;",
+			"INSERT INTO t (id, a) VALUES (1, 5);",
+			"INSERT INTO t (id, a) VALUES (2, 5) ON DUPLICATE KEY UPDATE a = VALUES(a);",
+			"INSERT INTO t (a, id) VALUES (6, 3), (7, 4);",
+			"INSERT INTO t (id, a) SELECT id + 4, a FROM t WHERE id = 1;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT id, a, c, v FROM t ORDER BY id;",
+				Expected: []sql.Row{{1, 50, 100, 101}, {2, 50, 100, 101}, {3, 60, 120, 121}, {4, 70, 140, 141}, {5, 500, 1000, 1001}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE c = 100 ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE v = 121;",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				Query:    "DROP TRIGGER tr_bi;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query: `CREATE TRIGGER tr_bi BEFORE INSERT ON t FOR EACH ROW
+BEGIN
+	SET NEW.a = NEW.a + 1;
+	SET NEW.a = NEW.a * 2;
+END;`,
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "INSERT INTO t (id, a) VALUES (6, 1);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT id, a, c, v FROM t WHERE c = 8;",
+				Expected: []sql.Row{{6, 4, 8, 9}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12988
+		Name: "before update trigger recomputes generated columns",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, c INT GENERATED ALWAYS AS (a * 2) STORED, v INT GENERATED ALWAYS AS (c + 1) VIRTUAL);",
+			"CREATE INDEX idx_c ON t (c);",
+			"CREATE INDEX idx_v ON t (v);",
+			"INSERT INTO t (id, a) VALUES (1, 1), (2, 2);",
+			"CREATE TRIGGER tr_bu BEFORE UPDATE ON t FOR EACH ROW SET NEW.a = NEW.a + 1000;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "UPDATE t SET a = 5 WHERE id = 1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "INSERT INTO t (id, a) VALUES (2, 9) ON DUPLICATE KEY UPDATE a = 7;",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT id, a, c, v FROM t ORDER BY id;",
+				Expected: []sql.Row{{1, 1005, 2010, 2011}, {2, 1007, 2014, 2015}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE c = 2010;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE v = 2015;",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "DROP TRIGGER tr_bu;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "CREATE TRIGGER tr_bu BEFORE UPDATE ON t FOR EACH ROW BEGIN IF NEW.id = 1 THEN SET NEW.a = 50; END IF; END;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "UPDATE t SET a = a + 1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 2, Info: plan.UpdateInfo{Matched: 2, Updated: 2}}}},
+			},
+			{
+				Query:    "SELECT id, a, c, v FROM t ORDER BY id;",
+				Expected: []sql.Row{{1, 50, 100, 101}, {2, 1008, 2016, 2017}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12988
+		Name: "multiple before triggers, replace, and after triggers see recomputed generated columns",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, c INT GENERATED ALWAYS AS (a * 2) STORED, KEY (c));",
+			"CREATE TABLE log (id INT, c INT);",
+			"CREATE TRIGGER b1 BEFORE INSERT ON t FOR EACH ROW SET NEW.a = NEW.a + 1;",
+			"CREATE TRIGGER b2 BEFORE INSERT ON t FOR EACH ROW FOLLOWS b1 SET NEW.a = NEW.a * 10;",
+			"CREATE TRIGGER ai AFTER INSERT ON t FOR EACH ROW INSERT INTO log VALUES (NEW.id, NEW.c);",
+			"INSERT INTO t (id, a, c) VALUES (1, 1, DEFAULT);",
+			"REPLACE INTO t (id, a) VALUES (2, 3);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT id, a, c FROM t ORDER BY id;",
+				Expected: []sql.Row{{1, 20, 40}, {2, 40, 80}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE c = 80;",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "SELECT c FROM log WHERE id = 1;",
+				Expected: []sql.Row{{40}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12988
+		// MySQL computes generated columns once before the BEFORE triggers and once after all of them, so a later
+		// trigger sees the generated values from before the earlier trigger ran.
+		Name: "multiple before update triggers recompute generated columns once after all of them",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, c INT GENERATED ALWAYS AS (a * 2) STORED, KEY (c));",
+			"CREATE TABLE log (who VARCHAR(5), c INT);",
+			"INSERT INTO t (id, a) VALUES (1, 1), (2, 2);",
+			"CREATE TRIGGER b1 BEFORE UPDATE ON t FOR EACH ROW BEGIN INSERT INTO log VALUES ('b1', NEW.c); SET NEW.a = NEW.a + 1; END;",
+			"CREATE TRIGGER b2 BEFORE UPDATE ON t FOR EACH ROW FOLLOWS b1 BEGIN INSERT INTO log VALUES ('b2', NEW.c); SET NEW.a = NEW.a * 10; END;",
+			"CREATE TRIGGER bi1 BEFORE INSERT ON t FOR EACH ROW BEGIN INSERT INTO log VALUES ('bi1', NEW.c); SET NEW.a = NEW.a + 1; END;",
+			"CREATE TRIGGER bi2 BEFORE INSERT ON t FOR EACH ROW FOLLOWS bi1 BEGIN INSERT INTO log VALUES ('bi2', NEW.c); SET NEW.a = NEW.a * 10; END;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "UPDATE t SET a = 5 WHERE id = 1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "INSERT INTO t (id, a) VALUES (3, 3);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT id, a, c FROM t ORDER BY id;",
+				Expected: []sql.Row{{1, 60, 120}, {2, 2, 4}, {3, 40, 80}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE c = 120;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT who, c FROM log ORDER BY who;",
+				Expected: []sql.Row{{"b1", 10}, {"b2", 10}, {"bi1", 6}, {"bi2", 6}},
+			},
+			{
+				Query:    "DROP TRIGGER b2;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "CREATE TRIGGER b2 BEFORE UPDATE ON t FOR EACH ROW FOLLOWS b1 INSERT INTO log VALUES ('b2', NEW.c);",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				// The last trigger does not assign to NEW, but the first one does
+				Query:    "UPDATE t SET a = 7 WHERE id = 2;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "SELECT id, a, c FROM t WHERE c = 16;",
+				Expected: []sql.Row{{2, 8, 16}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12988
+		Name: "generated column out of range after before trigger",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, c TINYINT GENERATED ALWAYS AS (a * 2) STORED);",
+			"INSERT INTO t (id, a) VALUES (1, 1);",
+			"CREATE TRIGGER bi BEFORE INSERT ON t FOR EACH ROW SET NEW.a = NEW.a * 10;",
+			"CREATE TRIGGER bu BEFORE UPDATE ON t FOR EACH ROW SET NEW.a = NEW.a * 10;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "INSERT INTO t (id, a) VALUES (2, 10);",
+				ExpectedErr: sql.ErrValueOutOfRange,
+			},
+			{
+				Query:       "UPDATE t SET a = 10 WHERE id = 1;",
+				ExpectedErr: sql.ErrValueOutOfRange,
+			},
+			{
+				Query:    "SELECT id, a, c FROM t;",
+				Expected: []sql.Row{{1, 1, 2}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12988
+		Name: "before update trigger in update join recomputes generated columns",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, c INT GENERATED ALWAYS AS (a * 2) STORED, KEY (c));",
+			"CREATE TABLE o (id INT PRIMARY KEY);",
+			"INSERT INTO o VALUES (1), (2);",
+			"INSERT INTO t (id, a) VALUES (1, 1), (2, 2), (3, 3);",
+			"CREATE TRIGGER bu BEFORE UPDATE ON t FOR EACH ROW SET NEW.a = NEW.a + 100;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "UPDATE t JOIN o ON t.id = o.id SET t.a = 7 WHERE o.id = 1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "SELECT id, a, c FROM t ORDER BY id;",
+				Expected: []sql.Row{{1, 107, 214}, {2, 2, 4}, {3, 3, 6}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE c = 214;",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12988
+		Name: "before update triggers in aliased update join of two tables with generated columns",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, c INT GENERATED ALWAYS AS (a * 2) STORED, KEY (c));",
+			"CREATE TABLE o (id INT PRIMARY KEY, a INT, c INT GENERATED ALWAYS AS (a + 1) STORED);",
+			"INSERT INTO t (id, a) VALUES (1, 1), (2, 2);",
+			"INSERT INTO o (id, a) VALUES (1, 10), (2, 20);",
+			"CREATE TRIGGER bu BEFORE UPDATE ON t FOR EACH ROW SET NEW.a = NEW.a + 100;",
+			"CREATE TRIGGER bu2 BEFORE UPDATE ON t FOR EACH ROW FOLLOWS bu SET NEW.a = NEW.a * 2;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "UPDATE o JOIN t AS x ON x.id = o.id SET o.a = o.a + 1, x.a = 3 WHERE o.id = 2;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 2, Info: plan.UpdateInfo{Matched: 2, Updated: 2}}}},
+			},
+			{
+				Query:    "SELECT id, a, c FROM t ORDER BY id;",
+				Expected: []sql.Row{{1, 1, 2}, {2, 206, 412}},
+			},
+			{
+				Query:    "SELECT id, a, c FROM o ORDER BY id;",
+				Expected: []sql.Row{{1, 10, 11}, {2, 21, 22}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE c = 412;",
+				Expected: []sql.Row{{2}},
+			},
+		},
+	},
+	{
+		// TODO: BEFORE UPDATE triggers do not run when the UPDATE filters with a subquery
+		Skip: true,
+		Name: "before update trigger runs for update with subquery filter",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, c INT GENERATED ALWAYS AS (a * 2) STORED, KEY (c));",
+			"CREATE TABLE o (id INT PRIMARY KEY);",
+			"INSERT INTO o VALUES (1), (2);",
+			"INSERT INTO t (id, a) VALUES (1, 1), (2, 2), (3, 3);",
+			"CREATE TRIGGER bu BEFORE UPDATE ON t FOR EACH ROW SET NEW.a = NEW.a + 100;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "UPDATE t SET a = 5 WHERE id IN (SELECT id FROM o);",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 2, Info: plan.UpdateInfo{Matched: 2, Updated: 2}}}},
+			},
+			{
+				Query:    "SELECT id, a, c FROM t ORDER BY id;",
+				Expected: []sql.Row{{1, 105, 210}, {2, 105, 210}, {3, 3, 6}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE c = 210 ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+		},
+	},
+	{
+		// TODO: REPLACE fires AFTER INSERT triggers with the wrong NEW rows
+		Skip: true,
+		Name: "replace fires after insert trigger with each new row",
+		SetUpScript: []string{
+			"CREATE TABLE r (id INT PRIMARY KEY, a INT);",
+			"CREATE TABLE rlog (id INT, a INT);",
+			"CREATE TRIGGER rai AFTER INSERT ON r FOR EACH ROW INSERT INTO rlog VALUES (NEW.id, NEW.a);",
+			"INSERT INTO r VALUES (1, 1);",
+			"REPLACE INTO r VALUES (1, 2);",
+			"REPLACE INTO r VALUES (2, 3);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT id, a FROM r ORDER BY id;",
+				Expected: []sql.Row{{1, 2}, {2, 3}},
+			},
+			{
+				Query:    "SELECT id, a FROM rlog ORDER BY id, a;",
+				Expected: []sql.Row{{1, 1}, {1, 2}, {2, 3}},
+			},
+		},
+	},
 	// INSERT triggers
 	{
 		Name: "trigger before inserts, use updated reference to other table",

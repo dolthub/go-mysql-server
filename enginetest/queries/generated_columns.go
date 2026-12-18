@@ -22,6 +22,35 @@ import (
 
 var GeneratedColumnTests = []ScriptTest{
 	{
+		// TODO: INSERT IGNORE and UPDATE IGNORE error on out of range generated values instead of clamping them
+		Skip: true,
+		Name: "insert ignore and update ignore clamp out of range generated values",
+		SetUpScript: []string{
+			"CREATE TABLE g (id INT PRIMARY KEY, a INT, c TINYINT GENERATED ALWAYS AS (a * 2) STORED);",
+			"INSERT INTO g (id, a) VALUES (2, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                           "INSERT IGNORE INTO g (id, a) VALUES (1, 100);",
+				Expected:                        []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:                 1264,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Out of range value for column 'c'",
+			},
+			{
+				Query:                           "UPDATE IGNORE g SET a = 100 WHERE id = 2;",
+				Expected:                        []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+				ExpectedWarning:                 1264,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Out of range value for column 'c'",
+			},
+			{
+				Query:    "SELECT id, a, c FROM g ORDER BY id;",
+				Expected: []sql.Row{{1, 100, 127}, {2, 100, 127}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11388
 		Name:    "empty insert with default and generated columns",
 		Dialect: "mysql",

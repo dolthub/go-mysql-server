@@ -198,6 +198,10 @@ type triggerIter struct {
 	b              *BaseBuilder
 	triggerTime    plan.TriggerTime
 	triggerEvent   plan.TriggerEvent
+
+	// generatedColumns are plan.TriggerExecutor.GeneratedColumns. The new row is the last generatedWidth fields of the row.
+	generatedColumns []sql.Expression
+	generatedWidth   int
 }
 
 // prependRowInPlanForTriggerExecution returns a transformation function that prepends the row given to any row source in a query
@@ -319,10 +323,11 @@ func (t *triggerIter) Next(ctx *sql.Context) (row sql.Row, returnErr error) {
 	// For some logic statements, we want to return the result of the logic operation as our row, e.g. a Set that alters
 	// the fields of the new row
 	if ok, returnRow := shouldUseLogicResult(ctx, logic, logicRow); ok {
-		return returnRow, nil
+		return t.recomputeGeneratedColumns(ctx, returnRow)
 	}
 
-	return childRow, nil
+	// An earlier BEFORE trigger may have assigned to the new row even if this one did not
+	return t.recomputeGeneratedColumns(ctx, childRow)
 }
 
 func (t *triggerIter) getReturningRow(ctx *sql.Context, row sql.Row) (sql.Row, error, bool) {
@@ -337,6 +342,29 @@ func (t *triggerIter) getReturningRow(ctx *sql.Context, row sql.Row) (sql.Row, e
 		}
 	}
 	return nil, nil, false
+}
+
+// recomputeGeneratedColumns returns |row|, the row that the BEFORE triggers of a write produced, with the generated
+// columns of its new row computed from the values that the triggers assigned. Like MySQL, it recomputes them even when
+// no trigger changed a column that they depend on.
+func (t *triggerIter) recomputeGeneratedColumns(ctx *sql.Context, row sql.Row) (sql.Row, error) {
+	if len(t.generatedColumns) == 0 {
+		return row, nil
+	}
+	if len(row) < t.generatedWidth {
+		return nil, fmt.Errorf("internal error: trigger row has %d fields, but its new row has %d", len(row), t.generatedWidth)
+	}
+	offset := len(row) - t.generatedWidth
+	newRow := row[offset:]
+	for _, expr := range t.generatedColumns {
+		// SetField returns a copy, so |row| is not modified
+		val, err := expr.Eval(ctx, newRow)
+		if err != nil {
+			return nil, err
+		}
+		newRow = val.(sql.Row)
+	}
+	return append(row[:offset:offset], newRow...), nil
 }
 
 func shouldUseLogicResult(ctx *sql.Context, logic sql.Node, row sql.Row) (bool, sql.Row) {

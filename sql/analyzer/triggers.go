@@ -448,11 +448,15 @@ func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger
 				return &nn, transform.NewTree, err
 			}
 			if trigger.TriggerTime == sqlparser.BeforeStr {
-				triggerExecutor := plan.NewTriggerExecutor(n.Source, triggerLogic, plan.InsertTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
+				triggerExecutor := plan.NewTriggerExecutor(withoutGeneratedColumns(n.Source), triggerLogic, plan.InsertTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
 					Name:            trigger.TriggerName,
 					CreateStatement: trigger.CreateTriggerString,
 				})
-				return n.WithSource(triggerExecutor), transform.NewTree, nil
+				generated, err := insertGeneratedColumns(ctx, n)
+				if err != nil {
+					return nil, transform.SameTree, err
+				}
+				return n.WithSource(triggerExecutor.WithGeneratedColumns(generated)), transform.NewTree, nil
 			} else {
 				n.HasAfterTrigger = true
 				return plan.NewTriggerExecutor(n, triggerLogic, plan.InsertTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
@@ -463,11 +467,12 @@ func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger
 		case *plan.Update:
 			qFlags.Set(sql.QFlagTrigger)
 			if trigger.TriggerTime == sqlparser.BeforeStr {
-				triggerExecutor := plan.NewTriggerExecutor(n.Child, triggerLogic, plan.UpdateTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
+				triggerExecutor := plan.NewTriggerExecutor(withoutGeneratedColumns(n.Child), triggerLogic, plan.UpdateTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
 					Name:            trigger.TriggerName,
 					CreateStatement: trigger.CreateTriggerString,
 				})
-				node, err := n.WithChildren(ctx, triggerExecutor)
+				generated := updateGeneratedColumns(ctx, n, trigger)
+				node, err := n.WithChildren(ctx, triggerExecutor.WithGeneratedColumns(generated))
 				return node, transform.NewTree, err
 			} else {
 				return plan.NewTriggerExecutor(n, triggerLogic, plan.UpdateTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
@@ -517,15 +522,117 @@ func getUpdateJoinSource(ctx *sql.Context, n sql.Node) (*plan.UpdateSource, map[
 	if updateNode, isUpdate := n.(*plan.Update); isUpdate {
 		if updateJoin, isUpdateJoin := updateNode.Child.(*plan.UpdateJoin); isUpdateJoin {
 			if updateSrc, isUpdateSrc := updateJoin.Child.(*plan.UpdateSource); isUpdateSrc {
-				tableAliases := make(map[string]string)
-				for alias, updateTarget := range updateJoin.UpdateTargets {
-					tableAliases[alias] = getTableName(ctx, updateTarget)
-				}
-				return updateSrc, tableAliases
+				return updateSrc, updateTargetTableNames(ctx, updateJoin)
 			}
 		}
 	}
 	return nil, nil
+}
+
+// updateTargetTableNames returns the names of the tables that |updateJoin| updates, by their aliases in the join.
+func updateTargetTableNames(ctx *sql.Context, updateJoin *plan.UpdateJoin) map[string]string {
+	tableAliases := make(map[string]string, len(updateJoin.UpdateTargets))
+	for alias, updateTarget := range updateJoin.UpdateTargets {
+		tableAliases[alias] = getTableName(ctx, updateTarget)
+	}
+	return tableAliases
+}
+
+// insertGeneratedColumns returns the expressions that recompute the generated columns of |insert|'s destination
+// after its BEFORE INSERT triggers have run. See plan.TriggerExecutor.GeneratedColumns.
+func insertGeneratedColumns(ctx *sql.Context, insert *plan.InsertInto) ([]sql.Expression, error) {
+	schema := insert.Destination.Schema(ctx)
+	var exprs []sql.Expression
+	for i, col := range schema {
+		if col.Generated == nil {
+			continue
+		}
+		bound, _, err := transform.Expr(ctx, col.Generated, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+			gf, ok := e.(*expression.GetField)
+			if !ok {
+				return e, transform.SameTree, nil
+			}
+			idx := schema.IndexOfColName(gf.Name())
+			if idx < 0 {
+				return nil, transform.SameTree, sql.ErrColumnNotFound.New(gf.Name())
+			}
+			return gf.WithIndex(idx), transform.NewTree, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		target := expression.NewGetFieldWithTable(i, 0, col.Type, col.DatabaseSource, col.Source, col.Name, col.Nullable)
+		exprs = append(exprs, expression.NewSetField(target, bound))
+	}
+	return exprs, nil
+}
+
+// updateGeneratedColumns returns the derived updates of |update| that compute the generated columns of the table that
+// |trigger| is defined on. The update source evaluates them against the same new row that the BEFORE UPDATE triggers
+// assign to, so they can recompute the generated columns after the triggers have run. See
+// plan.TriggerExecutor.GeneratedColumns.
+func updateGeneratedColumns(ctx *sql.Context, update *plan.Update, trigger *plan.CreateTrigger) []sql.Expression {
+	// Earlier BEFORE UPDATE triggers wrap the update source
+	source := update.Child
+	for {
+		te, ok := source.(*plan.TriggerExecutor)
+		if !ok {
+			break
+		}
+		source = te.Left()
+	}
+
+	var updateExprs *sql.UpdateExprs
+	// The aliases of the tables that an update join updates, which hold the derived updates of every target table
+	var tableAliases map[string]string
+	switch src := source.(type) {
+	case *plan.UpdateSource:
+		updateExprs = src.UpdateExprs
+	case *plan.OnDuplicateKeyUpdateSource:
+		updateExprs = src.UpdateExprs
+	case *plan.UpdateJoin:
+		updateSource, ok := src.Child.(*plan.UpdateSource)
+		if !ok {
+			return nil
+		}
+		updateExprs = updateSource.UpdateExprs
+		tableAliases = updateTargetTableNames(ctx, src)
+	default:
+		return nil
+	}
+	if !updateExprs.HasDerivedUpdates() {
+		return nil
+	}
+
+	triggerTableName := getTableName(ctx, trigger.Table)
+	triggerSchema := trigger.Table.Schema(ctx)
+	var generated []sql.Expression
+	for _, expr := range updateExprs.DerivedUpdateExprs() {
+		setField, ok := expr.(*expression.SetField)
+		if !ok {
+			continue
+		}
+		gf, ok := setField.LeftChild.(*expression.GetField)
+		if !ok {
+			continue
+		}
+		if tableAliases != nil && !strings.EqualFold(gf.Table(), triggerTableName) && !strings.EqualFold(tableAliases[gf.Table()], triggerTableName) {
+			continue
+		}
+		if idx := triggerSchema.IndexOfColName(gf.Name()); idx >= 0 && triggerSchema[idx].Generated != nil {
+			generated = append(generated, setField)
+		}
+	}
+	return generated
+}
+
+// withoutGeneratedColumns returns |source|, which a BEFORE trigger is about to wrap, without the generated column
+// expressions of the BEFORE trigger executor that already wraps it, so that only the outermost one recomputes them.
+func withoutGeneratedColumns(source sql.Node) sql.Node {
+	if te, ok := source.(*plan.TriggerExecutor); ok && len(te.GeneratedColumns) > 0 {
+		return te.WithGeneratedColumns(nil)
+	}
+	return source
 }
 
 // getTriggerLogic analyzes and returns the Node representing the trigger body for the trigger given, applied to the
