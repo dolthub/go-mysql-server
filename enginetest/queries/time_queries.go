@@ -1622,6 +1622,104 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name:    "DATE, TIME, and TIMESTAMP literals",
+		Dialect: "mysql",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT DATE'2020-02-29' + 0, DATE'2020-02-29' + 1, DATE'2020-02-29' * 1, -DATE'2020-02-29', CAST(DATE'2020-02-29' AS SIGNED), DATE'2020-02-29' + DATE'2020-02-01', DATE'2020-02-29' + 0.5, DATE'0001-01-01' + 0, DATE'9999-12-31' + 0;",
+				Expected: []sql.Row{{int64(20200229), int64(20200230), int64(20200229), float64(-20200229), int64(20200229), int64(40400430), "20200229.5", int64(10101), int64(99991231)}},
+			},
+			{
+				Query:    "SELECT DATE'2020-02-29' = 20200229, DATE'2020-02-29' = 2020, DATE'2020-02-29' > 20200228, DATE'2020-02-29' DIV 1, DATE'2020-02-29' MOD 100, ABS(DATE'2020-02-29'), CONCAT('a', 0 + DATE'2020-02-29');",
+				Expected: []sql.Row{{true, false, true, int64(20200229), "29", float64(20200229), "a20200229"}},
+			},
+			{
+				Query:    "SELECT 20200228 < DATE'2020-02-29', 20200229 = DATE'2020-02-29', 20200301 > DATE'2020-02-29', -5 < DATE'2020-02-29', 200229 = DATE'2020-02-29', 10101 = DATE'0001-01-01', 7 < DATE'0001-01-01', 20200229 = TIMESTAMP'2020-02-29 00:00:00', 20200229 < TIMESTAMP'2020-02-29 00:00:00';",
+				Expected: []sql.Row{{true, true, true, true, false, true, true, false, true}},
+			},
+			{
+				Query:    "SELECT TIME'12:34:56' = 123456, TIME'12:34:56' = 123455, TIME'-01:02:03' = -10203, TIME'-01:02:03' < 0, TIME'12:34:56' > -5, TIME'12:34:56.5' = 123456.5;",
+				Expected: []sql.Row{{true, false, true, true, true, true}},
+			},
+			{
+				Query:    "SELECT DATE'2020-02-29' IN (20200228, 20200229), DATE'2020-02-29' BETWEEN 20200228 AND 20200301, TIME'12:34:56' IN (123456, 0), TIME'12:34:56' BETWEEN 100000 AND 200000;",
+				Expected: []sql.Row{{true, true, true, true}},
+			},
+			{
+				Query:    "SELECT CAST(18446744073709551615 AS UNSIGNED) > DATE'9999-12-31', CAST(18446744073709551615 AS UNSIGNED) > TIMESTAMP'9999-12-31 23:59:59', CAST(18446744073709551615 AS UNSIGNED) > TIME'838:59:59';",
+				Expected: []sql.Row{{true, true, true}},
+			},
+			{
+				Query:    "SELECT TIME'12:34:56' + 0, TIMESTAMP'2020-02-29 12:34:56' + 0, -TIME'12:34:56', -TIMESTAMP'2020-02-29 12:34:56';",
+				Expected: []sql.Row{{int64(123456), int64(20200229123456), float64(-123456), float64(-20200229123456)}},
+			},
+			{
+				Query:    "SELECT TIME'12:34:56.789' + 0, TIMESTAMP'2020-02-29 12:34:56.123' + 0, TIME'-01:02:03.456' + 0;",
+				Expected: []sql.Row{{"123456.789", "20200229123456.123", "-10203.456"}},
+			},
+			{
+				Query:    "SELECT TIMESTAMP'1000-01-01 00:00:00', TIMESTAMP'2050-01-01 00:00:00', DATE'20200229', TIME'1 12:34:56';",
+				Expected: []sql.Row{{time.Date(1000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2050, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2020, 2, 29, 0, 0, 0, 0, time.UTC), types.Timespan(131696_000000)}},
+			},
+			{
+				Query:    "SELECT DATE'1970-01-01' IS TRUE, TIMESTAMP'1970-01-01 00:00:00' IS TRUE, TIME'00:00:00' IS TRUE, TIME'00:00:00.001' IS TRUE, TIME'-00:00:01' IS TRUE;",
+				Expected: []sql.Row{{true, true, false, true, true}},
+			},
+			{
+				Query:    "SELECT CONCAT(TIME'12:34:56.1234567'), CONCAT(TIME'12:34:56.9999999'), CONCAT(TIMESTAMP'2020-02-29 12:34:56.1234567'), CONCAT(TIMESTAMP'2020-02-29 23:59:59.9999999'), CONCAT(TIMESTAMP'2020-02-29 12:34:56+02:00'), CONCAT(TIMESTAMP'2020-02-29 12:34:56.123+02:00'), CONCAT(TIME'838:59:59.000000'), CONCAT(TIME'-838:59:59.000000'), CONCAT(TIME'34 22:59:59');",
+				Expected: []sql.Row{{"12:34:56.123457", "12:34:57.000000", "2020-02-29 12:34:56.123457", "2020-03-01 00:00:00.000000", "2020-02-29 10:34:56", "2020-02-29 10:34:56.123", "838:59:59.000000", "-838:59:59.000000", "838:59:59"}},
+			},
+			{
+				Query:       "SELECT DATE'not-a-date';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT DATE'0000-00-00';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT DATE'2020-02-30';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT DATE'2020-02-29 00:00:00';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT DATE'2020-02-29 12:34:56';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIME'839:00:00';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIME'838:59:59.5';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIME'838:59:59.000001';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIME'35 00:00:00';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIMESTAMP'not-a-ts';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIMESTAMP'0000-00-00 00:00:00';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIMESTAMP'2020-02-29';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{
