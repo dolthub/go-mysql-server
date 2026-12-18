@@ -410,7 +410,9 @@ func (e *Engine) QueryWithBindings(ctx *sql.Context, query string, parsed sqlpar
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	newWarnings := ctx.Session.Warnings()[numPrevWarnings:]
+	// Warnings are returned most recent first, so the new ones are at the start.
+	warnings := ctx.Session.Warnings()
+	newWarnings := warnings[:max(len(warnings)-numPrevWarnings, 0)]
 	clearWarnings(ctx, bound)
 	// restore new warnings (backwards because they are in reverse order)
 	for i := len(newWarnings) - 1; i >= 0; i-- {

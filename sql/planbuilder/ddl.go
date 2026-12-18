@@ -1838,6 +1838,9 @@ func (b *Builder) columnDefinitionToColumn(inScope *scope, cd *ast.ColumnDefinit
 	if err != nil {
 		b.handleErr(err)
 	}
+	if bool(cd.Type.Zerofill) {
+		b.ctx.Warn(mysql.ERNotSupportedYet, "%s", sql.ErrZerofillUnsupported.New(cd.Name.String()).Error())
+	}
 
 	// Primary key info can either be specified in the column's type info (for in-line declarations), or in a slice of
 	// indexes attached to the table def. We have to check both places to find if a column is part of the primary key
