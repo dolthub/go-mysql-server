@@ -209,13 +209,25 @@ func (sv *systemVariableRegistry) SetGlobal(ctx *sql.Context, name string, val i
 // GetAllGlobalVariables returns map of global system variables with their values.
 func (sv *systemVariableRegistry) GetAllGlobalVariables() map[string]interface{} {
 	sv.mutex.RLock()
-	defer sv.mutex.RUnlock()
-
-	m := make(map[string]interface{})
+	m := make(map[string]interface{}, len(sv.sysVarVals))
+	computed := make(map[string]*sql.MysqlSystemVariable)
 	for k, varVal := range sv.sysVarVals {
+		if msv, ok := sv.definitions[k].(*sql.MysqlSystemVariable); ok && msv.ValueFunction != nil {
+			computed[k] = msv
+			continue
+		}
 		m[k] = varVal.Val
 	}
+	sv.mutex.RUnlock()
 
+	// As in GetGlobal, ValueFunction runs outside the registry lock.
+	for k, msv := range computed {
+		result, err := msv.ValueFunction()
+		if err != nil {
+			logrus.StandardLogger().Warnf("unable to get value for system variable %s: %s", msv.GetName(), err.Error())
+		}
+		m[k] = result
+	}
 	return m
 }
 
