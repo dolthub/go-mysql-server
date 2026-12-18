@@ -203,7 +203,8 @@ func (f *FuncDepSet) HasMax1Row() bool {
 		return false
 	}
 	key := f.keys[0]
-	return key.strict && key.Empty()
+	// A key of only some of the columns, such as one side of a join, limits only those columns to one row.
+	return key.strict && key.Empty() && f.all.SubsetOf(key.allCols)
 }
 
 func (f *FuncDepSet) String() string {
@@ -558,10 +559,29 @@ func NewFilterFDs(fds *FuncDepSet, notNull ColSet, constant ColSet, equiv [][2]C
 	for _, e := range equiv {
 		ret.AddEquiv(e[0], e[1])
 	}
+	var partial []Key
 	for _, k := range fds.keys {
-		ret.AddKey(k)
+		if ret.all.SubsetOf(k.allCols) {
+			ret.AddKey(k)
+		} else {
+			partial = append(partial, k)
+		}
 	}
+	ret.addPartialKeys(partial)
 	return ret
+}
+
+// addPartialKeys appends |keys|, which each determine only some of the columns of |f|, such as the keys of one side of a
+// join, after the keys of all columns. AddKey would make them keys of all columns. They are dropped if |f| has no key of
+// all columns, since the first key is taken to be a key of all columns.
+func (f *FuncDepSet) addPartialKeys(keys []Key) {
+	if len(f.keys) == 0 {
+		return
+	}
+	for _, k := range keys {
+		k.allCols = k.allCols.Intersection(f.all)
+		f.keys = append(f.keys, k)
+	}
 }
 
 func NewLookupFDs(fds *FuncDepSet, idxCols ColSet, notNull ColSet, constants ColSet, joinFds *FuncDepSet) *FuncDepSet {
@@ -615,26 +635,34 @@ func NewProjectFDs(fds *FuncDepSet, cols ColSet, distinct bool) *FuncDepSet {
 		}
 	}
 
+	var partial []Key
 	for _, key := range fds.keys {
-		if key.cols.SubsetOf(cols) {
-			ret.AddKey(key)
-			continue
-		}
-		toRemove := key.cols.Difference(cols)
-		newKey := key.cols.Intersection(cols)
-		allOk := true
-		var replace ColumnId
-		for i, ok := toRemove.Next(1); ok; i, ok = toRemove.Next(i + 1) {
-			replace, allOk = equivMapping[i]
-			if !allOk {
-				break
+		newKey := key.cols
+		if !key.cols.SubsetOf(cols) {
+			toRemove := key.cols.Difference(cols)
+			newKey = key.cols.Intersection(cols)
+			allOk := true
+			var replace ColumnId
+			for i, ok := toRemove.Next(1); ok; i, ok = toRemove.Next(i + 1) {
+				replace, allOk = equivMapping[i]
+				if !allOk {
+					break
+				}
+				newKey.Add(replace)
 			}
-			newKey.Add(replace)
+			if !allOk {
+				continue
+			}
 		}
-		if allOk {
+		// A key of only some of the columns, such as one side of a join, stays a key of only those columns. Their
+		// rows can repeat, as in a cross join, so it is not a key of a projection that keeps only those columns.
+		if fds.all.SubsetOf(key.allCols) {
 			ret.AddKey(Key{strict: key.strict, allCols: ret.all, cols: newKey})
+		} else {
+			partial = append(partial, Key{strict: key.strict, allCols: key.allCols, cols: newKey})
 		}
 	}
+	ret.addPartialKeys(partial)
 
 	return ret
 }
@@ -705,6 +733,8 @@ func NewLeftJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet 
 			ret.keys = append(ret.keys, rKey)
 		}
 	} else {
+		// jKey is built from the keys of the two sides, but it is the key of the whole join
+		jKey.allCols = ret.all
 		ret.keys = append(ret.keys, jKey)
 	}
 
