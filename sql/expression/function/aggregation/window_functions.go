@@ -178,7 +178,7 @@ func decimalPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.Win
 			continue
 		}
 		// Decimal values can be evaluated as strings, so convert them like sumBuffer.PerformSum does.
-		val, _, err := types.InternalDecimalType.Convert(ctx, v)
+		val, _, err := types.TypeAwareConversion(ctx, v, e.Type(ctx), types.InternalDecimalType)
 		if err == nil && val != nil {
 			cur := apd.New(0, 0)
 			_, _ = sql.DecimalCtx.Add(cur, last, val.(*apd.Decimal))
@@ -221,7 +221,7 @@ func floatPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.Windo
 			nulls[i] = nullCnt
 			continue
 		}
-		val, _, err := types.Float64.Convert(ctx, v)
+		val, _, err := types.TypeAwareConversion(ctx, v, e.Type(ctx), types.Float64)
 		if err != nil || val == nil {
 			val = float64(0)
 		}
@@ -363,7 +363,7 @@ func (b *BitAndAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf s
 			continue
 		}
 
-		val, _, err := types.Uint64.Convert(ctx, v)
+		val, _, err := types.TypeAwareConversion(ctx, v, b.expr.Type(ctx), types.Uint64)
 		if err != nil {
 			return nil, err
 		}
@@ -417,7 +417,7 @@ func (b *BitOrAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sq
 			continue
 		}
 
-		val, _, err := types.Uint64.Convert(ctx, v)
+		val, _, err := types.TypeAwareConversion(ctx, v, b.expr.Type(ctx), types.Uint64)
 		if err != nil {
 			return nil, err
 		}
@@ -471,8 +471,7 @@ func (b *BitXorAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf s
 			continue
 		}
 
-		// TODO: handle strings
-		val, _, err := types.Uint64.Convert(ctx, v)
+		val, _, err := types.TypeAwareConversion(ctx, v, b.expr.Type(ctx), types.Uint64)
 		if err != nil {
 			return nil, err
 		}
@@ -1638,7 +1637,7 @@ func computeStd(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuf
 		if err != nil {
 			return 0, err
 		}
-		val, _, err = types.Float64.Convert(ctx, val)
+		val, _, err = types.TypeAwareConversion(ctx, val, expr.Type(ctx), types.Float64)
 		if err != nil {
 			val = 0.0
 			ctx.Warn(1292, "Truncated incorrect DOUBLE value: %s", val)

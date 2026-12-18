@@ -172,7 +172,7 @@ func (s *Sin) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	n, _, err := types.Float64.Convert(ctx, val)
+	n, _, err := types.TypeAwareConversion(ctx, val, s.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -224,7 +224,7 @@ func (s *Cos) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	n, _, err := types.Float64.Convert(ctx, val)
+	n, _, err := types.TypeAwareConversion(ctx, val, s.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -281,7 +281,7 @@ func (t *Tan) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	n, _, err := types.Float64.Convert(ctx, val)
+	n, _, err := types.TypeAwareConversion(ctx, val, t.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -343,7 +343,7 @@ func (a *Asin) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	n, _, err := types.Float64.Convert(ctx, val)
+	n, _, err := types.TypeAwareConversion(ctx, val, a.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -405,7 +405,7 @@ func (a *Acos) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	n, _, err := types.Float64.Convert(ctx, val)
+	n, _, err := types.TypeAwareConversion(ctx, val, a.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -517,15 +517,18 @@ func (a *Atan) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	nx, _, err := types.Float64.Convert(ctx, xx)
-	if err != nil {
-		if !sql.ErrTruncatedIncorrect.Is(err) {
-			return nil, err
+	var nx any = float64(1)
+	if a.x != nil {
+		nx, _, err = types.TypeAwareConversion(ctx, xx, a.x.Type(ctx), types.Float64)
+		if err != nil {
+			if !sql.ErrTruncatedIncorrect.Is(err) {
+				return nil, err
+			}
+			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
 		}
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
 	}
 
-	ny, _, err := types.Float64.Convert(ctx, yy)
+	ny, _, err := types.TypeAwareConversion(ctx, yy, a.y.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -587,7 +590,7 @@ func (c *Cot) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	n, _, err := types.Float64.Convert(ctx, val)
+	n, _, err := types.TypeAwareConversion(ctx, val, c.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -654,7 +657,7 @@ func (d *Degrees) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	n, _, err := types.Float64.Convert(ctx, val)
+	n, _, err := types.TypeAwareConversion(ctx, val, d.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -706,7 +709,7 @@ func (r *Radians) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	n, _, err := types.Float64.Convert(ctx, val)
+	n, _, err := types.TypeAwareConversion(ctx, val, r.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -1050,7 +1053,7 @@ func (e *Exp) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	v, _, err := types.Float64.Convert(ctx, val)
+	v, _, err := types.TypeAwareConversion(ctx, val, e.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err

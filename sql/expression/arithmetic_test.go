@@ -475,12 +475,12 @@ func TestMult(t *testing.T) {
 		{
 			left:  NewLiteral(datetime2001noon123, types.Datetime3),
 			right: NewLiteral(datetime2001noon123, types.Datetime3),
-			exp:   "400404146832630176884875520.015129000000",
+			exp:   "400404146832630176884875520.015129",
 		},
 		{
 			left:  NewLiteral(datetime2001noon123456, types.DatetimeMaxPrecision),
 			right: NewLiteral(datetime2001noon123456, types.DatetimeMaxPrecision),
-			exp:   "400404146832630195134087741.455241383936000000",
+			exp:   "400404146832630195134087741.455241383936",
 		},
 		{
 			left:  NewLiteral("10", types.Text),
