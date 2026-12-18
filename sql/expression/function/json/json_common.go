@@ -143,6 +143,10 @@ func buildPathValue(ctx *sql.Context, pathExp sql.Expression, valExp sql.Express
 	}
 	jsonVal, ok := val.(sql.JSONWrapper)
 	if !ok {
+		val, err = types.FormatTemporalForJSON(val, valExp.Type(ctx))
+		if err != nil {
+			return nil, err
+		}
 		jsonVal = types.JSONDocument{Val: val}
 	}
 

@@ -1520,6 +1520,56 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name:    "DATE, DATETIME, and TIME JSON conversions",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE json_temporal (id INT PRIMARY KEY, d DATE, dt DATETIME, dt3 DATETIME(3), t TIME, t3 TIME(3));",
+			"INSERT INTO json_temporal VALUES (1, '2020-02-29', '2020-02-29 12:34:56', '2020-02-29 12:34:56.789', '12:34:56', '12:34:56.789'), (2, '0001-01-01', '9999-12-31 23:59:59', '9999-12-31 23:59:59.001', '-01:02:03', '-01:02:03.456');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT JSON_ARRAYAGG(d), JSON_ARRAYAGG(dt), JSON_ARRAYAGG(t), JSON_OBJECTAGG(d, t) FROM json_temporal;",
+				Expected: []sql.Row{
+					{
+						types.MustJSON(`["2020-02-29", "0001-01-01"]`),
+						types.MustJSON(`["2020-02-29 12:34:56.000000", "9999-12-31 23:59:59.000000"]`),
+						types.MustJSON(`["12:34:56.000000", "-01:02:03.000000"]`),
+						types.MustJSON(`{"0001-01-01": "-01:02:03.000000", "2020-02-29": "12:34:56.000000"}`),
+					},
+				},
+			},
+			{
+				Query: "SELECT id, JSON_ARRAY(d), JSON_OBJECT('k', d), JSON_ARRAY(t), JSON_OBJECT('k', t), CAST(d AS JSON), CAST(t AS JSON) FROM json_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{
+						1,
+						types.MustJSON(`["2020-02-29"]`),
+						types.MustJSON(`{"k": "2020-02-29"}`),
+						types.MustJSON(`["12:34:56.000000"]`),
+						types.MustJSON(`{"k": "12:34:56.000000"}`),
+						types.MustJSON(`"2020-02-29"`),
+						types.MustJSON(`"12:34:56.000000"`),
+					},
+					{
+						2,
+						types.MustJSON(`["0001-01-01"]`),
+						types.MustJSON(`{"k": "0001-01-01"}`),
+						types.MustJSON(`["-01:02:03.000000"]`),
+						types.MustJSON(`{"k": "-01:02:03.000000"}`),
+						types.MustJSON(`"0001-01-01"`),
+						types.MustJSON(`"-01:02:03.000000"`),
+					},
+				},
+			},
+			{
+				Query: "SELECT JSON_SET('{}', '$.d', d, '$.dt', dt, '$.dt3', dt3, '$.t', t, '$.t3', t3) FROM json_temporal WHERE id = 1;",
+				Expected: []sql.Row{
+					{types.MustJSON(`{"d": "2020-02-29", "dt": "2020-02-29 12:34:56.000000", "dt3": "2020-02-29 12:34:56.789000", "t": "12:34:56.000000", "t3": "12:34:56.789000"}`)},
+				},
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{
