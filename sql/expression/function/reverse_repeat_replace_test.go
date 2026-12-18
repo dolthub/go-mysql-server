@@ -73,7 +73,7 @@ func TestRepeat(t *testing.T) {
 		{"null input", sql.NewRow(nil), nil, false},
 		{"empty string", sql.NewRow("", 2), "", false},
 		{"count is zero", sql.NewRow("foo", 0), "", false},
-		{"count is negative", sql.NewRow("foo", -2), "foo", true},
+		{"count is negative", sql.NewRow("foo", -2), "", false},
 		{"valid string", sql.NewRow("foobar", 2), "foobarfoobar", false},
 	}
 	for _, tt := range testCases {

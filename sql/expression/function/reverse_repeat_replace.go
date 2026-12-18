@@ -18,8 +18,6 @@ import (
 	"fmt"
 	"strings"
 
-	"gopkg.in/src-d/go-errors.v1"
-
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -102,8 +100,6 @@ func (r *Reverse) Type(ctx *sql.Context) sql.Type {
 func (r *Reverse) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
 	return sql.GetCoercibility(ctx, r.Child)
 }
-
-var ErrNegativeRepeatCount = errors.NewKind("negative Repeat count: %v")
 
 // Repeat is a function that returns the string repeated n times.
 type Repeat struct {
@@ -189,13 +185,10 @@ func (r *Repeat) Eval(
 	if err != nil {
 		return nil, err
 	}
-	if count.(int32) < 0 {
-		return nil, ErrNegativeRepeatCount.New(count)
-	}
-
 	result := str.(string)
 	repeatCount := int(count.(int32))
-	if repeatCount == 0 || len(result) == 0 {
+	// MySQL returns an empty string when count is less than 1.
+	if repeatCount < 1 || len(result) == 0 {
 		return "", nil
 	}
 
