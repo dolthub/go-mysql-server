@@ -1343,6 +1343,107 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name:    "TIME values in numeric contexts",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE time_num (id INT PRIMARY KEY, t TIME, t3 TIME(3), t0 TIME);",
+			"INSERT INTO time_num VALUES (1, '12:34:56', '12:34:56.789', '00:00:00'), (2, '-01:02:03', '-01:02:03.456', '00:00:00');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, t + 0, t * 1, -t, 0 - t, t * -1, t MOD 100, CAST(t AS SIGNED), ABS(t) FROM time_num ORDER BY id;",
+				Expected: []sql.Row{
+					{1, int64(123456), int64(123456), float64(-123456), int64(-123456), int64(-123456), "56", int64(123456), float64(123456)},
+					{2, int64(-10203), int64(-10203), float64(10203), int64(10203), int64(10203), "-3", int64(-10203), float64(10203)},
+				},
+			},
+			{
+				Query:    "SELECT TIME('12:34:56') + 0, -TIME('12:34:56'), CAST(TIME('12:34:56') AS SIGNED);",
+				Expected: []sql.Row{{int64(123456), float64(-123456), int64(123456)}},
+			},
+			{
+				Query: "SELECT id, t3 + 0, -t3, t3 MOD 100, t3 DIV 100, CAST(t3 AS SIGNED), CAST(t3 AS DECIMAL(15,3)), ABS(t3), CEIL(t3), FLOOR(t3), ROUND(t3, 1), TRUNCATE(t3, 1), SIGN(t3) FROM time_num ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "123456.789", float64(-123456.789), "56.789", int64(1234), int64(123457), "123456.789", float64(123456.789), float64(123457), float64(123456), float64(123456.8), float64(123456.7), int8(1)},
+					{2, "-10203.456", float64(10203.456), "-3.456", int64(-102), int64(-10203), "-10203.456", float64(10203.456), float64(-10203), float64(-10204), float64(-10203.5), float64(-10203.4), int8(-1)},
+				},
+			},
+			{
+				Query: "SELECT id, CAST(t AS UNSIGNED), t & 255, t | 1, t ^ 1, ~t, t << 1, t >> 1 FROM time_num ORDER BY id;",
+				Expected: []sql.Row{
+					{1, uint64(123456), uint64(64), uint64(123457), uint64(123457), uint64(18446744073709428159), uint64(246912), uint64(61728)},
+					{2, uint64(18446744073709541413), uint64(37), uint64(18446744073709541413), uint64(18446744073709541412), uint64(10202), uint64(18446744073709531210), uint64(9223372036854770706)},
+				},
+			},
+			{
+				Query:    "SELECT SUM(t), AVG(t), BIT_OR(t), BIT_AND(t), BIT_XOR(t), SUM(t3), AVG(t3), STDDEV_POP(t) FROM time_num;",
+				Expected: []sql.Row{{float64(113253), float64(56626.5), uint64(18446744073709550181), uint64(114688), uint64(18446744073709435493), float64(113253.333), float64(56626.6665), float64(66829.5)}},
+			},
+			{
+				Query: "SELECT id, SUM(t) OVER (), AVG(t) OVER (), BIT_OR(t) OVER () FROM time_num ORDER BY id;",
+				Expected: []sql.Row{
+					{1, float64(113253), float64(56626.5), uint64(18446744073709550181)},
+					{2, float64(113253), float64(56626.5), uint64(18446744073709550181)},
+				},
+			},
+			{
+				Query: "SELECT id, t IS TRUE, t0 IS TRUE, t0 IS FALSE, NOT t, NOT t0, IF(t, 'y', 'n'), IF(t0, 'y', 'n'), FORMAT(t, 2), CAST(t AS DECIMAL(10,2)), CAST(t AS DOUBLE), CAST(t3 AS DOUBLE) FROM time_num ORDER BY id;",
+				Expected: []sql.Row{
+					{1, true, false, true, false, true, "y", "n", "123,456.00", "123456.00", float64(123456), float64(123456.789)},
+					{2, true, false, true, false, true, "y", "n", "-10,203.00", "-10203.00", float64(-10203), float64(-10203.456)},
+				},
+			},
+		},
+	},
+	{
+		Name:    "unary minus and MOD on DATE, DATETIME, and TIMESTAMP",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE dd_arith (id INT PRIMARY KEY, d DATE, dt DATETIME, dt3 DATETIME(3), ts TIMESTAMP);",
+			"INSERT INTO dd_arith VALUES (1, '2020-02-29', '2020-02-29 12:34:56', '2020-02-29 12:34:56.789', '2020-02-29 12:34:56'), (2, '0001-01-01', '9999-12-31 23:59:59', '9999-12-31 23:59:59.001', '1970-01-01 00:00:01');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, -d, d MOD 100, d % 100, -DATE(dt), -CAST('2020-02-29' AS DATE), d + 0.5, FORMAT(d, 2), d IS TRUE FROM dd_arith ORDER BY id;",
+				Expected: []sql.Row{
+					{1, float64(-20200229), "29", "29", float64(-20200229), float64(-20200229), "20200229.5", "20,200,229.00", true},
+					{2, float64(-10101), "1", "1", float64(-99991231), float64(-20200229), "10101.5", "10,101.00", true},
+				},
+			},
+			{
+				Query:    "SELECT CAST('1970-01-01' AS DATE) IS TRUE, CAST('1970-01-01 00:00:00' AS DATETIME) IS TRUE, CAST('00:00:00' AS TIME) IS TRUE, CAST('00:00:00.001' AS TIME(3)) IS TRUE, CAST('-00:00:01' AS TIME) IS TRUE;",
+				Expected: []sql.Row{{true, true, false, true, true}},
+			},
+			{
+				Query: "SELECT id, -dt, dt MOD 100, dt % 100, -dt3, dt3 MOD 100, -ts, ts MOD 100 FROM dd_arith ORDER BY id;",
+				Expected: []sql.Row{
+					{1, float64(-20200229123456), "56", "56", float64(-20200229123456.789), "56.789", float64(-20200229123456), "56"},
+					{2, float64(-99991231235959), "59", "59", float64(-99991231235959.001), "59.001", float64(-19700101000001), "1"},
+				},
+			},
+			{
+				Query: "SELECT id, 0 - d, d * -1, d + 0, 0 - dt, dt * -1, dt + 0 FROM dd_arith ORDER BY id;",
+				Expected: []sql.Row{
+					{1, int64(-20200229), int64(-20200229), int64(20200229), int64(-20200229123456), int64(-20200229123456), int64(20200229123456)},
+					{2, int64(-10101), int64(-10101), int64(10101), int64(-99991231235959), int64(-99991231235959), int64(99991231235959)},
+				},
+			},
+			{
+				Query: "SELECT id, CEIL(d), FLOOR(d), ROUND(d), TRUNCATE(d, 0), SIGN(d), ROUND(dt3, 1), TRUNCATE(dt3, 1) FROM dd_arith ORDER BY id;",
+				Expected: []sql.Row{
+					{1, float64(20200229), float64(20200229), float64(20200229), float64(20200229), int8(1), float64(20200229123456.8), float64(20200229123456.7)},
+					{2, float64(10101), float64(10101), float64(10101), float64(10101), int8(1), float64(99991231235959), float64(99991231235959)},
+				},
+			},
+			{
+				Query: "SELECT SUM(d), AVG(d), BIT_OR(d), BIT_AND(d), BIT_XOR(d), STDDEV_POP(d) FROM dd_arith;",
+				Expected: []sql.Row{
+					{float64(20210330), float64(10105165), uint64(20201333), uint64(8997), uint64(20192336), float64(10095064)},
+				},
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{

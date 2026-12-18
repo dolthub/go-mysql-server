@@ -377,6 +377,18 @@ func (t datetimeType) getNumericParts(val time.Time) (int64, int64, error) {
 	return whole, nsec, nil
 }
 
+// toInt64 rounds |val| half away from zero to whole seconds before forming YYYYMMDD or YYYYMMDDhhmmss.
+func (t datetimeType) toInt64(val time.Time) (int64, error) {
+	if t.baseType != sqltypes.Date && val.Nanosecond() >= 500_000_000 {
+		val = val.Truncate(time.Second).Add(time.Second)
+	}
+	whole, _, err := t.getNumericParts(val)
+	if err != nil {
+		return 0, err
+	}
+	return whole, nil
+}
+
 // ToFloat64 implements the sql.DatetimeType interface.
 // It converts time.Time{} into float64 according to MySQL's behavior.
 func (t datetimeType) ToFloat64(val time.Time) (float64, error) {
@@ -394,8 +406,17 @@ func (t datetimeType) ToDecimal(val time.Time) (*apd.Decimal, error) {
 	if err != nil {
 		return nil, err
 	}
+	if t.baseType == sqltypes.Date || (t.precision == 0 && nsec == 0) {
+		return apd.New(whole, 0), nil
+	}
+	prec := t.precision
+	if prec == 0 {
+		prec = MaxDatetimePrecision
+	}
+	micros := nsec / nanosPerMicro
+	subSec := micros / precisionConversion[MaxDatetimePrecision-prec]
 	res := &apd.Decimal{}
-	_, err = apd.BaseContext.Add(res, apd.New(whole, 0), apd.New(nsec, -9))
+	_, err = apd.BaseContext.Add(res, apd.New(whole, 0), apd.New(subSec, -int32(prec)))
 	if err != nil {
 		return nil, err
 	}

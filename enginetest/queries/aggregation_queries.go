@@ -1081,9 +1081,6 @@ var AggregationScriptTests = []ScriptTest{
 		},
 	},
 	{
-		// TODO: every aggregation function needs to use types.TypeAwareConversion
-		// Tracking issue: https://github.com/dolthub/dolt/issues/10278
-		Skip:    true,
 		Name:    "aggregations with date types",
 		Dialect: "mysql",
 		SetUpScript: []string{
