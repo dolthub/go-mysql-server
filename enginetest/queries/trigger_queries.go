@@ -107,6 +107,47 @@ var TriggerTests = []ScriptTest{
 		},
 	},
 	{
+		// Checked against MySQL: generated columns are computed before the BEFORE triggers run, and once more after all of
+		// them ran, whatever they did. Each computation warns.
+		Name: "generated columns are computed again once after all before triggers",
+		SetUpScript: []string{
+			"set sql_mode = ''",
+			"create table lg (x int)",
+			"create table t1 (id int primary key, s set('a','b'), g set('a') generated always as (s) stored, d int)",
+			"create trigger t1a before insert on t1 for each row set new.d = 1",
+			"create trigger t1b before insert on t1 for each row insert into lg values (new.id)",
+			"create table t2 (id int primary key, a int, c int generated always as (a * 2) stored, d int)",
+			"create trigger t2a before insert on t2 for each row set new.a = new.a + 1",
+			"create trigger t2b before insert on t2 for each row set new.d = new.c",
+			"create table t3 (id int primary key, s set('a','b'), g set('a') generated always as (s) stored)",
+			"insert into t3 (id, s) values (1, 'a'), (2, 'a')",
+			"create trigger t3a before update on t3 for each row insert into lg values (new.id)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                 "insert into t1 (id, s) values (1, 'b')",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       1265,
+				ExpectedWarningsCount: 2,
+			},
+			{
+				Query:    "insert into t2 (id, a) values (1, 5)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				// The second trigger sees NEW.c computed before the triggers ran.
+				Query:    "select a, c, d from t2",
+				Expected: []sql.Row{{6, 12, 10}},
+			},
+			{
+				Query:                 "update t3 set s = 'b'",
+				Expected:              []sql.Row{{types.OkResult{RowsAffected: 2, Info: plan.UpdateInfo{Matched: 2, Updated: 2}}}},
+				ExpectedWarning:       1265,
+				ExpectedWarningsCount: 4,
+			},
+		},
+	},
+	{
 		Name: "before update trigger changing a column recomputes the generated columns that depend on it",
 		SetUpScript: []string{
 			"create table t (id int primary key, a int, c int generated always as (a * 2) stored)",

@@ -324,12 +324,12 @@ func (t *triggerIter) Next(ctx *sql.Context) (row sql.Row, returnErr error) {
 		return t.computeGeneratedColumns(ctx, returnRow)
 	}
 
-	return childRow, nil
+	return t.computeGeneratedColumns(ctx, childRow)
 }
 
-// computeGeneratedColumns computes the generated columns of |row| again from its other columns, which a BEFORE trigger
-// may have changed. The table's row is the end of |row|: an UPDATE row puts the old row before it, and a row can also
-// carry outer scope values before it.
+// computeGeneratedColumns computes the generated columns of |row| again from its other columns, after the BEFORE
+// triggers ran, as MySQL does, whether or not they changed anything. The table's row is the end of |row|: an UPDATE
+// row puts the old row before it, and a row can also carry outer scope values before it.
 func (t *triggerIter) computeGeneratedColumns(ctx *sql.Context, row sql.Row) (sql.Row, error) {
 	if len(t.generatedColumns) == 0 || len(row) < len(t.generatedColumns) {
 		return row, nil

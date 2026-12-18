@@ -43,10 +43,11 @@ type TriggerExecutor struct {
 	TriggerEvent      TriggerEvent
 	TriggerTime       TriggerTime
 	TriggerDefinition sql.TriggerDefinition
-	// GeneratedColumns holds, for a BEFORE INSERT or BEFORE UPDATE trigger, the expression of each generated column of
-	// the target table, indexed by its position in the table schema, and nil for every other column. The expressions'
-	// fields index into a row of the table schema. Because the trigger may change the columns that generated columns
-	// depend on, the trigger executor computes these columns again on each row the trigger returns.
+	// GeneratedColumns holds, for the outermost BEFORE INSERT or BEFORE UPDATE trigger executor, the expression of each
+	// generated column of the target table, indexed by its position in the table schema, and nil for every other
+	// column. The expressions' fields index into a row of the table schema. As in MySQL, generated columns are computed
+	// before the BEFORE triggers run and again after all of them ran, since the triggers may change the columns they
+	// depend on.
 	GeneratedColumns []sql.Expression
 }
 
