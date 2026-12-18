@@ -57,7 +57,7 @@ func (r *Reverse) Eval(
 		return nil, err
 	}
 
-	v, _, err = types.LongText.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, r.Child.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +165,7 @@ func (r *Repeat) Eval(
 		return nil, err
 	}
 
-	str, _, err = types.LongText.Convert(ctx, str)
+	str, _, err = types.TypeAwareConversion(ctx, str, r.LeftChild.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +273,7 @@ func (r *Replace) Eval(
 		return nil, err
 	}
 
-	str, _, err = types.LongText.Convert(ctx, str)
+	str, _, err = types.TypeAwareConversion(ctx, str, r.str.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +283,7 @@ func (r *Replace) Eval(
 		return nil, err
 	}
 
-	fromStr, _, err = types.LongText.Convert(ctx, fromStr)
+	fromStr, _, err = types.TypeAwareConversion(ctx, fromStr, r.fromStr.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +293,7 @@ func (r *Replace) Eval(
 		return nil, err
 	}
 
-	toStr, _, err = types.LongText.Convert(ctx, toStr)
+	toStr, _, err = types.TypeAwareConversion(ctx, toStr, r.toStr.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
