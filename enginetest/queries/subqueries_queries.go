@@ -65,6 +65,109 @@ var SubqueriesScriptTests = []ScriptTest{
 				Query:    "SELECT pk FROM in_alias_a WHERE (pk, v) IN (SELECT v + 1 AS u, v + 1 AS w FROM in_alias_b) ORDER BY pk;",
 				Expected: []sql.Row{{1}, {2}},
 			},
+			{
+				// ORMs alias columns to their own names
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT in_alias_b.pk AS pk FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk NOT IN (SELECT in_alias_b.pk AS pk FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{4}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT b1.v + b2.v AS x FROM in_alias_b b1 JOIN in_alias_b b2 ON b1.pk = b2.pk) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {2}},
+			},
+			{
+				// the subquery returns a NULL, so NOT IN matches no row
+				Query:    "SELECT pk FROM in_alias_a WHERE pk NOT IN (SELECT b1.v + b2.v AS x FROM in_alias_b b1 JOIN in_alias_b b2 ON b1.pk = b2.pk) ORDER BY pk;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT 1 AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
+		// Inlining an outer alias into a subquery copies the alias's column id, so the outer query and the subquery can
+		// both have a column with that id. References resolve to the column closest to their scope.
+		Name: "subqueries that reference an outer alias",
+		SetUpScript: []string{
+			"CREATE TABLE outer_alias_a (pk INT PRIMARY KEY, v INT);",
+			"CREATE TABLE outer_alias_b (pk INT PRIMARY KEY, v INT);",
+			"INSERT INTO outer_alias_a VALUES (0, 10), (1, 11), (2, 12);",
+			"INSERT INTO outer_alias_b VALUES (0, 0), (1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT pk + 1 AS z, (SELECT z FROM outer_alias_b ORDER BY z LIMIT 1) FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, 3}},
+			},
+			{
+				Query:    "SELECT pk + 1 AS z, (SELECT DISTINCT z FROM outer_alias_b) AS q FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, 3}},
+			},
+			{
+				Query:    "SELECT pk + 1 AS z, (SELECT z2 FROM (SELECT z AS z2 FROM outer_alias_b) s LIMIT 1) AS q FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, 3}},
+			},
+			{
+				Query:    "SELECT pk + 1 AS z, (SELECT z FROM outer_alias_b UNION SELECT z FROM outer_alias_b) AS q FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, 3}},
+			},
+			{
+				Query:    "SELECT pk + 1 AS z, v AS w, (SELECT w + z FROM outer_alias_b WHERE outer_alias_b.pk = 0) AS q FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 10, 11}, {2, 11, 13}, {3, 12, 15}},
+			},
+			{
+				Query:    "SELECT COUNT(*) AS c, (SELECT c FROM outer_alias_b LIMIT 1) FROM outer_alias_a;",
+				Expected: []sql.Row{{3, 3}},
+			},
+			{
+				// TODO: inlining only replaces references in the subquery's projections, so the TopN still references
+				//  the outer alias, which is not in the subquery's scope
+				Skip:     true,
+				Query:    "SELECT pk + 1 AS z, (SELECT z FROM outer_alias_b ORDER BY z LIMIT 1) AS q FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, 3}},
+			},
+		},
+	},
+	{
+		// Expressions without an alias, such as COUNT(*), get an unreferencable alias, which must stay unreferencable
+		// after rules such as replaceCountStar rewrite its child.
+		Name: "unaliased expressions rewritten by analyzer rules",
+		SetUpScript: []string{
+			"CREATE TABLE unaliased_a (pk INT PRIMARY KEY, v INT);",
+			"CREATE TABLE unaliased_b (pk INT PRIMARY KEY, v INT);",
+			"INSERT INTO unaliased_a VALUES (0, 0), (1, 1), (2, 1);",
+			"INSERT INTO unaliased_b VALUES (0, 0), (1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COUNT(*), (SELECT COUNT(*) FROM unaliased_b) FROM unaliased_a;",
+				Expected: []sql.Row{{3, 2}},
+			},
+			{
+				Query:    "SELECT COUNT(*), (SELECT COUNT(*) FROM unaliased_b WHERE unaliased_b.pk < 1) FROM unaliased_a;",
+				Expected: []sql.Row{{3, 1}},
+			},
+			{
+				Query:    "SELECT pk, (SELECT COUNT(*) FROM unaliased_b WHERE unaliased_b.v = unaliased_a.v) FROM unaliased_a ORDER BY pk;",
+				Expected: []sql.Row{{0, 1}, {1, 1}, {2, 1}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM unaliased_a HAVING COUNT(*) > (SELECT COUNT(*) FROM unaliased_b);",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				Query:    "SELECT v, COUNT(*) FROM unaliased_a GROUP BY v HAVING COUNT(*) = (SELECT COUNT(*) FROM unaliased_b) ORDER BY v;",
+				Expected: []sql.Row{{1, 2}},
+			},
+			{
+				Query:    "WITH RECURSIVE cte (n, d) AS (SELECT 0, 0 UNION ALL SELECT n + 1, d + 2 FROM cte WHERE n < 3) SELECT n, d, (SELECT COUNT(*) FROM unaliased_b WHERE unaliased_b.pk < cte.n) FROM cte ORDER BY n;",
+				Expected: []sql.Row{{0, 0, 0}, {1, 2, 1}, {2, 4, 2}, {3, 6, 2}},
+			},
 		},
 	},
 	{

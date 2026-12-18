@@ -19,99 +19,105 @@ package queries
 var PlanTests = []QueryPlanTest{
 	{
 		Query: `select * from xy where x in (select u as z from uv)`,
-		ExpectedPlan: "Filter\n" +
-			" ├─ InSubquery\n" +
-			" │   ├─ left: xy.x:0!null\n" +
-			" │   └─ right: Subquery\n" +
-			" │       ├─ cacheable: true\n" +
-			" │       ├─ alias-string: select u as z from uv\n" +
-			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.u:2!null->z:5]\n" +
-			" │           └─ Table\n" +
-			" │               ├─ name: uv\n" +
-			" │               ├─ columns: [u]\n" +
-			" │               ├─ colSet: (3)\n" +
-			" │               └─ tableId: 2\n" +
-			" └─ ProcessTable\n" +
-			"     └─ Table\n" +
-			"         ├─ name: xy\n" +
-			"         └─ columns: [x y]\n" +
+		ExpectedPlan: "Project\n" +
+			" ├─ columns: [xy.x:1!null, xy.y:2]\n" +
+			" └─ LookupJoin\n" +
+			"     ├─ Distinct\n" +
+			"     │   └─ Project\n" +
+			"     │       ├─ columns: [uv.u:0!null->z:5]\n" +
+			"     │       └─ ProcessTable\n" +
+			"     │           └─ Table\n" +
+			"     │               ├─ name: uv\n" +
+			"     │               └─ columns: [u v]\n" +
+			"     └─ IndexedTableAccess(xy)\n" +
+			"         ├─ index: [xy.x]\n" +
+			"         ├─ keys: [z:0!null]\n" +
+			"         ├─ colSet: (1,2)\n" +
+			"         ├─ tableId: 1\n" +
+			"         └─ Table\n" +
+			"             ├─ name: xy\n" +
+			"             └─ columns: [x y]\n" +
 			"",
-		ExpectedEstimates: "Filter\n" +
-			" ├─ InSubquery\n" +
-			" │   ├─ left: xy.x\n" +
-			" │   └─ right: Subquery\n" +
-			" │       ├─ cacheable: true\n" +
-			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.u as z]\n" +
-			" │           └─ Table\n" +
-			" │               ├─ name: uv\n" +
-			" │               └─ columns: [u]\n" +
-			" └─ Table\n" +
-			"     └─ name: xy\n" +
+		ExpectedEstimates: "Project\n" +
+			" ├─ columns: [xy.x, xy.y]\n" +
+			" └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
+			"     ├─ Distinct\n" +
+			"     │   └─ Project\n" +
+			"     │       ├─ columns: [uv.u as z]\n" +
+			"     │       └─ Table\n" +
+			"     │           └─ name: uv\n" +
+			"     └─ IndexedTableAccess(xy)\n" +
+			"         ├─ index: [xy.x]\n" +
+			"         └─ keys: z\n" +
 			"",
-		ExpectedAnalysis: "Filter\n" +
-			" ├─ InSubquery\n" +
-			" │   ├─ left: xy.x\n" +
-			" │   └─ right: Subquery\n" +
-			" │       ├─ cacheable: true\n" +
-			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.u as z]\n" +
-			" │           └─ Table\n" +
-			" │               ├─ name: uv\n" +
-			" │               └─ columns: [u]\n" +
-			" └─ Table\n" +
-			"     └─ name: xy\n" +
+		ExpectedAnalysis: "Project\n" +
+			" ├─ columns: [xy.x, xy.y]\n" +
+			" └─ LookupJoin (estimated cost=13.338 rows=4) (actual rows=4 loops=1)\n" +
+			"     ├─ Distinct\n" +
+			"     │   └─ Project\n" +
+			"     │       ├─ columns: [uv.u as z]\n" +
+			"     │       └─ Table\n" +
+			"     │           └─ name: uv\n" +
+			"     └─ IndexedTableAccess(xy)\n" +
+			"         ├─ index: [xy.x]\n" +
+			"         └─ keys: z\n" +
 			"",
 	},
 	{
 		Query: `select * from xy where x not in (select u as z from uv)`,
-		ExpectedPlan: "Filter\n" +
-			" ├─ NOT\n" +
-			" │   └─ InSubquery\n" +
-			" │       ├─ left: xy.x:0!null\n" +
-			" │       └─ right: Subquery\n" +
-			" │           ├─ cacheable: true\n" +
-			" │           ├─ alias-string: select u as z from uv\n" +
-			" │           └─ Project\n" +
-			" │               ├─ columns: [uv.u:2!null->z:5]\n" +
-			" │               └─ Table\n" +
-			" │                   ├─ name: uv\n" +
-			" │                   ├─ columns: [u]\n" +
-			" │                   ├─ colSet: (3)\n" +
-			" │                   └─ tableId: 2\n" +
-			" └─ ProcessTable\n" +
-			"     └─ Table\n" +
-			"         ├─ name: xy\n" +
-			"         └─ columns: [x y]\n" +
+		ExpectedPlan: "Project\n" +
+			" ├─ columns: [xy.x:0!null, xy.y:1]\n" +
+			" └─ Filter\n" +
+			"     ├─ z:2!null IS NULL\n" +
+			"     └─ LeftOuterHashJoinExcludingNulls\n" +
+			"         ├─ Eq\n" +
+			"         │   ├─ xy.x:0!null\n" +
+			"         │   └─ z:2!null\n" +
+			"         ├─ ProcessTable\n" +
+			"         │   └─ Table\n" +
+			"         │       ├─ name: xy\n" +
+			"         │       └─ columns: [x y]\n" +
+			"         └─ HashLookup\n" +
+			"             ├─ left-key: TUPLE(xy.x:0!null)\n" +
+			"             ├─ right-key: TUPLE(z:0!null)\n" +
+			"             └─ Project\n" +
+			"                 ├─ columns: [uv.u:0!null->z:5]\n" +
+			"                 └─ ProcessTable\n" +
+			"                     └─ Table\n" +
+			"                         ├─ name: uv\n" +
+			"                         └─ columns: [u v]\n" +
 			"",
-		ExpectedEstimates: "Filter\n" +
-			" ├─ (NOT(InSubquery\n" +
-			" │   ├─ left: xy.x\n" +
-			" │   └─ right: Subquery\n" +
-			" │       ├─ cacheable: true\n" +
-			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.u as z]\n" +
-			" │           └─ Table\n" +
-			" │               ├─ name: uv\n" +
-			" │               └─ columns: [u]\n" +
-			" │  ))\n" +
-			" └─ Table\n" +
-			"     └─ name: xy\n" +
+		ExpectedEstimates: "Project\n" +
+			" ├─ columns: [xy.x, xy.y]\n" +
+			" └─ Filter\n" +
+			"     ├─ z IS NULL\n" +
+			"     └─ LeftOuterHashJoinExcludingNulls (estimated cost=1032.000 rows=1000)\n" +
+			"         ├─ (xy.x = z)\n" +
+			"         ├─ Table\n" +
+			"         │   └─ name: xy\n" +
+			"         └─ HashLookup\n" +
+			"             ├─ left-key: (xy.x)\n" +
+			"             ├─ right-key: (z)\n" +
+			"             └─ Project\n" +
+			"                 ├─ columns: [uv.u as z]\n" +
+			"                 └─ Table\n" +
+			"                     └─ name: uv\n" +
 			"",
-		ExpectedAnalysis: "Filter\n" +
-			" ├─ (NOT(InSubquery\n" +
-			" │   ├─ left: xy.x\n" +
-			" │   └─ right: Subquery\n" +
-			" │       ├─ cacheable: true\n" +
-			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.u as z]\n" +
-			" │           └─ Table\n" +
-			" │               ├─ name: uv\n" +
-			" │               └─ columns: [u]\n" +
-			" │  ))\n" +
-			" └─ Table\n" +
-			"     └─ name: xy\n" +
+		ExpectedAnalysis: "Project\n" +
+			" ├─ columns: [xy.x, xy.y]\n" +
+			" └─ Filter\n" +
+			"     ├─ z IS NULL\n" +
+			"     └─ LeftOuterHashJoinExcludingNulls (estimated cost=1032.000 rows=1000) (actual rows=4 loops=1)\n" +
+			"         ├─ (xy.x = z)\n" +
+			"         ├─ Table\n" +
+			"         │   └─ name: xy\n" +
+			"         └─ HashLookup\n" +
+			"             ├─ left-key: (xy.x)\n" +
+			"             ├─ right-key: (z)\n" +
+			"             └─ Project\n" +
+			"                 ├─ columns: [uv.u as z]\n" +
+			"                 └─ Table\n" +
+			"                     └─ name: uv\n" +
 			"",
 	},
 	{
