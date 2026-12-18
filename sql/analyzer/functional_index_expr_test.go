@@ -19,8 +19,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dolthub/go-mysql-server/memory"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/expression/function"
+	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -76,4 +79,53 @@ func TestExpressionsEquivalent_NonStringOperator(t *testing.T) {
 		"same operator and same children should be equivalent")
 	require.False(t, expressionsEquivalent(add, mul),
 		"different operator with identical children must NOT be equivalent")
+}
+
+// TestStripTableNamesFromAlterIndex verifies that stripTableNamesFromColumnDefaults removes table
+// qualifiers from both existing generated columns in AlterIndex.TargetSchema and functional index
+// expressions in AlterIndex.Columns.
+func TestStripTableNamesFromAlterIndex(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	qualifiedField := expression.NewGetFieldWithTable(0, 1, types.Text, "db", "items", "name", true)
+	existingLower := function.NewLower(ctx, qualifiedField)
+	existingGen, err := sql.NewColumnDefaultValue(existingLower, types.Text, false, true, true)
+	require.NoError(t, err)
+
+	newLower := function.NewLower(ctx, expression.NewGetFieldWithTable(0, 2, types.Text, "db", "items", "other", true))
+	targetSch := sql.Schema{
+		{Name: "id", Type: types.Int64, Source: "items", PrimaryKey: true},
+		{Name: "name", Type: types.Text, Source: "items", Nullable: true},
+		{Name: "other", Type: types.Text, Source: "items", Nullable: true},
+		{
+			Name:         sql.HiddenSystemColumnName("items_lower_name", 0),
+			Type:         types.Text,
+			Source:       "items",
+			Virtual:      true,
+			HiddenSystem: true,
+			Generated:    existingGen,
+		},
+	}
+
+	db := memory.NewDatabase("db")
+	tbl := memory.NewTable(ctx, db, "items", sql.NewPrimaryKeySchema(targetSch), nil)
+	alterIdx := plan.NewAlterCreateIndex(
+		db,
+		plan.NewResolvedTable(tbl, db, nil),
+		false,
+		"items_lower_other",
+		sql.IndexUsing_BTree,
+		sql.IndexConstraint_Unique,
+		[]sql.IndexColumn{{Expression: newLower}},
+		"",
+		nil,
+	)
+	nodeWithTarget, err := alterIdx.WithTargetSchema(targetSch)
+	require.NoError(t, err)
+
+	out, _, err := stripTableNamesFromColumnDefaults(ctx, nil, nodeWithTarget, nil, nil, nil)
+	require.NoError(t, err)
+
+	stripped := out.(*plan.AlterIndex)
+	require.Equal(t, "(lower(name))", stripped.TargetSchema()[3].Generated.String())
+	require.Equal(t, "lower(other)", stripped.Columns[0].Expression.String())
 }

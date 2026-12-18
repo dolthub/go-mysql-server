@@ -163,6 +163,14 @@ func TestColumnDefaultValueString(t *testing.T) {
 	parsed := statement.(*sqlparser.Select).SelectExprs[0].(*sqlparser.AliasedExpr).Expr
 	require.IsType(t, &sqlparser.NullVal{}, parsed)
 	require.Equal(t, "NULL", explicitNull.Expr.(sql.UnresolvedColumnDefault).ExprString)
+
+	// UnresolvedColumnDefault already stores the serialized form read from storage and must not be
+	// wrapped in another set of parentheses.
+	unresolvedLiteral := sql.NewUnresolvedColumnDefaultValue("'filled'")
+	require.Equal(t, "'filled'", unresolvedLiteral.String())
+
+	unresolvedExpr := sql.NewUnresolvedColumnDefaultValue("((lower(n)))")
+	require.Equal(t, "((lower(n)))", unresolvedExpr.String())
 }
 
 func TestCountDistinctString(t *testing.T) {

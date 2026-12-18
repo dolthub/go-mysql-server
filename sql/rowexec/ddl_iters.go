@@ -1622,23 +1622,30 @@ func stripTableNamesFromGeneratedColumns(ctx *sql.Context, sch sql.Schema) sql.S
 
 // rewriteTable rewrites the table given if required or requested, and returns whether it was rewritten
 func (i *addColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable) (bool, error) {
-	targetSch := i.a.TargetSchema()
-	for _, col := range targetSch {
+	origTargetSch := i.a.TargetSchema()
+	projTargetSch := origTargetSch
+	resolvedForProjections := false
+	for _, col := range origTargetSch {
 		// To correctly update secondary indexes that store values from virtual
 		// generated columns, the generated expression must be resolved.
 		if col.Virtual && col.Generated != nil && !col.Generated.Resolved() {
-			b := planbuilder.NewBuilderForColumnDefaultResolution(ctx, i.b.EngineOverrides)
-			resolved, err := b.ResolveSchemaDefaults(i.a.Db.Name(), rwt.Name(), targetSch)
+			resolved, err := resolveGeneratedColumns(ctx, i.b.EngineOverrides, i.a.Db.Name(), rwt.Name(), origTargetSch)
 			if err != nil {
 				return false, err
 			}
-			targetSch = stripTableNamesFromGeneratedColumns(ctx, resolved)
+			projTargetSch = resolved
+			resolvedForProjections = true
 			break
 		}
 	}
-	newSch, projections, err := addColumnToSchema(ctx, targetSch, i.a.Column(), i.a.Order(ctx))
+	newSch, projections, err := addColumnToSchema(ctx, projTargetSch, i.a.Column(), i.a.Order(ctx))
 	if err != nil {
 		return false, err
+	}
+	// Preserve untouched surviving columns' original Default/Generated/OnUpdate expressions rather
+	// than persisting ad-hoc planbuilder-resolved copies that did not pass through full analysis.
+	if resolvedForProjections {
+		newSch = restoreSurvivingColumnExpressions(newSch, origTargetSch, i.a.Column())
 	}
 
 	oldPkSchema, newPkSchema := sql.SchemaToPrimaryKeySchema(ctx, rwt, rwt.Schema(ctx)), sql.SchemaToPrimaryKeySchema(ctx, rwt, newSch)
@@ -1735,10 +1742,38 @@ func resolveGeneratedColumns(ctx *sql.Context, overrides sql.EngineOverrides, db
 	for _, col := range schema {
 		if col.Generated != nil && !col.Generated.Resolved() {
 			b := planbuilder.NewBuilderForColumnDefaultResolution(ctx, overrides)
-			return b.ResolveSchemaDefaults(dbName, tableName, schema)
+			resolved, err := b.ResolveSchemaDefaults(dbName, tableName, schema)
+			if err != nil {
+				return nil, err
+			}
+			return stripTableNamesFromGeneratedColumns(ctx, resolved), nil
 		}
 	}
 	return schema, nil
+}
+
+// restoreSurvivingColumnExpressions returns a copy of |newSch| where every column that existed in
+// |origSch| (excluding |skipCol|, if non-nil) retains its original Default, Generated, and OnUpdate
+// expressions from |origSch|. This keeps persisted expression text untouched when a rewrite had to
+// resolve generated columns strictly to compute row projections.
+func restoreSurvivingColumnExpressions(newSch, origSch sql.Schema, skipCol *sql.Column) sql.Schema {
+	out := make(sql.Schema, len(newSch))
+	for idx, col := range newSch {
+		if skipCol != nil && col == skipCol {
+			out[idx] = col
+			continue
+		}
+		if origIdx := origSch.IndexOfColName(col.Name); origIdx >= 0 {
+			copied := col.Copy()
+			copied.Default = origSch[origIdx].Default.Copy()
+			copied.Generated = origSch[origIdx].Generated.Copy()
+			copied.OnUpdate = origSch[origIdx].OnUpdate.Copy()
+			out[idx] = copied
+			continue
+		}
+		out[idx] = col
+	}
+	return out
 }
 
 // getColumnExpression returns the expression to use to access |col|, found at position |idx| in the
@@ -2025,18 +2060,24 @@ func (i *dropColumnIter) rewriteTable(ctx *sql.Context, rwt sql.RewritableTable)
 	// The dropped column's generated expression is never evaluated, so don't resolve it. It may not be resolvable, e.g.
 	// a functional index expression stored before subqueries were rejected, and dropping it is how such a table is
 	// repaired.
-	targetSchema := i.d.TargetSchema()
-	if idx := targetSchema.IndexOfColName(i.d.Column); idx >= 0 && targetSchema[idx].Generated != nil {
-		targetSchema = targetSchema.Copy()
-		targetSchema[idx].Generated = nil
+	origTargetSch := i.d.TargetSchema()
+	projTargetSch := origTargetSch
+	if idx := projTargetSch.IndexOfColName(i.d.Column); idx >= 0 && projTargetSch[idx].Generated != nil {
+		projTargetSch = projTargetSch.Copy()
+		projTargetSch[idx].Generated = nil
 	}
-	targetSchema, err := resolveGeneratedColumns(ctx, i.overrides, i.d.Db.Name(), i.alterable.Name(), targetSchema)
+	resolvedTargetSch, err := resolveGeneratedColumns(ctx, i.overrides, i.d.Db.Name(), i.alterable.Name(), projTargetSch)
 	if err != nil {
 		return false, err
 	}
-	newSch, projections, err := dropColumnFromSchema(ctx, targetSchema, i.d.Column, i.alterable.Name())
+	newSch, projections, err := dropColumnFromSchema(ctx, resolvedTargetSch, i.d.Column, i.alterable.Name())
 	if err != nil {
 		return false, err
+	}
+	// Preserve untouched surviving columns' original Default/Generated/OnUpdate expressions when
+	// resolveGeneratedColumns produced a freshly resolved schema for projections.
+	if len(resolvedTargetSch) > 0 && len(projTargetSch) > 0 && &resolvedTargetSch[0] != &projTargetSch[0] {
+		newSch = restoreSurvivingColumnExpressions(newSch, origTargetSch, nil)
 	}
 
 	oldPkSchema, newPkSchema := sql.SchemaToPrimaryKeySchema(ctx, rwt, rwt.Schema(ctx)), sql.SchemaToPrimaryKeySchema(ctx, rwt, newSch)
@@ -2420,10 +2461,19 @@ func (b *BaseBuilder) executeAlterIndex(ctx *sql.Context, n *plan.AlterIndex) er
 			}
 		}
 
-		// The second way to rebuild an index is with a full table rewrite
-		rwt, isRewritable := idxAltTbl.(sql.RewritableTable)
-		if isRewritable && indexCreateRequiresBuild(n) {
-			return rewriteTableForIndexCreate(ctx, b.EngineOverrides, n, table, rwt)
+		// The second way to rebuild an index is with a full table rewrite. Refresh the table from the
+		// database first so rwt.Schema(ctx) reflects any hidden system columns added earlier in this
+		// AlterIndex execution, even for RewritableTables whose CreateIndex does not mutate in place.
+		if _, isRewritable := idxAltTbl.(sql.RewritableTable); isRewritable && indexCreateRequiresBuild(n) {
+			refreshedTable, err := getTableFromDatabase(ctx, n.Db, n.Table)
+			if err != nil {
+				return err
+			}
+			rwt, ok := refreshedTable.(sql.RewritableTable)
+			if !ok {
+				return fmt.Errorf("alter index: refreshed table is not rewritable: %T", refreshedTable)
+			}
+			return rewriteTableForIndexCreate(ctx, b.EngineOverrides, n, refreshedTable, rwt)
 		}
 
 		return nil
@@ -2795,17 +2845,19 @@ func assignColumnIndexes(ctx *sql.Context, e sql.Expression, schema sql.Schema) 
 }
 
 func rewriteTableForIndexCreate(ctx *sql.Context, overrides sql.EngineOverrides, n *plan.AlterIndex, table sql.Table, rwt sql.RewritableTable) error {
-	targetSchema := n.TargetSchema()
-	isVirtual := table.Schema(ctx).HasVirtualColumns()
-	resolvedTargetSchema := targetSchema
+	// Index creation does not modify column definitions, so pass the table's current persisted schema
+	// through RewriteInserter unchanged and resolve virtual columns only for row projections.
+	tableSchema := rwt.Schema(ctx)
+	isVirtual := tableSchema.HasVirtualColumns()
+	resolvedTargetSchema := tableSchema
 	if isVirtual {
 		var err error
-		resolvedTargetSchema, err = resolveGeneratedColumns(ctx, overrides, n.Db.Name(), table.Name(), targetSchema)
+		resolvedTargetSchema, err = resolveGeneratedColumns(ctx, overrides, n.Db.Name(), table.Name(), tableSchema)
 		if err != nil {
 			return err
 		}
 	}
-	sch := sql.SchemaToPrimaryKeySchema(ctx, table, targetSchema)
+	sch := sql.SchemaToPrimaryKeySchema(ctx, table, tableSchema)
 	inserter, err := rwt.RewriteInserter(ctx, sch, sch, nil, nil, n.Columns)
 	if err != nil {
 		return err

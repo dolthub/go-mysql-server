@@ -195,11 +195,38 @@ func TestResolveGeneratedColumnsForIndexRewrite(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, schema[1].Generated.Resolved())
 	require.True(t, resolved[1].Generated.Resolved())
+	require.Equal(t, "(lower(fruit))", resolved[1].Generated.String())
 
 	projections := virtualTableProjections(ctx, resolved, "fruits")
 	row, err := ProjectRow(ctx, projections, sql.Row{"Apple"})
 	require.NoError(t, err)
 	require.Equal(t, sql.Row{"Apple", "apple"}, row)
+}
+
+// TestRestoreSurvivingColumnExpressions verifies that surviving columns keep their original
+// persisted Default/Generated/OnUpdate expressions after an ad-hoc resolution for row projections.
+func TestRestoreSurvivingColumnExpressions(t *testing.T) {
+	varchar20 := types.MustCreateStringWithDefaults(sqltypes.VarChar, 20)
+	origDefault := sql.NewUnresolvedColumnDefaultValue("'filled'")
+	origGenerated := sql.NewUnresolvedColumnDefaultValue("((lower(name)))")
+	origSchema := sql.Schema{
+		{Name: "name", Type: varchar20, Source: "items", Default: origDefault},
+		{Name: "lower_name", Type: varchar20, Source: "items", Virtual: true, HiddenSystem: true, Generated: origGenerated},
+	}
+
+	resolvedDefault := mustDefault(expression.NewLiteral("filled", varchar20), varchar20, false, true, true)
+	resolvedGenerated := mustDefault(expression.NewGetFieldWithTable(0, 0, varchar20, "db", "items", "name", true), varchar20, false, true, true)
+	addedCol := &sql.Column{Name: "added", Type: varchar20, Source: "items", Default: resolvedDefault}
+	rewrittenSchema := sql.Schema{
+		{Name: "name", Type: varchar20, Source: "items", Default: resolvedDefault},
+		{Name: "lower_name", Type: varchar20, Source: "items", Virtual: true, HiddenSystem: true, Generated: resolvedGenerated},
+		addedCol,
+	}
+
+	restored := restoreSurvivingColumnExpressions(rewrittenSchema, origSchema, addedCol)
+	require.Equal(t, "'filled'", restored[0].Default.String())
+	require.Equal(t, "((lower(name)))", restored[1].Generated.String())
+	require.Same(t, addedCol, restored[2])
 }
 
 func TestModifyColumnInSchema(t *testing.T) {
