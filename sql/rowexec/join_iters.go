@@ -626,7 +626,7 @@ func newLateralJoinIter(ctx *sql.Context, b sql.NodeExecBuilder, j *plan.JoinNod
 }
 
 func (i *lateralJoinIterator) buildSecondary(ctx *sql.Context) error {
-	prepended, _, err := transform.Node(ctx, i.secondaryProvider, plan.PrependRowInPlan(i.primaryRow[i.parentLen:], true))
+	prepended, _, err := transform.Node(ctx, i.secondaryProvider, plan.PrependRowInPlan(i.primaryRow[i.parentLen:], false))
 	if err != nil {
 		return err
 	}

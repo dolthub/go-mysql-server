@@ -109,11 +109,15 @@ func deleteToTruncate(ctx *sql.Context, a *Analyzer, deletePlan *plan.DeleteFrom
 		return deletePlan, transform.SameTree, nil
 	}
 
-	triggers, err := loadTriggersFromDb(ctx, a, targetDb, false)
+	triggers, err := loadTriggersFromDb(ctx, a, targetDb, true)
 	if err != nil {
 		return nil, transform.SameTree, err
 	}
 	for _, trigger := range triggers {
+		if trigger.Table == nil {
+			// A trigger that can't be loaded might be an ON DELETE trigger on this table.
+			return deletePlan, transform.SameTree, nil
+		}
 		if trigger.TriggerEvent != sqlparser.DeleteStr {
 			continue
 		}

@@ -16,6 +16,7 @@ package analyzer
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dolthub/vitess/go/vt/sqlparser"
@@ -237,22 +238,30 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 			sqlMode := sql.NewSqlModeFromString(trigger.SqlMode)
 			b.SetParserOptions(sqlMode.ParserOptions())
 			// Building a trigger resolves its table, which costs far more than parsing it, so the triggers of other
-			// tables and events are skipped on their parse trees. A trigger that doesn't parse is skipped, as the build
-			// below would skip it.
+			// tables and events are skipped on their parse trees. A trigger that doesn't parse might be on any table,
+			// so it fails every statement that might fire a trigger of this database.
 			table, event, isTrigger, err := b.TriggerTarget(trigger.CreateStatement)
-			if err != nil || isTrigger && (!stringContains(affectedTables, table) || !fires(event)) {
+			if err == nil && !isTrigger {
+				err = sql.ErrTriggerCreateStatementInvalid.New(trigger.CreateStatement)
+			}
+			if err != nil {
+				return nil, transform.SameTree, errorInTrigger(trigger, err)
+			}
+			if !stringContains(affectedTables, table) || !fires(event) {
 				continue
 			}
+			// A trigger is bound in its own database, whatever the session's current database is.
 			b.TriggerCtx().LoadOnly = true
+			b.SetCurrentDatabase(database)
 			parsedTrigger, _, _, _, err = b.Parse(trigger.CreateStatement, nil, false)
 			b.Reset()
 			if err != nil {
-				continue
+				return nil, transform.SameTree, errorInTrigger(trigger, err)
 			}
 
 			ct, ok := parsedTrigger.(*plan.CreateTrigger)
 			if !ok {
-				continue
+				return nil, transform.SameTree, errorInTrigger(trigger, sql.ErrTriggerCreateStatementInvalid.New(trigger.CreateStatement))
 			}
 
 			var triggerTable string
@@ -265,17 +274,18 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 				// first pass does not parse the trigger body and is only so we know whether trigger is relevant
 				b.SetParserOptions(sqlMode.ParserOptions())
 				b.TriggerCtx().Call = true
+				b.SetCurrentDatabase(database)
 				// TODO: We only need to parse the body here since the other info from the create trigger statement have
 				// already been parsed.
 				parsedTrigger, _, _, _, err = b.Parse(trigger.CreateStatement, nil, false)
 				b.Reset()
 				if err != nil {
-					return nil, transform.SameTree, err
+					return nil, transform.SameTree, errorInTrigger(trigger, err)
 				}
 
 				ct, ok := parsedTrigger.(*plan.CreateTrigger)
 				if !ok {
-					return nil, transform.SameTree, sql.ErrTriggerCreateStatementInvalid.New(trigger.CreateStatement)
+					return nil, transform.SameTree, errorInTrigger(trigger, sql.ErrTriggerCreateStatementInvalid.New(trigger.CreateStatement))
 				}
 
 				transform.InspectWithOpaque(ctx, ct.Body, func(ctx *sql.Context, n sql.Node) bool {
@@ -306,6 +316,16 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 
 	if len(affectedTriggers) == 0 {
 		return n, transform.SameTree, nil
+	}
+
+	for _, trigger := range affectedTriggers {
+		if trigger.TriggerOrder == nil {
+			continue
+		}
+		ref := trigger.TriggerOrder.OtherTriggerName
+		if !slices.ContainsFunc(affectedTriggers, func(t *plan.CreateTrigger) bool { return strings.EqualFold(t.TriggerName, ref) }) {
+			return nil, transform.SameTree, sql.ErrReferencedTriggerDoesNotExist.New(ref)
+		}
 	}
 
 	triggers := orderTriggersAndReverseAfter(affectedTriggers)
@@ -614,6 +634,15 @@ func orderTriggersAndReverseAfter(triggers []*plan.CreateTrigger) []*plan.Create
 	}
 
 	return append(beforeTriggers, afterTriggers...)
+}
+
+// errorInTrigger returns |err|, which loading |trigger| returned, as an error that names the trigger. A trigger that
+// doesn't parse is error 1710; any other error keeps its own kind and code.
+func errorInTrigger(trigger sql.TriggerDefinition, err error) error {
+	if sql.ErrSyntaxError.Is(err) || sql.ErrTriggerCreateStatementInvalid.Is(err) {
+		return sql.ErrErrorInTriggerBody.New(trigger.Name, err.Error())
+	}
+	return sql.ErrInTrigger.Wrap(err, trigger.Name)
 }
 
 func triggerEventsMatch(event plan.TriggerEvent, event2 string) bool {

@@ -50,47 +50,48 @@ func _() {
 	_ = x[pushFiltersId-39]
 	_ = x[applyIndexesFromOuterScopeId-40]
 	_ = x[pruneTablesId-41]
-	_ = x[assignExecIndexesId-42]
-	_ = x[inlineSubqueryAliasRefsId-43]
-	_ = x[eraseProjectionId-44]
-	_ = x[flattenDistinctId-45]
-	_ = x[replaceMinMaxId-46]
-	_ = x[replaceIdxSortId-47]
-	_ = x[insertTopNId-48]
-	_ = x[replaceIdxOrderByDistanceId-49]
-	_ = x[applyHashInId-50]
-	_ = x[resolveInsertRowsId-51]
-	_ = x[applyTriggersId-52]
-	_ = x[applyProceduresId-53]
-	_ = x[assignRoutinesId-54]
-	_ = x[modifyUpdateExprsForJoinId-55]
-	_ = x[applyForeignKeysId-56]
-	_ = x[interpreterId-57]
-	_ = x[validateResolvedId-58]
-	_ = x[validateOrderById-59]
-	_ = x[validateSchemaSourceId-60]
-	_ = x[validateIndexCreationId-61]
-	_ = x[ValidateOperandsId-62]
-	_ = x[validateIntervalUsageId-63]
-	_ = x[validateSubqueryColumnsId-64]
-	_ = x[validateUnionSchemasMatchId-65]
-	_ = x[validateAggregationsId-66]
-	_ = x[validateDeleteFromId-67]
-	_ = x[cacheSubqueryAliasesInJoinsId-68]
-	_ = x[QuoteDefaultColumnValueNamesId-69]
-	_ = x[TrackProcessId-70]
-	_ = x[engineOverridesId-71]
-	_ = x[pullUpSortId-72]
+	_ = x[expandSetReturningFunctionsId-42]
+	_ = x[assignExecIndexesId-43]
+	_ = x[inlineSubqueryAliasRefsId-44]
+	_ = x[eraseProjectionId-45]
+	_ = x[flattenDistinctId-46]
+	_ = x[replaceMinMaxId-47]
+	_ = x[replaceIdxSortId-48]
+	_ = x[replaceLimitSortId-49]
+	_ = x[replaceIdxOrderByDistanceId-50]
+	_ = x[applyHashInId-51]
+	_ = x[resolveInsertRowsId-52]
+	_ = x[applyTriggersId-53]
+	_ = x[applyProceduresId-54]
+	_ = x[assignRoutinesId-55]
+	_ = x[modifyUpdateExprsForJoinId-56]
+	_ = x[applyForeignKeysId-57]
+	_ = x[interpreterId-58]
+	_ = x[validateResolvedId-59]
+	_ = x[validateOrderById-60]
+	_ = x[validateSchemaSourceId-61]
+	_ = x[validateIndexCreationId-62]
+	_ = x[ValidateOperandsId-63]
+	_ = x[validateIntervalUsageId-64]
+	_ = x[validateSubqueryColumnsId-65]
+	_ = x[validateUnionSchemasMatchId-66]
+	_ = x[validateAggregationsId-67]
+	_ = x[validateDeleteFromId-68]
+	_ = x[cacheSubqueryAliasesInJoinsId-69]
+	_ = x[QuoteDefaultColumnValueNamesId-70]
+	_ = x[TrackProcessId-71]
+	_ = x[engineOverridesId-72]
+	_ = x[pullUpSortId-73]
 }
 
-const _RuleId_name = "applyDefaultSelectLimitvalidateOffsetAndLimitvalidateStarExpressionsvalidateCreateTablevalidateAlterTablevalidateExprSemloadStoredProceduresvalidateDropTablesresolveDropConstraintvalidateDropConstraintresolveCreateSelectresolveSubqueriesresolveUnionsvalidateColumnDefaultsvalidateCreateTriggervalidateReadOnlyDatabasevalidateReadOnlyTransactionvalidateDatabaseSetvalidatePrivilegesvalidateGroupByflattenTableAliasespushdownSubqueryAliasFiltersreplaceSubqueriesvalidateCheckConstraintsreplaceCountStarreplaceCrossJoinssimplifyFilterspushNotFiltersvalidateNoHiddenSystemColumnshoistOutOfScopeFiltersunnestInSubqueriesunnestExistsSubqueriesfinalizeSubqueriesfinalizeUnionsloadTriggersprocessTruncateResolveAlterColumnstripTableNamesFromColumnDefaultsoptimizeJoinspushFiltersapplyIndexesFromOuterScopepruneTablesassignExecIndexesinlineSubqueryAliasRefseraseProjectionflattenDistinctreplaceSortedMinMaxreplaceIdxSortinsertTopNNodesreplaceIdxOrderByDistanceapplyHashInresolveInsertRowsapplyTriggersapplyProceduresassignRoutinesmodifyUpdateExprsForJoinapplyForeignKeysinterpretervalidateResolvedvalidateOrderByvalidateSchemaSourcevalidateIndexCreationvalidateOperandsvalidateIntervalUsagevalidateSubqueryColumnsvalidateUnionSchemasMatchvalidateAggregationsvalidateDeleteFromcacheSubqueryAliasesInJoinsquoteDefaultColumnValueNamestrackProcessengineOverridespullUpSort"
+const _RuleId_name = "applyDefaultSelectLimitvalidateOffsetAndLimitvalidateStarExpressionsvalidateCreateTablevalidateAlterTablevalidateExprSemloadStoredProceduresvalidateDropTablesresolveDropConstraintvalidateDropConstraintresolveCreateSelectresolveSubqueriesresolveUnionsvalidateColumnDefaultsvalidateCreateTriggervalidateReadOnlyDatabasevalidateReadOnlyTransactionvalidateDatabaseSetvalidatePrivilegesvalidateGroupByflattenTableAliasespushdownSubqueryAliasFiltersreplaceSubqueriesvalidateCheckConstraintsreplaceCountStarreplaceCrossJoinssimplifyFilterspushNotFiltersvalidateNoHiddenSystemColumnshoistOutOfScopeFiltersunnestInSubqueriesunnestExistsSubqueriesfinalizeSubqueriesfinalizeUnionsloadTriggersprocessTruncateResolveAlterColumnstripTableNamesFromColumnDefaultsoptimizeJoinspushFiltersapplyIndexesFromOuterScopepruneTablesexpandSetReturningFunctionsassignExecIndexesinlineSubqueryAliasRefseraseProjectionflattenDistinctreplaceSortedMinMaxreplaceIdxSortreplaceLimitSortreplaceIdxOrderByDistanceapplyHashInresolveInsertRowsapplyTriggersapplyProceduresassignRoutinesmodifyUpdateExprsForJoinapplyForeignKeysinterpretervalidateResolvedvalidateOrderByvalidateSchemaSourcevalidateIndexCreationvalidateOperandsvalidateIntervalUsagevalidateSubqueryColumnsvalidateUnionSchemasMatchvalidateAggregationsvalidateDeleteFromcacheSubqueryAliasesInJoinsquoteDefaultColumnValueNamestrackProcessengineOverridespullUpSort"
 
-var _RuleId_index = [...]uint16{0, 23, 45, 68, 87, 105, 120, 140, 158, 179, 201, 220, 237, 250, 272, 293, 317, 344, 363, 381, 396, 415, 443, 460, 484, 500, 517, 532, 546, 575, 597, 615, 637, 655, 669, 681, 696, 714, 747, 760, 771, 797, 808, 825, 848, 863, 878, 897, 911, 926, 951, 962, 979, 992, 1007, 1021, 1045, 1061, 1072, 1088, 1103, 1123, 1144, 1160, 1181, 1204, 1229, 1249, 1267, 1294, 1322, 1334, 1349, 1359}
+var _RuleId_index = [...]uint16{0, 23, 45, 68, 87, 105, 120, 140, 158, 179, 201, 220, 237, 250, 272, 293, 317, 344, 363, 381, 396, 415, 443, 460, 484, 500, 517, 532, 546, 575, 597, 615, 637, 655, 669, 681, 696, 714, 747, 760, 771, 797, 808, 835, 852, 875, 890, 905, 924, 938, 954, 979, 990, 1007, 1020, 1035, 1049, 1073, 1089, 1100, 1116, 1131, 1151, 1172, 1188, 1209, 1232, 1257, 1277, 1295, 1322, 1350, 1362, 1377, 1387}
 
 func (i RuleId) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_RuleId_index)-1 {
+	if i < 0 || i > 73 {
 		return "RuleId(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := int64(i) - 0
 	return _RuleId_name[_RuleId_index[idx]:_RuleId_index[idx+1]]
 }

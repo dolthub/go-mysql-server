@@ -17,6 +17,7 @@ package planbuilder
 import (
 	"fmt"
 
+	"github.com/dolthub/vitess/go/sqltypes"
 	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -252,6 +253,9 @@ type columnConversion struct {
 	length int
 	// scale is the DECIMAL scale passed to buildConvert.
 	scale int
+	// integersAsDecimal is set when a DECIMAL target only exists to hold mixed
+	// sign integers. Unlike a real DECIMAL, it joins with a float as DOUBLE.
+	integersAsDecimal bool
 }
 
 // joinSetOpColumns joins the column types across every operand of |root|. It
@@ -294,6 +298,9 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 	for i := range schema {
 		colType := schema[i].Type
 		conv := &cols[i]
+		if types.IsDecimal(colType) {
+			conv.integersAsDecimal = false
+		}
 		if conv.target.Equals(colType) {
 			continue
 		}
@@ -320,10 +327,15 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 			*conv = c
 			continue
 		}
-		c, err := joinSetOpType(ctx, conv.target, colType)
+		target := conv.target
+		if conv.integersAsDecimal && types.IsDecimal(target) && types.IsFloat(colType) {
+			target = types.Int64
+		}
+		c, err := joinSetOpType(ctx, target, colType)
 		if err != nil {
 			return err
 		}
+		c.integersAsDecimal = c.integersAsDecimal || conv.integersAsDecimal
 		*conv = c
 	}
 	return nil
@@ -392,6 +404,14 @@ func joinSetOpType(ctx *sql.Context, l, r sql.Type) (columnConversion, error) {
 	kind := expression.GetConvertToType(l, r)
 	hasFloat := types.IsFloat(l) || types.IsFloat(r)
 
+	integersAsDecimal := kind == expression.ConvertToSigned && isMixedSignBigintUnsigned(l, r)
+	if integersAsDecimal {
+		// CAST AS SIGNED would wrap BIGINT UNSIGNED values above MaxInt64 (e.g.
+		// 18446744073709551615 becomes -1). MySQL combines BIGINT UNSIGNED with
+		// a signed integer as DECIMAL(20,0), which holds both ranges.
+		kind = expression.ConvertToDecimal
+	}
+
 	if kind == expression.ConvertToChar && types.IsNumber(l) && types.IsNumber(r) && hasFloat {
 		// Combine floats with other numbers as DOUBLE instead of strings.
 		// DECIMAL and float stay DECIMAL because SUM of integers returns float.
@@ -404,10 +424,11 @@ func joinSetOpType(ctx *sql.Context, l, r sql.Type) (columnConversion, error) {
 			return columnConversion{}, err
 		}
 		return columnConversion{
-			target: dt,
-			kind:   kind,
-			length: int(dt.Precision()),
-			scale:  int(dt.Scale()),
+			target:            dt,
+			kind:              kind,
+			length:            int(dt.Precision()),
+			scale:             int(dt.Scale()),
+			integersAsDecimal: integersAsDecimal,
 		}, nil
 	}
 	joined, err := expression.CreateConvertType(kind, 0, 0)
@@ -415,4 +436,13 @@ func joinSetOpType(ctx *sql.Context, l, r sql.Type) (columnConversion, error) {
 		return columnConversion{}, err
 	}
 	return columnConversion{target: joined, kind: kind}, nil
+}
+
+// isMixedSignBigintUnsigned returns whether one of |l| and |r| is BIGINT
+// UNSIGNED and the other is a signed integer type.
+func isMixedSignBigintUnsigned(l, r sql.Type) bool {
+	isBigintUnsigned := func(t sql.Type) bool {
+		return types.IsInteger(t) && t.Type() == sqltypes.Uint64
+	}
+	return (isBigintUnsigned(l) && types.IsSigned(r)) || (isBigintUnsigned(r) && types.IsSigned(l))
 }

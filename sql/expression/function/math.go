@@ -40,6 +40,7 @@ type Rand struct {
 
 var _ sql.Expression = (*Rand)(nil)
 var _ sql.NonDeterministicExpression = (*Rand)(nil)
+var _ sql.VolatileExpression = (*Rand)(nil)
 var _ sql.FunctionExpression = (*Rand)(nil)
 var _ sql.CollationCoercible = (*Rand)(nil)
 
@@ -77,6 +78,11 @@ func (*Rand) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID,
 // IsNonDeterministic implements sql.NonDeterministicExpression
 func (r *Rand) IsNonDeterministic() bool {
 	return r.Child == nil
+}
+
+// IsVolatile implements [sql.VolatileExpression].
+func (r *Rand) IsVolatile() bool {
+	return r.IsNonDeterministic()
 }
 
 // IsNullable implements sql.Expression

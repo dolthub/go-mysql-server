@@ -111,7 +111,12 @@ func (b *BaseBuilder) buildShowWarnings(ctx *sql.Context, n plan.ShowWarnings, r
 }
 
 func (b *BaseBuilder) buildShowProcessList(ctx *sql.Context, n *plan.ShowProcessList, row sql.Row) (sql.RowIter, error) {
-	processes := ctx.ProcessList.Processes()
+	var processes []sql.Process
+	for _, proc := range ctx.ProcessList.Processes() {
+		if n.ShowAll || sql.ProcessOwnedBy(ctx, proc) {
+			processes = append(processes, proc)
+		}
+	}
 	var rows = make([]sql.Row, len(processes))
 
 	for i, proc := range processes {
@@ -333,6 +338,43 @@ func (b *BaseBuilder) buildShowCreateProcedure(ctx *sql.Context, n *plan.ShowCre
 		}
 		return nil, sql.ErrStoredProcedureDoesNotExist.New(n.ProcedureName)
 	}
+}
+
+func (b *BaseBuilder) buildShowCreateFunction(ctx *sql.Context, n *plan.ShowCreateFunction, row sql.Row) (sql.RowIter, error) {
+	characterSetClient, err := ctx.GetSessionVariable(ctx, "character_set_client")
+	if err != nil {
+		return nil, err
+	}
+	collationConnection, err := ctx.GetSessionVariable(ctx, "collation_connection")
+	if err != nil {
+		return nil, err
+	}
+	collationServer, err := ctx.GetSessionVariable(ctx, "collation_server")
+	if err != nil {
+		return nil, err
+	}
+
+	funcDb, ok := n.Database().(sql.StoredFunctionDatabase)
+	if !ok {
+		return nil, sql.ErrStoredFunctionsNotSupported.New(n.Database().Name())
+	}
+
+	fn, found, err := funcDb.GetStoredFunction(ctx, n.FunctionName)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, sql.ErrStoredFunctionDoesNotExist.New(fmt.Sprintf("%s.%s", n.Database().Name(), n.FunctionName))
+	}
+
+	return sql.RowsToRowIter(sql.Row{
+		fn.Name,             // Function
+		fn.SqlMode,          // sql_mode
+		fn.CreateStatement,  // Create Function
+		characterSetClient,  // character_set_client
+		collationConnection, // collation_connection
+		collationServer,     // Database Collation
+	}), nil
 }
 
 func (b *BaseBuilder) buildShowCreateDatabase(ctx *sql.Context, n *plan.ShowCreateDatabase, row sql.Row) (sql.RowIter, error) {

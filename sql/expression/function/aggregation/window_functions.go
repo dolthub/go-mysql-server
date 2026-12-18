@@ -33,6 +33,7 @@ var _ sql.WindowFunction = (*MinAgg)(nil)
 var _ sql.WindowFunction = (*AvgAgg)(nil)
 var _ sql.WindowFunction = (*LastAgg)(nil)
 var _ sql.WindowFunction = (*FirstAgg)(nil)
+var _ sql.WindowFunction = (*NthValueAgg)(nil)
 var _ sql.WindowFunction = (*CountAgg)(nil)
 var _ sql.WindowFunction = (*GroupConcatAgg)(nil)
 var _ sql.WindowFunction = (*WindowedJSONArrayAgg)(nil)
@@ -40,6 +41,7 @@ var _ sql.WindowFunction = (*WindowedJSONObjectAgg)(nil)
 var _ sql.WindowFunction = (*StdDevPopAgg)(nil)
 var _ sql.WindowFunction = (*VarSampAgg)(nil)
 
+var _ sql.WindowFunction = (*CumeDist)(nil)
 var _ sql.WindowFunction = (*PercentRank)(nil)
 var _ sql.WindowFunction = (*RowNumber)(nil)
 var _ sql.WindowFunction = (*Lag)(nil)
@@ -755,6 +757,65 @@ func (a *FirstAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer
 	return v, nil
 }
 
+type NthValueAgg struct {
+	baseWindowFunction
+	n      int64
+	values map[int]interface{}
+}
+
+func NewNthValueAgg(e sql.Expression, n int64) *NthValueAgg {
+	return &NthValueAgg{
+		baseWindowFunction: newBaseWindowFunction(e),
+		n:                  n,
+	}
+}
+
+func (a *NthValueAgg) WithWindow(ctx *sql.Context, w *sql.WindowDefinition) (sql.WindowFunction, error) {
+	na := *a
+	if w != nil {
+		if err := na.configureWindow(w); err != nil {
+			return nil, err
+		}
+	}
+	return &na, nil
+}
+
+func (a *NthValueAgg) Dispose(ctx *sql.Context) {
+	expression.Dispose(ctx, a.expr)
+}
+
+func (a *NthValueAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) error {
+	a.Dispose(ctx)
+	clear(a.values)
+	return nil
+}
+
+func (a *NthValueAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
+	panic("sliding window interface not implemented yet")
+}
+
+func (a *NthValueAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) (interface{}, error) {
+	if a.n <= 0 || a.n-1 >= int64(interval.End-interval.Start) {
+		return nil, nil
+	}
+	rowIdx, ok := interval.Nth(int(a.n - 1))
+	if !ok {
+		return nil, nil
+	}
+	if v, ok := a.values[rowIdx]; ok {
+		return v, nil
+	}
+	v, err := a.expr.Eval(ctx, buffer[rowIdx])
+	if err != nil {
+		return nil, err
+	}
+	if a.values == nil {
+		a.values = make(map[int]interface{})
+	}
+	a.values[rowIdx] = v
+	return v, nil
+}
+
 type CountAgg struct {
 	baseWindowFunction
 	prefixSum []float64
@@ -1290,6 +1351,38 @@ func (a *PercentRank) Compute(ctx *sql.Context, interval sql.WindowInterval, buf
 		return float64(0), nil
 	}
 	return float64(rank.(uint64)-1) / float64(a.partitionEnd-a.partitionStart-1), nil
+}
+
+type CumeDist struct {
+	*rankBase
+}
+
+func NewCumeDist(orderBy []sql.Expression) *CumeDist {
+	return &CumeDist{
+		&rankBase{
+			partitionStart: -1,
+			partitionEnd:   -1,
+			pos:            -1,
+			orderBy:        orderBy,
+		},
+	}
+}
+
+func (a *CumeDist) WithWindow(ctx *sql.Context, w *sql.WindowDefinition) (sql.WindowFunction, error) {
+	rb := *a.rankBase
+	if w != nil {
+		rb.orderBy = w.OrderBy.ToExpressions()
+	}
+	return &CumeDist{rankBase: &rb}, nil
+}
+
+// Compute returns the fraction of partition rows less than or equal to the current peer group.
+func (a *CumeDist) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
+	if interval.End-interval.Start < 1 || a.partitionEnd-a.partitionStart < 1 {
+		return nil, nil
+	}
+	a.pos++
+	return float64(interval.End-a.partitionStart) / float64(a.partitionEnd-a.partitionStart), nil
 }
 
 type DenseRank struct {

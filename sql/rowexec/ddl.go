@@ -862,6 +862,25 @@ func (b *BaseBuilder) buildDropProcedure(ctx *sql.Context, n *plan.DropProcedure
 	return rowIterWithOkResultWithZeroRowsAffected(), nil
 }
 
+func (b *BaseBuilder) buildDropFunction(ctx *sql.Context, n *plan.DropFunction, row sql.Row) (sql.RowIter, error) {
+	funcDb, ok := n.Db.(sql.StoredFunctionDatabase)
+	if !ok {
+		if n.IfExists {
+			return rowIterWithOkResultWithZeroRowsAffected(), nil
+		}
+		return nil, sql.ErrStoredFunctionsNotSupported.New(n.Db.Name())
+	}
+
+	err := funcDb.DropStoredFunction(ctx, n.FunctionName)
+	if n.IfExists && sql.ErrStoredFunctionDoesNotExist.Is(err) {
+		return rowIterWithOkResultWithZeroRowsAffected(), nil
+	} else if err != nil {
+		return nil, err
+	}
+
+	return rowIterWithOkResultWithZeroRowsAffected(), nil
+}
+
 func (b *BaseBuilder) buildDropDB(ctx *sql.Context, n *plan.DropDB, row sql.Row) (sql.RowIter, error) {
 	exists := n.Catalog.HasDatabase(ctx, n.DbName)
 	if !exists {
@@ -1476,6 +1495,13 @@ func createIndexesForCreateTable(ctx *sql.Context, db sql.Database, tableNode sq
 func (b *BaseBuilder) buildCreateProcedure(ctx *sql.Context, n *plan.CreateProcedure, row sql.Row) (sql.RowIter, error) {
 	return &createProcedureIter{
 		spd: n.StoredProcDetails,
+		db:  n.Database(),
+	}, nil
+}
+
+func (b *BaseBuilder) buildCreateFunction(ctx *sql.Context, n *plan.CreateFunction, row sql.Row) (sql.RowIter, error) {
+	return &createFunctionIter{
+		sfd: n.StoredFuncDetails,
 		db:  n.Database(),
 	}, nil
 }

@@ -27,7 +27,10 @@ type Function interface {
 // FunctionProvider is an interface that allows custom functions to be provided. It's usually (but not always)
 // implemented by a DatabaseProvider.
 type FunctionProvider interface {
-	// Function returns the schema and function with the name provided, case-insensitive
+	// Function returns the function with the name provided, case-insensitive. An empty |schema| asks only for functions
+	// that don't belong to a database, such as built-in functions. When there is none, planbuilder asks again with the
+	// database that the statement's unqualified names resolve in, which isn't always the session's current database. It
+	// doesn't ask again when BuilderOverrides.FunctionProvider is set, as that provider resolves unqualified names itself.
 	Function(ctx *Context, schema, name string) (Function, bool)
 }
 

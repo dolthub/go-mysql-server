@@ -23,6 +23,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/sql/variables"
 )
 
 func TestGreatest(t *testing.T) {
@@ -421,7 +422,7 @@ func TestLeast(t *testing.T) {
 
 // TestComparisonDatetimePrecisionDoesNotEvaluateDynamicExpressions guards inference against side effects.
 func TestComparisonDatetimePrecisionDoesNotEvaluateDynamicExpressions(t *testing.T) {
-	ctx := sql.NewEmptyContext()
+	ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
 	unknown := &unevaluatedPrecisionExpression{expression.NewLiteral("2026-01-02 12:34:56.1200", types.LongText)}
 	for _, child := range []sql.Expression{unknown, expression.NewGetField(0, types.LongText, "s", false), expression.NewBindVar("v")} {
 		require.Equal(t, types.MaxDatetimePrecision, cmpDatetimePrecision(ctx, child))

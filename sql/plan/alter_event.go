@@ -146,7 +146,7 @@ func (a *AlterEvent) String() string {
 
 	if a.AlterComment {
 		if a.Comment != "" {
-			stmt = fmt.Sprintf("%s COMMENT %s", stmt, a.Comment)
+			stmt = fmt.Sprintf("%s COMMENT '%s'", stmt, sql.EscapeSpecialCharactersInComment(a.Comment))
 		}
 	}
 
@@ -237,7 +237,8 @@ func (a *AlterEvent) RowIter(ctx *sql.Context, row sql.Row) (sql.RowIter, error)
 	}
 	var err error
 	ed := a.Event
-	eventAlteredTime := ctx.QueryTime().Truncate(time.Second)
+	// Event times are stored in UTC, including the alteration time that a missing STARTS defaults to.
+	eventAlteredTime := ctx.QueryTime().Truncate(time.Second).UTC()
 	sysTz := sql.SystemTimezoneOffset()
 	ed.LastAltered = eventAlteredTime
 	ed.Definer = a.Definer

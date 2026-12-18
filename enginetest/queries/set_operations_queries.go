@@ -1033,6 +1033,65 @@ select * from t1 except (
 				Expected:        []sql.Row{{"10.00"}, {"18446744073709551615.00"}},
 			},
 			{
+				// https://github.com/dolthub/dolt/issues/12619
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(20, 0)}},
+				Expected:        []sql.Row{{"-9223372036854775808"}, {"18446744073709551615"}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums UNION SELECT m FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(20, 0)}},
+				Expected:        []sql.Row{{"-1"}, {"2"}, {"5"}, {"10"}, {"18446744073709551615"}},
+			},
+			{
+				Query:    "SELECT 1 UNION ALL SELECT 18446744073709551615;",
+				Expected: []sql.Row{{"1"}, {"18446744073709551615"}},
+			},
+			{
+				Query:    "SELECT -1 UNION SELECT 18446744073709551615 ORDER BY 1;",
+				Expected: []sql.Row{{"-1"}, {"18446744073709551615"}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 UNION SELECT e * 1.5e-35 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.Float64}},
+				Expected:        []sql.Row{{-9223372036854775808.0}, {1.5e-35}, {18446744073709551615.0}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT e * 1.5e-35 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.Float64}},
+				Expected:        []sql.Row{{-9223372036854775808.0}, {1.5e-35}, {18446744073709551615.0}},
+			},
+			{
+				Query:           "SELECT e * 1.5e-35 AS x FROM setop_nums WHERE id = -1 UNION SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.Float64}},
+				Expected:        []sql.Row{{-9223372036854775808.0}, {1.5e-35}, {18446744073709551615.0}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 UNION SELECT m FROM setop_nums WHERE id = -1 UNION SELECT e * 1.5e-35 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.Float64}},
+				Expected:        []sql.Row{{-9223372036854775808.0}, {-1.0}, {1.5e-35}, {18446744073709551615.0}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 UNION SELECT NULL UNION SELECT e * 1.5e-35 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.Float64}},
+				Expected:        []sql.Row{{nil}, {-9223372036854775808.0}, {1.5e-35}, {18446744073709551615.0}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 UNION SELECT d FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(22, 2)}},
+				Expected:        []sql.Row{{"-9223372036854775808.00"}, {"-1.00"}, {"18446744073709551615.00"}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums INTERSECT SELECT i64 FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(20, 0)}},
+				Expected:        []sql.Row{{"2"}, {"5"}, {"10"}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums EXCEPT SELECT m FROM setop_nums;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(20, 0)}},
+				Expected:        []sql.Row{{"18446744073709551615"}},
+			},
+			{
 				Query:           "SELECT d2 FROM setop_nums INTERSECT SELECT d3 FROM setop_nums ORDER BY 1;",
 				ExpectedColumns: sql.Schema{{Name: "d2", Type: types.MustCreateColumnDecimalType(6, 3)}},
 				Expected:        []sql.Row{{"1.000"}, {"2.500"}, {"5.000"}},

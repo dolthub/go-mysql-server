@@ -321,6 +321,152 @@ var ExpressionsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name:    "string functions of non-null arguments are nullable due to max_allowed_packet",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"set session max_allowed_packet = 1024;",
+			"set session sql_mode = '';",
+			"create table big_parts (a varchar(600) not null, b varchar(600) not null, k int not null, s varchar(800) not null, q varchar(600) not null);",
+			"insert into big_parts values (repeat('a', 600), repeat('b', 600), 1025, repeat('a', 800), repeat('''', 600));",
+			"create table one_row (i int);",
+			"insert into one_row values (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where concat(big_parts.a, big_parts.b) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where concat_ws(',', big_parts.a, big_parts.b) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where repeat(big_parts.a, 2) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where lpad(big_parts.a, 1025, 'x') = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where rpad(big_parts.a, 1025, 'x') = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where space(big_parts.k) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where replace(big_parts.a, 'a', 'bb') = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where insert(big_parts.a, 1, 0, big_parts.b) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where to_base64(big_parts.s) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where quote(big_parts.q) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:    "select length(a) from big_parts where not exists (select 1 from one_row where export_set(big_parts.k, big_parts.a, big_parts.b, ',', 2) = 'z');",
+				Expected: []sql.Row{{600}},
+			},
+			{
+				Query:            "create table concat_result as select concat(a, b) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from concat_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table concat_ws_result as select concat_ws(',', a, b) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from concat_ws_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table repeat_result as select repeat(a, 2) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from repeat_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table lpad_result as select lpad(a, 1025, 'x') as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from lpad_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table rpad_result as select rpad(a, 1025, 'x') as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from rpad_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table space_result as select space(k) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from space_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table replace_result as select replace(a, 'a', 'bb') as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from replace_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table insert_result as select insert(a, 1, 0, b) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from insert_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table to_base64_result as select to_base64(s) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from to_base64_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table quote_result as select quote(q) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from quote_result;",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:            "create table export_set_result as select export_set(k, a, b, ',', 2) as c from big_parts;",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select c from export_set_result;",
+				Expected: []sql.Row{{nil}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12514
 		Name:    "string functions respect max_allowed_packet",
 		Dialect: "mysql",
@@ -385,6 +531,104 @@ var ExpressionsScriptTests = []ScriptTest{
 				ExpectedWarning:                 1301,
 				ExpectedWarningsCount:           1,
 				ExpectedWarningMessageSubstring: "Result of rpad() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(concat(repeat('x', 1000), repeat('y', 24))), length(concat(repeat('x', 1000), repeat('y', 25)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(concat(repeat('é', 500), repeat('é', 12))), length(concat(repeat('é', 512), 'x'));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(concat_ws(',', repeat('x', 511), repeat('y', 512))), length(concat_ws(',', repeat('x', 512), repeat('y', 512)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat_ws() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:    "select length(concat_ws(',', repeat('x', 512), null, repeat('y', 511))), concat_ws(null, repeat('x', 1000), repeat('y', 1000));",
+				Expected: []sql.Row{{1024, nil}},
+			},
+			{
+				Query:                           "select concat(repeat('x', 1000), repeat('y', 1000), null), concat(repeat('x', 1000), null, repeat('y', 1000));",
+				Expected:                        []sql.Row{{nil, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (3, concat(repeat('x', 1000), repeat('y', 25)));",
+				ExpectedErrStr: "Result of concat() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(replace(repeat('a', 512), 'a', 'bb')), length(replace(concat(repeat('a', 512), 'c'), 'a', 'bb'));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of replace() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (3, replace(repeat('a', 600), 'a', 'bb'));",
+				ExpectedErrStr: "Result of replace() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(insert(repeat('a', 512), 1, 0, repeat('b', 512))), length(insert(repeat('a', 512), 1, 0, repeat('b', 513)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of insert() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (3, insert(repeat('a', 512), 1, 0, repeat('b', 513)));",
+				ExpectedErrStr: "Result of insert() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(to_base64(repeat('a', 756))), length(to_base64(repeat('a', 757)));",
+				Expected:                        []sql.Row{{1021, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of to_base64() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (3, to_base64(repeat('a', 757)));",
+				ExpectedErrStr: "Result of to_base64() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(quote(repeat('a', 1022))), length(quote(repeat('a', 1023)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of quote() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(quote(repeat('''', 511))), length(quote(repeat('''', 512)));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of quote() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (3, quote(repeat('''', 512)));",
+				ExpectedErrStr: "Result of quote() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:                           "select length(export_set(1, repeat('a', 511), repeat('b', 511), ',,', 2)), length(export_set(1, repeat('a', 511), repeat('b', 511), ',,,', 2));",
+				Expected:                        []sql.Row{{1024, nil}},
+				ExpectedWarning:                 1301,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Result of export_set() was larger than max_allowed_packet (1024) - truncated",
+			},
+			{
+				Query:          "insert into max_packet_t values (3, export_set(1, repeat('a', 511), repeat('b', 511), ',,,', 2));",
+				ExpectedErrStr: "Result of export_set() was larger than max_allowed_packet (1024) - truncated",
 			},
 			{
 				Query:                           "select length(cast('abc' as binary(1024))), length(cast('abc' as binary(1025)));",

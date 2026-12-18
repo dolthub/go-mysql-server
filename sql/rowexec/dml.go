@@ -23,6 +23,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/fulltext"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/sets"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -712,6 +713,37 @@ func packetOverflowError(ctx *sql.Context, prevWarningCount uint16, ignore bool)
 		if warns[i].Code == 1301 {
 			return sql.ErrAllowedPacketOverflowed.New(warns[i].Message)
 		}
+	}
+	return nil
+}
+
+// validateNullability returns an error if |row| has a NULL in a non-nullable column of |schema|. With |ignore|, the NULL
+// is instead replaced in |row| by the column type's zero value, with a warning. |deferredDefaults| marks the columns an
+// INSERT omitted that have no default, which get the same replacement in non-strict SQL mode.
+func validateNullability(ctx *sql.Context, schema sql.Schema, row sql.Row, ignore bool, deferredDefaults sets.FastIntSet) error {
+	for idx := range row {
+		col := schema[idx]
+		if col.Nullable || row[idx] != nil {
+			continue
+		}
+
+		if ignore {
+			zero := col.Type.Zero()
+			if zero == nil {
+				return sql.ErrNullNotIgnorable.New(col.Name)
+			}
+			row[idx] = zero
+			_ = warnOnIgnorableError(ctx, row, sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)) // will always return nil
+			continue
+		}
+
+		if !deferredDefaults.Contains(idx) {
+			return sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)
+		}
+		if err := sql.StrictError(ctx, sql.ErrFieldNoDefaultValue.New(col.Name)); err != nil {
+			return err
+		}
+		row[idx] = col.Type.Zero()
 	}
 	return nil
 }

@@ -557,7 +557,7 @@ func (b *Builder) buildTableFunc(inScope *scope, t *ast.TableFuncExpr) (outScope
 	tableFunction, found := b.cat.TableFunction(b.ctx, utf.Name())
 	if !found {
 		// try getting regular function
-		f, funcFound := b.cat.Function(b.ctx, "", utf.Name())
+		f, funcFound := b.resolveFunction("", utf.Name())
 		if !funcFound {
 			b.handleErr(sql.ErrTableFunctionNotFound.New(utf.Name()))
 		}
@@ -664,7 +664,7 @@ func (b *Builder) canEvalTableFuncSubquery(inScope *scope, sq *plan.Subquery) bo
 
 	if inScope.proc != nil || (b.procCtx != nil && b.procCtx.DbName != "") ||
 		(b.triggerCtx != nil && (b.triggerCtx.Active || b.triggerCtx.Call || b.triggerCtx.LoadOnly)) ||
-		b.qFlags.IsSet(sql.QFlagCreateProcedure) || b.qFlags.IsSet(sql.QFlagCreateTrigger) {
+		b.qFlags.IsSet(sql.QFlagCreateProcedure) || b.qFlags.IsSet(sql.QFlagCreateFunction) || b.qFlags.IsSet(sql.QFlagCreateTrigger) {
 		return false
 	}
 

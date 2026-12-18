@@ -417,6 +417,11 @@ func (c *Catalog) Function(ctx *sql.Context, schema, name string) (sql.Function,
 			return f, true
 		}
 	}
+	if schema == "" || c.overrides.Builder.FunctionProvider != nil {
+		if f, ok := c.builtInFunctions.Function(ctx, schema, name); ok {
+			return f, true
+		}
+	}
 	if fp, ok := c.DbProvider.(sql.FunctionProvider); ok {
 		f, ok := fp.Function(ctx, schema, name)
 		if ok {
@@ -424,7 +429,7 @@ func (c *Catalog) Function(ctx *sql.Context, schema, name string) (sql.Function,
 		}
 	}
 
-	return c.builtInFunctions.Function(ctx, schema, name)
+	return nil, false
 }
 
 // ExternalStoredProcedure implements sql.ExternalStoredProcedureProvider

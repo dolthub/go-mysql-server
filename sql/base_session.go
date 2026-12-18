@@ -55,6 +55,8 @@ type BaseSession struct {
 	currentDB        string
 	addr             string
 	client           Client
+	// locksMu guards locks, which lock functions can update from any goroutine evaluating a statement.
+	locksMu sync.Mutex
 	// warningMu guards warnings, warningCount and warningLock, which the row iterator and deferred projections
 	// can update concurrently while a result is spooled.
 	warningMu        sync.Mutex
@@ -581,26 +583,35 @@ func (s *BaseSession) WarningCount() uint16 {
 
 // AddLock adds a lock to the set of locks owned by this user which will need to be released if this session terminates
 func (s *BaseSession) AddLock(lockName string) error {
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
 	s.locks[lockName] = true
 	return nil
 }
 
 // DelLock removes a lock from the set of locks owned by this user
 func (s *BaseSession) DelLock(lockName string) error {
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
 	delete(s.locks, lockName)
 	return nil
 }
 
 // IterLocks iterates through all locks owned by this user
 func (s *BaseSession) IterLocks(cb func(name string) error) error {
+	// Call |cb| without holding locksMu, so that it can add or delete locks.
+	s.locksMu.Lock()
+	names := make([]string, 0, len(s.locks))
 	for name := range s.locks {
-		err := cb(name)
+		names = append(names, name)
+	}
+	s.locksMu.Unlock()
 
-		if err != nil {
+	for _, name := range names {
+		if err := cb(name); err != nil {
 			return err
 		}
 	}
-
 	return nil
 }
 

@@ -17,6 +17,7 @@ type Regex interface {
 	Matches(ctx context.Context, start int, occurrence int) (bool, error)
 	Replace(ctx context.Context, replacementStr string, position int, occurrence int) (string, error)
 	Substring(ctx context.Context, start int, occurrence int) (string, bool, error)
+	SetLimits(timeLimit int32, stackLimit int32) error
 	Close() error
 }
 
@@ -24,6 +25,8 @@ var (
 	ErrRegexNotYetSet = errors.NewKind("SetRegexString must be called before any other function")
 	ErrMatchNotYetSet = errors.NewKind("SetMatchString must be called as there is nothing to match against")
 	ErrInvalidRegex   = errors.NewKind("the given regular expression is invalid")
+	ErrTimeOut        = errors.NewKind("Timeout exceeded in regular expression match.")
+	ErrStackOverflow  = errors.NewKind("Overflow in the regular expression backtrack stack.")
 )
 
 type RegexFlags uint32
@@ -199,5 +202,10 @@ func (pr *privateRegex) Close() (err error) {
 	pr.str = ""
 	pr.done = false
 	pr.locs = nil
+	return nil
+}
+
+// SetLimits is a no-op: Go's regexp package runs in time linear in the input and does not backtrack.
+func (pr *privateRegex) SetLimits(timeLimit int32, stackLimit int32) error {
 	return nil
 }

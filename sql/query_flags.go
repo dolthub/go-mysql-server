@@ -52,10 +52,12 @@ const (
 	// QFlagUndeferrableExprs indicates that the query has expressions that cannot be deferred
 	QFlagUndeferrableExprs
 	QFlagTrigger
+	QFlagStoredFunction
 
 	QFlagCreateEvent
 	QFlagCreateTrigger
 	QFlagCreateProcedure
+	QFlagCreateFunction
 	QFlagAnalyzeProcedure
 )
 

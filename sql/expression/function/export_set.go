@@ -89,14 +89,10 @@ func (e *ExportSet) Resolved() bool {
 	return true
 }
 
-// IsNullable implements the Expression interface
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when no argument is.
 func (e *ExportSet) IsNullable(ctx *sql.Context) bool {
-	for _, child := range e.Children() {
-		if child.IsNullable(ctx) {
-			return true
-		}
-	}
-	return false
+	return true
 }
 
 // Type implements the Expression interface
@@ -233,6 +229,23 @@ func (e *ExportSet) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	bits := bitsInt.(uint64)
 	on := onStr.(string)
 	off := offStr.(string)
+
+	if numberOfBitsVal == 0 {
+		return "", nil
+	}
+
+	// MySQL checks the worst-case size using max(len(on), len(off)) before building the output.
+	maxItemBytes := int64(max(len(on), len(off)))
+	sepBytes := int64(len(separatorVal)) * (numberOfBitsVal - 1)
+	var exceeded bool
+	if maxItemBytes > 0 {
+		exceeded, err = sql.WarnIfMaxPacketSizeExceeded(ctx, e.FunctionName(), sepBytes, numberOfBitsVal, maxItemBytes)
+	} else {
+		exceeded, err = sql.WarnIfMaxPacketSizeExceeded(ctx, e.FunctionName(), sepBytes, 0, 1)
+	}
+	if err != nil || exceeded {
+		return nil, err
+	}
 
 	// Build the result by examining bits from right to left (LSB to MSB)
 	// but adding strings from left to right
