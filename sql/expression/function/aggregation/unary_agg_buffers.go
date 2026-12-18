@@ -716,6 +716,11 @@ func (j *jsonArrayBuffer) Update(ctx *sql.Context, row sql.Row) error {
 		if err != nil {
 			return err
 		}
+	} else {
+		v, err = types.FormatTemporalForJSON(v, j.expr.Type(ctx))
+		if err != nil {
+			return err
+		}
 	}
 
 	j.vals = append(j.vals, v)
