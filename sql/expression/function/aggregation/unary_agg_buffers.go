@@ -117,7 +117,7 @@ func (m *sumBuffer) PerformSum(ctx *sql.Context, v any) {
 		_, _ = sql.DecimalCtx.Add(curSum, curSum, n)
 		m.sum = curSum
 	default:
-		val, _, err := types.Float64.Convert(ctx, n)
+		val, _, err := types.TypeAwareConversion(ctx, n, m.expr.Type(ctx), types.Float64)
 		if err != nil {
 			val = float64(0)
 		}
@@ -318,7 +318,7 @@ func (b *bitAndBuffer) Update(ctx *sql.Context, row sql.Row) error {
 		return nil
 	}
 
-	v, _, err = types.Uint64.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, b.expr.Type(ctx), types.Uint64)
 	if err != nil {
 		v = uint64(0)
 	}
@@ -369,7 +369,7 @@ func (b *bitOrBuffer) Update(ctx *sql.Context, row sql.Row) error {
 		return nil
 	}
 
-	v, _, err = types.Uint64.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, b.expr.Type(ctx), types.Uint64)
 	if err != nil {
 		v = uint64(0)
 	}
@@ -420,7 +420,7 @@ func (b *bitXorBuffer) Update(ctx *sql.Context, row sql.Row) error {
 		return nil
 	}
 
-	v, _, err = types.Uint64.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, b.expr.Type(ctx), types.Uint64)
 	if err != nil {
 		v = uint64(0)
 	}
@@ -797,7 +797,7 @@ func (vb *varBaseBuffer) Update(ctx *sql.Context, row sql.Row) error {
 	if err != nil {
 		return err
 	}
-	v, _, err = types.Float64.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, vb.expr.Type(ctx), types.Float64)
 	if err != nil {
 		v = 0.0
 		ctx.Warn(1292, "Truncated incorrect DOUBLE value: %s", v)

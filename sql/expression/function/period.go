@@ -156,7 +156,7 @@ func evalPeriodArgument(ctx *sql.Context, expr sql.Expression, row sql.Row) (int
 	if unsigned, isUnsigned := val.(uint64); isUnsigned {
 		return int64(unsigned), true, nil
 	}
-	converted, _, err := types.Int64.Convert(ctx, val)
+	converted, _, err := types.TypeAwareConversion(ctx, val, expr.Type(ctx), types.Int64)
 	if err != nil {
 		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
 	}

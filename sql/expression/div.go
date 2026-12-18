@@ -277,7 +277,7 @@ func (d *Div) determineResultType(ctx *sql.Context, outermostResult bool) sql.Ty
 
 	// Decimal only results from here on
 
-	if types.IsDatetimeType(lTyp) {
+	if types.IsDatetimeType(lTyp) || types.IsTimestampType(lTyp) {
 		if dtType, ok := lTyp.(sql.DatetimeType); ok {
 			scale := uint8(dtType.Precision() + divPrecInc)
 			if scale > types.DecimalTypeMaxScale {
@@ -286,6 +286,14 @@ func (d *Div) determineResultType(ctx *sql.Context, outermostResult bool) sql.Ty
 			// TODO: determine actual precision
 			return types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, scale)
 		}
+	}
+
+	if timeType, ok := lTyp.(types.TimeType); ok {
+		scale := uint8(timeType.Precision() + divPrecInc)
+		if scale > types.DecimalTypeMaxScale {
+			scale = types.DecimalTypeMaxScale
+		}
+		return types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, scale)
 	}
 
 	if types.IsDecimal(lTyp) {
@@ -342,8 +350,8 @@ func getFloatOrMaxDecimalType(ctx *sql.Context, e sql.Expression, treatIntsAsFlo
 				if s > maxFrac {
 					maxFrac = s
 				}
-			} else if dtTyp, ok := ct.(sql.DatetimeType); ok {
-				updateMaxDecimalFromDatetime(dtTyp, &maxWhole, &maxFrac)
+			} else {
+				updateMaxDecimalFromTemporal(ct, &maxWhole, &maxFrac)
 			}
 		case *Convert:
 			if c.convType != nil {
@@ -355,24 +363,24 @@ func getFloatOrMaxDecimalType(ctx *sql.Context, e sql.Expression, treatIntsAsFlo
 					maxFrac = s
 				}
 			}
+			updateMaxDecimalFromTemporal(c.Type(ctx), &maxWhole, &maxFrac)
 		case *Literal:
-			if types.IsNumber(c.Type(ctx)) {
+			ct := c.Type(ctx)
+			if types.IsNumber(ct) {
 				l, err := c.Eval(nil, nil)
 				if err == nil {
 					p, s := GetPrecisionAndScale(l)
 					maxWhole = max(maxWhole, p-s)
 					maxFrac = max(maxFrac, s)
 				}
-			} else if dtTyp, ok := c.Type(ctx).(sql.DatetimeType); ok {
-				updateMaxDecimalFromDatetime(dtTyp, &maxWhole, &maxFrac)
+			} else {
+				updateMaxDecimalFromTemporal(ct, &maxWhole, &maxFrac)
 			}
 		case sql.FunctionExpression:
 			// Mod.Type(ctx) calls this, so ignore it for infinite loop
 			if c.FunctionName() != "mod" {
 				resType = c.Type(ctx)
-				if dtTyp, ok := resType.(sql.DatetimeType); ok {
-					updateMaxDecimalFromDatetime(dtTyp, &maxWhole, &maxFrac)
-				}
+				updateMaxDecimalFromTemporal(resType, &maxWhole, &maxFrac)
 			}
 		}
 		return true
@@ -390,14 +398,20 @@ func getFloatOrMaxDecimalType(ctx *sql.Context, e sql.Expression, treatIntsAsFlo
 	return defType
 }
 
-func updateMaxDecimalFromDatetime(dtTyp sql.DatetimeType, maxWhole, maxFrac *uint8) {
-	switch dtTyp.Type() {
-	case sqltypes.Date:
-		*maxWhole = max(*maxWhole, uint8(types.MaxDateWholeScale))
-	case sqltypes.Datetime, sqltypes.Timestamp:
-		*maxWhole = max(*maxWhole, uint8(types.MaxDatetimeWholeScale))
+func updateMaxDecimalFromTemporal(typ sql.Type, maxWhole, maxFrac *uint8) {
+	switch t := typ.(type) {
+	case sql.DatetimeType:
+		switch t.Type() {
+		case sqltypes.Date:
+			*maxWhole = max(*maxWhole, uint8(types.MaxDateWholeScale))
+		case sqltypes.Datetime, sqltypes.Timestamp:
+			*maxWhole = max(*maxWhole, uint8(types.MaxDatetimeWholeScale))
+		}
+		*maxFrac = max(*maxFrac, uint8(t.Precision()))
+	case types.TimeType:
+		*maxWhole = max(*maxWhole, uint8(types.MaxTimeWholeScale))
+		*maxFrac = max(*maxFrac, uint8(t.Precision()))
 	}
-	*maxFrac = max(*maxFrac, uint8(dtTyp.Precision()))
 }
 
 // convertToDecimalValue returns value converted to decimaltype.
@@ -412,6 +426,14 @@ func convertToDecimalValue(ctx *sql.Context, val any, origType, convType sql.Typ
 				return dec
 			}
 			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New(dtTyp.String(), val).Error())
+		}
+	} else if timeTyp, ok := origType.(types.TimeType); ok && !types.IsTimespan(convType) {
+		if ts, ok := val.(types.Timespan); ok {
+			dec, err := timeTyp.ToDecimal(ts)
+			if err == nil {
+				return dec
+			}
+			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New(timeTyp.String(), val).Error())
 		}
 	}
 
@@ -545,19 +567,20 @@ func getFinalScale(ctx *sql.Context, row sql.Row, expr sql.Expression, divOpCnt 
 			if err != nil {
 				return 0, false
 			}
-			_, s := GetPrecisionAndScale(lval)
 			typ := div.LeftChild.Type(ctx)
+			var s uint8
 			switch dt := typ.(type) {
-			case sql.DecimalType:
-				ts := dt.Scale()
-				if ts > s {
-					s = ts
-				}
 			case sql.DatetimeType:
-				ts := uint8(dt.Precision())
-				if ts > s {
+				s = uint8(dt.Precision())
+			case types.TimeType:
+				s = uint8(dt.Precision())
+			case sql.DecimalType:
+				_, s = GetPrecisionAndScale(lval)
+				if ts := dt.Scale(); ts > s {
 					s = ts
 				}
+			default:
+				_, s = GetPrecisionAndScale(lval)
 			}
 			fScale += int32(s)
 		} else {

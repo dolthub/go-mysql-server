@@ -976,11 +976,11 @@ func convertToInt64(t NumberTypeImpl_, v any, round Round) (int64, sql.ConvertIn
 	case time.Time:
 		// TODO: types.TypeAwareConversion() should be used a majority of the time as the original precision should be
 		//  preserved. Use MaxDatetimePrecision to cover cases that avoid that code path for now.
-		f64, err := DatetimeMaxPrecision.ToFloat64(v)
+		i64, err := DatetimeMaxPrecision.(datetimeType).toInt64(v)
 		if err != nil {
 			return 0, sql.InRange, err
 		}
-		return int64(f64), sql.InRange, nil
+		return i64, sql.InRange, nil
 	case Timespan:
 		return TimeMaxPrecision.(TimespanType_).toInt64(v), sql.InRange, nil
 	case int:
@@ -1086,11 +1086,11 @@ func convertToUint64(t NumberTypeImpl_, v any, round Round) (uint64, sql.Convert
 	case time.Time:
 		// TODO: types.TypeAwareConversion() should be used a majority of the time as the original precision should be
 		//  preserved. Use MaxDatetimePrecision to cover cases that avoid that code path for now.
-		f64, err := DatetimeMaxPrecision.ToFloat64(v)
+		i64, err := DatetimeMaxPrecision.(datetimeType).toInt64(v)
 		if err != nil {
 			return 0, sql.InRange, err
 		}
-		return uint64(f64), sql.InRange, nil
+		return uint64(i64), sql.InRange, nil
 	case Timespan:
 		i64 := TimeMaxPrecision.(TimespanType_).toInt64(v)
 		if i64 < 0 {

@@ -68,9 +68,10 @@ func (t *Truncate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if err != nil || val == nil {
 		return nil, err
 	}
+	lType := t.LeftChild.Type(ctx)
 	warned := false
 	// Convert to DOUBLE first to match MySQL warning behavior
-	_, _, err = types.Float64.Convert(ctx, val)
+	_, _, err = types.TypeAwareConversion(ctx, val, lType, types.Float64)
 	if err != nil && sql.ErrTruncatedIncorrect.Is(err) {
 		warned = true
 		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
@@ -78,7 +79,7 @@ func (t *Truncate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	// Then convert to decimal for truncation logic
 	origVal := val
-	val, _, err = types.InternalDecimalType.Convert(ctx, val)
+	val, _, err = types.TypeAwareConversion(ctx, val, lType, types.InternalDecimalType)
 	if err != nil && sql.ErrTruncatedIncorrect.Is(err) && !warned {
 		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
 	}
@@ -88,7 +89,7 @@ func (t *Truncate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if err != nil || scale == nil {
 		return nil, err
 	}
-	scale, _, err = types.Int32.Convert(ctx, scale)
+	scale, _, err = types.TypeAwareConversion(ctx, scale, t.RightChild.Type(ctx), types.Int32)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -100,7 +101,7 @@ func (t *Truncate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	dec, ok := val.(*apd.Decimal)
 	if !ok {
 		// Only floating point values, and strings holding them, are too large for a DECIMAL.
-		f, _, err := types.Float64.Convert(ctx, origVal)
+		f, _, err := types.TypeAwareConversion(ctx, origVal, lType, types.Float64)
 		if err != nil && !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
 		}
@@ -125,7 +126,6 @@ func (t *Truncate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	tmp := types.DecimalTruncate(dec, s)
 
 	// Convert truncated value back to the appropriate type
-	lType := t.LeftChild.Type(ctx)
 	if types.IsSigned(lType) {
 		res, _, err = types.Int64.Convert(ctx, tmp)
 	} else if types.IsUnsigned(lType) {

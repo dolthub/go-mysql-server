@@ -261,7 +261,11 @@ func (t DecimalType_) ConvertToDecimal(v interface{}) (*apd.Decimal, error) {
 		if ZeroTime.Equal(value) {
 			return t.ConvertToDecimal(apd.New(0, 0))
 		}
-		return t.ConvertToDecimal(DateTimeToNumber(value))
+		dec, err := DatetimeMaxPrecision.ToDecimal(value)
+		if err != nil {
+			return nil, err
+		}
+		return t.ConvertToDecimal(dec)
 	case Timespan:
 		dec, err := TimeMaxPrecision.ToDecimal(value)
 		if err != nil {
@@ -673,7 +677,7 @@ func TimeToNumber(t time.Time) (res float64) {
 	h, m, s, us := t.Hour(), t.Minute(), t.Second(), t.Nanosecond()/1000
 	res += float64(h * 100 * 100)
 	res += float64(m * 100)
-	res += float64(s * 100)
+	res += float64(s)
 	res += float64(us) / 1_000_000
 	return
 }

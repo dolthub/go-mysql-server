@@ -826,7 +826,13 @@ func typeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type,
 		if dtType, ok := origType.(sql.DatetimeType); ok {
 			if timeVal, ok := val.(time.Time); ok {
 				switch {
-				case IsInteger(convType) || IsFloat(convType):
+				case IsInteger(convType):
+					if dt, ok := origType.(datetimeType); ok {
+						val, err = dt.toInt64(timeVal)
+					} else {
+						val, err = dtType.ToFloat64(timeVal)
+					}
+				case IsFloat(convType):
 					val, err = dtType.ToFloat64(timeVal)
 				case IsDecimal(convType):
 					val, err = dtType.ToDecimal(timeVal)
@@ -843,7 +849,11 @@ func typeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type,
 			if timeVal, ok := val.(Timespan); ok {
 				switch {
 				case IsInteger(convType):
-					val = timeType.(TimespanType_).toInt64(timeVal)
+					if tt, ok := origType.(TimespanType_); ok {
+						val = tt.toInt64(timeVal)
+					} else {
+						val, err = timeType.ToFloat64(timeVal)
+					}
 				case IsFloat(convType):
 					val, err = timeType.ToFloat64(timeVal)
 				case IsDecimal(convType):
