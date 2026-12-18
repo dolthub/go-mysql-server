@@ -570,8 +570,12 @@ func withoutGeneratedColumns(n sql.Node) sql.Node {
 
 // updateGeneratedColumnExprs returns the generated columns of the table that the single-table UPDATE |n| updates, for
 // plan.TriggerExecutor.GeneratedColumns, or nil if there are none. The UPDATE sets every generated column from its
-// resolved expression, so the expressions are taken from those assignments.
+// resolved expression, so the expressions are taken from those assignments. When |n| already wraps a BEFORE trigger
+// executor, its generated columns are returned, to be moved to the executor that wraps it.
 func updateGeneratedColumnExprs(ctx *sql.Context, n *plan.Update) ([]sql.Expression, error) {
+	if executor, ok := n.Child.(*plan.TriggerExecutor); ok && executor.TriggerTime == plan.BeforeTrigger {
+		return executor.GeneratedColumns, nil
+	}
 	source, ok := n.Child.(*plan.UpdateSource)
 	if !ok || n.IsJoin || source.UpdateExprs == nil {
 		return nil, nil

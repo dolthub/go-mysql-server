@@ -179,6 +179,47 @@ var TriggerTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "multiple before update triggers changing a column recompute the generated columns that depend on it",
+		SetUpScript: []string{
+			"create table t1 (id int primary key, a int, c int generated always as (a * 2) stored)",
+			"create index idx_c on t1 (c)",
+			"insert into t1 (id, a) values (1, 1)",
+			"create trigger t1_bu1 before update on t1 for each row set new.a = new.a + 1",
+			"create trigger t1_bu2 before update on t1 for each row set @x = 1",
+			"create table t2 (id int primary key, a int, c int generated always as (a * 2) stored)",
+			"create index idx_c on t2 (c)",
+			"insert into t2 (id, a) values (1, 1)",
+			"create trigger t2_bu1 before update on t2 for each row set @x = 1",
+			"create trigger t2_bu2 before update on t2 for each row set new.a = new.a + 1",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "update t1 set a = 10",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "select id, a, c from t1",
+				Expected: []sql.Row{{1, 11, 22}},
+			},
+			{
+				Query:    "select id from t1 where c = 22",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "update t2 set a = 10",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "select id, a, c from t2",
+				Expected: []sql.Row{{1, 11, 22}},
+			},
+			{
+				Query:    "select id from t2 where c = 22",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
 		Name: "trigger before inserts, use updated reference to other table",
 		SetUpScript: []string{
 			"create table a (i int primary key, j int)",
