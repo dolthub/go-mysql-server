@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/apd/v3"
+	"github.com/dolthub/vitess/go/sqltypes"
 	"gopkg.in/src-d/go-errors.v1"
 )
 
@@ -359,6 +360,9 @@ func IsConvertibleKeyType(colType Type, keyType Type) bool {
 		}
 	case IsStringType(colType):
 		return !(IsNumberType(keyType) || IsDecimalType(keyType))
+	case colType.Type() == sqltypes.Date || colType.Type() == sqltypes.Datetime ||
+		colType.Type() == sqltypes.Timestamp || colType.Type() == sqltypes.Time:
+		return !(IsNumberType(keyType) || IsDecimalType(keyType))
 	}
 	return true
 }
@@ -374,6 +378,9 @@ func (b *MySQLIndexBuilder) convertKey(ctx *Context, colType Type, keyType Type,
 		k, inRange, err := colType.Convert(ctx, key)
 		if err != nil && !IsConvertWarning(err) {
 			return nil, Overflow, err
+		}
+		if key != nil && k == nil {
+			return nil, Overflow, ErrInvalidValueType.New(key, colType)
 		}
 
 		return k, inRange, nil
