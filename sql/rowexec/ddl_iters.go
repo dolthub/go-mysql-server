@@ -2845,22 +2845,10 @@ func virtualTableProjections(ctx *sql.Context, schema sql.Schema, tableName stri
 	}
 
 	for i, p := range projections {
-		projections[i] = assignColumnIndexes(ctx, p, schema)
+		projections[i] = transform.AssignColumnIndexes(ctx, p, schema)
 	}
 
 	return projections
-}
-
-// assignColumnIndexes fixes the column indexes in the expression to match the schema given
-func assignColumnIndexes(ctx *sql.Context, e sql.Expression, schema sql.Schema) sql.Expression {
-	e, _, _ = transform.Expr(ctx, e, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
-		if gf, ok := e.(*expression.GetField); ok {
-			idx := schema.IndexOfColName(gf.Name())
-			return gf.WithIndex(idx), transform.NewTree, nil
-		}
-		return e, transform.SameTree, nil
-	})
-	return e
 }
 
 func rewriteTableForIndexCreate(ctx *sql.Context, overrides sql.EngineOverrides, n *plan.AlterIndex, table sql.Table, rwt sql.RewritableTable) error {
