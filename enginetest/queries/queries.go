@@ -6254,6 +6254,10 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{"", ""}},
 	},
 	{
+		Query:    "select repeat('ab', -9999999999), repeat('ab', '-1'), repeat(null, -1)",
+		Expected: []sql.Row{{"", "", nil}},
+	},
+	{
 		Query:    "select replace(s, 'row', '') from mytable order by i",
 		Expected: []sql.Row{{"first "}, {"second "}, {"third "}},
 	},
