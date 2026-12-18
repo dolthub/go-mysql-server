@@ -1570,6 +1570,58 @@ var TemporalScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name:    "comparing integers with DATE, DATETIME, and TIME",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE cmp_int_temporal (id INT PRIMARY KEY, i INT, u INT UNSIGNED, d DATE, dt DATETIME, t TIME);",
+			"INSERT INTO cmp_int_temporal VALUES (1, -5, 4294967295, '2020-02-29', '2020-02-29 12:34:56', '12:34:56'), (2, 20200228, 7, '0001-01-01', '9999-12-31 23:59:59', '-01:02:03'), (3, 20200229, 20200229, '2020-02-29', '2020-02-29 00:00:00', '00:00:00');",
+			"CREATE TABLE cmp_idx_temporal (id INT PRIMARY KEY, d DATE, dt DATETIME, t TIME, KEY idx_d (d), KEY idx_dt (dt), KEY idx_t (t));",
+			"INSERT INTO cmp_idx_temporal VALUES (1, '2020-02-29', '2020-02-29 12:34:56', '12:34:56'), (2, '0001-01-01', '9999-12-31 23:59:59', '-01:02:03'), (3, '2020-02-29', '2020-02-29 00:00:00', '00:00:00');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, i < d, i > d, i = d, u < d, i < dt, u = dt FROM cmp_int_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, true, false, false, false, true, false},
+					{2, false, true, false, true, true, false},
+					{3, false, false, true, false, true, false},
+				},
+			},
+			{
+				Query:    "SELECT id FROM cmp_int_temporal WHERE i < d ORDER BY id;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query: "SELECT id, i < t, i > t, i = t, u > t, NULLIF(d, 20200229), NULLIF(t, 123456) FROM cmp_int_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, true, false, false, true, nil, nil},
+					{2, false, true, false, true, time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), types.Timespan(-3723_000000)},
+					{3, false, true, false, true, nil, types.Timespan(0)},
+				},
+			},
+			{
+				Query:    "SELECT id FROM cmp_idx_temporal WHERE d > -5 ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT id FROM cmp_idx_temporal WHERE t > -5 ORDER BY id;",
+				Expected: []sql.Row{{1}, {3}},
+			},
+			{
+				Query:    "SELECT id FROM cmp_idx_temporal WHERE t = -10203 ORDER BY id;",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "SELECT CAST('2020-02-29' AS DATE) IN (20200228, 20200229), CAST('2020-02-29' AS DATE) BETWEEN 20200228 AND 20200301, CAST('12:34:56' AS TIME) IN (123456, 0), CAST('12:34:56' AS TIME) BETWEEN 100000 AND 200000;",
+				Expected: []sql.Row{{true, true, true, true}},
+			},
+			{
+				Query:    "SELECT CAST(18446744073709551615 AS UNSIGNED) > CAST('9999-12-31' AS DATE), CAST(18446744073709551615 AS UNSIGNED) > CAST('9999-12-31 23:59:59' AS DATETIME), CAST(18446744073709551615 AS UNSIGNED) > CAST('838:59:59' AS TIME);",
+				Expected: []sql.Row{{true, true, true}},
+			},
+		},
+	},
 }
 
 var BrokenTemporalScriptTests = []ScriptTest{
