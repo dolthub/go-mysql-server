@@ -95,6 +95,40 @@ func TestFuncDeps_PartialKeys(t *testing.T) {
 		assert.False(t, proj.HasMax1Row())
 		assert.Equal(t, "key(3); constant(1); fd()/(1,2); fd(3)/(3)", proj.String())
 	})
+	t.Run("filter and project of a left join keep its key", func(t *testing.T) {
+		// ab LEFT JOIN cd ON b = d, where a and c are primary keys
+		ab := &FuncDepSet{all: cols(1, 2)}
+		ab.AddNotNullable(cols(1))
+		ab.AddStrictKey(cols(1))
+		cd := &FuncDepSet{all: cols(3, 4)}
+		cd.AddNotNullable(cols(3))
+		cd.AddStrictKey(cols(3))
+
+		join := NewLeftJoinFDs(ab, cd, [][2]ColumnId{{2, 4}})
+		assert.True(t, join.ColsAreStrictKey(cols(1, 3)))
+
+		filter := NewFilterFDs(join, ColSet{}, ColSet{}, nil)
+		assert.True(t, filter.ColsAreStrictKey(cols(1, 3)))
+
+		proj := NewProjectFDs(join, cols(1, 3), false)
+		assert.True(t, proj.ColsAreStrictKey(cols(1, 3)))
+	})
+	t.Run("filter and project of a left join with a one-row side keep its key", func(t *testing.T) {
+		// ab LEFT JOIN cd ON b = d WHERE a = 1
+		ab := &FuncDepSet{all: cols(1, 2)}
+		ab.AddNotNullable(cols(1))
+		ab.AddConstants(cols(1))
+		ab.AddStrictKey(cols(1))
+		cd := &FuncDepSet{all: cols(3, 4)}
+		cd.AddNotNullable(cols(3))
+		cd.AddStrictKey(cols(3))
+
+		join := NewLeftJoinFDs(ab, cd, [][2]ColumnId{{2, 4}})
+		filter := NewFilterFDs(join, ColSet{}, ColSet{}, nil)
+		assert.True(t, filter.ColsAreStrictKey(cols(3)))
+		proj := NewProjectFDs(join, cols(2, 3), false)
+		assert.True(t, proj.ColsAreStrictKey(cols(3)))
+	})
 	t.Run("filter", func(t *testing.T) {
 		filter := NewFilterFDs(newJoin(), cols(4), ColSet{}, nil)
 		assert.False(t, filter.HasMax1Row())

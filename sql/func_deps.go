@@ -733,6 +733,8 @@ func NewLeftJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet 
 			ret.keys = append(ret.keys, rKey)
 		}
 	} else {
+		// jKey is built from the keys of the two sides, but it is the key of the whole join
+		jKey.allCols = ret.all
 		ret.keys = append(ret.keys, jKey)
 	}
 
