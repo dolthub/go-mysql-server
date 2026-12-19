@@ -16,6 +16,7 @@ package queries
 
 import (
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -300,6 +301,65 @@ var ExternalProcedureTests = []ScriptTest{
 				// A top-level CALL isn't part of another statement.
 				Query:    "call p_ext(3);",
 				Expected: []sql.Row{{int64(3)}},
+			},
+		},
+	},
+	{
+		Name: "external procedure qualified with a database other than the current one",
+		SetUpScript: []string{
+			"CREATE DATABASE otherdb;",
+			"CREATE PROCEDURE mydb.calls_other() CALL otherdb.memory_variadic_add(1, 2);",
+			"CREATE PROCEDURE mydb.calls_mydb() CALL mydb.memory_variadic_add(1, 2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "CALL mydb.memory_variadic_add(3, 2);",
+				Expected: []sql.Row{{5}},
+			},
+			{
+				Query:    "CALL MYDB.memory_variadic_add(3, 2);",
+				Expected: []sql.Row{{5}},
+			},
+			{
+				Query:       "CALL otherdb.memory_variadic_add(3, 2);",
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
+			},
+			{
+				Query:       "CALL calls_other();",
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
+			},
+			{
+				Query:    "CALL calls_mydb();",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				Query:    "PREPARE other_stmt FROM 'CALL otherdb.memory_variadic_add(3, 2)';",
+				Expected: []sql.Row{{types.OkResult{Info: plan.PrepareInfo{}}}},
+			},
+			{
+				Query:       "EXECUTE other_stmt;",
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
+			},
+			{
+				Query:    "USE otherdb;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "EXECUTE other_stmt;",
+				Expected: []sql.Row{{5}},
+			},
+			{
+				Query:    "CALL otherdb.memory_variadic_add(3, 2);",
+				Expected: []sql.Row{{5}},
+			},
+			{
+				Query:       "CALL mydb.memory_variadic_add(3, 2);",
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
+			},
+			{
+				// The procedure body runs against the caller's current database, which is now otherdb.
+				Query:    "CALL mydb.calls_other();",
+				Expected: []sql.Row{{3}},
 			},
 		},
 	},

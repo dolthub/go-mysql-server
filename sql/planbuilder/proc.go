@@ -387,7 +387,11 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 	}
 
 	outScope = inScope.push()
-	outScope.node = plan.NewCall(db, procName, params, proc, asOf, b.cat, nil)
+	call := plan.NewCall(db, procName, params, proc, asOf, b.cat, nil)
+	if esp != nil {
+		call.ExternalProcDatabase = c.ProcName.Qualifier.String()
+	}
+	outScope.node = call
 	return outScope
 }
 

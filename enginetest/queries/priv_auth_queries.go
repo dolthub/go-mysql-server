@@ -1274,6 +1274,36 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
+		Name: "external procedure qualified with another database does not run on the current database",
+		SetUpScript: []string{
+			"CREATE DATABASE otherdb",
+			"CREATE USER dml@localhost",
+			"GRANT SELECT, INSERT, UPDATE, DELETE ON mydb.* TO dml@localhost",
+			"GRANT ALL ON otherdb.* TO dml@localhost",
+			"GRANT EXECUTE ON PROCEDURE otherdb.memory_admin_only TO dml@localhost",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:           "dml",
+				Host:           "localhost",
+				Query:          "CALL memory_variadic_add(3,2)",
+				ExpectedErrStr: "command denied to user 'dml'@'localhost'",
+			},
+			{
+				User:        "dml",
+				Host:        "localhost",
+				Query:       "CALL otherdb.memory_variadic_add(3,2)", // would run against mydb, the current database
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
+			},
+			{
+				User:        "dml",
+				Host:        "localhost",
+				Query:       "CALL otherdb.memory_admin_only(1,2)",
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
+			},
+		},
+	},
+	{
 		Name: "Valid users without privileges may use the dual table",
 		SetUpScript: []string{
 			"CREATE USER tester@localhost;",
