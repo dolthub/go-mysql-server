@@ -57,14 +57,10 @@ func (c *Concat) CollationCoercibility(ctx *sql.Context) (sql.CollationID, byte)
 	return sql.ResolveCoercibilityExpressions(ctx, sql.CollationAllowNumericConv, c.args...)
 }
 
-// IsNullable implements the Expression interface.
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when no argument is.
 func (c *Concat) IsNullable(ctx *sql.Context) bool {
-	for _, arg := range c.args {
-		if arg.IsNullable(ctx) {
-			return true
-		}
-	}
-	return false
+	return true
 }
 
 func (c *Concat) String() string {
@@ -104,6 +100,8 @@ func (c *Concat) Children() []sql.Expression { return c.args }
 // Eval implements the Expression interface.
 func (c *Concat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	var parts []string
+	var size int64
+	hasNull := false
 
 	for _, arg := range c.args {
 		val, err := arg.Eval(ctx, row)
@@ -112,7 +110,8 @@ func (c *Concat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 
 		if val == nil {
-			return nil, nil
+			hasNull = true
+			break
 		}
 
 		// Use type-aware conversion for enum types
@@ -122,7 +121,12 @@ func (c *Concat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 
 		parts = append(parts, content)
+		size += int64(len(content))
 	}
 
+	// MySQL warns when the arguments before a NULL already exceed the limit.
+	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, c.FunctionName(), size, 0, 1); err != nil || exceeded || hasNull {
+		return nil, err
+	}
 	return strings.Join(parts, ""), nil
 }

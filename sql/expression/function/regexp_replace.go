@@ -273,12 +273,12 @@ func (r *RegexpReplace) Eval(ctx *sql.Context, row sql.Row) (val interface{}, er
 
 	err = r.re.SetMatchString(ctx, text.(string))
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 
 	result, err := r.re.Replace(ctx, rText.(string), int(pos.(int32)), int(occurrence.(int32)))
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 
 	return result, nil

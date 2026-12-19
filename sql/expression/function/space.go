@@ -43,6 +43,12 @@ func (s *Space) CollationCoercibility(ctx *sql.Context) (collation sql.Collation
 	return sql.Collation_binary, 5
 }
 
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when the argument is not.
+func (s *Space) IsNullable(ctx *sql.Context) bool {
+	return true
+}
+
 // Eval implements the sql.Expression interface
 func (s *Space) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	v, ok, err := evalInt64(ctx, s.Child, row)

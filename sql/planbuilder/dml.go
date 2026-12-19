@@ -364,7 +364,7 @@ func (b *Builder) buildInsertValues(inScope *scope, v *ast.AliasedValues, column
 				exprs[j] = expression.WrapExpression(columnDefaultValues[j])
 				// explicit DEFAULT values need their column indexes assigned early, since we analyze the insert values in
 				// isolation (no access to the destination schema)
-				exprs[j] = assignColumnIndexes(b.ctx, exprs[j], reorderSchema(columnNames, destSchema))
+				exprs[j] = transform.AssignColumnIndexes(b.ctx, exprs[j], reorderSchema(columnNames, destSchema))
 			case *ast.SQLVal:
 				// In the case of an unknown bindvar, give it a target type of the column it's targeting.
 				// We only do this for simple bindvars in tuples, not expressions that contain bindvars.
@@ -522,7 +522,7 @@ func (b *Builder) addDependentUpdateExprs(inScope *scope, schema sql.Schema, upd
 			}
 			if generated != nil {
 				colExpr := b.buildColumnExpr(inScope, col.Name, col.Source, col.DatabaseSource)
-				updateExprs = append(updateExprs, expression.NewSetField(colExpr, assignColumnIndexes(b.ctx, generated, schema)))
+				updateExprs = append(updateExprs, expression.NewSetField(colExpr, transform.AssignColumnIndexes(b.ctx, generated, schema)))
 			}
 		}
 	}
@@ -649,13 +649,15 @@ func (b *Builder) buildUpdate(inScope *scope, u *ast.Update) (outScope *scope) {
 
 	var checks []*sql.CheckConstraint
 	if hasJoinNode(b.ctx, outScope.node) {
-		for _, rt := range tablesToUpdate {
+		for _, target := range tablesToUpdate {
+			rt := target.table
+			// Check expressions are resolved against the name the join uses for the table, which may be an alias.
 			tableScope := inScope.push()
 			for _, c := range rt.Schema(b.ctx) {
 				tableScope.addColumn(scopeColumn{
 					db:       rt.SqlDatabase.Name(),
-					table:    strings.ToLower(rt.Name()),
-					tableId:  tableScope.tables[strings.ToLower(rt.Name())],
+					table:    target.name,
+					tableId:  tableScope.tables[target.name],
 					col:      strings.ToLower(c.Name),
 					typ:      c.Type,
 					nullable: c.Nullable,
@@ -693,11 +695,17 @@ func hasJoinNode(ctx *sql.Context, node sql.Node) bool {
 	return updateJoinFound
 }
 
+// updateTarget is a base table that an UPDATE writes, along with the name, possibly an alias, that the UPDATE uses for it.
+type updateTarget struct {
+	name  string
+	table *plan.ResolvedTable
+}
+
 // resolveUpdateTargets returns the base table that each SET target of |update| writes, and checks the UPDATE privilege
 // on it. Each target must be a base table among the sources of |from|; derived tables, CTEs and views are not updatable.
-func (b *Builder) resolveUpdateTargets(update sql.Node, from sql.Node) []*plan.ResolvedTable {
+func (b *Builder) resolveUpdateTargets(update sql.Node, from sql.Node) []updateTarget {
 	sources := plan.GetTableSourcesById(from)
-	var targets []*plan.ResolvedTable
+	var targets []updateTarget
 	for name, id := range plan.GetUpdateTargetIds(b.ctx, update) {
 		source, ok := sources[id]
 		if !ok && !b.TriggerCtx().Call && len(b.TriggerCtx().UnresolvedTables) > 0 {
@@ -712,7 +720,7 @@ func (b *Builder) resolveUpdateTargets(update sql.Node, from sql.Node) []*plan.R
 			continue
 		}
 		b.checkWritePrivilege(rt, ast.AuthType_UPDATE)
-		targets = append(targets, rt)
+		targets = append(targets, updateTarget{name: name, table: rt})
 	}
 	return targets
 }

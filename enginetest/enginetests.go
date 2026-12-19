@@ -2009,60 +2009,7 @@ func TestInsertErrorScriptsPrepared(t *testing.T, harness Harness) {
 }
 
 func TestUserPrivileges(t *testing.T, harness ClientHarness) {
-	harness.Setup(setup.MydbData, setup.MytableData)
-	for _, script := range queries.UserPrivTests {
-		t.Run(script.Name, func(t *testing.T) {
-			engine := MustNewEngine(t, harness)
-			defer engine.Close()
-
-			ctx := NewContext(harness)
-			ctx.WithClient(sql.Client{
-				User:    "root",
-				Address: "localhost",
-			})
-			engine.EngineAnalyzer().Catalog.MySQLDb.AddRootAccount()
-			engine.EngineAnalyzer().Catalog.MySQLDb.SetPersister(&mysql_db.NoopPersister{})
-
-			for _, statement := range script.SetUpScript {
-				if sh, ok := harness.(SkippingHarness); ok {
-					if sh.SkipQueryTest(statement) {
-						t.Skip()
-					}
-				}
-				RunQueryWithContext(t, engine, harness, ctx, statement)
-			}
-			for _, assertion := range script.Assertions {
-				t.Run(assertion.Query, func(t *testing.T) {
-					if sh, ok := harness.(SkippingHarness); ok {
-						if sh.SkipQueryTest(assertion.Query) {
-							t.Skipf("Skipping query %s", assertion.Query)
-						}
-					}
-
-					user := assertion.User
-					host := assertion.Host
-					if user == "" {
-						user = "root"
-					}
-					if host == "" {
-						host = "localhost"
-					}
-					ctx := NewContextWithClient(harness, sql.Client{
-						User:    user,
-						Address: host,
-					})
-
-					if assertion.ExpectedErr != nil {
-						AssertErrWithCtx(t, engine, harness, ctx, assertion.Query, nil, assertion.ExpectedErr)
-					} else if assertion.ExpectedErrStr != "" {
-						AssertErrWithCtx(t, engine, harness, ctx, assertion.Query, nil, nil, assertion.ExpectedErrStr)
-					} else {
-						TestQueryWithContext(t, ctx, engine, harness, assertion.Query, assertion.Expected, nil, nil, nil)
-					}
-				})
-			}
-		})
-	}
+	testUserPrivilegeScripts(t, harness, queries.UserPrivTests)
 
 	// These tests are functionally identical to UserPrivTests, hence their inclusion in the same testing function.
 	// They're just written a little differently to ease the developer's ability to produce as many as possible.
@@ -2291,6 +2238,87 @@ func TestTriggers(t *testing.T, harness Harness) {
 
 		TestQueryWithContext(t, ctx, e, harness, "DROP TRIGGER mydb.trig", []sql.Row{{types.OkResult{}}}, nil, nil, nil)
 		TestQueryWithContext(t, ctx, e, harness, "SHOW TRIGGERS FROM mydb", []sql.Row{}, nil, nil, nil)
+	})
+	t.Run("unqualified trigger bodies with no database selected", func(t *testing.T) {
+		setupCtx := NewContext(harness)
+		require.NoError(t, CreateNewConnectionForServerEngine(setupCtx, e))
+		for _, q := range []string{
+			"create table nd_t (id int primary key, v int)",
+			"create table nd_audit (msg varchar(64))",
+			"create table nd_factor (f int)",
+			"insert into nd_factor values (10)",
+			"create trigger nd_bi before insert on nd_t for each row begin if new.v < 0 then signal sqlstate '45000' set message_text = 'negative v'; end if; set new.v = new.v * (select f from nd_factor); end",
+			"create trigger nd_ai after insert on nd_t for each row insert into nd_audit values (concat('ai ', new.id))",
+			"create trigger nd_au after update on nd_t for each row insert into nd_audit values (concat('au ', new.id))",
+			"create trigger nd_ad after delete on nd_t for each row insert into nd_audit values (concat('ad ', old.id))",
+		} {
+			RunQueryWithContext(t, e, harness, setupCtx, q)
+		}
+
+		ctx := NewContext(harness)
+		ctx.SetCurrentDatabase("")
+		require.NoError(t, CreateNewConnectionForServerEngine(ctx, e))
+		AssertErrWithCtx(t, e, harness, ctx, "insert into mydb.nd_t values (1, -1)", nil, nil, "negative v (errno 1644) (sqlstate 45000)")
+		RunQueryWithContext(t, e, harness, ctx, "insert into mydb.nd_t values (1, 1), (2, 2)")
+		RunQueryWithContext(t, e, harness, ctx, "update mydb.nd_t set v = 5 where id = 1")
+		RunQueryWithContext(t, e, harness, ctx, "delete from mydb.nd_t where id = 2")
+		TestQueryWithContext(t, ctx, e, harness, "select * from mydb.nd_t", []sql.Row{{1, 5}}, nil, nil, nil)
+		TestQueryWithContext(t, ctx, e, harness, "select msg from mydb.nd_audit order by msg", []sql.Row{{"ad 2"}, {"ai 1"}, {"ai 2"}, {"au 1"}}, nil, nil, nil)
+	})
+	t.Run("stored trigger that doesn't parse", func(t *testing.T) {
+		if IsServerEngine(e) {
+			t.Skip("the trigger is stored outside of the server's session")
+		}
+		ctx := NewContext(harness)
+		for _, q := range []string{
+			"create table bt_a (x int primary key)",
+			"create table bt_b (y int primary key)",
+			"create table bt_c (z int primary key)",
+			"create table bt_lg (msg varchar(64))",
+			"create trigger bt_a_ai after insert on bt_a for each row insert into bt_lg values (concat('a ', new.x))",
+		} {
+			RunQueryWithContext(t, e, harness, ctx, q)
+		}
+		// Store the trigger in a transaction, so that integrators that keep edits in the session's transaction persist it.
+		RunQueryWithContext(t, e, harness, ctx, "start transaction")
+		db, err := e.EngineAnalyzer().Catalog.Database(ctx, "mydb")
+		require.NoError(t, err)
+		require.NoError(t, db.(sql.TriggerDatabase).CreateTrigger(ctx, sql.TriggerDefinition{
+			Name: "bt_broken",
+			// Stored by a version whose parser accepted it.
+			CreateStatement: "create trigger bt_broken before insert on bt_b for each row set new.y = (select count(x.*) from bt_a x)",
+		}))
+		RunQueryWithContext(t, e, harness, ctx, "commit")
+
+		// The trigger might be on any table, so every write to its database that might fire a trigger fails.
+		brokenErr := "Trigger 'bt_broken' has an error in its body: 'syntax error at position 90 near 'x''"
+		for _, q := range []string{
+			"insert into bt_a values (1)",
+			"insert into bt_b values (1)",
+			"update bt_c set z = 1",
+			"delete from bt_c",
+			"delete from bt_c where z = 1",
+		} {
+			AssertErrWithCtx(t, e, harness, ctx, q, nil, sql.ErrErrorInTriggerBody, brokenErr)
+		}
+		ctx.SetCurrentDatabase("")
+		AssertErrWithCtx(t, e, harness, ctx, "insert into mydb.bt_a values (1)", nil, sql.ErrErrorInTriggerBody, brokenErr)
+		ctx.SetCurrentDatabase("mydb")
+		AssertErrWithCtx(t, e, harness, ctx, "show triggers", nil, sql.ErrErrorInTriggerBody, brokenErr)
+
+		// Dropping or truncating a table doesn't need the trigger.
+		RunQueryWithContext(t, e, harness, ctx, "truncate bt_c")
+		RunQueryWithContext(t, e, harness, ctx, "drop table bt_c")
+
+		RunQueryWithContext(t, e, harness, ctx, "create trigger bt_follower before insert on bt_b for each row follows bt_broken set new.y = new.y + 1")
+		AssertErrWithCtx(t, e, harness, ctx, "insert into bt_b values (1)", nil, sql.ErrErrorInTriggerBody, brokenErr)
+		AssertErrWithCtx(t, e, harness, ctx, "drop trigger bt_broken", nil, sql.ErrTriggerCannotBeDropped)
+		RunQueryWithContext(t, e, harness, ctx, "drop trigger bt_follower")
+		RunQueryWithContext(t, e, harness, ctx, "drop trigger bt_broken")
+
+		RunQueryWithContext(t, e, harness, ctx, "insert into bt_a values (1)")
+		RunQueryWithContext(t, e, harness, ctx, "insert into bt_b values (1)")
+		TestQueryWithContext(t, ctx, e, harness, "select * from bt_lg", []sql.Row{{"a 1"}}, nil, nil, nil)
 	})
 }
 
@@ -2655,6 +2683,74 @@ func TestStoredProcedures(t *testing.T, harness Harness) {
 		RunQueryWithContext(t, e, harness, ctx, "drop procedure bp_broken")
 		RunQueryWithContext(t, e, harness, ctx, "drop procedure bp_ok")
 	})
+}
+
+func testUserPrivilegeScripts(t *testing.T, harness ClientHarness, scripts []queries.UserPrivilegeTest) {
+	harness.Setup(setup.MydbData, setup.MytableData)
+	for _, script := range scripts {
+		t.Run(script.Name, func(t *testing.T) {
+			engine := MustNewEngine(t, harness)
+			defer engine.Close()
+
+			ctx := NewContext(harness)
+			ctx.WithClient(sql.Client{
+				User:    "root",
+				Address: "localhost",
+			})
+			engine.EngineAnalyzer().Catalog.MySQLDb.AddRootAccount()
+			engine.EngineAnalyzer().Catalog.MySQLDb.SetPersister(&mysql_db.NoopPersister{})
+
+			for _, statement := range script.SetUpScript {
+				if sh, ok := harness.(SkippingHarness); ok {
+					if sh.SkipQueryTest(statement) {
+						t.Skip()
+					}
+				}
+				RunQueryWithContext(t, engine, harness, ctx, statement)
+			}
+			for _, assertion := range script.Assertions {
+				t.Run(assertion.Query, func(t *testing.T) {
+					if sh, ok := harness.(SkippingHarness); ok {
+						if sh.SkipQueryTest(assertion.Query) {
+							t.Skipf("Skipping query %s", assertion.Query)
+						}
+					}
+
+					user := assertion.User
+					host := assertion.Host
+					if user == "" {
+						user = "root"
+					}
+					if host == "" {
+						host = "localhost"
+					}
+					ctx := NewContextWithClient(harness, sql.Client{
+						User:    user,
+						Address: host,
+					})
+
+					if assertion.ExpectedErr != nil {
+						AssertErrWithCtx(t, engine, harness, ctx, assertion.Query, nil, assertion.ExpectedErr)
+					} else if assertion.ExpectedErrStr != "" {
+						AssertErrWithCtx(t, engine, harness, ctx, assertion.Query, nil, nil, assertion.ExpectedErrStr)
+					} else {
+						TestQueryWithContext(t, ctx, engine, harness, assertion.Query, assertion.Expected, nil, nil, nil)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestStoredFunctions(t *testing.T, harness Harness) {
+	for _, script := range queries.StoredFunctionTests {
+		TestScript(t, harness, script)
+	}
+	if ch, ok := harness.(ClientHarness); ok {
+		if sh, ok := harness.(interface{ IsUsingServer() bool }); !ok || !sh.IsUsingServer() {
+			testUserPrivilegeScripts(t, ch, queries.StoredFunctionPrivTests)
+		}
+	}
 }
 
 func TestEvents(t *testing.T, h Harness) {

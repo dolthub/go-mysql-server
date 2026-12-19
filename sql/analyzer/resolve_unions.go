@@ -25,8 +25,11 @@ func resolveUnions(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 	if n.Resolved() {
 		return n, transform.SameTree, nil
 	}
-	// Procedures explicitly handle unions
+	// Procedures and functions explicitly handle unions
 	if _, ok := n.(*plan.CreateProcedure); ok {
+		return n, transform.SameTree, nil
+	}
+	if _, ok := n.(*plan.CreateFunction); ok {
 		return n, transform.SameTree, nil
 	}
 
@@ -60,8 +63,11 @@ func resolveUnions(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 }
 
 func finalizeUnions(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope, sel RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
-	// Procedures explicitly handle unions
+	// Procedures and functions explicitly handle unions
 	if _, ok := n.(*plan.CreateProcedure); ok {
+		return n, transform.SameTree, nil
+	}
+	if _, ok := n.(*plan.CreateFunction); ok {
 		return n, transform.SameTree, nil
 	}
 

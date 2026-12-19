@@ -54,6 +54,10 @@ var (
 	// ErrInvalidSystemVariableValue is returned when a system variable is assigned a value that it does not accept.
 	ErrInvalidSystemVariableValue = errors.NewKind("Variable '%s' can't be set to the value of '%v'")
 
+	// ErrEventSchedulerDisabled is returned when setting `event_scheduler` to ON or OFF on a server that started with
+	// the event scheduler DISABLED.
+	ErrEventSchedulerDisabled = errors.NewKind("The server is running with the --event-scheduler=DISABLED or --skip-grant-tables option and the event scheduler cannot be enabled")
+
 	// ErrSystemVariableCodeFail is returned when failing to encode/decode a system variable.
 	ErrSystemVariableCodeFail = errors.NewKind("unable to encode/decode value '%v' for '%s'")
 
@@ -206,8 +210,19 @@ var (
 	// ErrTriggerDoesNotExist is returned when a trigger does not exist.
 	ErrTriggerDoesNotExist = errors.NewKind(`trigger "%s" does not exist`)
 
-	// ErrTriggerTableInUse is returned when trigger execution calls for a table that invoked a trigger being updated by it
-	ErrTriggerTableInUse = errors.NewKind("Can't update table %s in stored function/trigger because it is already used by statement which invoked this stored function/trigger")
+	// ErrTriggerTableInUse is returned when trigger or stored function execution writes to a table already used by the invoking statement
+	ErrTriggerTableInUse = newMySQLKind("Can't update table '%s' in stored function/trigger because it is already used by statement which invoked this stored function/trigger", 1442, mysql.SSUnknownSQLState)
+
+	// ErrErrorInTriggerBody is returned when a stored trigger that a statement might fire can't be parsed or built.
+	ErrErrorInTriggerBody = newMySQLKind("Trigger '%s' has an error in its body: '%s'", 1710, mysql.SSUnknownSQLState)
+
+	// ErrInTrigger wraps an error building a stored trigger, naming the trigger. It keeps the kind and the MySQL error
+	// code of its cause.
+	ErrInTrigger = errors.NewKind("error in trigger '%s'")
+
+	// ErrReferencedTriggerDoesNotExist is returned when a trigger is ordered relative to a trigger that doesn't fire
+	// for the same statement.
+	ErrReferencedTriggerDoesNotExist = newMySQLKind("Referenced trigger '%s' for the given action time and event type does not exist.", 3011, mysql.SSUnknownSQLState)
 
 	// ErrTriggerCannotBeDropped is returned when dropping a trigger would cause another trigger to reference a non-existent trigger.
 	ErrTriggerCannotBeDropped = errors.NewKind(`trigger "%s" cannot be dropped as it is referenced by trigger "%s"`)
@@ -233,6 +248,36 @@ var (
 
 	// ErrProcedureCreateStatementInvalid is returned when a StoredProcedureDatabase returns a CREATE PROCEDURE statement that is invalid.
 	ErrProcedureCreateStatementInvalid = errors.NewKind(`Invalid CREATE PROCEDURE statement: %s`)
+
+	// ErrStoredFunctionsNotSupported is returned when attempting to create a stored function on a database that doesn't support them.
+	ErrStoredFunctionsNotSupported = errors.NewKind(`database "%s" doesn't support stored functions`)
+
+	// ErrStoredFunctionAlreadyExists is returned when a stored function already exists.
+	ErrStoredFunctionAlreadyExists = newMySQLKind("FUNCTION %s already exists", 1304, "42000")
+
+	// ErrStoredFunctionDoesNotExist is returned when a stored function does not exist.
+	ErrStoredFunctionDoesNotExist = newMySQLKind("FUNCTION %s does not exist", 1305, "42000")
+
+	// ErrFunctionCreateStatementInvalid is returned when a StoredFunctionDatabase returns a CREATE FUNCTION statement that is invalid.
+	ErrFunctionCreateStatementInvalid = errors.NewKind(`Invalid CREATE FUNCTION statement: %s`)
+
+	// ErrStoredFunctionNoReturn is returned when a CREATE FUNCTION body contains no RETURN statement.
+	ErrStoredFunctionNoReturn = newMySQLKind("No RETURN found in FUNCTION %s", 1320, "42000")
+
+	// ErrStoredFunctionEndedWithoutReturn is returned when a stored function finishes execution without hitting a RETURN statement.
+	ErrStoredFunctionEndedWithoutReturn = newMySQLKind("FUNCTION %s ended without RETURN", 1321, "2F005")
+
+	// ErrReturnOnlyAllowedInFunction is returned when a RETURN statement is used outside of a stored function.
+	ErrReturnOnlyAllowedInFunction = newMySQLKind("RETURN is only allowed in a FUNCTION", 1313, "42000")
+
+	// ErrFunctionResultSetNotAllowed is returned when a stored function attempts to return a result set.
+	ErrFunctionResultSetNotAllowed = newMySQLKind("Not allowed to return a result set from a function", 1415, "0A000")
+
+	// ErrStoredFunctionIncorrectArgs is returned when a stored function is called with the wrong number of arguments.
+	ErrStoredFunctionIncorrectArgs = newMySQLKind("Incorrect number of arguments for FUNCTION %s; expected %d, got %d", 1318, "42000")
+
+	// ErrStoredFunctionRecursion is returned when a stored function calls itself recursively.
+	ErrStoredFunctionRecursion = newMySQLKind("Recursive stored functions and triggers are not allowed.", 1424, "HY000")
 
 	// ErrProcedureRecursiveCall is returned when a stored procedure has a CALL statement that refers to itself.
 	ErrProcedureRecursiveCall = errors.NewKind("recursive CALL on stored procedure `%s`")
@@ -476,6 +521,9 @@ var (
 
 	// ErrInsertIntoNonNullableProvidedNull is called when a null value is inserted into a non-nullable column
 	ErrInsertIntoNonNullableProvidedNull = errors.NewKind("column name '%v' is non-nullable but attempted to set a value of null")
+
+	// ErrNullNotIgnorable is returned, even under IGNORE, for a NULL in a non-nullable column whose type has no zero value.
+	ErrNullNotIgnorable = newMySQLKind("Column '%s' cannot be null", 3673, mysql.SSConstraintViolation)
 
 	// ErrForeignKeyChildViolation is called when a rows is added but there is no parent row, and a foreign key constraint fails. Add the parent row first.
 	ErrForeignKeyChildViolation = errors.NewKind("cannot add or update a child row - Foreign key violation on fk: `%s`, table: `%s`, referenced table: `%s`, key: `%s`")
@@ -1060,6 +1108,12 @@ var (
 	// ErrGeneratedColumnWithDefault is returned when a column specifies both a default and a generated value
 	ErrGeneratedColumnWithDefault = errors.NewKind("Incorrect usage of DEFAULT and generated column")
 
+	// ErrGeneratedColumnFunctionNotAllowed is returned when a generated column expression contains a disallowed function such as a stored function.
+	ErrGeneratedColumnFunctionNotAllowed = newMySQLKind("Expression of generated column '%s' contains a disallowed function: %s.", 3102, mysql.SSUnknownSQLState)
+
+	// ErrDefaultValueFunctionNotAllowed is returned when a column default expression contains a disallowed function such as a stored function.
+	ErrDefaultValueFunctionNotAllowed = newMySQLKind("Default value expression of column '%s' contains a disallowed function: %s.", 3770, mysql.SSUnknownSQLState)
+
 	// ErrJSONIndex is returned when attempting to create an index over a JSON column directly
 	ErrJSONIndex = errors.NewKind("JSON column '%s' supports indexing only via generated columns on a specified JSON path")
 
@@ -1151,6 +1205,12 @@ var (
 	// ErrAllowedPacketOverflowed is returned in strict SQL mode when a
 	// string function result exceeds @@max_allowed_packet.
 	ErrAllowedPacketOverflowed = newMySQLKind("%s", 1301, mysql.SSUnknownSQLState)
+
+	// ErrRegexpTimeOut is returned when a regular expression match exceeds regexp_time_limit.
+	ErrRegexpTimeOut = newMySQLKind("Timeout exceeded in regular expression match.", mysql.ERRegexpTimeOut, mysql.SSUnknownSQLState)
+
+	// ErrRegexpStackOverflow is returned when a regular expression match exceeds regexp_stack_limit.
+	ErrRegexpStackOverflow = newMySQLKind("Overflow in the regular expression backtrack stack.", mysql.ERRegexpStackOverflow, mysql.SSUnknownSQLState)
 )
 
 // CastSQLError returns a *mysql.SQLError with the error code and in some cases, also a SQL state, populated for the
@@ -1172,6 +1232,11 @@ func CastSQLError(err error) *mysql.SQLError {
 
 	if wm, ok := err.(WrappedTypeConversionError); ok {
 		return CastSQLError(wm.Err)
+	}
+
+	if e, ok := err.(*errors.Error); ok && e.Cause() != nil && ErrInTrigger.Is(e) && !ErrInTrigger.Is(e.Cause()) {
+		cause := CastSQLError(e.Cause())
+		return mysql.NewSQLError(cause.Num, cause.State, "%s", err.Error())
 	}
 
 	for _, mySQLErr := range mySQLErrors {
@@ -1223,6 +1288,10 @@ func CastSQLError(err error) *mysql.SQLError {
 		code = mysql.ERDropIndexFK
 	case ErrIncorrectValue.Is(err):
 		code = mysql.ERWrongValue
+	case ErrInvalidSystemVariableValue.Is(err):
+		code = mysql.ERWrongValueForVar
+	case ErrEventSchedulerDisabled.Is(err):
+		code = mysql.EROptionPreventsStatement
 	case ErrEventInvalidInterval.Is(err):
 		code = mysql.EREventIntervalNotPositiveOrTooBig
 	case ErrEventEndsBeforeStarts.Is(err):

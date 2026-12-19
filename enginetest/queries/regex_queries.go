@@ -27,6 +27,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/internal/regex"
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 type RegexTest struct {
@@ -2162,8 +2163,141 @@ var RegexTests = []RegexTest{
 	},
 }
 
+// catastrophicRegex backtracks exponentially in the length of a string of 'a's, so it is stopped by regexp_time_limit.
+const catastrophicRegex = `'^(a+)+$x'`
+
 // RegexScriptTests holds ScriptTests for the regexp functions.
 var RegexScriptTests = []ScriptTest{
+	{
+		Name: "regexp_time_limit stops catastrophic backtracking",
+		SetUpScript: []string{
+			"CREATE TABLE evil (pk INT PRIMARY KEY, s TEXT, p TEXT)",
+			"INSERT INTO evil VALUES (1, 'aaa', '^(a+)+$x'), (2, REPEAT('a', 30), '^(a+)+$x')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT REGEXP_LIKE(REPEAT('a', 30), " + catastrophicRegex + ")",
+				ExpectedErr: sql.ErrRegexpTimeOut,
+			},
+			{
+				Query:       "SELECT REPEAT('a', 30) REGEXP " + catastrophicRegex,
+				ExpectedErr: sql.ErrRegexpTimeOut,
+			},
+			{
+				Query:       "SELECT REPEAT('a', 30) RLIKE " + catastrophicRegex,
+				ExpectedErr: sql.ErrRegexpTimeOut,
+			},
+			{
+				Query:       "SELECT REPEAT('a', 30) NOT REGEXP " + catastrophicRegex,
+				ExpectedErr: sql.ErrRegexpTimeOut,
+			},
+			{
+				Query:       "SELECT REGEXP_INSTR(REPEAT('a', 30), " + catastrophicRegex + ")",
+				ExpectedErr: sql.ErrRegexpTimeOut,
+			},
+			{
+				Query:       "SELECT REGEXP_SUBSTR(REPEAT('a', 30), " + catastrophicRegex + ")",
+				ExpectedErr: sql.ErrRegexpTimeOut,
+			},
+			{
+				Query:       "SELECT REGEXP_REPLACE(REPEAT('a', 30), " + catastrophicRegex + ", 'b')",
+				ExpectedErr: sql.ErrRegexpTimeOut,
+			},
+			{
+				// A pattern compiled once and matched against each row.
+				Query:       "SELECT pk FROM evil WHERE s REGEXP " + catastrophicRegex,
+				ExpectedErr: sql.ErrRegexpTimeOut,
+			},
+			{
+				// A pattern compiled per row.
+				Query:       "SELECT pk FROM evil WHERE REGEXP_LIKE(s, p)",
+				ExpectedErr: sql.ErrRegexpTimeOut,
+			},
+			{
+				Query:    "SELECT REGEXP_LIKE('aaa', '^(a+)+$'), REGEXP_LIKE(REPEAT('a', 8), " + catastrophicRegex + ")",
+				Expected: []sql.Row{{1, 0}},
+			},
+			{
+				Query:       "SET SESSION regexp_time_limit = 0",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:    "SET GLOBAL regexp_time_limit = 1",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "SELECT REGEXP_LIKE(REPEAT('a', 16), " + catastrophicRegex + ")",
+				ExpectedErr: sql.ErrRegexpTimeOut,
+			},
+			{
+				Query:    "SELECT REGEXP_LIKE(REPEAT('a', 8), " + catastrophicRegex + ")",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "SET GLOBAL regexp_time_limit = 0",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT REGEXP_LIKE(REPEAT('a', 16), " + catastrophicRegex + ")",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "SET GLOBAL regexp_time_limit = DEFAULT",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
+		Name: "regexp_stack_limit",
+		SetUpScript: []string{
+			// Without a time limit, the stack limit is reached first.
+			"SET GLOBAL regexp_time_limit = 0",
+			"SET GLOBAL regexp_stack_limit = 100000",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT REGEXP_LIKE(REPEAT('a', 100000), '^(a|b)*c')",
+				ExpectedErr: sql.ErrRegexpStackOverflow,
+			},
+			{
+				// These returned 0, NULL and '' instead of an error.
+				Query:       "SELECT REGEXP_INSTR(REPEAT('a', 100000), '^(a|b)*c')",
+				ExpectedErr: sql.ErrRegexpStackOverflow,
+			},
+			{
+				Query:       "SELECT REGEXP_SUBSTR(REPEAT('a', 100000), '^(a|b)*c')",
+				ExpectedErr: sql.ErrRegexpStackOverflow,
+			},
+			{
+				Query:       "SELECT REGEXP_REPLACE(REPEAT('a', 100000), '^(a|b)*c', 'x')",
+				ExpectedErr: sql.ErrRegexpStackOverflow,
+			},
+			{
+				Query:    "SELECT REGEXP_LIKE(REPEAT('a', 1000), '^(a|b)*c')",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:       "SET SESSION regexp_stack_limit = 0",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:    "SET GLOBAL regexp_stack_limit = 0",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT REGEXP_LIKE(REPEAT('a', 100000), '^(a|b)*c')",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "SET GLOBAL regexp_time_limit = DEFAULT",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SET GLOBAL regexp_stack_limit = DEFAULT",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
 	{
 		Name: "regexp functions over a large text column in a group by grouping key",
 		SetUpScript: []string{

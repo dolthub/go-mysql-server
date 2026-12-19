@@ -60,9 +60,10 @@ func (c *ConcatWithSeparator) CollationCoercibility(ctx *sql.Context) (sql.Colla
 	return sql.ResolveCoercibilityExpressions(ctx, sql.CollationAllowNumericConv, c.args...)
 }
 
-// IsNullable implements the Expression interface.
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when the separator is not.
 func (f *ConcatWithSeparator) IsNullable(ctx *sql.Context) bool {
-	return f.args[0].IsNullable(ctx)
+	return true
 }
 
 func (f *ConcatWithSeparator) String() string {
@@ -123,5 +124,13 @@ func (f *ConcatWithSeparator) Eval(ctx *sql.Context, row sql.Row) (interface{}, 
 		parts = append(parts, val.(string))
 	}
 
+	// The result holds every non-NULL argument plus one separator between each pair of them.
+	size := int64(len(parts[0])) * int64(max(len(parts)-2, 0))
+	for _, part := range parts[1:] {
+		size += int64(len(part))
+	}
+	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, f.FunctionName(), size, 0, 1); err != nil || exceeded {
+		return nil, err
+	}
 	return strings.Join(parts[1:], parts[0]), nil
 }

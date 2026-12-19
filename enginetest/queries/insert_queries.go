@@ -2316,6 +2316,89 @@ var InsertScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/doltgresql/issues/4176
+		// ON DUPLICATE KEY UPDATE is MySQL-only.
+		Dialect: "mysql",
+		Name:    "INSERT...ON DUPLICATE KEY UPDATE setting a NOT NULL column to NULL",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, v VARCHAR(10) NOT NULL, w INT NOT NULL, n INT);",
+			"INSERT INTO t VALUES (1, 'a', 5, 5), (2, 'b', 6, 6);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "INSERT INTO t VALUES (1, 'x', 0, 0) ON DUPLICATE KEY UPDATE v = NULL;",
+				ExpectedErr: sql.ErrInsertIntoNonNullableProvidedNull,
+			},
+			{
+				Query:       "INSERT INTO t VALUES (3, 'x', 0, 0), (1, 'x', 0, NULL) ON DUPLICATE KEY UPDATE w = VALUES(n);",
+				ExpectedErr: sql.ErrInsertIntoNonNullableProvidedNull,
+			},
+			{
+				Query:    "SELECT * FROM t ORDER BY id;",
+				Expected: []sql.Row{{1, "a", 5, 5}, {2, "b", 6, 6}},
+			},
+			{
+				Query:    "INSERT INTO t VALUES (2, 'x', 0, 0) ON DUPLICATE KEY UPDATE n = NULL;",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:                 "INSERT IGNORE INTO t VALUES (1, 'x', 0, 0) ON DUPLICATE KEY UPDATE v = NULL, w = NULL;",
+				Expected:              []sql.Row{{types.NewOkResult(2)}},
+				ExpectedWarningsCount: 2,
+				ExpectedWarning:       mysql.ERBadNullError,
+			},
+			{
+				Query:    "SELECT * FROM t ORDER BY id;",
+				Expected: []sql.Row{{1, "", 0, 5}, {2, "b", 6, nil}},
+			},
+		},
+	},
+	{
+		Dialect: "mysql",
+		Name:    "non-strict INSERT...ON DUPLICATE KEY UPDATE setting an omitted NOT NULL column to NULL",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, v VARCHAR(10) NOT NULL);",
+			"INSERT INTO t VALUES (1, 'a');",
+			"SET @@session.sql_mode = '';",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "INSERT INTO t (id) VALUES (1) ON DUPLICATE KEY UPDATE v = NULL;",
+				ExpectedErr: sql.ErrInsertIntoNonNullableProvidedNull,
+			},
+			{
+				Query:    "SELECT * FROM t;",
+				Expected: []sql.Row{{1, "a"}},
+			},
+		},
+	},
+	{
+		Dialect: "mysql",
+		Name:    "IGNORE does not allow NULL in a NOT NULL GEOMETRY column",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, g GEOMETRY NOT NULL);",
+			"INSERT INTO t VALUES (1, POINT(1, 1));",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "INSERT IGNORE INTO t VALUES (1, POINT(2, 2)) ON DUPLICATE KEY UPDATE g = NULL;",
+				ExpectedErr: sql.ErrNullNotIgnorable,
+			},
+			{
+				Query:       "INSERT IGNORE INTO t VALUES (2, POINT(2, 2)), (3, NULL);",
+				ExpectedErr: sql.ErrNullNotIgnorable,
+			},
+			{
+				Query:       "UPDATE IGNORE t SET g = NULL;",
+				ExpectedErr: sql.ErrNullNotIgnorable,
+			},
+			{
+				Query:    "SELECT id, ST_AsText(g) FROM t;",
+				Expected: []sql.Row{{1, "POINT(1 1)"}},
+			},
+		},
+	},
 }
 
 var InsertDuplicateKeyKeyless = []ScriptTest{
