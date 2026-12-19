@@ -1018,6 +1018,24 @@ select * from t1 except (
 				Expected: []sql.Row{{"5.0"}},
 			},
 			{
+				// https://github.com/dolthub/dolt/issues/12620
+				Query:           "SELECT 1.5 UNION SELECT 1.7e308;",
+				ExpectedColumns: sql.Schema{{Name: "1.5", Type: types.Float64}},
+				Expected:        []sql.Row{{1.5}, {1.7e308}},
+			},
+			{
+				Query:    "SELECT 1.5 UNION ALL SELECT 1e65;",
+				Expected: []sql.Row{{1.5}, {1e65}},
+			},
+			{
+				Query:    "SELECT 1.5 UNION ALL SELECT 1e30;",
+				Expected: []sql.Row{{1.5}, {1e30}},
+			},
+			{
+				Query:    "SELECT 1e30 UNION ALL SELECT 1.5;",
+				Expected: []sql.Row{{1e30}, {1.5}},
+			},
+			{
 				Query:           "SELECT m FROM setop_nums UNION SELECT d1 FROM setop_nums ORDER BY 1;",
 				ExpectedColumns: sql.Schema{{Name: "m", Type: types.MustCreateColumnDecimalType(9, 1)}},
 				Expected:        []sql.Row{{"-1.0"}, {"1.0"}, {"2.0"}, {"2.5"}, {"5.0"}, {"10.0"}},
@@ -1125,6 +1143,46 @@ select * from t1 except (
 				Query:           "SELECT f FROM setop_nums UNION SELECT e FROM setop_nums ORDER BY 1;",
 				ExpectedColumns: sql.Schema{{Name: "f", Type: types.Float64}},
 				Expected:        []sql.Row{{1.0}, {2.5}, {5.0}, {10.0}},
+			},
+			{
+				// https://github.com/dolthub/dolt/issues/12620
+				Query:           "SELECT d FROM setop_nums UNION SELECT e FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "d", Type: types.Float64}},
+				Expected:        []sql.Row{{-1.0}, {1.0}, {2.5}, {5.0}, {10.0}},
+			},
+			{
+				Query:           "SELECT f FROM setop_nums WHERE id = 2 UNION ALL SELECT d FROM setop_nums WHERE id = 2;",
+				ExpectedColumns: sql.Schema{{Name: "f", Type: types.Float64}},
+				Expected:        []sql.Row{{2.5}, {2.5}},
+			},
+			{
+				Query:           "SELECT d FROM setop_nums WHERE id = 2 UNION ALL SELECT e * 1e300 FROM setop_nums WHERE id = 2 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "d", Type: types.Float64}},
+				Expected:        []sql.Row{{2.5}, {2.5e300}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 UNION SELECT d FROM setop_nums WHERE id = 2 UNION SELECT e * 1e300 FROM setop_nums WHERE id = 2 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.Float64}},
+				Expected:        []sql.Row{{-9223372036854775808.0}, {2.5}, {18446744073709551615.0}, {2.5e300}},
+			},
+			{
+				// SUM of an exact numeric argument is a DECIMAL in MySQL.
+				Query:    "SELECT SUM(m) FROM setop_nums UNION ALL SELECT d FROM setop_nums WHERE id = 2 ORDER BY 1;",
+				Expected: []sql.Row{{"2.50"}, {"16.00"}},
+			},
+			{
+				Query:    "SELECT x FROM (SELECT SUM(m) AS x FROM setop_nums) t UNION ALL SELECT d FROM setop_nums WHERE id = 2 ORDER BY 1;",
+				Expected: []sql.Row{{"2.50"}, {"16.00"}},
+			},
+			{
+				Query:           "SELECT SUM(e) FROM setop_nums UNION ALL SELECT d FROM setop_nums WHERE id = 2 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(e)", Type: types.Float64}},
+				Expected:        []sql.Row{{2.5}, {18.5}},
+			},
+			{
+				Query:           "SELECT SUM(m) FROM setop_nums UNION ALL SELECT e * 1e300 FROM setop_nums WHERE id = 2 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(m)", Type: types.Float64}},
+				Expected:        []sql.Row{{16.0}, {2.5e300}},
 			},
 			{
 				Query:           "SELECT 1 UNION SELECT 1.0 UNION SELECT 'x' ORDER BY 1;",

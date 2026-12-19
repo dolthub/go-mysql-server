@@ -22,6 +22,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/expression/function/aggregation"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -253,9 +254,6 @@ type columnConversion struct {
 	length int
 	// scale is the DECIMAL scale passed to buildConvert.
 	scale int
-	// integersAsDecimal is set when a DECIMAL target only exists to hold mixed
-	// sign integers. Unlike a real DECIMAL, it joins with a float as DOUBLE.
-	integersAsDecimal bool
 }
 
 // joinSetOpColumns joins the column types across every operand of |root|. It
@@ -282,25 +280,21 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 		return joinSetOpNode(ctx, setOp.Right(), conversions, hasDiff)
 	}
 
-	schema := node.Schema(ctx)
+	colTypes := setOpOperandTypes(ctx, node)
 	if *conversions == nil {
-		*conversions = make([]columnConversion, len(schema))
-		for i := range schema {
-			(*conversions)[i].target = schema[i].Type
+		*conversions = make([]columnConversion, len(colTypes))
+		for i := range colTypes {
+			(*conversions)[i].target = colTypes[i]
 		}
 		return nil
 	}
-	if len(schema) != len(*conversions) {
-		return ErrSelectsDifferentLength.New(len(*conversions), len(schema))
+	if len(colTypes) != len(*conversions) {
+		return ErrSelectsDifferentLength.New(len(*conversions), len(colTypes))
 	}
 
 	cols := *conversions
-	for i := range schema {
-		colType := schema[i].Type
+	for i, colType := range colTypes {
 		conv := &cols[i]
-		if types.IsDecimal(colType) {
-			conv.integersAsDecimal = false
-		}
 		if conv.target.Equals(colType) {
 			continue
 		}
@@ -327,18 +321,132 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 			*conv = c
 			continue
 		}
-		target := conv.target
-		if conv.integersAsDecimal && types.IsDecimal(target) && types.IsFloat(colType) {
-			target = types.Int64
-		}
-		c, err := joinSetOpType(ctx, target, colType)
+		c, err := joinSetOpType(ctx, conv.target, colType)
 		if err != nil {
 			return err
 		}
-		c.integersAsDecimal = c.integersAsDecimal || conv.integersAsDecimal
 		*conv = c
 	}
 	return nil
+}
+
+// setOpOperandTypes returns the column types of set operation operand |n| as
+// they join with the other operands. [aggregation.Sum] reports DOUBLE, but
+// MySQL types SUM of an exact numeric argument as DECIMAL, so such columns are
+// returned as DECIMAL to keep their exact values when joined with a DECIMAL.
+func setOpOperandTypes(ctx *sql.Context, n sql.Node) []sql.Type {
+	schema := n.Schema(ctx)
+	colTypes := make([]sql.Type, len(schema))
+	for i := range schema {
+		colTypes[i] = schema[i].Type
+	}
+	proj := topProject(n)
+	if proj == nil || len(proj.Projections) != len(colTypes) {
+		return colTypes
+	}
+	var defs map[sql.ColumnId]sql.Expression
+	for i, e := range proj.Projections {
+		if !types.IsFloat(colTypes[i]) {
+			continue
+		}
+		if defs == nil {
+			defs = columnDefinitions(ctx, proj.Child)
+		}
+		if dt, ok := exactSumType(ctx, e, defs); ok {
+			colTypes[i] = dt
+		}
+	}
+	return colTypes
+}
+
+// topProject returns the [plan.Project] that produces the columns of |n|, or
+// nil if |n| has no such projection.
+func topProject(n sql.Node) *plan.Project {
+	for {
+		switch nn := n.(type) {
+		case *plan.Project:
+			return nn
+		case *plan.SubqueryAlias, *plan.Sort, *plan.Limit, *plan.Offset, *plan.Distinct, *plan.TopN:
+			n = nn.Children()[0]
+		default:
+			return nil
+		}
+	}
+}
+
+// columnDefinitions maps the ids of the columns defined in |n| and its
+// descendants to the expressions that define them.
+func columnDefinitions(ctx *sql.Context, n sql.Node) map[sql.ColumnId]sql.Expression {
+	defs := make(map[sql.ColumnId]sql.Expression)
+	addDefs := func(exprs []sql.Expression) {
+		for _, e := range exprs {
+			if _, ok := e.(*expression.GetField); ok {
+				continue
+			}
+			if ide, ok := e.(sql.IdExpression); ok && ide.Id() != 0 {
+				defs[ide.Id()] = e
+			}
+		}
+	}
+	transform.InspectWithOpaque(ctx, n, func(ctx *sql.Context, n sql.Node) bool {
+		switch nn := n.(type) {
+		case *plan.Project:
+			addDefs(nn.Projections)
+		case *plan.GroupBy:
+			addDefs(nn.SelectDeps)
+		case *plan.Window:
+			addDefs(nn.SelectExprs)
+		case *plan.SubqueryAlias:
+			if proj := topProject(nn.Child); proj != nil {
+				ids := nn.Columns().Ordered()
+				if len(ids) == len(proj.Projections) {
+					for i, id := range ids {
+						defs[id] = proj.Projections[i]
+					}
+				}
+			}
+		}
+		return true
+	})
+	return defs
+}
+
+// exactSumType returns the DECIMAL type MySQL gives |e| when |e| resolves
+// through aliases and column references in |defs| to a SUM of an exact
+// numeric argument.
+func exactSumType(ctx *sql.Context, e sql.Expression, defs map[sql.ColumnId]sql.Expression) (sql.Type, bool) {
+	// Bound the walk in case column definitions refer to each other.
+	for range len(defs) + 2 {
+		switch ee := e.(type) {
+		case *expression.Alias:
+			e = ee.Child
+		case *expression.GetField:
+			def, ok := defs[ee.Id()]
+			if !ok {
+				return nil, false
+			}
+			e = def
+		case *aggregation.Sum:
+			argType := ee.Child.Type(ctx)
+			if !types.IsNumber(argType) || types.IsFloat(argType) {
+				return nil, false
+			}
+			arg, err := types.JoinDecimal(ctx, argType, argType)
+			if err != nil {
+				return nil, false
+			}
+			// MySQL widens the argument's precision by 22 digits for SUM.
+			precision := min(int(arg.Precision())+22, types.DecimalTypeMaxPrecision)
+			dt, err := types.CreateColumnDecimalType(uint8(precision), arg.Scale())
+			if err != nil {
+				return nil, false
+			}
+			return dt, true
+		default:
+			return nil, false
+		}
+	}
+	return nil, false
 }
 
 // convertSetOpOperands wraps each operand of |node| in a projection applying
@@ -404,31 +512,29 @@ func joinSetOpType(ctx *sql.Context, l, r sql.Type) (columnConversion, error) {
 	kind := expression.GetConvertToType(l, r)
 	hasFloat := types.IsFloat(l) || types.IsFloat(r)
 
-	integersAsDecimal := kind == expression.ConvertToSigned && isMixedSignBigintUnsigned(l, r)
-	if integersAsDecimal {
+	if kind == expression.ConvertToSigned && isMixedSignBigintUnsigned(l, r) {
 		// CAST AS SIGNED would wrap BIGINT UNSIGNED values above MaxInt64 (e.g.
 		// 18446744073709551615 becomes -1). MySQL combines BIGINT UNSIGNED with
 		// a signed integer as DECIMAL(20,0), which holds both ranges.
 		kind = expression.ConvertToDecimal
 	}
 
-	if kind == expression.ConvertToChar && types.IsNumber(l) && types.IsNumber(r) && hasFloat {
-		// Combine floats with other numbers as DOUBLE instead of strings.
-		// DECIMAL and float stay DECIMAL because SUM of integers returns float.
+	if hasFloat && types.IsNumber(l) && types.IsNumber(r) {
+		// MySQL combines a float with any other number, DECIMAL included, as
+		// DOUBLE. A DECIMAL target would turn doubles outside its range into 0.
 		return columnConversion{target: types.Float64, kind: expression.ConvertToDouble}, nil
 	}
-	if kind == expression.ConvertToDecimal && !hasFloat {
+	if kind == expression.ConvertToDecimal {
 		// Align both sides to one scale so equal values like 5 and 5.00 match.
 		dt, err := types.JoinDecimal(ctx, l, r)
 		if err != nil {
 			return columnConversion{}, err
 		}
 		return columnConversion{
-			target:            dt,
-			kind:              kind,
-			length:            int(dt.Precision()),
-			scale:             int(dt.Scale()),
-			integersAsDecimal: integersAsDecimal,
+			target: dt,
+			kind:   kind,
+			length: int(dt.Precision()),
+			scale:  int(dt.Scale()),
 		}, nil
 	}
 	joined, err := expression.CreateConvertType(kind, 0, 0)
