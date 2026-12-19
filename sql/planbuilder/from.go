@@ -312,7 +312,11 @@ func (b *Builder) buildDataSource(inScope *scope, te ast.TableExpr) (outScope *s
 		}
 		resolvedAuth, checksResolvedTables := b.cat.AuthorizationHandler().(sql.ResolvedTableAuthorizationHandler)
 		if b.authEnabled && (!isTableName || (cteScope == nil && !checksResolvedTables)) {
-			if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, t.Auth); err != nil {
+			auth := t.Auth
+			if b.readSourceAuthType != "" && auth.AuthType == b.readSourceAuthType {
+				auth.AuthType = ast.AuthType_SELECT
+			}
+			if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil {
 				b.handleErr(err)
 			}
 		}
