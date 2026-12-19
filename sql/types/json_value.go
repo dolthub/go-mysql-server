@@ -351,11 +351,76 @@ func pathCannotMatch(document interface{}, path string) bool {
 			}
 			current = array[leg.index]
 		default:
-			// legEnd or legUnsupported: there is nothing more to follow, so leave
+			// legEnd, a wildcard, ** or legUnsupported: there is nothing single-valued to follow, so leave
 			// the remaining path to the jsonpath library.
 			return false
 		}
 	}
+}
+
+// WalkJSONPath calls visit with the location and value of each value |path| selects in |document|, in document order, until visit returns false
+func WalkJSONPath(document interface{}, path string, visit func(location string, value interface{}) bool) error {
+	err := fmt.Errorf("Invalid JSON path expression: '%s'", path)
+	if !strings.HasPrefix(path, "$") {
+		return err
+	}
+	scanner := jsonPathScanner{path: path, position: 1}
+	for check := scanner; ; {
+		switch check.next().kind {
+		case legUnsupported:
+			return err
+		case legEnd:
+			walkJSONPath(document, scanner, "$", visit)
+			return nil
+		}
+	}
+}
+
+// walkJSONPath returns false once visit has asked to stop
+func walkJSONPath(value interface{}, scanner jsonPathScanner, location string, visit func(string, interface{}) bool) bool {
+	ellipsis := scanner
+	leg := scanner.next()
+	object, isObject := value.(JsonObject)
+	array, isArray := value.(JsonArray)
+	switch leg.kind {
+	case legEnd:
+		return visit(location, value)
+	case legMember:
+		if child, ok := object[leg.member]; ok {
+			return walkJSONPath(child, scanner, location+"."+leg.member, visit)
+		}
+	case legIndex:
+		if !isArray && leg.index == 0 {
+			// MySQL treats a non-array as an array holding only that value
+			return walkJSONPath(value, scanner, location, visit)
+		}
+		if leg.index < len(array) {
+			return walkJSONPath(array[leg.index], scanner, fmt.Sprintf("%s[%d]", location, leg.index), visit)
+		}
+	case legEllipsis:
+		// ** matches no leg at all, and then every level below
+		if !walkJSONPath(value, scanner, location, visit) {
+			return false
+		}
+		scanner = ellipsis
+		fallthrough
+	case legMemberWildcard, legArrayWildcard:
+		if isObject && leg.kind != legArrayWildcard {
+			for _, key := range sortKeys(object) {
+				if !walkJSONPath(object[key], scanner, location+"."+key, visit) {
+					return false
+				}
+			}
+		}
+		if isArray && leg.kind != legMemberWildcard {
+			for i, child := range array {
+				if !walkJSONPath(child, scanner, fmt.Sprintf("%s[%d]", location, i), visit) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // jsonPathLegKind classifies one leg of a JSON path. See [jsonPathScanner].
@@ -367,6 +432,8 @@ const (
 	legMember                                // a named member, such as .key
 	legMemberWildcard                        // the member wildcard, .*
 	legIndex                                 // a non-negative array index, such as [3]
+	legArrayWildcard                         // the array-cell wildcard, [*]
+	legEllipsis                              // the ellipsis, **
 )
 
 // jsonPathLeg is one leg of a JSON path, produced by [jsonPathScanner.next]. It
@@ -395,9 +462,13 @@ func (scanner *jsonPathScanner) next() jsonPathLeg {
 		return scanner.scanMember()
 	case '[':
 		return scanner.scanIndex()
-	default:
-		return jsonPathLeg{kind: legUnsupported}
+	case '*':
+		if strings.HasPrefix(scanner.path[scanner.position:], "**") {
+			scanner.position += 2
+			return jsonPathLeg{kind: legEllipsis}
+		}
 	}
+	return jsonPathLeg{kind: legUnsupported}
 }
 
 // scanMember reads a "." leg, which is either a member name or the member
@@ -418,15 +489,19 @@ func (scanner *jsonPathScanner) scanMember() jsonPathLeg {
 	return jsonPathLeg{kind: legMember, member: member}
 }
 
-// scanIndex reads a "[...]" leg. Only a non-negative integer index is modelled,
-// so array-cell wildcards and ranges report [legUnsupported].
+// scanIndex reads a "[...]" leg. Only a non-negative integer index and the
+// array-cell wildcard are modelled, so last and ranges report [legUnsupported].
 func (scanner *jsonPathScanner) scanIndex() jsonPathLeg {
 	closeBracket := strings.IndexByte(scanner.path[scanner.position:], ']')
 	if closeBracket < 0 {
 		return jsonPathLeg{kind: legUnsupported}
 	}
-	contents := scanner.path[scanner.position+1 : scanner.position+closeBracket]
-	index, ok := parseNonNegativeInt(strings.TrimSpace(contents))
+	contents := strings.TrimSpace(scanner.path[scanner.position+1 : scanner.position+closeBracket])
+	if contents == "*" {
+		scanner.position += closeBracket + 1
+		return jsonPathLeg{kind: legArrayWildcard}
+	}
+	index, ok := parseNonNegativeInt(contents)
 	if !ok {
 		return jsonPathLeg{kind: legUnsupported}
 	}
