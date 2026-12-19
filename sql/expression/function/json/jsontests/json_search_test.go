@@ -242,6 +242,28 @@ func TestJSONSearch(t *testing.T) {
 			row: sql.Row{jsonInput, "all", `abc`, "", "$[2]", "$"},
 			exp: types.MustJSON(`["$[2].x", "$[0]"]`),
 		},
+
+		// Escaped JSON path arguments
+		{
+			f:   f5,
+			row: sql.Row{`{"b\n": {"x": "hello"}}`, "one", "hello", nil, `$."b\n"`},
+			exp: types.MustJSON(`"$.\"b\\n\".x"`),
+		},
+		{
+			f:   f5,
+			row: sql.Row{`{"b\n": {"x": "hello"}}`, "one", "hello", nil, `$."b\u000A"`},
+			exp: types.MustJSON(`"$.\"b\\u000A\".x"`),
+		},
+		{
+			f:   f5,
+			row: sql.Row{`{"a\"b": {"x": "hello"}}`, "one", "hello", nil, `$."a\"b"`},
+			exp: types.MustJSON(`"$.\"a\\\"b\".x"`),
+		},
+		{
+			f:   f5,
+			row: sql.Row{`{"a\\b": {"x": "hello"}}`, "one", "hello", nil, `$."a\\b"`},
+			exp: types.MustJSON(`"$.\"a\\\\b\".x"`),
+		},
 	}
 
 	for _, tt := range testCases {

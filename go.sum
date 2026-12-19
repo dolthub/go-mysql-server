@@ -18,6 +18,8 @@ github.com/dolthub/go-icu-regex v0.0.0-20261215145740-ba906af35fe7 h1:AEpTqKTF8T
 github.com/dolthub/go-icu-regex v0.0.0-20261215145740-ba906af35fe7/go.mod h1:F3cnm+vMRK1HaU6+rNqQrOCyR03HHhR1GWG2gnPOqaE=
 github.com/dolthub/jsonpath v0.0.2-0.20261106005357-131d88a5ca62 h1:cvUCXsQdG/ptu1QCGPue/c4cMLM7H4aELmAKqUeTuXk=
 github.com/dolthub/jsonpath v0.0.2-0.20261106005357-131d88a5ca62/go.mod h1:IBk6HO+jYU+sgGEkodKY3V9mn9iTZWCmzecT8xIVBtE=
+github.com/dolthub/jsonpath v0.0.2-0.20261217234746-9a2359f89ecb h1:/yCGqQ57TmBnSHgoXlJ2W8aWmxvvqxr8NG+EMoJPW5E=
+github.com/dolthub/jsonpath v0.0.2-0.20261217234746-9a2359f89ecb/go.mod h1:IBk6HO+jYU+sgGEkodKY3V9mn9iTZWCmzecT8xIVBtE=
 github.com/dolthub/sqllogictest/go v0.0.0-20240618184124-ca47f9354216 h1:JWkKRE4EHUcEVQCMRBej8DYxjYjRz/9MdF/NNQh0o70=
 github.com/dolthub/sqllogictest/go v0.0.0-20240618184124-ca47f9354216/go.mod h1:e/FIZVvT2IR53HBCAo41NjqgtEnjMJGKca3Y/dAmZaA=
 github.com/dolthub/vitess v0.0.0-20261217000049-fab100f61921 h1:HDJPn1GHJwKK5gEzh/wvWNjBGdDZ+H9TeeCifBndKec=

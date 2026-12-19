@@ -250,10 +250,11 @@ func lookupJson(j interface{}, path string) (SearchableJSON, error) {
 		// Until we throw out jsonpath, let's at least make this error better.
 		if err.Error() == "should start with '$'" {
 			err = fmt.Errorf("Invalid JSON path expression. Path must start with '$', but received: '%s'", path)
-		}
-		// jsonpath poorly handles unmatched [] in paths.
-		if strings.Contains(err.Error(), "len(tail) should") {
+		} else if strings.Contains(err.Error(), "len(tail) should") {
+			// jsonpath poorly handles unmatched [] in paths.
 			return nil, fmt.Errorf("Invalid JSON path expression. Missing ']'")
+		} else if !strings.HasPrefix(err.Error(), "Invalid JSON path expression") {
+			err = fmt.Errorf("Invalid JSON path expression. %s", err.Error())
 		}
 		return nil, err
 	}
@@ -437,7 +438,7 @@ func (scanner *jsonPathScanner) scanIndex() jsonPathLeg {
 // scanMemberName reads the member name after a ".". It returns a substring of
 // the path so the common case allocates nothing, unescaping into a new string
 // only when a quoted name actually contains a backslash. It returns false for an
-// empty unquoted name or an unterminated quoted name.
+// empty unquoted name, an unterminated quoted name, or an invalid escape sequence.
 func (scanner *jsonPathScanner) scanMemberName() (string, bool) {
 	if scanner.path[scanner.position] != '"' {
 		start := scanner.position
@@ -450,10 +451,8 @@ func (scanner *jsonPathScanner) scanMemberName() (string, bool) {
 	}
 	scanner.position++ // consume the opening quote
 	start := scanner.position
-	escaped := false
 	for scanner.position < len(scanner.path) && scanner.path[scanner.position] != '"' {
 		if scanner.path[scanner.position] == '\\' {
-			escaped = true
 			scanner.position++ // skip the escaped character
 		}
 		scanner.position++
@@ -463,23 +462,11 @@ func (scanner *jsonPathScanner) scanMemberName() (string, bool) {
 	}
 	member := scanner.path[start:scanner.position]
 	scanner.position++ // consume the closing quote
-	if !escaped {
-		return member, true
+	unescaped, err := jsonpath.UnescapeMemberName(member)
+	if err != nil {
+		return "", false
 	}
-	return unescapeJSONMemberName(member), true
-}
-
-// unescapeJSONMemberName drops the backslash escapes from a quoted member name.
-func unescapeJSONMemberName(member string) string {
-	var builder strings.Builder
-	builder.Grow(len(member))
-	for position := 0; position < len(member); position++ {
-		if member[position] == '\\' && position+1 < len(member) {
-			position++ // drop the backslash and keep the byte it escaped
-		}
-		builder.WriteByte(member[position])
-	}
-	return builder.String()
+	return unescaped, true
 }
 
 // parseNonNegativeInt reports the integer value of |text| when |text| is a
@@ -1175,9 +1162,11 @@ func parseNameAfterDot(path string, cursor *int) (name string, remainingPath str
 		if right < 0 {
 			return "", "", &parseErr{msg: "Invalid JSON path expression. '\"' expected", character: *cursor}
 		}
-		name = path[1 : right+1]
-		// if the name in the path contains escaped double quotes, unescape them.
-		name = strings.Replace(name, `\"`, `"`, -1)
+		unescaped, unescapeErr := jsonpath.UnescapeMemberName(path[1 : right+1])
+		if unescapeErr != nil {
+			return "", "", &parseErr{msg: fmt.Sprintf("Invalid JSON path expression. %s", unescapeErr.Error()), character: *cursor}
+		}
+		name = unescaped
 		remainingPath = path[right+2:]
 		*cursor = *cursor + right + 2
 	} else {

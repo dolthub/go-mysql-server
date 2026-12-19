@@ -86,5 +86,12 @@ func JsonContainsPathTestCases(t *testing.T, prepare prepareJsonValue) []testCas
 		{f: onePath, row: sql.Row{prepare(t, `{"a": 1}`), `None`, `$.a`}, err: errors.New("The oneOrAll argument to json_contains_path may take these values: 'one' or 'all'")},
 		{f: onePath, row: sql.Row{`{"a": 1`, `One`, `$.a`}, err: sql.ErrInvalidJSONText.New(1, "json_contains_path", `{"a": 1`)},
 		{f: threePath, row: sql.Row{prepare(t, `{"a": 1, "b": 2, "c": {"d": {"e" : 42}}}`), `one`, 42, `$.c.d.e`, `$.x`}, err: errors.New(`Invalid JSON path expression. Path must start with '$', but received: '42'`)},
+
+		// Escaped JSON path member names
+		{f: onePath, row: sql.Row{prepare(t, `{"b\n": 1}`), `one`, `$."b\u000A"`}, expected: true},
+		{f: onePath, row: sql.Row{prepare(t, `{"b\n": 1}`), `one`, `$."b\n"`}, expected: true},
+		{f: onePath, row: sql.Row{prepare(t, `{"a/b": 1}`), `one`, `$."a\/b"`}, expected: true},
+		{f: onePath, row: sql.Row{prepare(t, `{"a\\\"b": 1}`), `one`, `$."a\\\"b"`}, expected: true},
+		{f: onePath, row: sql.Row{prepare(t, `{"😀": 1}`), `one`, `$."\uD83D\uDE00"`}, expected: true},
 	}
 }
