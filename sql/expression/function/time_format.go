@@ -157,7 +157,7 @@ func (f *TimeFormat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	d, err := types.Time.ConvertToTimeDuration(left)
+	d, err := types.TimeMaxPrecision.ConvertToTimeDuration(left)
 	if err != nil {
 		return nil, err
 	}
