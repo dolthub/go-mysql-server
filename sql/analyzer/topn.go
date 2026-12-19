@@ -81,8 +81,9 @@ func replaceSort(ctx *sql.Context, limit *plan.Limit, offset *plan.Offset, sort 
 }
 
 // replaceOrderByRand rewrites an unseeded ORDER BY RAND() LIMIT over a base
-// table into a [plan.RandomSample] when an eligible [sql.OrdinalIndex] is
-// available and the sample size fits within [plan.MaxSampleSize].
+// table or static [plan.IndexedTableAccess] into a [plan.RandomSample] when an
+// eligible [sql.OrdinalIndex] is available and the sample size fits within
+// [plan.MaxSampleSize].
 func replaceOrderByRand(ctx *sql.Context, limit *plan.Limit, sort *plan.Sort) (sql.Node, bool, error) {
 	if limit.CalcFoundRows || len(sort.SortConditions) != 1 {
 		return nil, false, nil
@@ -101,23 +102,51 @@ func replaceOrderByRand(ctx *sql.Context, limit *plan.Limit, sort *plan.Sort) (s
 	if a, ok := child.(*plan.TableAlias); ok {
 		alias, child = a, a.Child
 	}
-	resTbl, ok := child.(*plan.ResolvedTable)
-	if !ok {
-		return nil, false, nil
-	}
 
-	idxTbl, ok := resTbl.UnderlyingTable().(sql.IndexAddressableTable)
-	if !ok {
+	var tableNode sql.TableNode
+	var candidate sql.OrdinalIndex
+	var totalRows uint64
+	switch tbl := child.(type) {
+	case *plan.ResolvedTable:
+		idxTbl, ok := sql.GetUnderlyingTable(tbl.UnderlyingTable()).(sql.IndexAddressableTable)
+		if !ok {
+			return nil, false, nil
+		}
+		idxs, err := idxTbl.GetIndexes(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		ordIdx, rows, ok, err := findOrdinalIndex(ctx, idxs)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		tableNode, candidate, totalRows = tbl, ordIdx, rows
+	case *plan.IndexedTableAccess:
+		if !tbl.IsStatic() {
+			return nil, false, nil
+		}
+		if _, ok := sql.GetUnderlyingTable(tbl.UnderlyingTable()).(sql.IndexAddressableTable); !ok {
+			return nil, false, nil
+		}
+		lookup, _, err := tbl.GetLookup(ctx, nil)
+		if err != nil || lookup.IsPointLookup {
+			return nil, false, err
+		}
+		ordIdx, ok := lookup.Index.(sql.OrdinalIndex)
+		if !ok {
+			return nil, false, nil
+		}
+		ranges, ok, err := ordIdx.OrdinalRanges(ctx, lookup.Ranges)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		totalRows = ranges.Count()
+		if totalRows <= 1 {
+			return nil, false, nil
+		}
+		tableNode, candidate = tbl, ordIdx
+	default:
 		return nil, false, nil
-	}
-	idxs, err := idxTbl.GetIndexes(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-
-	candidate, totalRows, ok, err := findOrdinalIndex(ctx, idxs)
-	if err != nil || !ok {
-		return nil, false, err
 	}
 
 	if k, err := iters.GetInt64Value(ctx, limit.Limit); err == nil {
@@ -130,7 +159,8 @@ func replaceOrderByRand(ctx *sql.Context, limit *plan.Limit, sort *plan.Sort) (s
 		}
 	}
 
-	var ret sql.Node = plan.NewRandomSample(resTbl, idxTbl, candidate, limit.Limit, sort.SortConditions)
+	var ret sql.Node = plan.NewRandomSample(tableNode, candidate, limit.Limit, sort.SortConditions)
+	var err error
 	if alias != nil {
 		ret, err = alias.WithChildren(ctx, ret)
 		if err != nil {

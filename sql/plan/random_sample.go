@@ -53,18 +53,43 @@ var _ sql.CollationCoercible = (*RandomSample)(nil)
 // NewRandomSample returns a RandomSample node wrapping |tableNode|.
 func NewRandomSample(
 	tableNode sql.TableNode,
-	tbl sql.IndexAddressableTable,
 	idx sql.OrdinalIndex,
 	limit sql.Expression,
 	sortConds sql.SortConditions,
 ) *RandomSample {
 	return &RandomSample{
 		UnaryNode:      UnaryNode{Child: tableNode},
-		Table:          tbl,
+		Table:          sql.GetUnderlyingTable(tableNode.UnderlyingTable()).(sql.IndexAddressableTable),
 		Index:          idx,
 		Limit:          limit,
 		SortConditions: sortConds,
 	}
+}
+
+// VirtualColumnTable returns the VirtualColumnTable wrapped by Child, if any.
+func (r *RandomSample) VirtualColumnTable() (*VirtualColumnTable, bool) {
+	switch t := r.Child.(type) {
+	case *IndexedTableAccess:
+		return FindVirtualColumnTable(t.Table)
+	case sql.MutableTableNode:
+		return FindVirtualColumnTable(t.WrappedTable())
+	default:
+		return nil, false
+	}
+}
+
+// OrdinalRanges returns the [sql.OrdinalRanges] sampled from Child, delegating
+// to [sql.OrdinalIndex.OrdinalRanges] for an IndexedTableAccess or wrapping
+// [sql.OrdinalIndex.OrdinalCount] otherwise.
+func (r *RandomSample) OrdinalRanges(ctx *sql.Context) (sql.OrdinalRanges, bool, error) {
+	if ita, ok := r.Child.(*IndexedTableAccess); ok {
+		return r.Index.OrdinalRanges(ctx, ita.lookup.Ranges)
+	}
+	n, ok, err := r.Index.OrdinalCount(ctx)
+	if err != nil || !ok || n == 0 {
+		return nil, ok, err
+	}
+	return sql.OrdinalRanges{{Start: 0, Stop: n}}, true, nil
 }
 
 // MaxSampleSize returns the largest sample size eligible for RandomSample on
@@ -101,7 +126,11 @@ func (r *RandomSample) Resolved() bool {
 // String implements [sql.Node].
 func (r *RandomSample) String() string {
 	pr := sql.NewTreePrinter()
-	_ = pr.WriteNode("RandomSample(%s, %s, %s)", r.Child.(sql.TableNode).Name(), r.Index.ID(), r.Limit.String())
+	suffix := ""
+	if ita, ok := r.Child.(*IndexedTableAccess); ok && ita.lookup.Ranges != nil {
+		suffix = ", " + ita.lookup.Ranges.DebugString(ita.ctx)
+	}
+	_ = pr.WriteNode("RandomSample(%s, %s, %s%s)", r.Child.(sql.TableNode).Name(), r.Index.ID(), r.Limit.String(), suffix)
 	return pr.String()
 }
 
@@ -114,7 +143,7 @@ func (r *RandomSample) WithChildren(ctx *sql.Context, children ...sql.Node) (sql
 	if !ok {
 		return nil, fmt.Errorf("expected child to be sql.TableNode, got %T", children[0])
 	}
-	tbl, ok := tn.UnderlyingTable().(sql.IndexAddressableTable)
+	tbl, ok := sql.GetUnderlyingTable(tn.UnderlyingTable()).(sql.IndexAddressableTable)
 	if !ok {
 		return nil, fmt.Errorf("expected underlying table to be sql.IndexAddressableTable, got %T", tn.UnderlyingTable())
 	}
