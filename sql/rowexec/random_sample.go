@@ -67,10 +67,19 @@ func (b *BaseBuilder) buildRandomSample(
 
 	ordinals := sampleOrdinals(count, sampleSize)
 	idxTbl := n.Table.IndexedAccess(ctx, sql.IndexLookup{Index: n.Index})
-	iter := &randomSampleIter{
+	var iter sql.RowIter = &randomSampleIter{
 		idxTbl:   idxTbl,
 		index:    n.Index,
 		ordinals: ordinals,
+	}
+	if mtn, ok := n.Child.(sql.MutableTableNode); ok {
+		if vct, ok := plan.FindVirtualColumnTable(mtn.WrappedTable()); ok {
+			iter, err = b.buildVirtualColumnTable(ctx, vct, iter, row)
+			if err != nil {
+				span.End()
+				return nil, err
+			}
+		}
 	}
 	return sql.NewSpanIter(span, iter), nil
 }
