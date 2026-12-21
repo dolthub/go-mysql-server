@@ -445,6 +445,24 @@ func TestRecursiveViewDefinition(t *testing.T) {
 	enginetest.TestRecursiveViewDefinition(t, enginetest.NewDefaultMemoryHarness())
 }
 
+// Each evaluation of a recursive CTE must read its own working rows, including when the same CTE is evaluated
+// for both the input and the aggregates of a grouped query.
+func TestRecursiveCTEWorkingRows(t *testing.T) {
+	const query = `WITH RECURSIVE
+		r(n, g) AS (SELECT 0, 0 UNION ALL SELECT n + 1, g FROM r WHERE n < 12),
+		t(n, g) AS (SELECT 1, 1 UNION ALL SELECT n + 1, g FROM t WHERE n < 8)
+		SELECT AVG((SELECT COUNT(*) FROM r ci WHERE i.n <= ci.n)), COUNT(*)
+		FROM t i WHERE (SELECT COUNT(*) FROM r cj WHERE i.n <= cj.n) > -1
+		GROUP BY i.g`
+	harness := enginetest.NewDefaultMemoryHarness()
+	e := enginetest.MustNewEngine(t, harness)
+	defer e.Close()
+	enginetest.TestQuery(t, harness, e, queries.QueryTest{
+		Query:    query,
+		Expected: []sql.Row{{float64(8.5), int64(8)}},
+	})
+}
+
 func TestShowCharset(t *testing.T) {
 	iterForAllImplemented := func(t *testing.T) []sql.Row {
 		var rows []sql.Row

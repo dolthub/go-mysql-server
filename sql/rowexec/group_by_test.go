@@ -15,6 +15,8 @@
 package rowexec
 
 import (
+	"runtime"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dolthub/vitess/go/vt/proto/query"
@@ -252,6 +254,71 @@ func TestGroupByCollations(t *testing.T) {
 			require.Equal(expected, rows)
 		})
 	}
+}
+
+// Grouping must read its input and update its aggregates on one goroutine, since both can evaluate expressions that
+// use the same session and plan state.
+func TestGroupByGroupingEvaluatesOnOneGoroutine(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+
+	rows := make([]sql.Row, 2000)
+	for i := range rows {
+		rows[i] = sql.NewRow(int64(i%10), int64(i))
+	}
+	probe := &overlapProbe{}
+	child := &probeRowIter{RowIter: sql.RowsToRowIter(rows...), probe: probe}
+	groupBy := []sql.Expression{expression.NewGetField(0, types.Int64, "a", false)}
+	selected := []sql.Expression{
+		aggregation.NewSum(probeExpression{expression.NewGetField(1, types.Int64, "b", false), probe}),
+	}
+
+	iter := newGroupByGroupingIter(ctx, selected, groupBy, child)
+	result, err := sql.RowIterToRows(ctx, iter)
+	require.NoError(t, err)
+	require.Len(t, result, 10)
+	require.Zero(t, probe.overlaps.Load(), "input and aggregates were evaluated concurrently")
+}
+
+// overlapProbe counts evaluations that start while another is in progress. Its unsynchronized |state| also lets the
+// race detector report concurrent evaluations.
+type overlapProbe struct {
+	active   atomic.Int32
+	overlaps atomic.Int32
+	state    int
+}
+
+func (p *overlapProbe) enter() {
+	if p.active.Add(1) > 1 {
+		p.overlaps.Add(1)
+	}
+	p.state++
+	runtime.Gosched()
+}
+
+func (p *overlapProbe) exit() {
+	p.active.Add(-1)
+}
+
+type probeRowIter struct {
+	sql.RowIter
+	probe *overlapProbe
+}
+
+func (i *probeRowIter) Next(ctx *sql.Context) (sql.Row, error) {
+	i.probe.enter()
+	defer i.probe.exit()
+	return i.RowIter.Next(ctx)
+}
+
+type probeExpression struct {
+	*expression.GetField
+	probe *overlapProbe
+}
+
+func (e probeExpression) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
+	e.probe.enter()
+	defer e.probe.exit()
+	return e.GetField.Eval(ctx, row)
 }
 
 func BenchmarkGroupBy(b *testing.B) {

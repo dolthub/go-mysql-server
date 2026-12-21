@@ -402,7 +402,11 @@ func (b *BaseBuilder) buildProcedure(ctx *sql.Context, n *plan.Procedure, row sq
 }
 
 func (b *BaseBuilder) buildRecursiveTable(ctx *sql.Context, n *plan.RecursiveTable, row sql.Row) (sql.RowIter, error) {
-	return &iters.RecursiveTableIter{Buf: n.Buf}, nil
+	var rows []sql.Row
+	if cte, ok := ctx.Value(recursiveTableKey{n}).(*recursiveCteIter); ok {
+		rows = cte.workingRows
+	}
+	return &iters.RecursiveTableIter{Buf: rows}, nil
 }
 
 // buildSet builds a row iterator for a [plan.Set] statement.

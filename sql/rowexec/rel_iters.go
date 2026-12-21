@@ -15,6 +15,7 @@
 package rowexec
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -706,8 +707,14 @@ type recursiveCteIter struct {
 	iter sql.RowIter
 	// duplicate lookup if [deduplicated] set
 	cache sql.KeyValueCache
-	// anchor to recursive table to repopulate with [temp]
+	// recursive table that [rec] reads [workingRows] through
 	working *plan.RecursiveTable
+	// rows produced by the previous step
+	workingRows []sql.Row
+	// context passed to [iter], which binds this evaluation to [working], and
+	// the context it was derived from
+	childCtx  *sql.Context
+	parentCtx *sql.Context
 
 	b *BaseBuilder
 	// parent iter initialization state
@@ -724,6 +731,27 @@ type recursiveCteIter struct {
 
 var _ sql.RowIter = (*recursiveCteIter)(nil)
 
+// recursiveTableKey is the context key that binds a RecursiveTable to the
+// recursiveCteIter evaluating it. The same RecursiveCte can be evaluated more
+// than once at a time, for example in two subqueries, so each evaluation keeps
+// its own working rows and its recursive term reads them through the context.
+type recursiveTableKey struct {
+	table *plan.RecursiveTable
+}
+
+// childContext returns |ctx| with this evaluation bound to [working]. It is
+// derived once per parent context rather than once per row.
+func (r *recursiveCteIter) childContext(ctx *sql.Context) *sql.Context {
+	if r.working == nil {
+		return ctx
+	}
+	if r.parentCtx != ctx {
+		r.parentCtx = ctx
+		r.childCtx = ctx.WithContext(context.WithValue(ctx.Context, recursiveTableKey{r.working}, r))
+	}
+	return r.childCtx
+}
+
 // Next implements sql.RowIter
 func (r *recursiveCteIter) Next(ctx *sql.Context) (sql.Row, error) {
 	if r.iter == nil {
@@ -733,7 +761,7 @@ func (r *recursiveCteIter) Next(ctx *sql.Context) (sql.Row, error) {
 			r.cache = sql.NewMapCache()
 
 		}
-		r.iter, err = r.b.buildNodeExec(ctx, r.init, r.row)
+		r.iter, err = r.b.buildNodeExec(r.childContext(ctx), r.init, r.row)
 
 		if err != nil {
 			return nil, err
@@ -743,7 +771,7 @@ func (r *recursiveCteIter) Next(ctx *sql.Context) (sql.Row, error) {
 	var row sql.Row
 	for {
 		var err error
-		row, err = r.iter.Next(ctx)
+		row, err = r.iter.Next(r.childContext(ctx))
 		if errors.Is(err, io.EOF) && len(r.temp) > 0 {
 			// reset [Rec].RowIter
 			err = r.resetIter(ctx)
@@ -800,7 +828,7 @@ func (r *recursiveCteIter) store(row sql.Row, key uint64) {
 	return
 }
 
-// resetIter creates a new [Rec].RowIter after refreshing the [working] RecursiveTable
+// resetIter creates a new [Rec].RowIter reading the rows of the previous step
 func (r *recursiveCteIter) resetIter(ctx *sql.Context) error {
 	if len(r.temp) == 0 {
 		return io.EOF
@@ -810,14 +838,14 @@ func (r *recursiveCteIter) resetIter(ctx *sql.Context) error {
 		return sql.ErrCteRecursionLimitExceeded.New(r.cycle)
 	}
 
-	if r.working != nil {
-		r.working.Buf = r.temp
-		r.temp = make([]sql.Row, 0)
-	}
-
+	ctx = r.childContext(ctx)
 	err := r.iter.Close(ctx)
 	if err != nil {
 		return err
+	}
+	if r.working != nil {
+		r.workingRows = r.temp
+		r.temp = make([]sql.Row, 0)
 	}
 	r.iter, err = r.b.buildNodeExec(ctx, r.rec, r.row)
 	if err != nil {
@@ -828,8 +856,11 @@ func (r *recursiveCteIter) resetIter(ctx *sql.Context) error {
 
 // Close implements sql.RowIter
 func (r *recursiveCteIter) Close(ctx *sql.Context) error {
-	r.working.Buf = nil
+	ctx = r.childContext(ctx)
+	r.workingRows = nil
 	r.temp = nil
+	r.childCtx = nil
+	r.parentCtx = nil
 	if r.iter != nil {
 		return r.iter.Close(ctx)
 	}

@@ -130,7 +130,9 @@ func (j *JSONMergePreserve) Eval(ctx *sql.Context, row sql.Row) (interface{}, er
 	if err != nil {
 		return nil, err
 	}
-	result := types.DeepCopyJson(val)
+	// merge copies what it writes into, so the first document needs no copy.
+	result := val
+	var updater types.JSONUpdater
 	for i, json := range j.JSONs[1:] {
 		var doc sql.JSONWrapper
 		doc, err = getJSONDocumentFromRow(ctx, row, json)
@@ -144,7 +146,7 @@ func (j *JSONMergePreserve) Eval(ctx *sql.Context, row sql.Row) (interface{}, er
 		if err != nil {
 			return nil, err
 		}
-		result = merge(result, val, false)
+		result = merge(&updater, result, val, false)
 	}
 	return types.JSONDocument{Val: result}, nil
 }
@@ -166,17 +168,24 @@ func (j *JSONMergePreserve) WithChildren(ctx *sql.Context, children ...sql.Expre
 // merge returns merged json document as interface{} type
 // if patch is true, it will replace the value of the first object with the value of the second object
 // otherwise, it will append the second value to the first value, creating an array if necessary
-func merge(base, add interface{}, patch bool) interface{} {
-	baseObj, baseOk := base.(map[string]interface{})
-	addObj, addOk := add.(map[string]interface{})
+//
+// merge stores values from |add| in the result by reference, and writes only into objects and arrays that |u| owns,
+// copying others first. Use one |u| for all the merges into one result.
+func merge(u *types.JSONUpdater, base, add interface{}, patch bool) interface{} {
+	baseObj, baseOk := base.(types.JsonObject)
+	addObj, addOk := add.(types.JsonObject)
 	if !baseOk || !addOk {
 		if patch {
 			return add
 		}
-		return mergeIntoArrays(base, add)
+		return mergeIntoArrays(u, base, add)
+	}
+	if len(addObj) == 0 {
+		return baseObj
 	}
 
 	// "base" and "add" are JSON objects
+	baseObj = u.WritableObject(baseObj)
 	for key, val := range addObj {
 		if val == nil && patch {
 			delete(baseObj, key)
@@ -187,25 +196,23 @@ func merge(base, add interface{}, patch bool) interface{} {
 			baseObj[key] = val
 			continue
 		}
-		baseObj[key] = merge(baseVal, val, patch)
+		baseObj[key] = merge(u, baseVal, val, patch)
 	}
 
 	return baseObj
 }
 
-// mergeIntoArrays returns array of interface{} that takes JSON object OR JSON array OR JSON value
-func mergeIntoArrays(base, add interface{}) interface{} {
-	var baseArray []interface{}
-
-	if baseArr, ok := base.([]interface{}); ok {
-		baseArray = baseArr
-	} else {
-		baseArray = append(baseArray, base)
+// mergeIntoArrays returns array of interface{} that takes JSON object OR JSON array OR JSON value. It appends to |base|
+// in place only if |u| owns it.
+func mergeIntoArrays(u *types.JSONUpdater, base, add interface{}) interface{} {
+	baseArray, ok := base.(types.JsonArray)
+	if !ok {
+		baseArray = u.AppendArray(nil, base)
 	}
 
-	if addArr, ok := add.([]interface{}); ok {
-		return append(baseArray, addArr...)
+	if addArr, ok := add.(types.JsonArray); ok {
+		return u.AppendArray(baseArray, addArr...)
 	}
 
-	return append(baseArray, add)
+	return u.AppendArray(baseArray, add)
 }

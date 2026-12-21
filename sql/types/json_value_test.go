@@ -15,7 +15,10 @@
 package types
 
 import (
+	"context"
+	"reflect"
 	"testing"
+	"unsafe"
 
 	"github.com/stretchr/testify/require"
 )
@@ -79,4 +82,165 @@ func TestJsonZero(t *testing.T) {
 	v, ok := JSON.Zero().(JSONDocument)
 	require.True(t, ok)
 	require.Equal(t, JSONDocument{Val: nil}, v)
+}
+
+// TestJSONDocumentUpdatesDoNotWriteValues checks that the MutableJSON methods of JSONDocument leave both the document
+// and the value unchanged, including the spare capacity of their arrays. Dolt calls these methods on the value its
+// IndexedJsonDocument caches.
+func TestJSONDocumentUpdatesDoNotWriteValues(t *testing.T) {
+	ctx := context.Background()
+	newBacking := func() JsonArray { return JsonArray{0.0, 1.0, 2.0, 3.0, 4.0, 5.0} }
+
+	tests := []struct {
+		name     string
+		update   func(backing JsonArray, object JsonObject) (MutableJSON, error)
+		expected string
+	}{
+		{
+			name: "set in a nested object",
+			update: func(_ JsonArray, object JsonObject) (MutableJSON, error) {
+				doc, _, err := JSONDocument{Val: object}.Set(ctx, "$.a.b", JSONDocument{Val: 2.0})
+				return doc, err
+			},
+			expected: `{"a": {"b": 2}, "c": [1, 2]}`,
+		},
+		{
+			name: "set into a value set by an earlier call",
+			update: func(backing JsonArray, _ JsonObject) (MutableJSON, error) {
+				doc, _, err := JSONDocument{Val: JsonArray{}}.Set(ctx, "$", JSONDocument{Val: backing[:2]})
+				if err != nil {
+					return nil, err
+				}
+				doc, _, err = doc.Set(ctx, "$[0]", JSONDocument{Val: 42.0})
+				if err != nil {
+					return nil, err
+				}
+				doc, _, err = doc.Set(ctx, "$[2]", JSONDocument{Val: 43.0})
+				return doc, err
+			},
+			expected: `[42, 1, 43]`,
+		},
+		{
+			name: "replace in a nested array",
+			update: func(_ JsonArray, object JsonObject) (MutableJSON, error) {
+				doc, _, err := JSONDocument{Val: object}.Replace(ctx, "$.c[1]", JSONDocument{Val: 7.0})
+				return doc, err
+			},
+			expected: `{"a": {"b": 1}, "c": [1, 7]}`,
+		},
+		{
+			name: "insert past the end of a slice with spare capacity",
+			update: func(backing JsonArray, _ JsonObject) (MutableJSON, error) {
+				doc, _, err := JSONDocument{Val: backing[:2]}.Insert(ctx, "$[5]", JSONDocument{Val: "x"})
+				return doc, err
+			},
+			expected: `[0, 1, "x"]`,
+		},
+		{
+			name: "insert into a nested object",
+			update: func(_ JsonArray, object JsonObject) (MutableJSON, error) {
+				doc, _, err := JSONDocument{Val: object}.Insert(ctx, "$.a.d", JSONDocument{Val: 3.0})
+				return doc, err
+			},
+			expected: `{"a": {"b": 1, "d": 3}, "c": [1, 2]}`,
+		},
+		{
+			name: "remove from an array",
+			update: func(backing JsonArray, _ JsonObject) (MutableJSON, error) {
+				doc, _, err := JSONDocument{Val: backing[:3]}.Remove(ctx, "$[0]")
+				return doc, err
+			},
+			expected: `[1, 2]`,
+		},
+		{
+			name: "remove from a nested object",
+			update: func(_ JsonArray, object JsonObject) (MutableJSON, error) {
+				doc, _, err := JSONDocument{Val: object}.Remove(ctx, "$.a.b")
+				return doc, err
+			},
+			expected: `{"a": {}, "c": [1, 2]}`,
+		},
+		{
+			name: "append to a slice with spare capacity",
+			update: func(backing JsonArray, _ JsonObject) (MutableJSON, error) {
+				doc, _, err := JSONDocument{Val: backing[:2]}.ArrayAppend(ctx, "$", JSONDocument{Val: "x"})
+				return doc, err
+			},
+			expected: `[0, 1, "x"]`,
+		},
+		{
+			name: "append to a nested array",
+			update: func(_ JsonArray, object JsonObject) (MutableJSON, error) {
+				doc, _, err := JSONDocument{Val: object}.ArrayAppend(ctx, "$.c", JSONDocument{Val: 3.0})
+				return doc, err
+			},
+			expected: `{"a": {"b": 1}, "c": [1, 2, 3]}`,
+		},
+		{
+			name: "insert into a slice with spare capacity",
+			update: func(backing JsonArray, _ JsonObject) (MutableJSON, error) {
+				doc, _, err := JSONDocument{Val: backing[:2]}.ArrayInsert(ctx, "$[1]", JSONDocument{Val: "x"})
+				return doc, err
+			},
+			expected: `[0, "x", 1]`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			backing := newBacking()
+			object := JsonObject{"a": JsonObject{"b": 1.0}, "c": JsonArray{1.0, 2.0}}
+			result, err := test.update(backing, object)
+			require.NoError(t, err)
+			cmp, err := CompareJSON(ctx, MustJSON(test.expected).Val, result)
+			require.NoError(t, err)
+			require.Equal(t, 0, cmp, "expected %s, got %v", test.expected, result)
+			require.Equal(t, newBacking(), backing)
+			require.Equal(t, JsonObject{"a": JsonObject{"b": 1.0}, "c": JsonArray{1.0, 2.0}}, object)
+		})
+	}
+}
+
+// TestJSONUpdaterCopiesOnce checks that a JSONUpdater copies a borrowed array or object the first time it writes into
+// it, and writes into its copy after that.
+func TestJSONUpdaterCopiesOnce(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("array", func(t *testing.T) {
+		big := make(JsonArray, 1000)
+		var u JSONUpdater
+		doc, _, err := u.Set(ctx, JSONDocument{Val: JsonArray{}}, "$", JSONDocument{Val: big})
+		require.NoError(t, err)
+		require.Equal(t, unsafe.SliceData(big), unsafe.SliceData(doc.(JSONDocument).Val.(JsonArray)), "a value is stored by reference")
+		doc, _, err = u.Set(ctx, doc, "$[0]", JSONDocument{Val: 0.0})
+		require.NoError(t, err)
+		copied := unsafe.SliceData(doc.(JSONDocument).Val.(JsonArray))
+		require.NotEqual(t, unsafe.SliceData(big), copied)
+		for i := 1; i < 100; i++ {
+			doc, _, err = u.Set(ctx, doc, "$[0]", JSONDocument{Val: float64(i)})
+			require.NoError(t, err)
+			doc, _, err = u.Remove(ctx, doc, "$[last]")
+			require.NoError(t, err)
+			require.Equal(t, copied, unsafe.SliceData(doc.(JSONDocument).Val.(JsonArray)))
+		}
+		require.Len(t, doc.(JSONDocument).Val, 901)
+		require.Equal(t, make(JsonArray, 1000), big)
+	})
+
+	t.Run("object", func(t *testing.T) {
+		object := JsonObject{"a": JsonObject{"b": 1.0}}
+		var u JSONUpdater
+		doc, _, err := u.Set(ctx, JSONDocument{Val: JsonObject{}}, "$.x", JSONDocument{Val: object})
+		require.NoError(t, err)
+		doc, _, err = u.Set(ctx, doc, "$.x.a.c", JSONDocument{Val: 2.0})
+		require.NoError(t, err)
+		x := doc.(JSONDocument).Val.(JsonObject)["x"].(JsonObject)
+		a := x["a"].(JsonObject)
+		doc, _, err = u.Set(ctx, doc, "$.x.a.d", JSONDocument{Val: 3.0})
+		require.NoError(t, err)
+		require.Equal(t, reflect.ValueOf(x).UnsafePointer(), reflect.ValueOf(doc.(JSONDocument).Val.(JsonObject)["x"]).UnsafePointer())
+		require.Equal(t, reflect.ValueOf(a).UnsafePointer(), reflect.ValueOf(x["a"]).UnsafePointer())
+		require.Equal(t, JsonObject{"a": JsonObject{"b": 1.0}}, object)
+		require.Equal(t, MustJSON(`{"x": {"a": {"b": 1, "c": 2, "d": 3}}}`).Val, doc.(JSONDocument).Val)
+	})
 }

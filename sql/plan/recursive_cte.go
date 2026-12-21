@@ -232,13 +232,13 @@ func NewRecursiveTable(n string, s sql.Schema) *RecursiveTable {
 	}
 }
 
-// RecursiveTable is a thin wrapper around an in memory
-// buffer for use with recursiveCteIter.
+// RecursiveTable is the working table of a RecursiveCte, which reads the
+// rows produced by the previous step of the recursion. Each evaluation of the
+// RecursiveCte supplies its rows at execution time.
 type RecursiveTable struct {
 	cols   sql.ColSet
 	name   string
 	schema sql.Schema
-	Buf    []sql.Row
 	id     sql.TableId
 }
 
