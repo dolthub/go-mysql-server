@@ -75,6 +75,55 @@ func getDatePart(ctx *sql.Context,
 	return part, nil
 }
 
+// minFullTimestampLength is the length from which MySQL tries to read a string as a DATETIME before it reads it as a TIME.
+const minFullTimestampLength = 12
+
+// getTimePart evaluates the child expression of |u| and returns the part of it extracted by |f| from its microseconds
+// since midnight, ignoring the sign. Like MySQL, it reads the value as a TIME, so '10:11:12' and '-01:02:03' work, except
+// for strings long enough to hold a full DATETIME, such as '20240229123456'. If the value is neither a TIME nor a
+// DATETIME, it returns a nil value and warns the session.
+func getTimePart(ctx *sql.Context,
+	u expression.UnaryExpressionStub,
+	row sql.Row,
+	f func(micros int64) any) (any, error) {
+	val, err := u.Child.Eval(ctx, row)
+	if err != nil || val == nil {
+		return nil, err
+	}
+	val, err = sql.UnwrapAny(ctx, val)
+	if err != nil {
+		return nil, err
+	}
+	if b, ok := val.([]byte); ok {
+		val = string(b)
+	}
+
+	s, isString := val.(string)
+	if isString && len(s) >= minFullTimestampLength {
+		if date, _, err := types.DatetimeMaxPrecision.Convert(ctx, s); err == nil {
+			return f(microsOfDay(date.(time.Time))), nil
+		}
+	}
+	if !isString || s != "" {
+		if timespan, err := types.TimeMaxPrecision.ConvertToTimespan(val); err == nil {
+			micros := timespan.AsMicroseconds()
+			return f(max(micros, -micros)), nil
+		}
+	}
+	date, err := getDate(ctx, val)
+	if err != nil || date == nil {
+		return nil, err
+	}
+	return f(microsOfDay(date.(time.Time))), nil
+}
+
+// microsOfDay returns the microseconds between midnight and the time of day of |t|.
+func microsOfDay(t time.Time) int64 {
+	hours, mins, secs := t.Clock()
+	return int64(hours)*types.MicrosPerHour + int64(mins)*types.MicrosPerMin + int64(secs)*types.MicrosPerSec +
+		int64(t.Nanosecond())/int64(time.Microsecond)
+}
+
 // datePartFunc converts |fn| into a function that extracts a part of a date value, passing nil values through untouched.
 func datePartFunc(fn func(time.Time) any) func(any) any {
 	return func(v any) any {
@@ -112,8 +161,6 @@ var (
 		return (int(t.Weekday()) + 6) % 7
 	})
 	hour      = datePartFunc(func(t time.Time) any { return t.Hour() })
-	minute    = datePartFunc(func(t time.Time) any { return t.Minute() })
-	second    = datePartFunc(func(t time.Time) any { return t.Second() })
 	dayOfWeek = datePartFunc(func(t time.Time) any {
 		if t.Equal(types.ZeroTime) {
 			return nil
@@ -132,9 +179,9 @@ var (
 		}
 		return (int(t.Month())-1)/3 + 1
 	})
-	microsecond = datePartFunc(func(t time.Time) any {
-		return uint64(t.Nanosecond()) / uint64(time.Microsecond)
-	})
+	minute      = func(micros int64) any { return int(micros / types.MicrosPerMin % 60) }
+	second      = func(micros int64) any { return int(micros / types.MicrosPerSec % 60) }
+	microsecond = func(micros int64) any { return uint64(micros % types.MicrosPerSec) }
 )
 
 // SessionTimeZone returns a MySQL timezone offset string for the value of @@session_time_zone. If the session

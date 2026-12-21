@@ -40,6 +40,11 @@ func TestTime_Minute(t *testing.T) {
 		{"invalid type", sql.NewRow([]byte{0, 1, 2}), nil, false},
 		{"date as string", sql.NewRow(stringDate), 15, false},
 		{"date as time", sql.NewRow(nowTime), nowTime.Minute(), false},
+		{"time as string", sql.NewRow("13:04:05"), 4, false},
+		{"negative time as string", sql.NewRow("-01:02:03"), 2, false},
+		{"negative time value", sql.NewRow(types.Timespan(-(time.Hour + 2*time.Minute + 3*time.Second + 500*time.Millisecond) / time.Microsecond)), 2, false},
+		{"date as digits", sql.NewRow("20240229123456"), 34, false},
+		{"empty string", sql.NewRow(""), nil, false},
 	}
 
 	for _, tt := range testCases {

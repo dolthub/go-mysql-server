@@ -40,6 +40,11 @@ func TestTime_Microsecond(t *testing.T) {
 		{"invalid type", sql.NewRow([]byte{0, 1, 2}), nil, false},
 		{"date as string", sql.NewRow(stringDate), uint64(0), false},
 		{"date as time", sql.NewRow(testTime), uint64(123457), false},
+		{"time as string", sql.NewRow("13:04:05.5"), uint64(500000), false},
+		{"negative time as string", sql.NewRow("-01:02:03.5"), uint64(500000), false},
+		{"negative time value", sql.NewRow(types.Timespan(-(time.Hour + 2*time.Minute + 3*time.Second + 500*time.Millisecond) / time.Microsecond)), uint64(500000), false},
+		{"date as digits", sql.NewRow("20240229123456"), uint64(0), false},
+		{"empty string", sql.NewRow(""), nil, false},
 	}
 
 	for _, tt := range testCases {

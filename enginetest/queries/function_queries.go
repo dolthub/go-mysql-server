@@ -1812,6 +1812,14 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{{int32(21)}},
 	},
 	{
+		Query:    "SELECT MINUTE('-10:11:12.5'), SECOND('-10:11:12.5'), MICROSECOND('-10:11:12.5');",
+		Expected: []sql.Row{{int32(11), int32(12), uint64(500000)}},
+	},
+	{
+		Query:    "SELECT MINUTE(TIMEDIFF('10:11:12', '12:13:15')), SECOND(TIMEDIFF('10:11:12', '12:13:15'));",
+		Expected: []sql.Row{{int32(2), int32(3)}},
+	},
+	{
 		Query:    "SELECT SECOND('2007-12-11 20:21:22');",
 		Expected: []sql.Row{{int32(22)}},
 	},

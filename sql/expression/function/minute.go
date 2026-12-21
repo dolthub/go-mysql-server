@@ -58,7 +58,7 @@ func (*Minute) CollationCoercibility(ctx *sql.Context) (collation sql.CollationI
 
 // Eval implements the Expression interface.
 func (m *Minute) Eval(ctx *sql.Context, row sql.Row) (any, error) {
-	return getDatePart(ctx, m.UnaryExpressionStub, row, minute)
+	return getTimePart(ctx, m.UnaryExpressionStub, row, minute)
 }
 
 // WithChildren implements the Expression interface.
