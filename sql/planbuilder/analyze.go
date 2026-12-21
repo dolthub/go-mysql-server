@@ -29,7 +29,7 @@ import (
 )
 
 func (b *Builder) buildAnalyze(inScope *scope, n *ast.Analyze, query string) (outScope *scope) {
-	defaultDb := b.ctx.GetCurrentDatabase()
+	defaultDb := b.defaultDbName()
 
 	if n.Action == "" {
 		return b.buildAnalyzeTables(inScope, n, query)
@@ -76,7 +76,7 @@ func (b *Builder) buildAnalyze(inScope *scope, n *ast.Analyze, query string) (ou
 		outScope = inScope.push()
 		dbName := n.Tables[0].DbQualifier.String()
 		if dbName == "" {
-			dbName = b.ctx.GetCurrentDatabase()
+			dbName = b.defaultDbName()
 		}
 		if dbName == "" {
 			b.handleErr(sql.ErrNoDatabaseSelected.New())
@@ -92,7 +92,7 @@ func (b *Builder) buildAnalyze(inScope *scope, n *ast.Analyze, query string) (ou
 
 func (b *Builder) buildAnalyzeTables(inScope *scope, n *ast.Analyze, query string) (outScope *scope) {
 	outScope = inScope.push()
-	currentDb := b.ctx.GetCurrentDatabase()
+	currentDb := b.defaultDbName()
 	tables := make([]sql.Table, len(n.Tables))
 	for i, table := range n.Tables {
 		if table.DbQualifier.String() == "" && currentDb == "" {
@@ -120,7 +120,7 @@ func (b *Builder) buildAnalyzeTables(inScope *scope, n *ast.Analyze, query strin
 
 func (b *Builder) buildAnalyzeUpdate(inScope *scope, n *ast.Analyze, dbName, schemaName, tableName string, sch sql.Schema, columns []string, types []sql.Type) (outScope *scope) {
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 	if dbName == "" {
 		b.handleErr(sql.ErrNoDatabaseSelected.New())

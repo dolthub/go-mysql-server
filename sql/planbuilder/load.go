@@ -32,7 +32,7 @@ func (b *Builder) buildLoad(inScope *scope, d *ast.Load) (outScope *scope) {
 	}
 	dbName := strings.ToLower(d.Table.DbQualifier.String())
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 
 	destScope, ok := b.buildResolvedTableForTablename(inScope, d.Table, nil)

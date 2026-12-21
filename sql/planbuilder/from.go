@@ -572,7 +572,7 @@ func (b *Builder) buildTableFunc(inScope *scope, t *ast.TableFuncExpr) (outScope
 		tableFunction = dtablefunctions.NewTableFunctionWrapper(f)
 	}
 
-	database := b.currentDb()
+	database := b.defaultDb()
 
 	var hasBindVarArgs bool
 	for _, arg := range utf.Arguments {
@@ -670,7 +670,7 @@ func (b *Builder) canEvalTableFuncSubquery(inScope *scope, sq *plan.Subquery) bo
 		return false
 	}
 
-	if inScope.proc != nil || (b.procCtx != nil && b.procCtx.DbName != "") ||
+	if inScope.proc != nil ||
 		(b.triggerCtx != nil && (b.triggerCtx.Active || b.triggerCtx.Call || b.triggerCtx.LoadOnly)) ||
 		b.qFlags.IsSet(sql.QFlagCreateProcedure) || b.qFlags.IsSet(sql.QFlagCreateFunction) || b.qFlags.IsSet(sql.QFlagCreateTrigger) {
 		return false
@@ -816,11 +816,7 @@ func (b *Builder) buildResolvedTable(inScope *scope, db, schema, name string, as
 	outScope = inScope.push()
 
 	if db == "" {
-		db = b.ctx.GetCurrentDatabase()
-		if b.ViewCtx().DbName != "" {
-			db = b.ViewCtx().DbName
-		}
-
+		db = b.defaultDbName()
 		if db == "" {
 			b.handleErr(sql.ErrNoDatabaseSelected.New())
 		}
@@ -845,19 +841,18 @@ func (b *Builder) buildResolvedTable(inScope *scope, db, schema, name string, as
 			return outScope, false
 		}
 	} else if isScd && schema == "" {
-		// try using builder's current database, if it's SchemaDatabase
-		if _, curDbIsScd := b.currentDatabase.(sql.SchemaDatabase); curDbIsScd {
-			database = b.currentDatabase
+		// Use the default database if it supports schemas, since it may be the schema of a view being bound. This
+		// doesn't resolve the session's database if nothing has yet.
+		if _, defaultIsScd := b.defaults.db.(sql.SchemaDatabase); defaultIsScd {
+			database = b.defaults.db
 		}
 	}
 
 	var asOfLit interface{}
 	if asof != nil {
 		asOfLit = b.buildAsOfLit(inScope, asof.Time)
-	} else if asof := b.ViewCtx().AsOf; asof != nil {
-		asOfLit = asof
-	} else if asof := b.ProcCtx().AsOf; asof != nil {
-		asOfLit = asof
+	} else {
+		asOfLit = b.defaultAsOf()
 	}
 
 	if view := b.resolveView(name, database, asOfLit, outScope); view != nil {
@@ -997,20 +992,14 @@ func (b *Builder) resolveView(name string, database sql.Database, asOf interface
 			if ds, ok := database.(sql.DatabaseSchema); ok {
 				id.schema = ds.SchemaName()
 			}
-			if slices.Contains(b.ViewCtx().resolving, id) {
+			if slices.Contains(b.resolvingViews, id) {
 				b.handleErr(sql.ErrViewRecursion.New(database.Name(), name))
 			}
-			outerAsOf := b.ViewCtx().AsOf
-			outerDb := b.ViewCtx().DbName
-			outerResolving := b.ViewCtx().resolving
-			b.ViewCtx().AsOf = asOf
-			b.ViewCtx().DbName = database.Name()
-			b.ViewCtx().resolving = append(outerResolving, id)
-			defer func() {
-				b.ViewCtx().AsOf = outerAsOf
-				b.ViewCtx().DbName = outerDb
-				b.ViewCtx().resolving = outerResolving
-			}()
+			outerResolving := b.resolvingViews
+			b.resolvingViews = append(outerResolving, id)
+			defer func() { b.resolvingViews = outerResolving }()
+			// The view's unqualified names resolve in its own database, and it reads tables at the revision it's read at.
+			defer b.withDefaultDatabase(database, asOf)()
 			b.parserOpts = sql.NewSqlModeFromString(viewDef.SqlMode).ParserOptions()
 			stmt, _, _, err := b.parser.ParseWithOptions(b.ctx, viewDef.CreateViewStatement, ';', false, b.parserOpts)
 			if err != nil {
@@ -1023,7 +1012,7 @@ func (b *Builder) resolveView(name string, database sql.Database, asOf interface
 			// is not DDL, so don't let that flag leak into the outer query, which would then implicitly commit the
 			// current transaction.
 			isDDL := b.qFlags.IsSet(sql.QFlagDDL)
-			viewScope, _, err := b.bindOnlyWithDatabase(database, stmt, viewDef.CreateViewStatement)
+			viewScope, err := b.bindOnly(stmt, viewDef.CreateViewStatement, nil)
 			if !isDDL {
 				b.qFlags.Unset(sql.QFlagDDL)
 			}
@@ -1076,16 +1065,4 @@ func (b *Builder) resolveView(name string, database sql.Database, asOf interface
 		b.handleErr(err)
 	}
 	return n
-}
-
-// bindOnlyWithDatabase sets the current database to given database before binding and sets it back to the original
-// database after binding. This function is used for binding a subquery using the same database as the original query.
-func (b *Builder) bindOnlyWithDatabase(db sql.Database, stmt ast.Statement, s string) (*scope, *sql.QueryFlags, error) {
-	curDb := b.currentDb()
-	defer func() {
-		b.currentDatabase = curDb
-	}()
-	b.currentDatabase = db
-	outScope, err := b.bindOnly(stmt, s, nil)
-	return outScope, b.qFlags, err
 }
