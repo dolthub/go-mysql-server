@@ -38,7 +38,6 @@ type Update struct {
 	// Update.Child to be an UpdateJoin since subqueries are optimized as Joins
 	IsJoin       bool
 	HasSingleRel bool
-	IsProcNested bool
 	Ignore       bool
 }
 

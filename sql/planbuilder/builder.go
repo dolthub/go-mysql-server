@@ -35,20 +35,24 @@ type Builder struct {
 	overrides sql.BuilderOverrides
 	// EventScheduler is used to communicate with the event scheduler
 	// for any EVENT related statements. It can be nil if EventScheduler is not defined.
-	scheduler       sql.EventScheduler
-	authQueryState  sql.AuthorizationQueryState
-	parser          sql.Parser
-	currentDatabase sql.Database
-	cat             sql.Catalog
-	subqueryEval    SubqueryEvaluator
+	scheduler      sql.EventScheduler
+	authQueryState sql.AuthorizationQueryState
+	parser         sql.Parser
+	cat            sql.Catalog
+	subqueryEval   SubqueryEvaluator
 
 	qFlags     *sql.QueryFlags
 	f          *factory
-	viewCtx    *ViewContext
-	procCtx    *ProcContext
 	triggerCtx *TriggerContext
 	bindCtx    *BindvarContext
 	ctx        *sql.Context
+
+	// defaults is where unqualified names resolve. See withDefaultDatabase.
+	defaults defaultDatabase
+
+	// resolvingViews holds the views being bound, from the outermost to the innermost, so that a view that reads itself
+	// errors instead of recursing forever.
+	resolvingViews []viewID
 
 	// aggregateArgumentRoot points to the source scope where the current
 	// aggregate's arguments are being bound. Its query block and enclosing
@@ -128,15 +132,6 @@ func (bv *BindvarContext) UnusedBindings() []string {
 	return unused
 }
 
-// ViewContext overwrites database root source of nested
-// calls.
-type ViewContext struct {
-	AsOf   interface{}
-	DbName string
-	// resolving holds the views being resolved, from the outermost to the innermost.
-	resolving []viewID
-}
-
 // viewID identifies a view by its database, schema, and name.
 type viewID struct {
 	db     string
@@ -150,13 +145,6 @@ type TriggerContext struct {
 	Active           bool
 	Call             bool
 	LoadOnly         bool
-}
-
-// ProcContext allows nested CALLs to use the same database for resolving
-// procedure definitions without changing the underlying database roots.
-type ProcContext struct {
-	AsOf   interface{}
-	DbName string
 }
 
 // New takes ctx, catalog, event scheduler, and parser. If the parser is nil, then the default parser is used (which
@@ -221,22 +209,6 @@ func (b *Builder) BindCtx() *BindvarContext {
 	return b.bindCtx
 }
 
-// SetCurrentDatabase makes |db| the database that unqualified names resolve in, in place of the session's current
-// database, until the next Reset.
-func (b *Builder) SetCurrentDatabase(db sql.Database) {
-	b.currentDatabase = db
-	b.ViewCtx().DbName = db.Name()
-}
-
-// defaultDbName returns the name of the database that unqualified names resolve in: that of the view or trigger being
-// bound, or else the session's current database, which may be empty.
-func (b *Builder) defaultDbName() string {
-	if dbName := b.ViewCtx().DbName; dbName != "" {
-		return dbName
-	}
-	return b.ctx.GetCurrentDatabase()
-}
-
 // resolveFunction returns the function |name|. An unqualified name is a built-in function if there is one, or else a
 // stored function of the default database. An overriding FunctionProvider resolves unqualified names itself.
 func (b *Builder) resolveFunction(schemaName, name string) (sql.Function, bool) {
@@ -249,20 +221,6 @@ func (b *Builder) resolveFunction(schemaName, name string) (sql.Function, bool) 
 		return nil, false
 	}
 	return b.cat.Function(b.ctx, dbName, name)
-}
-
-func (b *Builder) ViewCtx() *ViewContext {
-	if b.viewCtx == nil {
-		b.viewCtx = &ViewContext{}
-	}
-	return b.viewCtx
-}
-
-func (b *Builder) ProcCtx() *ProcContext {
-	if b.procCtx == nil {
-		b.procCtx = &ProcContext{}
-	}
-	return b.procCtx
 }
 
 func (b *Builder) TriggerCtx() *TriggerContext {
@@ -313,12 +271,11 @@ func (b *Builder) Reset() {
 	b.tabId = 0
 	b.aggregateArgumentRoot = nil
 	b.bindCtx = nil
-	b.currentDatabase = nil
-	b.procCtx = nil
+	b.defaults = defaultDatabase{}
 	b.multiDDL = false
 	b.insertActive = false
 	b.triggerCtx = nil
-	b.viewCtx = nil
+	b.resolvingViews = nil
 	b.nesting = 0
 	b.readSourceAuthType = ""
 	b.virtualTables = nil

@@ -2674,6 +2674,86 @@ CREATE PROCEDURE test()
 
 var ProcedureCallTests = []ScriptTest{
 	{
+		Name: "unqualified names in another database's routines, triggers and views resolve in that database",
+		SetUpScript: []string{
+			"create database otherdb",
+			"create table mydb.t (v varchar(20))",
+			"insert into mydb.t values ('mydb t')",
+			"create table mydb.log (msg varchar(100))",
+			"create function mydb.f() returns varchar(20) deterministic return 'mydb f'",
+			"create procedure mydb.q() insert into log values (concat_ws(',', database(), (select v from t), f()))",
+			"create table otherdb.t (v varchar(20))",
+			"insert into otherdb.t values ('otherdb t')",
+			"create table otherdb.log (msg varchar(100))",
+			"create table otherdb.src (id int primary key)",
+			"create function otherdb.f() returns varchar(20) deterministic return 'otherdb f'",
+			"create function otherdb.g() returns varchar(100) reads sql data return concat_ws(',', database(), (select v from t), f())",
+			"create procedure otherdb.p(out r varchar(100)) set r = concat_ws(',', database(), (select v from t), f())",
+			"create procedure otherdb.q() insert into log values (concat_ws(',', database(), (select v from t), f()))",
+			"create procedure otherdb.r() call q()",
+			"create procedure otherdb.fail() signal sqlstate '45000' set message_text = 'failed'",
+			"use otherdb",
+			"create view v as select v, f() as fv from t",
+			"create view v2 as select * from v",
+			"create trigger src_ai after insert on src for each row begin insert into log select concat_ws(',', v, f()) from t; call q(); end",
+			"use mydb",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select * from otherdb.v",
+				Expected: []sql.Row{{"otherdb t", "otherdb f"}},
+			},
+			{
+				Query:    "select * from otherdb.v2",
+				Expected: []sql.Row{{"otherdb t", "otherdb f"}},
+			},
+			{
+				Query:    "select otherdb.g()",
+				Expected: []sql.Row{{"otherdb,otherdb t,otherdb f"}},
+			},
+			{
+				Query:    "call otherdb.p(@r)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select @r, database()",
+				Expected: []sql.Row{{"otherdb,otherdb t,otherdb f", "mydb"}},
+			},
+			{
+				Query:    "call otherdb.r()",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "insert into otherdb.src values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select msg from otherdb.log order by msg",
+				Expected: []sql.Row{{"otherdb t,otherdb f"}, {"otherdb,otherdb t,otherdb f"}, {"otherdb,otherdb t,otherdb f"}},
+			},
+			{
+				Query:    "select count(*) from mydb.log",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:          "call otherdb.fail()",
+				ExpectedErrStr: "failed (errno 1644) (sqlstate 45000)",
+			},
+			{
+				Query:    "select database()",
+				Expected: []sql.Row{{"mydb"}},
+			},
+			{
+				Query:    "call q()",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select msg from mydb.log",
+				Expected: []sql.Row{{"mydb,mydb t,mydb f"}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/9865
 		Name:    "Stored procedure containing a transaction does not return EOF",
 		Dialect: "mysql",

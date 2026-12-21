@@ -36,7 +36,6 @@ type DeleteFrom struct {
 	// supported in MySQL's syntax, but is exposed through PostgreSQL's syntax.
 	Returning     []sql.Expression
 	RefsSingleRel bool
-	IsProcNested  bool
 }
 
 var _ sql.Databaseable = (*DeleteFrom)(nil)

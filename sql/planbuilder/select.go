@@ -21,7 +21,6 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
-	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -251,58 +250,6 @@ func (b *Builder) buildDistinct(inScope *scope, distinct bool, distinctOn ast.Ex
 	var err error
 	inScope.node, err = b.f.buildDistinct(b.ctx, inScope.node, inScope.refsSubquery, distinctOnExprs)
 	return err
-}
-
-func (b *Builder) currentDb() sql.Database {
-	if b.currentDatabase == nil {
-		if b.ctx.GetCurrentDatabase() == "" {
-			err := sql.ErrNoDatabaseSelected.New()
-			b.handleErr(err)
-		}
-		database, err := b.cat.Database(b.ctx, b.ctx.GetCurrentDatabase())
-		if err != nil {
-			b.handleErr(err)
-		}
-		b.currentDatabase = database
-	}
-	if privilegedDatabase, ok := b.currentDatabase.(mysql_db.PrivilegedDatabase); ok {
-		b.currentDatabase = privilegedDatabase.Unwrap()
-	}
-	return b.currentDatabase
-}
-
-// tryCurrentDb is like currentDb, but returns nil instead of an error when the current database can't be resolved.
-func (b *Builder) tryCurrentDb() sql.Database {
-	if b.currentDatabase == nil {
-		database, err := b.cat.Database(b.ctx, b.ctx.GetCurrentDatabase())
-		if err != nil {
-			return nil
-		}
-		b.currentDatabase = database
-	}
-	return b.currentDb()
-}
-
-// isSchemaDb return true if the current database is sql.SchemaDatabase,
-// which means it is Doltgres database supports schemas. If there is no
-// database found, it returns false.
-func (b *Builder) isSchemaDb() bool {
-	if b.currentDatabase == nil {
-		currentDbName := b.ctx.GetCurrentDatabase()
-		if currentDbName == "" {
-			return false
-		}
-		database, err := b.cat.Database(b.ctx, b.ctx.GetCurrentDatabase())
-		if err != nil {
-			return false
-		}
-		b.currentDatabase = database
-	}
-	if privilegedDatabase, ok := b.currentDatabase.(mysql_db.PrivilegedDatabase); ok {
-		b.currentDatabase = privilegedDatabase.Unwrap()
-	}
-	_, isSchDb := b.currentDatabase.(sql.SchemaDatabase)
-	return isSchDb
 }
 
 func (b *Builder) renameSource(scope *scope, table string, cols []string) {

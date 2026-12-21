@@ -2009,20 +2009,15 @@ func triggersRowIter(ctx *Context, c Catalog) (RowIter, error) {
 				continue
 			}
 
-			// Capture the current database, so that we can ensure it gets set back to this value
-			// after we adjust it to parse each database's triggers.
-			originalDatabase := ctx.GetCurrentDatabase()
-			defer ctx.SetCurrentDatabase(originalDatabase)
-
 			var triggerPlans []*plan.CreateTrigger
 			for _, trigger := range triggers {
-				// Because we have to parse/resolve the CREATE TRIGGER statement again, we update the
-				// session's current database so that ParseWithOptions can correctly resolve references.
-				ctx.SetCurrentDatabase(db.Database.Name())
 				triggerSqlMode := NewSqlModeFromString(trigger.SqlMode)
-				// TODO: figure out how auth works in this case
 				builder := planbuilder.New(ctx, c, nil)
+				// The rows below are filtered on the TRIGGER privilege, so binding the definition doesn't check privileges.
+				builder.DisableAuth()
 				builder.SetParserOptions(triggerSqlMode.ParserOptions())
+				// The trigger's unqualified names resolve in its own database.
+				builder.SetDefaultDatabase(db.Database)
 				parsedTrigger, _, _, _, err := builder.Parse(trigger.CreateStatement, nil, false)
 				if err != nil {
 					return nil, err
@@ -2035,9 +2030,6 @@ func triggersRowIter(ctx *Context, c Catalog) (RowIter, error) {
 				triggerPlan.SqlMode = triggerSqlMode.String()
 				triggerPlans = append(triggerPlans, triggerPlan)
 			}
-
-			// Set the context back to the original database, since we changed it to parse each database's triggers
-			ctx.SetCurrentDatabase(originalDatabase)
 
 			beforeTriggers, afterTriggers := plan.OrderTriggers(triggerPlans)
 			var beforeDelete []*plan.CreateTrigger

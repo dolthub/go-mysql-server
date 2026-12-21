@@ -2797,6 +2797,14 @@ func TestViews(t *testing.T, harness Harness) {
 		})
 	}
 
+	t.Run("qualified view with no database selected", func(t *testing.T) {
+		ctx := NewContext(harness)
+		ctx.SetCurrentDatabase("")
+		defer ctx.SetCurrentDatabase("mydb")
+		require.NoError(t, CreateNewConnectionForServerEngine(ctx, e))
+		TestQueryWithContext(t, ctx, e, harness, "select * from mydb.myview2", []sql.Row{{int64(1), "first row"}}, nil, nil, nil)
+	})
+
 	// Views with non-standard select statements
 	RunQueryWithContext(t, e, harness, ctx, "create view unionView as (select * from myTable order by i limit 1) union all (select * from mytable order by i limit 1)")
 	t.Run("select * from unionview order by i", func(t *testing.T) {

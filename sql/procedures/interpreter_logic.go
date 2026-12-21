@@ -833,7 +833,14 @@ func Call(ctx *sql.Context, iNode InterpreterNode) (sql.RowIter, *InterpreterSta
 	runner := iNode.GetRunner()
 	statements := iNode.GetStatements()
 	if dbNode, isDbNode := iNode.(sql.Databaser); isDbNode {
-		stack.SetDatabase(dbNode.Database().Name())
+		dbName := dbNode.Database().Name()
+		stack.SetDatabase(dbName)
+		// As in MySQL, the procedure's database is the current database while its body runs, so the statements of the
+		// body, which are bound as they run, resolve unqualified names in it, and DATABASE() returns it.
+		if prevDb := ctx.GetCurrentDatabase(); dbName != "" && !strings.EqualFold(prevDb, dbName) {
+			ctx.SetCurrentDatabase(dbName)
+			defer ctx.SetCurrentDatabase(prevDb)
+		}
 	}
 	for {
 		counter++
