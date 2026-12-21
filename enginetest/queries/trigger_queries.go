@@ -880,6 +880,36 @@ where d.x = new.x`,
 		},
 	},
 	{
+		Name: "CALL in a trigger runs a qualified procedure from the database it names",
+		SetUpScript: []string{
+			"create table mydb.log (msg varchar(64))",
+			"create procedure mydb.p(x int) insert into mydb.log values (concat('mydb ', x))",
+			"create procedure foo.p(x int) insert into mydb.log values (concat('foo ', x))",
+			"create table mydb.t (id int primary key)",
+			"use mydb",
+			"create trigger t_ai after insert on t for each row call foo.p(new.id)",
+			"create trigger t_ai2 after insert on t for each row follows t_ai call p(new.id)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into t values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "use foo",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "insert into mydb.t values (2)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select msg from mydb.log order by msg",
+				Expected: []sql.Row{{"foo 1"}, {"foo 2"}, {"mydb 1"}, {"mydb 2"}},
+			},
+		},
+	},
+	{
 		Name: "trigger after update, insert into unqualified table of another database",
 		SetUpScript: []string{
 			"create table foo.a (x int primary key)",
