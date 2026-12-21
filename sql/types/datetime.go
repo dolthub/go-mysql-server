@@ -172,16 +172,16 @@ func (t datetimeType) Compare(ctx context.Context, a, b any) (int, error) {
 		return res, nil
 	}
 
-	var ok bool
-	var at, bt time.Time
-	if av, _, err := t.Convert(ctx, a); err != nil {
+	at, ok, err := t.convertToTime(ctx, a)
+	if err != nil {
 		return 0, err
-	} else if at, ok = av.(time.Time); !ok {
+	} else if !ok {
 		return 1, nil
 	}
-	if bv, _, err := t.Convert(ctx, b); err != nil {
+	bt, ok, err := t.convertToTime(ctx, b)
+	if err != nil {
 		return 0, err
-	} else if bt, ok = bv.(time.Time); !ok {
+	} else if !ok {
 		return 1, nil
 	}
 
@@ -326,34 +326,36 @@ func (t datetimeType) Convert(ctx context.Context, v any) (any, sql.ConvertInRan
 	if !ok {
 		return nil, sql.InRange, sql.ErrTruncatedIncorrect.New(t.String(), v)
 	}
+	if resTime, ok = t.roundAndValidate(resTime); !ok {
+		return nil, sql.InRange, sql.ErrTruncatedIncorrect.New(t.String(), v)
+	}
+	return resTime, sql.InRange, err // Keep any errors as potential warnings later
+}
 
+// convertToTime is Convert for callers that need a time.Time, and avoids boxing the result when |v| is already a
+// time.Time. |ok| reports whether Convert returns a time.Time, which it can do along with a warning in |err|.
+func (t datetimeType) convertToTime(ctx context.Context, v any) (res time.Time, ok bool, err error) {
+	if tv, isTime := v.(time.Time); isTime {
+		if res, ok = t.roundAndValidate(tv.UTC()); !ok {
+			return time.Time{}, false, sql.ErrTruncatedIncorrect.New(t.String(), v)
+		}
+		return res, true, nil
+	}
+	val, _, err := t.Convert(ctx, v)
+	res, ok = val.(time.Time)
+	return res, ok, err
+}
+
+// roundAndValidate truncates or rounds |tm| to the precision of |t|, and reports whether the result is in |t|'s range.
+func (t datetimeType) roundAndValidate(tm time.Time) (time.Time, bool) {
 	switch t.baseType {
 	case sqltypes.Date:
-		resTime = resTime.Truncate(24 * time.Hour)
-		res = ValidateTime(resTime)
-		if res == nil {
-			return nil, sql.InRange, sql.ErrTruncatedIncorrect.New(t.String(), v)
-		}
-		resTime = res.(time.Time)
+		return validateTime(tm.Truncate(24 * time.Hour))
 	case sqltypes.Timestamp:
-		roundDuration := time.Second / time.Duration(precisionConversion[t.precision])
-		resTime = resTime.Round(roundDuration)
-		res = ValidateTimestamp(resTime)
-		if res == nil {
-			return nil, sql.InRange, sql.ErrTruncatedIncorrect.New(t.String(), v)
-		}
-		resTime = res.(time.Time)
+		return validateTimestamp(tm.Round(time.Second / time.Duration(precisionConversion[t.precision])))
 	default:
-		roundDuration := time.Second / time.Duration(precisionConversion[t.precision])
-		resTime = resTime.Round(roundDuration)
-		res = ValidateTime(resTime)
-		if res == nil {
-			return nil, sql.InRange, sql.ErrTruncatedIncorrect.New(t.String(), v)
-		}
-		resTime = res.(time.Time)
+		return validateTime(tm.Round(time.Second / time.Duration(precisionConversion[t.precision])))
 	}
-
-	return resTime, sql.InRange, err // Keep any errors as potential warnings later
 }
 
 // getNumericParts is a helper function for converting Date and Time types to numeric types.
@@ -924,16 +926,13 @@ func (t datetimeType) SQL(ctx *sql.Context, dest []byte, v any) (sqltypes.Value,
 		return sqltypes.NULL, nil
 	}
 
-	val, _, err := t.Convert(ctx, v)
+	vt, ok, err := t.convertToTime(ctx, v)
 	if err != nil && !sql.ErrTruncatedIncorrect.Is(err) {
 		return sqltypes.Value{}, err
 	}
-	if val == nil {
-		val = ZeroTime
-	}
-	vt, ok := val.(time.Time)
 	if !ok {
-		return sqltypes.Value{}, sql.ErrConvertToSQL.New(v, t)
+		// Convert returns nil for a value that unwraps to nil, and for one it can't convert with only a warning.
+		vt = ZeroTime
 	}
 
 	switch t.baseType {
@@ -1069,20 +1068,27 @@ func (t datetimeType) MinimumTime() time.Time {
 // ValidateTime receives a time and returns either that time or nil if it's
 // not a valid time.
 func ValidateTime(t time.Time) any {
-	if t.Before(datetimeMinTime) || t.After(datetimeMaxTime) {
-		return nil
+	if t, ok := validateTime(t); ok {
+		return t
 	}
-	return t
+	return nil
+}
+
+// validateTime is ValidateTime without boxing |t|.
+func validateTime(t time.Time) (time.Time, bool) {
+	return t, !t.Before(datetimeMinTime) && !t.After(datetimeMaxTime)
 }
 
 // ValidateTimestamp receives a time and returns either that time or nil if it's
 // not a valid timestamp.
 func ValidateTimestamp(t time.Time) any {
-	if ZeroTime.Equal(t) {
+	if t, ok := validateTimestamp(t); ok {
 		return t
 	}
-	if t.Before(datetimeTypeMinTimestamp) || t.After(datetimeTypeMaxTimestamp) {
-		return nil
-	}
-	return t
+	return nil
+}
+
+// validateTimestamp is ValidateTimestamp without boxing |t|.
+func validateTimestamp(t time.Time) (time.Time, bool) {
+	return t, ZeroTime.Equal(t) || (!t.Before(datetimeTypeMinTimestamp) && !t.After(datetimeTypeMaxTimestamp))
 }
