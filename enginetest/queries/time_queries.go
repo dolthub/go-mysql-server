@@ -649,6 +649,32 @@ var TemporalScriptTests = []ScriptTest{
 		Expected: []sql.Row{{int32(25)}, {int32(13)}},
 	},
 	{
+		Name:    "DATETIME values keep their fractional seconds as TIME",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE datetime_as_time (pk INT PRIMARY KEY, dt DATETIME(6), t6 TIME(6), t3 TIME(3), t0 TIME)",
+			"INSERT INTO datetime_as_time (pk, dt) VALUES (1, '2024-02-29 12:34:56.789012'), (2, '2024-02-29 23:59:59.999999')",
+			"UPDATE datetime_as_time SET t6 = dt, t3 = dt, t0 = dt",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT t6, t3, t0 FROM datetime_as_time ORDER BY pk",
+				Expected: []sql.Row{
+					{types.Timespan(45296_789012), types.Timespan(45296_789000), types.Timespan(45297_000000)},
+					{types.Timespan(86399_999999), types.Timespan(86400_000000), types.Timespan(86400_000000)},
+				},
+			},
+			{
+				Query:    "SELECT CAST(dt AS TIME(6)) FROM datetime_as_time ORDER BY pk",
+				Expected: []sql.Row{{types.Timespan(45296_789012)}, {types.Timespan(86399_999999)}},
+			},
+			{
+				Query:    "SELECT HOUR(dt), TIME_FORMAT(dt, '%T.%f') FROM datetime_as_time ORDER BY pk",
+				Expected: []sql.Row{{int32(12), "12:34:56.789012"}, {int32(23), "23:59:59.999999"}},
+			},
+		},
+	},
+	{
 		Name:    "timestamp timezone conversion",
 		Dialect: "mysql",
 		SetUpScript: []string{
