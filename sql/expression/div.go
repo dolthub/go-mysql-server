@@ -277,7 +277,7 @@ func (d *Div) determineResultType(ctx *sql.Context, outermostResult bool) sql.Ty
 
 	// Decimal only results from here on
 
-	if types.IsDatetimeType(lTyp) {
+	if types.IsDatetimeType(lTyp) || types.IsTimestampType(lTyp) {
 		if dtType, ok := lTyp.(sql.DatetimeType); ok {
 			scale := uint8(dtType.Precision() + divPrecInc)
 			if scale > types.DecimalTypeMaxScale {
@@ -286,6 +286,14 @@ func (d *Div) determineResultType(ctx *sql.Context, outermostResult bool) sql.Ty
 			// TODO: determine actual precision
 			return types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, scale)
 		}
+	}
+
+	if timeType, ok := lTyp.(types.TimeType); ok {
+		scale := uint8(timeType.Precision() + divPrecInc)
+		if scale > types.DecimalTypeMaxScale {
+			scale = types.DecimalTypeMaxScale
+		}
+		return types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, scale)
 	}
 
 	if types.IsDecimal(lTyp) {
@@ -320,6 +328,21 @@ func (d *Div) determineResultType(ctx *sql.Context, outermostResult bool) sql.Ty
 func getFloatOrMaxDecimalType(ctx *sql.Context, e sql.Expression, treatIntsAsFloats bool) sql.Type {
 	var resType sql.Type
 	var maxWhole, maxFrac uint8
+	addTemporalDecimalBounds := func(typ sql.Type) {
+		switch t := typ.(type) {
+		case sql.DatetimeType:
+			switch t.Type() {
+			case sqltypes.Date:
+				maxWhole = max(maxWhole, uint8(types.MaxDateWholeScale))
+			case sqltypes.Datetime, sqltypes.Timestamp:
+				maxWhole = max(maxWhole, uint8(types.MaxDatetimeWholeScale))
+			}
+			maxFrac = max(maxFrac, uint8(t.Precision()))
+		case types.TimeType:
+			maxWhole = max(maxWhole, uint8(types.MaxTimeWholeScale))
+			maxFrac = max(maxFrac, uint8(t.Precision()))
+		}
+	}
 	sql.Inspect(ctx, e, func(ctx *sql.Context, expr sql.Expression) bool {
 		switch c := expr.(type) {
 		case *GetField:
@@ -343,6 +366,7 @@ func getFloatOrMaxDecimalType(ctx *sql.Context, e sql.Expression, treatIntsAsFlo
 					maxFrac = s
 				}
 			}
+			addTemporalDecimalBounds(ct)
 		case *Convert:
 			if c.convType != nil {
 				p, s := GetPrecisionAndScale(c.convType)
@@ -353,28 +377,24 @@ func getFloatOrMaxDecimalType(ctx *sql.Context, e sql.Expression, treatIntsAsFlo
 					maxFrac = s
 				}
 			}
+			addTemporalDecimalBounds(c.Type(ctx))
 		case *Literal:
-			if types.IsNumber(c.Type(ctx)) {
+			ct := c.Type(ctx)
+			if types.IsNumber(ct) {
 				l, err := c.Eval(nil, nil)
 				if err == nil {
 					p, s := GetPrecisionAndScale(l)
 					maxWhole = max(maxWhole, p-s)
 					maxFrac = max(maxFrac, s)
 				}
+			} else {
+				addTemporalDecimalBounds(ct)
 			}
 		case sql.FunctionExpression:
 			// Mod.Type(ctx) calls this, so ignore it for infinite loop
 			if c.FunctionName() != "mod" {
 				resType = c.Type(ctx)
-				if dtTyp, ok := resType.(sql.DatetimeType); ok {
-					switch dtTyp.Type() {
-					case sqltypes.Date:
-						maxWhole = max(maxWhole, uint8(types.MaxDateWholeScale))
-					case sqltypes.Datetime, sqltypes.Timestamp:
-						maxWhole = max(maxWhole, uint8(types.MaxDatetimeWholeScale))
-					}
-					maxFrac = max(maxFrac, uint8(dtTyp.Precision()))
-				}
+				addTemporalDecimalBounds(resType)
 			}
 		}
 		return true
@@ -397,11 +417,11 @@ func getFloatOrMaxDecimalType(ctx *sql.Context, e sql.Expression, treatIntsAsFlo
 // is used for 'div' or 'mod' arithmetic operation, which requires
 // the result value to have precise precision and scale.
 func convertToDecimalValue(ctx *sql.Context, val any, origType, convType sql.Type) *apd.Decimal {
-	if dtTyp, ok := origType.(sql.DatetimeType); ok && !types.IsTime(convType) {
+	if (types.IsTime(origType) && !types.IsTime(convType)) || (types.IsTimespan(origType) && !types.IsTimespan(convType)) {
 		var err error
-		val, _, err = types.TypeAwareConversion(ctx, val, origType, convType)
+		val, _, err = types.TypeAwareConversion(ctx, val, origType, types.InternalDecimalType)
 		if err != nil {
-			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New(dtTyp.String(), val).Error())
+			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New(origType.String(), val).Error())
 		}
 	}
 
@@ -544,6 +564,11 @@ func getFinalScale(ctx *sql.Context, row sql.Row, expr sql.Expression, divOpCnt 
 					s = ts
 				}
 			case sql.DatetimeType:
+				ts := uint8(dt.Precision())
+				if ts > s {
+					s = ts
+				}
+			case types.TimeType:
 				ts := uint8(dt.Precision())
 				if ts > s {
 					s = ts

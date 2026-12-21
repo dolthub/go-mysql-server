@@ -364,8 +364,10 @@ func ConvertToBool(ctx *Context, v interface{}) (bool, error) {
 		return b != 0, nil
 	case time.Duration:
 		return b != 0, nil
+	case interface{ AsMicroseconds() int64 }:
+		return b.AsMicroseconds() != 0, nil
 	case time.Time:
-		return b.UnixNano() != 0, nil
+		return !b.Equal(time.Date(0, 0, 0, 0, 0, 0, 0, time.UTC)), nil
 	case float32:
 		return b != 0, nil
 	case float64:

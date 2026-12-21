@@ -85,7 +85,7 @@ func (s *Sqrt) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	child, _, err = types.Float64.Convert(ctx, child)
+	child, _, err = types.TypeAwareConversion(ctx, child, s.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -165,7 +165,7 @@ func (p *Power) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if left == nil {
 		return nil, nil
 	}
-	left, _, err = types.Float64.Convert(ctx, left)
+	left, _, err = types.TypeAwareConversion(ctx, left, p.LeftChild.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -180,7 +180,7 @@ func (p *Power) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if right == nil {
 		return nil, nil
 	}
-	right, _, err = types.Float64.Convert(ctx, right)
+	right, _, err = types.TypeAwareConversion(ctx, right, p.RightChild.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
