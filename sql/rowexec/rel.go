@@ -383,7 +383,7 @@ func (b *BaseBuilder) buildProject(ctx *sql.Context, n *plan.Project, row sql.Ro
 		return nil, err
 	}
 
-	return sql.NewSpanIter(span, NewProjectIter(ctx, n.Projections, i, n.CanDefer, n.IncludesNestedIters)), nil
+	return sql.NewSpanIter(span, NewProjectIter(ctx, n.Projections, i, n.CanDefer(), n.IncludesNestedIters)), nil
 }
 
 func (b *BaseBuilder) buildVirtualColumnTable(ctx *sql.Context, n *plan.VirtualColumnTable, tableIter sql.RowIter, row sql.Row) (sql.RowIter, error) {

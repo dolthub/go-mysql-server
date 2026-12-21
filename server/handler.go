@@ -22,6 +22,7 @@ import (
 	"net"
 	"regexp"
 	"runtime/trace"
+	"strings"
 	"sync"
 	"time"
 
@@ -652,7 +653,8 @@ func closeIterKeepingFirstError(ctx *sql.Context, iter sql.RowIter, result **sql
 }
 
 // GetDeferredProjections looks for a top-level deferred projection, retrieves its projections, and removes it from the
-// iterator tree.
+// iterator tree. Rows are converted on a different goroutine than the one running the iterator, and the session isn't
+// safe for concurrent use, so only projections that select columns without evaluating anything are deferred.
 func GetDeferredProjections(iter sql.RowIter) (sql.RowIter, []sql.Expression) {
 	switch i := iter.(type) {
 	case *rowexec.ExprCloserIter:
@@ -713,6 +715,8 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 	defer trace.StartRegion(ctx, "Handler.resultForDefaultIter").End()
 
 	eg, ctx := ctx.NewErrgroup()
+	// Rows are converted on another goroutine, which reads what it needs from the session through convCtx.
+	convCtx := newConversionContext(ctx)
 
 	// Default waitTime is one minute if there is no timeout configured, in which case
 	// it will loop to iterate again unless the socket died by the OS timeout or other problems.
@@ -789,7 +793,7 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 			case <-timer.C:
 				if h.readTimeout != 0 {
 					// Cancel and return so Vitess can call the CloseConnection callback
-					ctx.GetLogger().Warn("connection timeout")
+					convCtx.GetLogger().Warn("connection timeout")
 					return ErrRowTimeout.New()
 				}
 
@@ -806,12 +810,12 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 					continue
 				}
 
-				outRow, sqlErr := RowToSQL(ctx, schema, row, projs, buf)
+				outRow, sqlErr := RowToSQL(convCtx, schema, row, projs, buf)
 				if sqlErr != nil {
 					return sqlErr
 				}
 
-				ctx.GetLogger().Tracef("spooling result row %s", outRow)
+				convCtx.GetLogger().Tracef("spooling result row %s", outRow)
 				res.Rows = append(res.Rows, outRow)
 				res.RowsAffected++
 
@@ -871,6 +875,8 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema 
 	defer trace.StartRegion(ctx, "Handler.resultForValueRowIter").End()
 
 	eg, ctx := ctx.NewErrgroup()
+	// Rows are converted on another goroutine, which reads what it needs from the session through convCtx.
+	convCtx := newConversionContext(ctx)
 
 	// Default waitTime is one minute if there is no timeout configured, in which case
 	// it will loop to iterate again unless the socket died by the OS timeout or other problems.
@@ -945,7 +951,7 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema 
 			case <-timer.C:
 				if h.readTimeout != 0 {
 					// Cancel and return so Vitess can call the CloseConnection callback
-					ctx.GetLogger().Warn("connection timeout")
+					convCtx.GetLogger().Warn("connection timeout")
 					return ErrRowTimeout.New()
 				}
 
@@ -954,12 +960,12 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema 
 					return nil
 				}
 
-				outRow, sqlErr := RowValueToSQLValues(ctx, schema, row, buf)
+				outRow, sqlErr := RowValueToSQLValues(convCtx, schema, row, buf)
 				if sqlErr != nil {
 					return sqlErr
 				}
 
-				ctx.GetLogger().Tracef("spooling result row %s", outRow)
+				convCtx.GetLogger().Tracef("spooling result row %s", outRow)
 				res.Rows[res.RowsAffected] = outRow
 				res.RowsAffected++
 
@@ -1173,6 +1179,50 @@ func updateMaxUsedConnectionsStatusVariable(registry sql.StatusVariableRegistry)
 			//       variables support currently only supports Uint values.
 		}
 	}()
+}
+
+// newConversionContext returns a copy of |ctx| for converting result rows to wire format on a goroutine other than
+// the one running the query. The session isn't safe for concurrent use, so what conversion reads from it is read
+// here, on the session's goroutine, and answered from these values; see conversionSession.
+func newConversionContext(ctx *sql.Context) *sql.Context {
+	sqlMode, sqlModeErr := ctx.GetSessionVariable(ctx, sql.SqlModeSessionVar)
+	convCtx := ctx.WithContext(ctx.Context)
+	convCtx.Session = &conversionSession{
+		Session:    ctx.Session,
+		charset:    ctx.GetCharacterSetResults(),
+		sqlMode:    sqlMode,
+		sqlModeErr: sqlModeErr,
+		logger:     ctx.GetLogger(),
+	}
+	return convCtx
+}
+
+// conversionSession answers character_set_results, sql_mode and the logger, which are what converting a value to wire
+// format reads from the session, with values read when the query's result started. Other methods go to the session.
+type conversionSession struct {
+	sql.Session
+	charset    sql.CharacterSetID
+	sqlMode    interface{}
+	sqlModeErr error
+	logger     *logrus.Entry
+}
+
+// GetCharacterSetResults implements sql.Session.
+func (s *conversionSession) GetCharacterSetResults() sql.CharacterSetID {
+	return s.charset
+}
+
+// GetSessionVariable implements sql.Session.
+func (s *conversionSession) GetSessionVariable(ctx *sql.Context, sysVarName string) (interface{}, error) {
+	if strings.EqualFold(sysVarName, sql.SqlModeSessionVar) {
+		return s.sqlMode, s.sqlModeErr
+	}
+	return s.Session.GetSessionVariable(ctx, sysVarName)
+}
+
+// GetLogger implements sql.Session.
+func (s *conversionSession) GetLogger() *logrus.Entry {
+	return s.logger
 }
 
 func toSqlHelper(ctx *sql.Context, typ sql.Type, buf *sql.ByteBuffer, val interface{}) (sqltypes.Value, error) {

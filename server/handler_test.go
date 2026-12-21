@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2498,8 +2499,8 @@ func TestHandlerNewConnectionProcessListInteractions(t *testing.T) {
 	}
 }
 
-// TestHandlerConcurrentWarnings checks that warnings raised by both the row iterator and the deferred top-level
-// projections, which the handler evaluates on separate goroutines, are all recorded.
+// TestHandlerConcurrentWarnings checks that warnings raised by both the filter and the top-level projections are all
+// recorded.
 func TestHandlerConcurrentWarnings(t *testing.T) {
 	e, pro := setupMemDB(require.New(t))
 	handler := &Handler{
@@ -2525,4 +2526,155 @@ select cast(concat(n, 'x') as signed) from t where cast(concat(n, 'x') as signed
 		require.NoError(t, err)
 		require.Equal(t, uint16(2*rows), handler.sm.sessions[1].session.WarningCount())
 	}
+}
+
+// TestHandlerEvaluatesOnOneGoroutine checks that the row iterator and the conversion of result rows never evaluate
+// expressions at the same time, since the session isn't safe for concurrent use.
+func TestHandlerEvaluatesOnOneGoroutine(t *testing.T) {
+	e, pro := setupMemDB(require.New(t))
+	handler := &Handler{
+		e: e,
+		sm: newTestSessionManager(e,
+			sql.NewContext,
+			testSessionBuilder(e, pro),
+			sql.NoopTracer,
+			pro.Database,
+			sql.NewMemoryManager(nil),
+			"foo",
+		),
+		readTimeout: time.Second,
+	}
+	probe := &overlapProbe{}
+	e.Analyzer.Catalog.RegisterFunction(sql.NewEmptyContext(), sql.Function1{
+		Name: "overlap_probe",
+		Fn: func(_ *sql.Context, child sql.Expression) sql.Expression {
+			return &overlapProbeExpr{probe: probe, child: child}
+		},
+	})
+	conn := newConn(1)
+	handler.NewConnection(conn)
+
+	const rows = 1010
+	var got int
+	err := handler.ComQuery(context.Background(), conn, "select overlap_probe(c1) from test.test where overlap_probe(c1) > 0", func(r *sqltypes.Result, _ bool) error {
+		got += len(r.Rows)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, rows, got)
+	require.Equal(t, int64(2*rows), probe.evals.Load())
+	require.Equal(t, int32(1), probe.maxActive.Load())
+}
+
+// TestHandlerDefersColumnProjections checks which top-level projections the handler defers to the conversion of
+// result rows: those that only select columns, and no others.
+func TestHandlerDefersColumnProjections(t *testing.T) {
+	e, pro := setupMemDB(require.New(t))
+	handler := &Handler{
+		e: e,
+		sm: newTestSessionManager(e,
+			sql.NewContext,
+			testSessionBuilder(e, pro),
+			sql.NoopTracer,
+			pro.Database,
+			sql.NewMemoryManager(nil),
+			"foo",
+		),
+	}
+	conn := newConn(1)
+	handler.NewConnection(conn)
+
+	for _, tt := range []struct {
+		query    string
+		deferred bool
+	}{
+		{query: "select c1, c1 as x from test.test where c1 > 5", deferred: true},
+		{query: "select c1 + 1 from test.test where c1 > 5", deferred: false},
+		{query: "select c1, concat(c1, 'x') as x from test.test where c1 > 5", deferred: false},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			ctx, err := handler.sm.NewContextWithQuery(context.Background(), conn, tt.query)
+			require.NoError(t, err)
+			qFlags := &sql.QueryFlags{}
+			qFlags.Set(sql.QFlagDeferProjections)
+			_, iter, _, err := e.QueryWithBindings(ctx, tt.query, nil, nil, qFlags)
+			require.NoError(t, err)
+			iter, projs := GetDeferredProjections(iter)
+			require.Equal(t, tt.deferred, projs != nil)
+			require.NoError(t, iter.Close(ctx))
+		})
+	}
+}
+
+// TestConversionContextReadsSessionOnce checks that the context result rows are converted with answers what
+// conversion reads from the session with the values the session had when it was created.
+func TestConversionContextReadsSessionOnce(t *testing.T) {
+	e, pro := setupMemDB(require.New(t))
+	handler := &Handler{
+		e: e,
+		sm: newTestSessionManager(e,
+			sql.NewContext,
+			testSessionBuilder(e, pro),
+			sql.NoopTracer,
+			pro.Database,
+			sql.NewMemoryManager(nil),
+			"foo",
+		),
+	}
+	conn := newConn(1)
+	handler.NewConnection(conn)
+	ctx, err := handler.sm.NewContextWithQuery(context.Background(), conn, "SELECT 1")
+	require.NoError(t, err)
+	require.NoError(t, ctx.SetSessionVariable(ctx, "character_set_results", "latin1"))
+	require.NoError(t, ctx.SetSessionVariable(ctx, sql.SqlModeSessionVar, "ANSI_QUOTES"))
+
+	convCtx := newConversionContext(ctx)
+	require.NoError(t, ctx.SetSessionVariable(ctx, "character_set_results", "utf8mb4"))
+	require.NoError(t, ctx.SetSessionVariable(ctx, sql.SqlModeSessionVar, "STRICT_TRANS_TABLES"))
+
+	require.Equal(t, sql.CharacterSet_latin1, convCtx.GetCharacterSetResults())
+	require.True(t, sql.LoadSqlMode(convCtx).AnsiQuotes())
+	require.Equal(t, sql.CharacterSet_utf8mb4, ctx.GetCharacterSetResults())
+}
+
+// overlapProbe records how many goroutines evaluate an overlapProbeExpr at once.
+type overlapProbe struct {
+	active, maxActive atomic.Int32
+	evals             atomic.Int64
+}
+
+type overlapProbeExpr struct {
+	probe *overlapProbe
+	child sql.Expression
+}
+
+var _ sql.Expression = (*overlapProbeExpr)(nil)
+
+func (o *overlapProbeExpr) Resolved() bool               { return o.child.Resolved() }
+func (o *overlapProbeExpr) String() string               { return fmt.Sprintf("overlap_probe(%s)", o.child) }
+func (o *overlapProbeExpr) Type(*sql.Context) sql.Type   { return types.Int64 }
+func (o *overlapProbeExpr) IsNullable(*sql.Context) bool { return false }
+func (o *overlapProbeExpr) Children() []sql.Expression   { return []sql.Expression{o.child} }
+
+func (o *overlapProbeExpr) WithChildren(_ *sql.Context, children ...sql.Expression) (sql.Expression, error) {
+	if len(children) != 1 {
+		return nil, sql.ErrInvalidChildrenNumber.New(o, len(children), 1)
+	}
+	return &overlapProbeExpr{probe: o.probe, child: children[0]}, nil
+}
+
+func (o *overlapProbeExpr) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
+	p := o.probe
+	n := p.active.Add(1)
+	defer p.active.Add(-1)
+	p.evals.Add(1)
+	for m := p.maxActive.Load(); n > m && !p.maxActive.CompareAndSwap(m, n); m = p.maxActive.Load() {
+	}
+	// Stay inside Eval long enough for an overlapping evaluation to be seen.
+	for start := time.Now(); time.Since(start) < 20*time.Microsecond; {
+	}
+	if _, err := o.child.Eval(ctx, row); err != nil {
+		return nil, err
+	}
+	return int64(1), nil
 }
