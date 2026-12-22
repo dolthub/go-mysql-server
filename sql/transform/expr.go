@@ -27,6 +27,9 @@ import (
 // that is aggregated into a final output indicating whether the
 // expression tree was changed.
 func Expr(ctx *sql.Context, e sql.Expression, f ExprFunc) (sql.Expression, TreeIdentity, error) {
+	if e == nil {
+		print()
+	}
 	children := e.Children()
 	if len(children) == 0 {
 		return f(ctx, e)
