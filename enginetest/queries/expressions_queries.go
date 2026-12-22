@@ -110,24 +110,24 @@ var ExpressionsScriptTests = []ScriptTest{
 			},
 			{
 				Query:          "select name_const('abc', date '2001-02-03')",
-				ExpectedErrStr: "incorrect arguments to: NAME_CONST",
+				ExpectedErrStr: "Incorrect arguments to NAME_CONST",
 			},
 
 			{
 				Query:          "select name_const('abc', 1+1)",
-				ExpectedErrStr: "incorrect arguments to: NAME_CONST",
+				ExpectedErrStr: "Incorrect arguments to NAME_CONST",
 			},
 			{
 				Query:          "select name_const(1+1, 123)",
-				ExpectedErrStr: "incorrect arguments to: NAME_CONST",
+				ExpectedErrStr: "Incorrect arguments to NAME_CONST",
 			},
 			{
 				Query:          "select name_const(i, 123) from t",
-				ExpectedErrStr: "incorrect arguments to: NAME_CONST",
+				ExpectedErrStr: "Incorrect arguments to NAME_CONST",
 			},
 			{
 				Query:          "select name_const(123, i) from t",
-				ExpectedErrStr: "incorrect arguments to: NAME_CONST",
+				ExpectedErrStr: "Incorrect arguments to NAME_CONST",
 			},
 			{
 				Query:          "select name_const()",

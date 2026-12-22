@@ -30,9 +30,10 @@ import (
 
 // Literal represents a literal expression (string, number, bool, ...).
 type Literal struct {
-	Val  interface{}
-	Typ  sql.Type
-	val2 sql.Value
+	Val               interface{}
+	Typ               sql.Type
+	val2              sql.Value
+	isTemporalLiteral bool
 }
 
 var _ sql.Expression = &Literal{}
@@ -48,6 +49,14 @@ func NewLiteral(value interface{}, fieldType sql.Type) *Literal {
 		val2: val2,
 		Typ:  fieldType,
 	}
+}
+
+// NewTemporalLiteral creates a Literal parsed from DATE'...', TIME'...', or TIMESTAMP'...' syntax
+// so String() preserves its typed temporal form when serialized in defaults, generated columns, and CHECKs.
+func NewTemporalLiteral(value interface{}, fieldType sql.Type) *Literal {
+	lit := NewLiteral(value, fieldType)
+	lit.isTemporalLiteral = true
+	return lit
 }
 
 // NewTrue creates a new Literal that represents a true boolean
@@ -115,11 +124,28 @@ func (lit *Literal) String() string {
 	case []byte:
 		return fmt.Sprintf("0x%X", litVal)
 	case time.Time:
+		if lit.isTemporalLiteral {
+			if dtType, ok := lit.Typ.(sql.DatetimeType); ok {
+				if s, err := dtType.ToString(litVal); err == nil {
+					if dtType.Type() == query.Type_DATE {
+						return "DATE" + QuoteStringLiteral(s)
+					}
+					return "TIMESTAMP" + QuoteStringLiteral(s)
+				}
+			}
+		}
 		if lit.Typ != nil && lit.Typ.Type() == query.Type_DATE {
 			return QuoteStringLiteral(litVal.Format("2006-01-02"))
 		}
 		return QuoteStringLiteral(litVal.Format(sql.TimestampDatetimeLayout))
 	case types.Timespan:
+		if lit.isTemporalLiteral {
+			if timeType, ok := lit.Typ.(types.TimeType); ok {
+				if s, err := timeType.ToString(litVal); err == nil {
+					return "TIME" + QuoteStringLiteral(s)
+				}
+			}
+		}
 		return QuoteStringLiteral(litVal.String())
 	case sql.JSONWrapper:
 		jsonString, err := types.JsonToMySqlString(context.Background(), litVal)

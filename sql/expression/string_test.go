@@ -449,6 +449,9 @@ func TestLiteralStringRoundTrips(t *testing.T) {
 		{"date", expression.NewLiteral(time.Date(2026, time.September, 4, 0, 0, 0, 0, time.UTC), types.Date), "'2026-09-04'"},
 		{"datetime", expression.NewLiteral(time.Date(2026, time.September, 4, 1, 2, 3, 456000000, time.UTC), types.DatetimeMaxPrecision), "'2026-09-04 01:02:03.456'"},
 		{"time", expression.NewLiteral(types.Timespan(45_296_123_456), types.TimeMaxPrecision), "'12:34:56.123456'"},
+		{"date literal", expression.NewTemporalLiteral(time.Date(2026, time.September, 4, 0, 0, 0, 0, time.UTC), types.Date), "DATE'2026-09-04'"},
+		{"datetime literal", expression.NewTemporalLiteral(time.Date(2026, time.September, 4, 1, 2, 3, 456000000, time.UTC), types.DatetimeMaxPrecision), "TIMESTAMP'2026-09-04 01:02:03.456000'"},
+		{"time literal", expression.NewTemporalLiteral(types.Timespan(45_296_123_456), types.TimeMaxPrecision), "TIME'12:34:56.123456'"},
 		{"json", expression.NewLiteral(types.MustJSON(`{"a": 1}`), types.JSON), `CAST('{"a": 1}' AS JSON)`},
 		{"geometry", expression.NewLiteral(types.Point{SRID: 4326, X: 1, Y: 2}, types.PointType{}), "ST_GeomFromWKB(0x0101000000000000000000F03F0000000000000040, 4326)"},
 	}
@@ -931,7 +934,9 @@ func assertLiteralRoundTrip(t testing.TB, original sql.Expression) {
 	}
 	switch value := value.(type) {
 	case time.Time, types.Timespan:
-		actual := requireSQLValue(t, parsed, sqlparser.StrVal)
+		actual, ok := parsed.(*sqlparser.SQLVal)
+		require.Truef(t, ok, "expected SQLVal, found %T", parsed)
+		require.Contains(t, []sqlparser.ValType{sqlparser.StrVal, sqlparser.DateVal, sqlparser.TimeVal, sqlparser.TimestampVal}, actual.Type)
 		converted, _, err := typ.Convert(context.Background(), string(actual.Val))
 		require.NoError(t, err)
 		comparison, err := typ.Compare(context.Background(), value, converted)

@@ -1430,8 +1430,12 @@ var TemporalScriptTests = []ScriptTest{
 				Expected: []sql.Row{{time.Date(1000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2050, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2020, 2, 29, 0, 0, 0, 0, time.UTC), types.Timespan(131696_000000)}},
 			},
 			{
-				Query:    "SELECT CAST(TIME'12:34:56.1234567' AS CHAR), CAST(TIME'12:34:56.9999999' AS CHAR), CAST(TIMESTAMP'2020-02-29 12:34:56.1234567' AS CHAR), CAST(TIMESTAMP'2020-02-29 23:59:59.9999999' AS CHAR), CAST(TIMESTAMP'2020-02-29 12:34:56+02:00' AS CHAR), CAST(TIMESTAMP'2020-02-29 12:34:56.123+02:00' AS CHAR), CAST(TIME'838:59:59.000000' AS CHAR), CAST(TIME'-838:59:59.000000' AS CHAR), CAST(TIME'34 22:59:59' AS CHAR);",
-				Expected: []sql.Row{{"12:34:56.123457", "12:34:57.000000", "2020-02-29 12:34:56.123457", "2020-03-01 00:00:00.000000", "2020-02-29 10:34:56", "2020-02-29 10:34:56.123", "838:59:59.000000", "-838:59:59.000000", "838:59:59"}},
+				Query:    "SELECT CAST(TIME'12:34:56.1234567' AS CHAR), CAST(TIME'12:34:56.9999999' AS CHAR), CAST(TIME'12:34:56.12345649' AS CHAR), CAST(TIME'12:34:56.12345644' AS CHAR), CAST(TIME'- 12:34:56' AS CHAR), CAST(TIMESTAMP'2020-02-29 12:34:56.1234567' AS CHAR), CAST(TIMESTAMP'2020-02-29 23:59:59.9999999' AS CHAR), CAST(TIMESTAMP'2020-02-29 12:34:56+02:00' AS CHAR), CAST(TIMESTAMP'2020-02-29 12:34:56.123+02:00' AS CHAR), CAST(TIMESTAMP'2020-02-29T12:34:56+02:00' AS CHAR), CAST(TIME'838:59:59.000000' AS CHAR), CAST(TIME'-838:59:59.000000' AS CHAR), CAST(TIME'34 22:59:59' AS CHAR), CAST(TIME'0 12' AS CHAR), CAST('1 12:34:56' AS TIME), CAST('-1 12:34:56' AS TIME);",
+				Expected: []sql.Row{{"12:34:56.123457", "12:34:57.000000", "12:34:56.123457", "12:34:56.123456", "-12:34:56", "2020-02-29 12:34:56.123457", "2020-03-01 00:00:00.000000", "2020-02-29 10:34:56", "2020-02-29 10:34:56.123", "2020-02-29 10:34:56", "838:59:59.000000", "-838:59:59.000000", "838:59:59", "12:00:00", types.Timespan(131696_000000), types.Timespan(-131696_000000)}},
+			},
+			{
+				Query:    "SELECT CAST(TIME'12:34:56.7' AS TIME), CAST(TIME'12:34:56.4' AS TIME), CAST(TIME'-01:02:03.7' AS TIME), CAST(TIME'12:34:59.5' AS TIME);",
+				Expected: []sql.Row{{types.Timespan(45297_000000), types.Timespan(45296_000000), types.Timespan(-3724_000000), types.Timespan(45300_000000)}},
 			},
 			{
 				Query:       "SELECT DATE'not-a-date';",
@@ -1443,6 +1447,10 @@ var TemporalScriptTests = []ScriptTest{
 			},
 			{
 				Query:       "SELECT DATE'2020-02-30';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT DATE'2020-02-29T';",
 				ExpectedErr: sql.ErrIncorrectValue,
 			},
 			{
@@ -1470,6 +1478,18 @@ var TemporalScriptTests = []ScriptTest{
 				ExpectedErr: sql.ErrIncorrectValue,
 			},
 			{
+				Query:       "SELECT TIME'2020-02-29 12:34:56';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIME'20200229123456';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIME'- 1 12:34:56';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
 				Query:       "SELECT TIMESTAMP'not-a-ts';",
 				ExpectedErr: sql.ErrIncorrectValue,
 			},
@@ -1480,6 +1500,84 @@ var TemporalScriptTests = []ScriptTest{
 			{
 				Query:       "SELECT TIMESTAMP'2020-02-29';",
 				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIMESTAMP'2020-02-29 12:34:56 +02:00';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIMESTAMP'20200229123456+02:00';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT TIMESTAMP'2020-02-29 12:34+02:00';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+		},
+	},
+	{
+		Name:    "DATE, TIME, and TIMESTAMP literals with indexes, DDL, time_zone, and sql_mode",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE idx_vc_lit (id INT PRIMARY KEY, s VARCHAR(30), KEY idx_s (s));",
+			"INSERT INTO idx_vc_lit VALUES (1, '2020-02-29'), (2, '2020-02-29 00:00:00'), (3, '2020/02/29'), (4, '2020-03-01'), (5, '2020-02-28');",
+			"CREATE TABLE time_round_ins (id INT PRIMARY KEY, t TIME);",
+			"INSERT INTO time_round_ins VALUES (1, TIME'12:34:56.7'), (2, TIME'12:34:56.4'), (3, TIME'-01:02:03.7');",
+			"CREATE TABLE lit_ddl (id INT PRIMARY KEY, d_def INT DEFAULT (DATE'2020-02-29' + 0), d_gen INT GENERATED ALWAYS AS (DATE'2020-02-29' + id) STORED, n INT CHECK (n < DATE'2020-02-29' + 0));",
+			"INSERT INTO lit_ddl (id, n) VALUES (1, 5000);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT id FROM idx_vc_lit WHERE s = DATE'2020-02-29' ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT id FROM idx_vc_lit WHERE s >= DATE'2020-02-29' ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}, {3}, {4}},
+			},
+			{
+				Query:    "SELECT id FROM idx_vc_lit WHERE s <= DATE'2020-02-29' ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}, {3}, {5}},
+			},
+			{
+				Query: "SELECT id, t FROM time_round_ins ORDER BY id;",
+				Expected: []sql.Row{
+					{1, types.Timespan(45297_000000)},
+					{2, types.Timespan(45296_000000)},
+					{3, types.Timespan(-3724_000000)},
+				},
+			},
+			{
+				Query:    "SELECT id, d_def, d_gen, n FROM lit_ddl;",
+				Expected: []sql.Row{{1, 20200229, 20200230, 5000}},
+			},
+			{
+				Query:       "INSERT INTO lit_ddl (id, n) VALUES (2, 20200229);",
+				ExpectedErr: sql.ErrCheckConstraintViolated,
+			},
+			{
+				Query:    "SET SESSION time_zone = '+05:00';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT CAST(TIMESTAMP'2020-02-29 12:34:56+02:00' AS CHAR), CAST(TIMESTAMP'2020-02-29 12:34:56-03:00' AS CHAR), CAST(TIMESTAMP'2020-02-29 12:34:56' AS CHAR);",
+				Expected: []sql.Row{{"2020-02-29 15:34:56", "2020-02-29 20:34:56", "2020-02-29 12:34:56"}},
+			},
+			{
+				Query:    "SET SESSION time_zone = '+00:00';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SET SESSION sql_mode = '';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT CAST(DATE'0000-00-00' AS CHAR), CAST(TIMESTAMP'0000-00-00 00:00:00' AS CHAR);",
+				Expected: []sql.Row{{"0000-00-00", "0000-00-00 00:00:00"}},
+			},
+			{
+				Query:    "SET SESSION sql_mode = DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 		},
 	},

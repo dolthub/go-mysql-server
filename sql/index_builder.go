@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/apd/v3"
+	"github.com/dolthub/vitess/go/sqltypes"
 	"gopkg.in/src-d/go-errors.v1"
 )
 
@@ -349,6 +350,17 @@ func (b *MySQLIndexBuilder) GreaterThan(ctx *Context, colExpr string, keyType Ty
 	return b
 }
 
+func isTemporalKeyType(t Type) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Type() {
+	case sqltypes.Date, sqltypes.Datetime, sqltypes.Timestamp, sqltypes.Time:
+		return true
+	}
+	return false
+}
+
 // IsConvertibleKeyType checks if the key can be converted into the column type
 func IsConvertibleKeyType(colType Type, keyType Type) bool {
 	// TODO: check other types https://github.com/dolthub/dolt/issues/10316
@@ -358,7 +370,7 @@ func IsConvertibleKeyType(colType Type, keyType Type) bool {
 			return colType.Equals(keyType)
 		}
 	case IsStringType(colType):
-		return !(IsNumberType(keyType) || IsDecimalType(keyType))
+		return !(IsNumberType(keyType) || IsDecimalType(keyType) || isTemporalKeyType(keyType))
 	}
 	return true
 }

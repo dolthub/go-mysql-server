@@ -228,12 +228,12 @@ func (b *Builder) buildNameConst(fromScope *scope, f *ast.FuncExpr) sql.Expressi
 	alias := b.selectExprToExpression(fromScope, f.Exprs[0])
 	aLit, ok := alias.(*expression.Literal)
 	if !ok {
-		b.handleErr(fmt.Errorf("incorrect arguments to: NAME_CONST"))
+		b.handleErr(sql.ErrWrongArguments.New("NAME_CONST"))
 	}
 	value := b.selectExprToExpression(fromScope, f.Exprs[1])
 	vLit, ok := value.(*expression.Literal)
 	if !ok || types.IsTime(vLit.Type(b.ctx)) || types.IsTimespan(vLit.Type(b.ctx)) {
-		b.handleErr(fmt.Errorf("incorrect arguments to: NAME_CONST"))
+		b.handleErr(sql.ErrWrongArguments.New("NAME_CONST"))
 	}
 	var aliasStr string
 	if types.IsText(aLit.Type(b.ctx)) {
