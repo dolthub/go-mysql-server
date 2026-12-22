@@ -3469,10 +3469,67 @@ var ServerAuthTests = []ServerAuthenticationTest{
 
 			// Accounts CANNOT change another account's password (without the CREATE USER or UPDATE privilege)
 			{
+				Username:       "user1",
+				Password:       "password4",
+				Query:          "ALTER USER `user2`@`localhost` IDENTIFIED BY 'password5';",
+				ExpectedErr:    true,
+				ExpectedErrStr: "Error 1142 (42000): command denied to user 'user1'@'localhost'",
+			}, {
+				Username:       "user1",
+				Password:       "password4",
+				Query:          "ALTER USER `user1`@`%` IDENTIFIED BY 'password5';",
+				ExpectedErr:    true,
+				ExpectedErrStr: "Error 1142 (42000): command denied to user 'user1'@'localhost'",
+			}, {
+				Username:       "user1",
+				Password:       "password4",
+				Query:          "ALTER USER `user1` IDENTIFIED BY 'password5';",
+				ExpectedErr:    true,
+				ExpectedErrStr: "Error 1142 (42000): command denied to user 'user1'@'localhost'",
+			},
+		},
+	},
+	{
+		Name: "ALTER USER checks host when username matches",
+		SetUpScript: []string{
+			"CREATE USER 'user1'@'%' IDENTIFIED WITH mysql_native_password BY 'pass_any';",
+			"CREATE USER 'user1'@'10.9.9.%' IDENTIFIED WITH mysql_native_password BY 'pass_net';",
+			"GRANT ALL ON *.* TO 'user1'@'10.9.9.%';",
+			"CREATE USER 'user2'@'%' IDENTIFIED WITH mysql_native_password BY 'pass_other';",
+		},
+		Assertions: []ServerAuthenticationTestAssertion{
+			{
+				Username:       "user1",
+				Password:       "pass_any",
+				Query:          "ALTER USER 'user1'@'10.9.9.%' IDENTIFIED BY 'changed';",
+				ExpectedErr:    true,
+				ExpectedErrStr: "Error 1142 (42000): command denied to user 'user1'@'%'",
+			}, {
+				Username:       "user1",
+				Password:       "pass_any",
+				Query:          "ALTER USER 'user2'@'%' IDENTIFIED BY 'changed';",
+				ExpectedErr:    true,
+				ExpectedErrStr: "Error 1142 (42000): command denied to user 'user1'@'%'",
+			}, {
 				Username:    "user1",
-				Password:    "password2",
-				Query:       "ALTER USER `user2`@`localhost` IDENTIFIED BY 'password5';",
+				Password:    "pass_any",
+				Query:       "ALTER USER 'user1'@'%' IDENTIFIED BY 'pass_any_2';",
+				ExpectedErr: false,
+			}, {
+				Username:    "user1",
+				Password:    "pass_any_2",
+				Query:       "ALTER USER 'user1' IDENTIFIED BY 'pass_any_3';",
+				ExpectedErr: false,
+			}, {
+				Username:    "user1",
+				Password:    "pass_any_2",
+				Query:       "SELECT CURRENT_USER();",
 				ExpectedErr: true,
+			}, {
+				Username:    "user1",
+				Password:    "pass_any_3",
+				Query:       "SELECT CURRENT_USER();",
+				ExpectedErr: false,
 			},
 		},
 	},
