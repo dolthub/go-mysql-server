@@ -224,11 +224,12 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
-		Name: "decimals in stored json are numbers",
+		Name:    "decimals in stored json are numbers",
+		Dialect: "mysql",
 		SetUpScript: []string{
 			`CREATE TABLE decimals (pk INT PRIMARY KEY, j JSON);`,
-			`INSERT INTO decimals VALUES (1, JSON_OBJECT('a', 1.5, 'b', JSON_ARRAY(2.5))), (2, CAST(3.5 AS JSON));`,
-			`UPDATE decimals SET j = JSON_SET(j, '$.c', 4.5) WHERE pk = 1;`,
+			`INSERT INTO decimals VALUES (1, JSON_OBJECT('a', CAST(1.5 AS DECIMAL(5,2)), 'b', JSON_ARRAY(CAST(2.5 AS DECIMAL(5,2))))), (2, CAST(CAST(3.5 AS DECIMAL(5,2)) AS JSON));`,
+			`UPDATE decimals SET j = JSON_SET(j, '$.c', CAST(4.5 AS DECIMAL(5,2))) WHERE pk = 1;`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
