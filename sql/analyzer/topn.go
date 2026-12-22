@@ -106,7 +106,7 @@ func replaceOrderByRand(ctx *sql.Context, limit *plan.Limit, sort *plan.Sort) (s
 		return nil, false, nil
 	}
 
-	idxTbl, ok := resTbl.UnderlyingTable().(sql.IndexAddressableTable)
+	idxTbl, ok := sql.GetUnderlyingTable(resTbl.UnderlyingTable()).(sql.IndexAddressableTable)
 	if !ok {
 		return nil, false, nil
 	}
