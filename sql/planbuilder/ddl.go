@@ -122,7 +122,12 @@ func (b *Builder) buildAlterTable(inScope *scope, query string, c *ast.AlterTabl
 	return
 }
 
+// buildDDL authorizes and builds the plan for the DDL statement |c|.
 func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c *ast.DDL) (outScope *scope) {
+	if !c.User.IsEmpty() {
+		return b.buildAlterUser(inScope, c)
+	}
+
 	_, checksResolvedTables := b.cat.AuthorizationHandler().(sql.ResolvedTableAuthorizationHandler)
 	if b.authEnabled && (c.Action != ast.TruncateStr || !checksResolvedTables) {
 		if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, c.Auth); err != nil {
@@ -197,8 +202,6 @@ func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c 
 	case ast.AlterStr:
 		if c.EventSpec != nil {
 			return b.buildAlterEvent(inScope, subQuery, fullQuery, c)
-		} else if !c.User.IsEmpty() {
-			return b.buildAlterUser(inScope, subQuery, c)
 		}
 		b.handleErr(sql.ErrUnsupportedFeature.New(ast.String(c)))
 	case ast.RenameStr:

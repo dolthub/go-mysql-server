@@ -3219,6 +3219,80 @@ FROM ((SELECT 1 as found FROM information_schema.tables WHERE table_schema = 'te
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "ALTER USER without privileges only changes the password of the session's own account",
+		SetUpScript: []string{
+			"CREATE USER user1@'%' IDENTIFIED BY 'pw';",
+			"CREATE USER user1@'10.9.9.%' IDENTIFIED BY 'other';",
+			"GRANT ALL ON *.* TO user1@'10.9.9.%';",
+			"GRANT CREATE ROUTINE, EXECUTE ON mydb.* TO user1@'%';",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "ALTER USER user1@'10.9.9.%' IDENTIFIED BY 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "ALTER USER user1@'%' IDENTIFIED WITH caching_sha2_password BY 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "ALTER USER user1@'%' IDENTIFIED BY 'x' WITH MAX_QUERIES_PER_HOUR 0;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "user1",
+				Host:     "%",
+				Query:    "CREATE PROCEDURE mydb.alter_other_account() ALTER USER user1@'10.9.9.%' IDENTIFIED BY 'x';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "CALL mydb.alter_other_account();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				Query:    "SELECT user, host, plugin, authentication_string = CONCAT('*', UPPER(SHA1(UNHEX(SHA1(IF(host = '%', 'pw', 'other')))))) FROM mysql.user WHERE user = 'user1' ORDER BY host;",
+				Expected: []sql.Row{{"user1", "%", "mysql_native_password", true}, {"user1", "10.9.9.%", "mysql_native_password", true}},
+			},
+			{
+				User:     "user1",
+				Host:     "%",
+				Query:    "ALTER USER user1 IDENTIFIED BY 'x';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "ALTER USER without privileges on another host is denied after the session's own password changes",
+		SetUpScript: []string{
+			"CREATE USER user1@'127.0.0.1' IDENTIFIED BY 'pw';",
+			"CREATE USER user1@'%' IDENTIFIED BY 'other';",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "user1",
+				Host:     "127.0.0.1",
+				Query:    "ALTER USER user1@'127.0.0.1' IDENTIFIED BY 'x';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "user1",
+				Host:        "127.0.0.1",
+				Query:       "ALTER USER user1@'%' IDENTIFIED BY 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+		},
+	},
 }
 
 // NoopPlaintextPlugin is used to authenticate plaintext user plugins
@@ -3386,10 +3460,10 @@ var ServerAuthTests = []ServerAuthenticationTest{
 
 			// Accounts CANNOT change another account's password (without the CREATE USER or UPDATE privilege)
 			{
-				Username:    "user1",
-				Password:    "password2",
-				Query:       "ALTER USER `user2`@`localhost` IDENTIFIED BY 'password5';",
-				ExpectedErr: true,
+				Username:       "user1",
+				Password:       "password4",
+				Query:          "ALTER USER `user2`@`localhost` IDENTIFIED BY 'password5';",
+				ExpectedErrStr: "Error 1142 (42000): command denied to user 'user1'@'localhost'",
 			},
 		},
 	},
@@ -3698,6 +3772,21 @@ var ServerAuthTests = []ServerAuthenticationTest{
 				Password: "right-password",
 				Query:    "SELECT CURRENT_USER();",
 				Expected: []sql.Row{{"jwtuser@%"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "ALTER USER by an anonymous user requires privileges for the anonymous account",
+		SetUpScript: []string{
+			"CREATE USER ''@'%' IDENTIFIED BY 'pw';",
+		},
+		Assertions: []ServerAuthenticationTestAssertion{
+			{
+				Username:       "guest",
+				Password:       "pw",
+				Query:          "ALTER USER ''@'%' IDENTIFIED BY 'x';",
+				ExpectedErrStr: "Error 1142 (42000): command denied to user ''@'%'",
 			},
 		},
 	},

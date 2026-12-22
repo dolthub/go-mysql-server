@@ -705,21 +705,28 @@ func (b *Builder) buildEventScheduleTimeSpec(inScope *scope, spec *ast.EventSche
 	return ts, intervals
 }
 
-func (b *Builder) buildAlterUser(inScope *scope, _ string, c *ast.DDL) (outScope *scope) {
+// buildAlterUser builds and authorizes the plan for an ALTER USER statement.
+func (b *Builder) buildAlterUser(inScope *scope, c *ast.DDL) (outScope *scope) {
+	b.qFlags.Set(sql.QFlagDDL)
 	database := b.resolveDb("mysql")
 	accountWithAuth := ast.AccountWithAuth{AccountName: c.User, Auth1: c.Authentication}
 	user := b.buildAuthenticatedUser(accountWithAuth)
 
+	outScope = inScope.push()
+	outScope.node = &plan.AlterUser{
+		IfExists:     c.IfExists,
+		User:         user,
+		PasswordOnly: c.Authentication.Plugin == "" && c.AccountLimits == nil,
+		MySQLDb:      database,
+	}
+	c.Auth.Extra = outScope.node
+	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, c.Auth); err != nil && b.authEnabled {
+		b.handleErr(err)
+	}
+
 	if c.Authentication.RandomPassword {
 		b.handleErr(fmt.Errorf("random password generation is not currently supported; " +
 			"you can request support at https://github.com/dolthub/dolt/issues/new"))
-	}
-
-	outScope = inScope.push()
-	outScope.node = &plan.AlterUser{
-		IfExists: c.IfExists,
-		User:     user,
-		MySQLDb:  database,
 	}
 	return outScope
 }

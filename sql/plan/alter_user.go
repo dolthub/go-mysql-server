@@ -23,9 +23,12 @@ import (
 
 // AlterUser represents the statement ALTER USER.
 type AlterUser struct {
-	MySQLDb  sql.Database
+	MySQLDb sql.Database
+	// User is the account to change, with an omitted host resolved to "%".
 	User     AuthenticatedUser
 	IfExists bool
+	// PasswordOnly is whether no authentication plugin or resource limits are set.
+	PasswordOnly bool
 }
 
 var _ sql.Node = (*AlterUser)(nil)
