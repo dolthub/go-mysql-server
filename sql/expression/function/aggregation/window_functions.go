@@ -91,9 +91,10 @@ type SumAgg struct {
 	baseWindowFunction
 	// use prefix sums to quickly calculate arbitrary frame sum within partition
 	prefixSum []float64
-	// decPrefixSum is used instead of prefixSum when the summed expression is a DECIMAL,
+	// decPrefixSum is used instead of prefixSum when the summed expression is an exact number,
 	// so the result is exact like the non-window SUM.
 	decPrefixSum   []*apd.Decimal
+	scale          int32
 	nullCnt        []int
 	partitionStart int
 	partitionEnd   int
@@ -131,8 +132,9 @@ func (a *SumAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.partitionStart, a.partitionEnd = interval.Start, interval.End
 	a.Dispose(ctx)
 	var err error
-	if types.IsDecimal(a.expr.Type(ctx)) {
+	if isExactNumber(a.expr.Type(ctx)) {
 		a.prefixSum = nil
+		a.scale = sumScale(ctx, a.expr)
 		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
 		return err
 	}
@@ -151,13 +153,13 @@ func (a *SumAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.
 		return nil, nil
 	}
 	if a.decPrefixSum != nil {
-		return computeDecimalPrefixSum(interval, a.partitionStart, a.decPrefixSum), nil
+		return padToScale(computeDecimalPrefixSum(interval, a.partitionStart, a.decPrefixSum), a.scale), nil
 	}
 	return computePrefixSum(interval, a.partitionStart, a.prefixSum), nil
 }
 
-// decimalPrefixSum is floatPrefixSum for DECIMAL expressions: summing in float64 turns 109.34 into
-// 109.33999999999999, while the non-window SUM adds apd.Decimal values exactly.
+// decimalPrefixSum is floatPrefixSum for exact numeric expressions, which SUM and AVG add as
+// DECIMAL: summing in float64 turns 109.34 into 109.33999999999999.
 func decimalPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer, e sql.Expression) ([]*apd.Decimal, []int, error) {
 	intervalLen := interval.End - interval.Start
 	sums := make([]*apd.Decimal, intervalLen)
@@ -177,9 +179,12 @@ func decimalPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.Win
 			nulls[i] = nullCnt
 			continue
 		}
-		// Decimal values can be evaluated as strings, so convert them like sumBuffer.PerformSum does.
-		val, _, err := types.InternalDecimalType.Convert(ctx, v)
-		if err == nil && val != nil {
+		if n, ok := asInt64(v); ok {
+			cur := apd.New(n, 0)
+			_, _ = sql.DecimalCtx.Add(cur, last, cur)
+			last = cur
+		} else if val, _, err := types.InternalDecimalType.Convert(ctx, v); err == nil && val != nil {
+			// Decimal values can be evaluated as strings, so convert them like sumBuffer.PerformSum does.
 			cur := apd.New(0, 0)
 			_, _ = sql.DecimalCtx.Add(cur, last, val.(*apd.Decimal))
 			last = cur
@@ -190,16 +195,14 @@ func decimalPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.Win
 	return sums, nulls, nil
 }
 
+// computeDecimalPrefixSum is computePrefixSum for the |prefixSum| array of decimalPrefixSum.
 func computeDecimalPrefixSum(interval sql.WindowInterval, partitionStart int, prefixSum []*apd.Decimal) *apd.Decimal {
-	startIdx := interval.Start - partitionStart - 1
-	endIdx := interval.End - partitionStart - 1
-
 	sum := apd.New(0, 0)
-	if endIdx >= 0 {
-		_, _ = sql.DecimalCtx.Add(sum, sum, prefixSum[endIdx])
-	}
-	if startIdx >= 0 {
-		_, _ = sql.DecimalCtx.Sub(sum, sum, prefixSum[startIdx])
+	for segment := range interval.Segments() {
+		_, _ = sql.DecimalCtx.Add(sum, sum, prefixSum[segment.End-partitionStart-1])
+		if startIdx := segment.Start - partitionStart - 1; startIdx >= 0 {
+			_, _ = sql.DecimalCtx.Sub(sum, sum, prefixSum[startIdx])
+		}
 	}
 	return sum
 }
@@ -262,7 +265,8 @@ type AvgAgg struct {
 	baseWindowFunction
 
 	// use prefix sums to quickly calculate arbitrary frame sum within partition
-	prefixSum []float64
+	prefixSum    []float64
+	decPrefixSum []*apd.Decimal
 
 	// exclude nulls in average denominator
 	nullCnt []int
@@ -302,6 +306,12 @@ func (a *AvgAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.partitionStart = interval.Start
 	a.partitionEnd = interval.End
 	var err error
+	if isExactNumber(a.expr.Type(ctx)) {
+		a.prefixSum = nil
+		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
+		return err
+	}
+	a.decPrefixSum = nil
 	a.prefixSum, a.nullCnt, err = floatPrefixSum(ctx, interval, buf, a.expr)
 	return err
 }
@@ -315,6 +325,10 @@ func (a *AvgAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.
 	// AVG returns NULL when the frame has no non-NULL values.
 	if nonNullCnt == 0 {
 		return nil, nil
+	}
+	if a.decPrefixSum != nil {
+		sum := computeDecimalPrefixSum(interval, a.partitionStart, a.decPrefixSum)
+		return decimalAverage(ctx, a.expr, sum, int64(nonNullCnt)), nil
 	}
 	return computePrefixSum(interval, a.partitionStart, a.prefixSum) / float64(nonNullCnt), nil
 }

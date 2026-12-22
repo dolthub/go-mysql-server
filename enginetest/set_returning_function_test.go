@@ -165,7 +165,7 @@ func TestSetReturningFunctionQueries(t *testing.T) {
 			},
 			{
 				Query:    "SELECT t.id, (SELECT sum(g) FROM (SELECT srf_seq(srf_seq(t.n)) AS g) s) FROM srf_t AS t ORDER BY t.id;",
-				Expected: []sql.Row{{7, float64(10)}, {8, float64(1)}},
+				Expected: []sql.Row{{7, "10"}, {8, "1"}},
 			},
 		},
 	}

@@ -30,7 +30,7 @@ func NewAvg(e sql.Expression) *Avg {
 }
 
 func (a *Avg) Type(ctx *sql.Context) sql.Type {
-	return types.Float64
+	return avgType(ctx, a.Child)
 }
 
 func (a *Avg) IsNullable(ctx *sql.Context) bool {
@@ -906,11 +906,11 @@ func NewSum(e sql.Expression) *Sum {
 }
 
 func (a *Sum) Type(ctx *sql.Context) sql.Type {
-	return types.Float64
+	return sumType(ctx, a.Child)
 }
 
 func (a *Sum) IsNullable(ctx *sql.Context) bool {
-	return false
+	return true
 }
 
 func (a *Sum) String() string {

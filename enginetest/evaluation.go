@@ -947,10 +947,27 @@ func WidenRow(t *testing.T, sch sql.Schema, row sql.Row) sql.Row {
 			widened[i] = widenJSONValues(t.Context(), v)
 			continue
 		}
+		if dec, ok := v.(*apd.Decimal); ok && i < len(sch) && types.IsDecimal(sch[i].Type) {
+			// A value may carry more digits than clients see, as AVG does, and engines differ in
+			// when they round it. Compare it as sent to clients when that drops digits.
+			sqlVal, err := sch[i].Type.SQL(sql.NewEmptyContext(), nil, dec)
+			require.NoError(t, err)
+			if sent := sqlVal.ToString(); fractionDigits(sent) < fractionDigits(dec.Text('f')) {
+				widened[i] = sent
+				continue
+			}
+		}
 
 		widened[i] = widenValue(t, v)
 	}
 	return widened
+}
+
+func fractionDigits(decimal string) int {
+	if i := strings.IndexByte(decimal, '.'); i >= 0 {
+		return len(decimal) - i - 1
+	}
+	return 0
 }
 
 // widenValue normalizes the input by widening it to its widest type and unwrapping any wrappers.
