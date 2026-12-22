@@ -164,8 +164,9 @@ func TestSetReturningFunctionQueries(t *testing.T) {
 				Expected: []sql.Row{{7, 1}, {7, 1}, {7, 2}, {7, 1}, {7, 2}, {7, 3}, {8, 1}},
 			},
 			{
-				Query:    "SELECT t.id, (SELECT sum(g) FROM (SELECT srf_seq(srf_seq(t.n)) AS g) s) FROM srf_t AS t ORDER BY t.id;",
-				Expected: []sql.Row{{7, float64(10)}, {8, float64(1)}},
+				Query:           "SELECT t.id, (SELECT sum(g) FROM (SELECT srf_seq(srf_seq(t.n)) AS g) s) FROM srf_t AS t ORDER BY t.id;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "(SELECT sum(g) FROM (SELECT srf_seq(srf_seq(t.n)) AS g) s)", Type: types.MustCreateColumnDecimalType(41, 0)}},
+				Expected:        []sql.Row{{7, "10"}, {8, "1"}},
 			},
 		},
 	}

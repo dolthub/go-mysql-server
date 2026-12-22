@@ -559,7 +559,11 @@ func generalizeNumberTypes(a, b sql.Type) sql.Type {
 	}
 
 	if IsDecimal(a) || IsDecimal(b) {
-		// TODO: match precision and scale to that of the decimal type, check if defines column
+		// IsNumber admits only GMS number types, whose digit counts ignore the context. The joined type
+		// already passed the same limits, so recreating it as a non-column type cannot panic.
+		if dt, err := JoinDecimal(nil, a, b); err == nil {
+			return MustCreateDecimalType(dt.Precision(), dt.Scale())
+		}
 		return MustCreateDecimalType(DecimalTypeMaxPrecision, DecimalTypeMaxScale)
 	}
 

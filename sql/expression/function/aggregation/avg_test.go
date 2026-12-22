@@ -29,6 +29,7 @@ func TestAvg_Float64(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 
 	avg := NewAvg(expression.NewGetField(0, types.Float64, "col1", true))
+	require.Equal(types.Float64, avg.Type(ctx))
 	buffer, _ := avg.NewBuffer(ctx)
 	buffer.Update(ctx, sql.NewRow(float64(23.2220000)))
 
@@ -40,14 +41,15 @@ func TestAvg_Eval_INT32(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 
 	avgNode := NewAvg(expression.NewGetField(0, types.Int32, "col1", true))
+	require.Equal(types.MustCreateColumnDecimalType(14, 4), avgNode.Type(ctx))
 	buffer, _ := avgNode.NewBuffer(ctx)
 	require.Equal(nil, evalBuffer(t, buffer))
 
 	buffer.Update(ctx, sql.NewRow(int32(1)))
-	require.Equal(float64(1), evalBuffer(t, buffer))
+	require.Equal("1.000000000", decimalsAsStrings(evalBuffer(t, buffer)))
 
 	buffer.Update(ctx, sql.NewRow(int32(2)))
-	require.Equal(float64(1.5), evalBuffer(t, buffer))
+	require.Equal("1.500000000", decimalsAsStrings(evalBuffer(t, buffer)))
 }
 
 func TestAvg_Eval_UINT64(t *testing.T) {
@@ -55,16 +57,17 @@ func TestAvg_Eval_UINT64(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 
 	avgNode := NewAvg(expression.NewGetField(0, types.Uint64, "col1", true))
+	require.Equal(types.MustCreateColumnDecimalType(24, 4), avgNode.Type(ctx))
 	buffer, _ := avgNode.NewBuffer(ctx)
 	require.Equal(nil, evalBuffer(t, buffer))
 
 	err := buffer.Update(ctx, sql.NewRow(uint64(1)))
 	require.NoError(err)
-	require.Equal(float64(1), evalBuffer(t, buffer))
+	require.Equal("1.000000000", decimalsAsStrings(evalBuffer(t, buffer)))
 
 	err = buffer.Update(ctx, sql.NewRow(uint64(2)))
 	require.NoError(err)
-	require.Equal(float64(1.5), evalBuffer(t, buffer))
+	require.Equal("1.500000000", decimalsAsStrings(evalBuffer(t, buffer)))
 }
 
 func TestAvg_Eval_String(t *testing.T) {
@@ -72,6 +75,7 @@ func TestAvg_Eval_String(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 
 	avgNode := NewAvg(expression.NewGetField(0, types.Text, "col1", true))
+	require.Equal(types.Float64, avgNode.Type(ctx))
 	buffer, _ := avgNode.NewBuffer(ctx)
 	require.Equal(nil, evalBuffer(t, buffer))
 
@@ -102,6 +106,7 @@ func TestAvg_NUMS_AND_NULLS(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 
 	avgNode := NewAvg(expression.NewGetField(0, types.Uint64, "col1", true))
+	require.Equal(types.MustCreateColumnDecimalType(24, 4), avgNode.Type(ctx))
 
 	testCases := []struct {
 		name     string
@@ -111,12 +116,12 @@ func TestAvg_NUMS_AND_NULLS(t *testing.T) {
 		{
 			"float values with nil",
 			[]sql.Row{{2.0}, {2.0}, {3.}, {4.}, {nil}},
-			float64(2.75),
+			"2.750000000",
 		},
 		{
 			"float values with nil",
 			[]sql.Row{{1}, {2}, {3}, {nil}, {nil}},
-			float64(2.0),
+			"2.000000000",
 		},
 		{
 			"no rows",
@@ -137,7 +142,7 @@ func TestAvg_NUMS_AND_NULLS(t *testing.T) {
 				require.NoError(buf.Update(ctx, row))
 			}
 
-			require.Equal(tt.expected, evalBuffer(t, buf))
+			require.Equal(tt.expected, decimalsAsStrings(evalBuffer(t, buf)))
 		})
 	}
 }

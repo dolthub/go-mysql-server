@@ -1309,12 +1309,14 @@ var GeneratedColumnTests = []ScriptTest{
 				Expected: []sql.Row{{3, 2}},
 			},
 			{
-				Query:    "select sum(b) from t1 where b > 2",
-				Expected: []sql.Row{{7.0}},
+				Query:           "select sum(b) from t1 where b > 2",
+				ExpectedColumns: sql.Schema{{Name: "sum(b)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}},
 			},
 			{
-				Query:    "select sum(d) from t2 where d >= 1",
-				Expected: []sql.Row{{3.0}},
+				Query:           "select sum(d) from t2 where d >= 1",
+				ExpectedColumns: sql.Schema{{Name: "sum(d)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"3"}},
 			},
 			{
 				Query:    "select a, (select b from t1 t1a where t1a.a = t1.a+1) from t1 order by a",

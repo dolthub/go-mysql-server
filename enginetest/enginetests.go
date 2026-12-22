@@ -2734,7 +2734,7 @@ func testUserPrivilegeScripts(t *testing.T, harness ClientHarness, scripts []que
 					} else if assertion.ExpectedErrStr != "" {
 						AssertErrWithCtx(t, engine, harness, ctx, assertion.Query, nil, nil, assertion.ExpectedErrStr)
 					} else {
-						TestQueryWithContext(t, ctx, engine, harness, assertion.Query, assertion.Expected, nil, nil, nil)
+						TestQueryWithContext(t, ctx, engine, harness, assertion.Query, assertion.Expected, assertion.ExpectedColumns, nil, nil)
 					}
 				})
 			}
@@ -5327,7 +5327,8 @@ func TestPrepared(t *testing.T, harness Harness) {
 				"v1": mustBuildBindVariable(1),
 				"v2": mustBuildBindVariable(1),
 			},
-			Expected: []sql.Row{{float64(3)}, {float64(3)}, {float64(3)}},
+			ExpectedColumns: sql.Schema{{Name: "x", Type: types.MustCreateColumnDecimalType(25, 0)}},
+			Expected:        []sql.Row{{"3"}, {"3"}, {"3"}},
 		},
 		{
 			Query: "With x as (select sum(?) from mytable) select sum(?) from x ORDER BY (select sum(?) from mytable)",
@@ -5336,7 +5337,8 @@ func TestPrepared(t *testing.T, harness Harness) {
 				"v2": mustBuildBindVariable(1),
 				"v3": mustBuildBindVariable(1),
 			},
-			Expected: []sql.Row{{float64(1)}},
+			ExpectedColumns: sql.Schema{{Name: "sum(?)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+			Expected:        []sql.Row{{"1"}},
 		},
 		{
 			Query: "SELECT CAST(? as CHAR) UNION SELECT CAST(? as CHAR)",
@@ -5450,7 +5452,7 @@ func TestPrepared(t *testing.T, harness Harness) {
 				"v1": mustBuildBindVariable(int64(2)),
 			},
 			Expected: []sql.Row{
-				{2, float64(4)},
+				{2, "4"},
 			},
 		},
 		{
@@ -5458,7 +5460,7 @@ func TestPrepared(t *testing.T, harness Harness) {
 				"v1": mustBuildBindVariable(int64(2)),
 			},
 			Expected: []sql.Row{
-				{2, float64(4)},
+				{2, "4"},
 			},
 		},
 		{
@@ -5466,8 +5468,8 @@ func TestPrepared(t *testing.T, harness Harness) {
 				"v1": mustBuildBindVariable(int64(0)),
 			},
 			Expected: []sql.Row{
-				{1, float64(2)},
-				{2, float64(4)},
+				{1, "2"},
+				{2, "4"},
 			},
 		},
 		{
@@ -5475,7 +5477,7 @@ func TestPrepared(t *testing.T, harness Harness) {
 				"v1": mustBuildBindVariable(int64(3)),
 			},
 			Expected: []sql.Row{
-				{2, float64(2)},
+				{2, "2"},
 			},
 		},
 		{
@@ -5483,8 +5485,8 @@ func TestPrepared(t *testing.T, harness Harness) {
 				"v1": mustBuildBindVariable(int64(1)),
 			},
 			Expected: []sql.Row{
-				{1, float64(1)},
-				{2, float64(4)},
+				{1, "1"},
+				{2, "4"},
 			},
 		},
 	}

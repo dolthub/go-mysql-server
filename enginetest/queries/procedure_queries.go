@@ -2383,9 +2383,10 @@ END;`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query: "CALL computeSummary('i am not used');",
+				Query:           "CALL computeSummary('i am not used');",
+				ExpectedColumns: sql.Schema{{Name: "(sum(t.correct) / count(1))", Type: types.MustCreateColumnDecimalType(29, 4)}, {Name: "row_num", Type: types.Int64}},
 				Expected: []sql.Row{
-					{float64(0.5), 4},
+					{"0.5000", 4},
 				},
 			},
 		},
