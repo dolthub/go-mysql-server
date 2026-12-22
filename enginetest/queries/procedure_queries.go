@@ -2677,7 +2677,8 @@ CREATE PROCEDURE test()
 
 var ProcedureCallTests = []ScriptTest{
 	{
-		Name: "unqualified names in another database's routines, triggers and views resolve in that database",
+		Name:    "unqualified names in another database's routines, triggers and views resolve in that database",
+		Dialect: "mysql",
 		SetUpScript: []string{
 			"create database otherdb",
 			"create table mydb.t (v varchar(20))",
@@ -2723,8 +2724,9 @@ var ProcedureCallTests = []ScriptTest{
 				Expected: []sql.Row{{"otherdb,otherdb t,otherdb f", "mydb"}},
 			},
 			{
-				Query:    "call otherdb.r()",
-				Expected: []sql.Row{{types.NewOkResult(1)}},
+				SkipResultCheckOnServerEngine: true, // the rows affected by a CALL differ over the wire
+				Query:                         "call otherdb.r()",
+				Expected:                      []sql.Row{{types.NewOkResult(1)}},
 			},
 			{
 				Query:    "insert into otherdb.src values (1)",
@@ -2747,8 +2749,9 @@ var ProcedureCallTests = []ScriptTest{
 				Expected: []sql.Row{{"mydb"}},
 			},
 			{
-				Query:    "call q()",
-				Expected: []sql.Row{{types.NewOkResult(1)}},
+				SkipResultCheckOnServerEngine: true, // the rows affected by a CALL differ over the wire
+				Query:                         "call q()",
+				Expected:                      []sql.Row{{types.NewOkResult(1)}},
 			},
 			{
 				Query:    "select msg from mydb.log",
