@@ -33,9 +33,9 @@ import (
 
 var ErrIntDivDataOutOfRange = errors.NewKind("BIGINT value is out of range (%s DIV %s)")
 
-// '4 scales' are added to scale of the number on the left side of division operator at every division operation.
+// DivPrecisionIncrement is the number of digits added to the scale of the number on the left side of division operator at every division operation.
 // The default value is 4, and it can be set using sysvar https://dev.mysql.com/doc/refman/8.0/en/server-system-variables.html#sysvar_div_precision_increment
-const divPrecInc = 4
+const DivPrecisionIncrement = 4
 
 // '9 scales' are added for every non-integer divider(right side).
 const divIntPrecInc = 9
@@ -226,7 +226,7 @@ func (d *Div) div(ctx *sql.Context, lVal, rVal any) (any, error) {
 			}
 
 			lScale, rScale := -1*l.Exponent, -1*r.Exponent
-			inc := int32(math.Ceil(float64(lScale+rScale+divPrecInc) / divIntPrecInc))
+			inc := int32(math.Ceil(float64(lScale+rScale+DivPrecisionIncrement) / divIntPrecInc))
 			if lScale != 0 && rScale != 0 {
 				lInc := int32(math.Ceil(float64(lScale) / divIntPrecInc))
 				rInc := int32(math.Ceil(float64(rScale) / divIntPrecInc))
@@ -279,7 +279,7 @@ func (d *Div) determineResultType(ctx *sql.Context, outermostResult bool) sql.Ty
 
 	if types.IsDatetimeType(lTyp) {
 		if dtType, ok := lTyp.(sql.DatetimeType); ok {
-			scale := uint8(dtType.Precision() + divPrecInc)
+			scale := uint8(dtType.Precision() + DivPrecisionIncrement)
 			if scale > types.DecimalTypeMaxScale {
 				scale = types.DecimalTypeMaxScale
 			}
@@ -290,12 +290,12 @@ func (d *Div) determineResultType(ctx *sql.Context, outermostResult bool) sql.Ty
 
 	if types.IsDecimal(lTyp) {
 		prec, scale := lTyp.(sql.DecimalType).Precision(), lTyp.(sql.DecimalType).Scale()
-		scale = scale + divPrecInc
+		scale = scale + DivPrecisionIncrement
 		if d.ops == -1 {
 			scale = (scale/divIntPrecInc + 1) * divIntPrecInc
 			prec = prec + scale
 		} else {
-			prec = prec + divPrecInc
+			prec = prec + DivPrecisionIncrement
 		}
 
 		if prec > types.DecimalTypeMaxPrecision {
@@ -311,7 +311,7 @@ func (d *Div) determineResultType(ctx *sql.Context, outermostResult bool) sql.Ty
 	if d.ops == -1 {
 		return types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, divIntPrecInc)
 	}
-	return types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, divPrecInc)
+	return types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, DivPrecisionIncrement)
 }
 
 // getFloatOrMaxDecimalType returns either Float64 or Decimal type with max precision and scale
@@ -525,7 +525,7 @@ func getFinalScale(ctx *sql.Context, row sql.Row, expr sql.Expression, divOpCnt 
 
 	if div, isDiv := expr.(*Div); isDiv {
 		// TODO: there's gotta be a better way of determining if this is the leftmost div...
-		fScale := int32(divPrecInc)
+		fScale := int32(DivPrecisionIncrement)
 		divOpCnt = divOpCnt + 1
 		if divOpCnt == div.divOps {
 			// TODO: redundant call to Eval for LeftChild

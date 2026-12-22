@@ -22,6 +22,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/expression/function"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/aggregation"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
@@ -56,6 +57,11 @@ func (b *Builder) buildSetOp(inScope *scope, u *ast.SetOp) *scope {
 		outScope.node, err = convertSetOpOperands(b.ctx, b.f, root, conversions)
 		if err != nil {
 			b.handleErr(err)
+		}
+		for i, conv := range conversions {
+			if types.IsDecimal(conv.target) {
+				outScope.cols[i].typ = conv.target
+			}
 		}
 	}
 	return outScope
@@ -280,11 +286,20 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 		return joinSetOpNode(ctx, setOp.Right(), conversions, hasDiff)
 	}
 
+	schema := node.Schema(ctx)
 	colTypes := setOpOperandTypes(ctx, node)
 	if *conversions == nil {
 		*conversions = make([]columnConversion, len(colTypes))
-		for i := range colTypes {
-			(*conversions)[i].target = colTypes[i]
+		for i, colType := range colTypes {
+			(*conversions)[i].target = colType
+			if !schema[i].Type.Equals(colType) {
+				*hasDiff = true
+				c, err := joinSetOpType(ctx, colType, colType)
+				if err != nil {
+					return err
+				}
+				(*conversions)[i] = c
+			}
 		}
 		return nil
 	}
@@ -295,7 +310,7 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 	cols := *conversions
 	for i, colType := range colTypes {
 		conv := &cols[i]
-		if conv.target.Equals(colType) {
+		if conv.target.Equals(colType) && (conv.kind != "" || schema[i].Type.Equals(colType)) {
 			continue
 		}
 		*hasDiff = true
@@ -331,9 +346,10 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 }
 
 // setOpOperandTypes returns the column types of set operation operand |n| as
-// they join with the other operands. [aggregation.Sum] reports DOUBLE, but
-// MySQL types SUM of an exact numeric argument as DECIMAL, so such columns are
-// returned as DECIMAL to keep their exact values when joined with a DECIMAL.
+// they join with the other operands. [aggregation.Sum] and [aggregation.Avg]
+// report DOUBLE, but MySQL types them as DECIMAL when their argument is exact.
+// Columns that are DOUBLE only for that reason are returned as DECIMAL, so the
+// returned type can differ from the type in the schema of |n|.
 func setOpOperandTypes(ctx *sql.Context, n sql.Node) []sql.Type {
 	schema := n.Schema(ctx)
 	colTypes := make([]sql.Type, len(schema))
@@ -344,16 +360,16 @@ func setOpOperandTypes(ctx *sql.Context, n sql.Node) []sql.Type {
 	if proj == nil || len(proj.Projections) != len(colTypes) {
 		return colTypes
 	}
-	var defs map[sql.ColumnId]sql.Expression
+	var resolver *exactTypeResolver
 	for i, e := range proj.Projections {
 		if !types.IsFloat(colTypes[i]) {
 			continue
 		}
-		if defs == nil {
-			defs = columnDefinitions(ctx, proj.Child)
+		if resolver == nil {
+			resolver = &exactTypeResolver{defs: columnDefinitions(ctx, proj.Child)}
 		}
-		if dt, ok := exactSumType(ctx, e, defs); ok {
-			colTypes[i] = dt
+		if t, ok := resolver.exactType(ctx, e); ok {
+			colTypes[i] = t
 		}
 	}
 	return colTypes
@@ -411,42 +427,150 @@ func columnDefinitions(ctx *sql.Context, n sql.Node) map[sql.ColumnId]sql.Expres
 	return defs
 }
 
-// exactSumType returns the DECIMAL type MySQL gives |e| when |e| resolves
-// through aliases and column references in |defs| to a SUM of an exact
-// numeric argument.
-func exactSumType(ctx *sql.Context, e sql.Expression, defs map[sql.ColumnId]sql.Expression) (sql.Type, bool) {
-	// Bound the walk in case column definitions refer to each other.
-	for range len(defs) + 2 {
-		switch ee := e.(type) {
-		case *expression.Alias:
-			e = ee.Child
-		case *expression.GetField:
-			def, ok := defs[ee.Id()]
-			if !ok {
-				return nil, false
-			}
-			e = def
-		case *aggregation.Sum:
-			argType := ee.Child.Type(ctx)
-			if !types.IsNumber(argType) || types.IsFloat(argType) {
-				return nil, false
-			}
-			arg, err := types.JoinDecimal(ctx, argType, argType)
-			if err != nil {
-				return nil, false
-			}
-			// MySQL widens the argument's precision by 22 digits for SUM.
-			precision := min(int(arg.Precision())+22, types.DecimalTypeMaxPrecision)
-			dt, err := types.CreateColumnDecimalType(uint8(precision), arg.Scale())
-			if err != nil {
-				return nil, false
-			}
-			return dt, true
-		default:
+// exactTypeResolver finds the DECIMAL types MySQL gives expressions that are
+// typed DOUBLE here only because they are built from SUM or AVG.
+type exactTypeResolver struct {
+	defs map[sql.ColumnId]sql.Expression
+	// resolving guards against column definitions that refer to each other.
+	resolving sql.ColSet
+}
+
+// exactType returns the exact numeric or NULL type MySQL gives |e|, or false
+// if |e| is approximate, not numeric, or not understood.
+func (r *exactTypeResolver) exactType(ctx *sql.Context, e sql.Expression) (sql.Type, bool) {
+	if t := e.Type(ctx); !types.IsFloat(t) {
+		return t, types.IsNumber(t) || types.IsNullType(t)
+	}
+	switch e := e.(type) {
+	case *expression.Alias:
+		return r.exactType(ctx, e.Child)
+	case *expression.GetField:
+		def, ok := r.defs[e.Id()]
+		if !ok || r.resolving.Contains(e.Id()) {
+			return nil, false
+		}
+		r.resolving.Add(e.Id())
+		defer r.resolving.Remove(e.Id())
+		return r.exactType(ctx, def)
+	case *plan.Subquery:
+		colTypes := setOpOperandTypes(ctx, e.Query)
+		if len(colTypes) != 1 || !types.IsDecimal(colTypes[0]) {
+			return nil, false
+		}
+		return colTypes[0], true
+	case *aggregation.Sum:
+		return r.widenedType(ctx, e.Child, 22, 0)
+	case *aggregation.Avg:
+		return r.widenedType(ctx, e.Child, expression.DivPrecisionIncrement, expression.DivPrecisionIncrement)
+	case *aggregation.Max, *aggregation.Min, *expression.UnaryMinus, *function.AbsVal, *function.Coalesce, *function.IfNull:
+		return r.joinedType(ctx, e.Children()...)
+	case *function.NullIf:
+		return r.exactType(ctx, e.LeftChild)
+	case *function.If:
+		return r.joinedType(ctx, e.Children()[1:]...)
+	case *expression.Case:
+		var values []sql.Expression
+		for _, branch := range e.Branches {
+			values = append(values, branch.Value)
+		}
+		if e.Else != nil {
+			values = append(values, e.Else)
+		}
+		return r.joinedType(ctx, values...)
+	case *function.Round:
+		return r.roundedType(ctx, e)
+	case *expression.Arithmetic:
+		return r.arithmeticType(ctx, e)
+	case *expression.Div:
+		return r.widenedType(ctx, e.LeftChild, expression.DivPrecisionIncrement, expression.DivPrecisionIncrement, e.RightChild)
+	default:
+		return nil, false
+	}
+}
+
+// joinedType returns the DECIMAL type that holds the values of all of |exprs|.
+func (r *exactTypeResolver) joinedType(ctx *sql.Context, exprs ...sql.Expression) (sql.DecimalType, bool) {
+	var joined sql.Type = types.Null
+	for _, e := range exprs {
+		t, ok := r.exactType(ctx, e)
+		if !ok {
+			return nil, false
+		}
+		dt, err := types.JoinDecimal(ctx, joined, t)
+		if err != nil {
+			return nil, false
+		}
+		joined = dt
+	}
+	dt, ok := joined.(sql.DecimalType)
+	return dt, ok
+}
+
+// widenedType returns the type of |e| with its precision and scale increased.
+// It returns false unless |e| and all of |others| are exact.
+func (r *exactTypeResolver) widenedType(ctx *sql.Context, e sql.Expression, precision, scale int, others ...sql.Expression) (sql.Type, bool) {
+	for _, other := range others {
+		if _, ok := r.exactType(ctx, other); !ok {
 			return nil, false
 		}
 	}
-	return nil, false
+	dt, ok := r.joinedType(ctx, e)
+	if !ok {
+		return nil, false
+	}
+	return cappedDecimalType(int(dt.Precision())+precision, int(dt.Scale())+scale)
+}
+
+func (r *exactTypeResolver) roundedType(ctx *sql.Context, round *function.Round) (sql.Type, bool) {
+	dt, ok := r.joinedType(ctx, round.Num)
+	if !ok {
+		return nil, false
+	}
+	places := 0
+	if round.Dec != nil {
+		lit, ok := round.Dec.(*expression.Literal)
+		if !ok {
+			return dt, true
+		}
+		val, _, err := types.Int64.Convert(ctx, lit.Value())
+		if err != nil || val == nil {
+			return dt, true
+		}
+		places = int(min(max(val.(int64), 0), int64(dt.Scale())))
+	}
+	// Rounding can carry into one more integer digit.
+	return cappedDecimalType(int(dt.Precision())-int(dt.Scale())+places+1, places)
+}
+
+func (r *exactTypeResolver) arithmeticType(ctx *sql.Context, a *expression.Arithmetic) (sql.Type, bool) {
+	left, ok := r.joinedType(ctx, a.LeftChild)
+	if !ok {
+		return nil, false
+	}
+	right, ok := r.joinedType(ctx, a.RightChild)
+	if !ok {
+		return nil, false
+	}
+	switch a.Op {
+	case ast.PlusStr, ast.MinusStr:
+		joined, err := types.JoinDecimal(ctx, left, right)
+		if err != nil {
+			return nil, false
+		}
+		return cappedDecimalType(int(joined.Precision())+1, int(joined.Scale()))
+	case ast.MultStr:
+		return cappedDecimalType(int(left.Precision())+int(right.Precision()), int(left.Scale())+int(right.Scale()))
+	default:
+		return nil, false
+	}
+}
+
+func cappedDecimalType(precision, scale int) (sql.Type, bool) {
+	dt, err := types.CreateColumnDecimalType(
+		uint8(min(precision, types.DecimalTypeMaxPrecision)),
+		uint8(min(scale, types.DecimalTypeMaxScale)),
+	)
+	return dt, err == nil
 }
 
 // convertSetOpOperands wraps each operand of |node| in a projection applying
