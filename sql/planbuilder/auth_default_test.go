@@ -50,6 +50,11 @@ func TestAlterUserAuth(t *testing.T) {
 		Host:         "%",
 		PrivilegeSet: mysql_db.NewPrivilegeSet(),
 	})
+	ed.PutUser(&mysql_db.User{
+		User:         "subnetuser",
+		Host:         "10.9.9.%",
+		PrivilegeSet: mysql_db.NewPrivilegeSet(),
+	})
 
 	createUserPrivs := mysql_db.NewPrivilegeSet()
 	createUserPrivs.AddGlobalStatic(sql.PrivilegeType_CreateUser)
@@ -91,6 +96,11 @@ func TestAlterUserAuth(t *testing.T) {
 			name:   "wildcard host account can alter itself with omitted host",
 			client: sql.Client{User: "user1", Address: "192.168.1.10"},
 			query:  "ALTER USER 'user1' IDENTIFIED BY 'newpass'",
+		},
+		{
+			name:   "subnet host account can alter itself",
+			client: sql.Client{User: "subnetuser", Address: "10.9.9.5"},
+			query:  "ALTER USER 'subnetuser'@'10.9.9.%' IDENTIFIED BY 'newpass'",
 		},
 		{
 			name:           "wildcard host account cannot alter same user on another host",
