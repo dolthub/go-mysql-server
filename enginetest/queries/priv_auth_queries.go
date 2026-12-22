@@ -103,6 +103,8 @@ type ServerAuthenticationTestAssertion struct {
 	ExpectedErrKind    *errors.Kind
 	ExpectedErrStr     string
 	ExpectedAuthPlugin string
+	// Expected holds the rows that Query returns, and is not compared when nil.
+	Expected []sql.Row
 }
 
 // UserPrivTests test the user and privilege systems. These tests always have the root account available, and the root
@@ -3671,6 +3673,58 @@ var ServerAuthTests = []ServerAuthenticationTest{
 				Password:    "the_pass",
 				Query:       "SELECT * FROM mysql.user;",
 				ExpectedErr: false,
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "CURRENT_USER() returns the account that the client authenticated as",
+		SetUpScript: []string{
+			"CREATE USER nopass@'%' IDENTIFIED WITH caching_sha2_password;",
+			"CREATE USER jwtuser@'%' IDENTIFIED WITH authentication_dolt_jwt AS 'sub=jwtuser';",
+		},
+		SetUpFunc: func(ctx *sql.Context, t *testing.T, engine *sqle.Engine) {
+			plugins := map[string]mysql_db.PlaintextAuthPlugin{"authentication_dolt_jwt": &NoopPlaintextPlugin{}}
+			engine.EngineAnalyzer().Catalog.MySQLDb.SetPlugins(plugins)
+		},
+		Assertions: []ServerAuthenticationTestAssertion{
+			{
+				Username: "nopass",
+				Query:    "SELECT CURRENT_USER();",
+				Expected: []sql.Row{{"nopass@%"}},
+			},
+			{
+				Username: "jwtuser",
+				Password: "right-password",
+				Query:    "SELECT CURRENT_USER();",
+				Expected: []sql.Row{{"jwtuser@%"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "Authentication plugin logins enforce account locking and REQUIRE",
+		SetUpScript: []string{
+			"CREATE USER user1@'%' IDENTIFIED WITH authentication_dolt_jwt AS 'sub=user1' REQUIRE X509;",
+			"CREATE USER user2@'%' IDENTIFIED WITH authentication_dolt_jwt AS 'sub=user2';",
+			"UPDATE mysql.user SET account_locked = 'Y' WHERE user = 'user2';",
+		},
+		SetUpFunc: func(ctx *sql.Context, t *testing.T, engine *sqle.Engine) {
+			plugins := map[string]mysql_db.PlaintextAuthPlugin{"authentication_dolt_jwt": &NoopPlaintextPlugin{}}
+			engine.EngineAnalyzer().Catalog.MySQLDb.SetPlugins(plugins)
+		},
+		Assertions: []ServerAuthenticationTestAssertion{
+			{
+				Username:       "user1",
+				Password:       "right-password",
+				Query:          "SELECT 1;",
+				ExpectedErrStr: "Error 1045 (28000): Access denied for user 'user1'",
+			},
+			{
+				Username:       "user2",
+				Password:       "right-password",
+				Query:          "SELECT 2;",
+				ExpectedErrStr: "Error 1045 (28000): Access denied for user 'user2'",
 			},
 		},
 	},
