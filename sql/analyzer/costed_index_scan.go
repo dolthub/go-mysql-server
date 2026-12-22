@@ -1763,6 +1763,9 @@ func (c *indexCoster) buildLeafFromParts(ctx *sql.Context, id indexScanId, name 
 	if op == sql.IndexScanOpIsNull || op == sql.IndexScanOpIsNotNull {
 		return &iScanLeaf{id: id, name: name, typ: typ, op: op, underlying: c.underlyingName}, true
 	}
+	if !isEvaluable(ctx, litExpr) {
+		return nil, false
+	}
 	if op == sql.IndexScanOpInSet || op == sql.IndexScanOpNotInSet {
 		tup := litExpr.(expression.Tuple)
 		var litSet []interface{}
@@ -1789,9 +1792,6 @@ func (c *indexCoster) buildLeafFromParts(ctx *sql.Context, id indexScanId, name 
 			litType:    litType,
 			underlying: c.underlyingName,
 		}, true
-	}
-	if !isEvaluable(ctx, litExpr) {
-		return nil, false
 	}
 	value, err := litExpr.Eval(ctx, nil)
 	if err != nil {

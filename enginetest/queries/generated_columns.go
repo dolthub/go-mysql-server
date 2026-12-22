@@ -2413,6 +2413,37 @@ var GeneratedColumnTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "dropping a column read by a generated column is rejected",
+		SetUpScript: []string{
+			"create table t1 (pk int primary key, a int, b int, s int as (a + b) stored)",
+			"create table t2 (pk int primary key, a int, b int, v int as (a + b) virtual)",
+			"insert into t1 (pk, a, b) values (1, 1, 2)",
+			"insert into t2 (pk, a, b) values (1, 1, 2)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "alter table t1 drop column b",
+				ExpectedErr: sql.ErrColumnGeneratedColumnDependency,
+			},
+			{
+				Query:       "alter table t2 drop column b",
+				ExpectedErr: sql.ErrColumnGeneratedColumnDependency,
+			},
+			{
+				Query:    "insert into t1 (pk, a) values (2, 3)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "alter table t1 drop column s",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "alter table t1 drop column b",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12238
 		Name: "multi-table update and insert assigning generated columns",
 		SetUpScript: []string{
@@ -2661,6 +2692,27 @@ var GeneratedColumnTests = []ScriptTest{
 			{
 				Query:    "select pk, g, x from s order by pk",
 				Expected: []sql.Row{{1, 2, "one"}, {2, 10, "two"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4371
+		Name:    "ORDER BY RAND() LIMIT evaluates virtual generated columns",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT NOT NULL, v INT AS (a * 10) VIRTUAL)",
+			`INSERT INTO t (id, a)
+WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100)
+SELECT n, n FROM seq`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT id, a, v FROM t ORDER BY RAND() LIMIT 3) s WHERE v = a * 10",
+				Expected: []sql.Row{{3, 3}},
+			},
+			{
+				Query:    "SELECT COUNT(DISTINCT v), COUNT(*) FROM (SELECT v FROM t ORDER BY RAND() LIMIT 3) s WHERE v IS NOT NULL AND v % 10 = 0",
+				Expected: []sql.Row{{3, 3}},
 			},
 		},
 	},

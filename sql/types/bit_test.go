@@ -164,3 +164,35 @@ func TestBitZero(t *testing.T) {
 	_, ok := MustCreateBitType(1).Zero().(uint64)
 	require.True(t, ok)
 }
+
+func TestBitSQLValueDoesNotModifyValue(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	tests := []struct {
+		numOfBits uint8
+		val       []byte
+		expected  []byte
+	}{
+		{numOfBits: 64, val: []byte{0x05}, expected: []byte{0, 0, 0, 0, 0, 0, 0, 0x05}},
+		{numOfBits: 12, val: []byte{0x34, 0x02}, expected: []byte{0x02, 0x34}},
+		{numOfBits: 8, val: []byte{0x34, 0x12}, expected: []byte{0x34}},
+		{numOfBits: 1, val: []byte{0x01}, expected: []byte{0x01}},
+	}
+	for _, test := range tests {
+		t.Run(fmt.Sprintf("bit(%d) %v", test.numOfBits, test.val), func(t *testing.T) {
+			typ := MustCreateBitType(test.numOfBits)
+			// The value has spare capacity, as it might when it shares memory with storage.
+			backing := make([]byte, len(test.val), 16)
+			copy(backing, test.val)
+			for i := len(test.val); i < cap(backing); i++ {
+				backing = append(backing, 0xff)
+			}
+			original := append([]byte(nil), backing...)
+			v := sql.Value{Val: backing[:len(test.val)], Typ: typ.Type()}
+
+			res, err := typ.(sql.ValueType).SQLValue(ctx, v, make([]byte, 0, 16))
+			require.NoError(t, err)
+			assert.Equal(t, test.expected, res.Raw())
+			assert.Equal(t, original, backing)
+		})
+	}
+}

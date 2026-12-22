@@ -78,6 +78,8 @@ var JsonCompareTests = []JsonCompareTest{
 	{Left: `0`, Right: `-1`, Cmp: 1},
 	{Left: `0`, Right: `3.14`, Cmp: -1},
 	{Left: `9223372036854775807`, Right: `9223372036854775808`, Cmp: -1},
+	{Left: `9223372036854775807`, Right: `9223372036854775808.0`, Cmp: -1},
+	{Left: `18446744073709551615`, Right: `18446744073709551616.0`, Cmp: -1},
 
 	// arrays
 	{Left: `[1,2]`, Right: `[1,2]`, Cmp: 0},
@@ -986,6 +988,30 @@ var JsonArrayInsertTests = []JsonMutationTest{
 		value:     `42`,
 		changed:   false,
 		resultVal: `{}`,
+	},
+	{
+		desc:      "member path into array root results in noop",
+		doc:       `[1]`,
+		path:      "$.b[0]",
+		value:     `-1`,
+		changed:   false,
+		resultVal: `[1]`,
+	},
+	{
+		desc:      "member path into scalar root results in noop",
+		doc:       `1`,
+		path:      "$.b[0]",
+		value:     `-1`,
+		changed:   false,
+		resultVal: `1`,
+	},
+	{
+		desc:      "nested member path into array root results in noop",
+		doc:       `[1]`,
+		path:      "$.b.c[0]",
+		value:     `-1`,
+		changed:   false,
+		resultVal: `[1]`,
 	},
 }
 

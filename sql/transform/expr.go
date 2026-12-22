@@ -268,3 +268,15 @@ func WrappedColumnDefaults(schema sql.Schema) []sql.Expression {
 	}
 	return defs
 }
+
+// AssignColumnIndexes sets each GetField index in e to its column's position in schema.
+func AssignColumnIndexes(ctx *sql.Context, e sql.Expression, schema sql.Schema) sql.Expression {
+	e, _, _ = Expr(ctx, e, func(ctx *sql.Context, e sql.Expression) (sql.Expression, TreeIdentity, error) {
+		if gf, ok := e.(*expression.GetField); ok {
+			idx := schema.IndexOfColName(gf.Name())
+			return gf.WithIndex(idx), NewTree, nil
+		}
+		return e, SameTree, nil
+	})
+	return e
+}

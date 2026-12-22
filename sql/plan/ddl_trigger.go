@@ -16,6 +16,7 @@ package plan
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/dolthub/vitess/go/vt/sqlparser"
@@ -145,7 +146,7 @@ Top:
 			orderedTriggers = append(orderedTriggers[:i], orderedTriggers[i+1:]...)
 			// then find where to reinsert it
 			for j, t := range orderedTriggers {
-				if t.TriggerName == ref {
+				if strings.EqualFold(t.TriggerName, ref) {
 					if trigger.TriggerOrder.PrecedesOrFollows == sqlparser.PrecedesStr {
 						orderedTriggers = append(orderedTriggers[:j], append(triggers[i:i+1], orderedTriggers[j:]...)...)
 					} else if trigger.TriggerOrder.PrecedesOrFollows == sqlparser.FollowsStr {

@@ -148,10 +148,12 @@ func TestScriptWithEngine(t *testing.T, e QueryEngine, harness Harness, script q
 					t.Skip()
 				}
 
-				if assertion.ExpectedErr != nil {
-					AssertErr(t, e, harness, assertion.Query, assertion.Bindings, assertion.ExpectedErr)
-				} else if assertion.ExpectedErrStr != "" {
-					AssertErrWithCtx(t, e, harness, ctx, assertion.Query, assertion.Bindings, nil, assertion.ExpectedErrStr)
+				if assertion.ExpectedErr != nil || assertion.ExpectedErrStr != "" {
+					if assertion.ExpectedErrStr == "" {
+						AssertErr(t, e, harness, assertion.Query, assertion.Bindings, assertion.ExpectedErr)
+					} else {
+						AssertErrWithCtx(t, e, harness, ctx, assertion.Query, assertion.Bindings, assertion.ExpectedErr, assertion.ExpectedErrStr)
+					}
 				} else if !assertion.SkipWarnings && assertion.ExpectedWarning != 0 {
 					if IsServerEngine(e) && assertion.SkipResultCheckOnServerEngine {
 						t.Skip()
@@ -291,10 +293,12 @@ func TestScriptWithEnginePrepared(t *testing.T, e QueryEngine, harness Harness, 
 					"but harness doesn't implement TransactionHarness")
 				ctx = th.NewSession()
 			}
-			if assertion.ExpectedErr != nil {
-				AssertErrPreparedWithCtx(t, e, harness, ctx, assertion.Query, assertion.ExpectedErr)
-			} else if assertion.ExpectedErrStr != "" {
-				AssertErrPreparedWithCtx(t, e, harness, ctx, assertion.Query, nil, assertion.ExpectedErrStr)
+			if assertion.ExpectedErr != nil || assertion.ExpectedErrStr != "" {
+				if assertion.ExpectedErrStr == "" {
+					AssertErrPreparedWithCtx(t, e, harness, ctx, assertion.Query, assertion.ExpectedErr)
+				} else {
+					AssertErrPreparedWithCtx(t, e, harness, ctx, assertion.Query, assertion.ExpectedErr, assertion.ExpectedErrStr)
+				}
 			} else if assertion.ExpectedWarning != 0 {
 				AssertWarningAndTestQuery(t, e, nil, harness, assertion.Query,
 					assertion.Expected, nil, assertion.ExpectedWarning, assertion.ExpectedWarningsCount,
@@ -681,6 +685,10 @@ func injectBindVarsAndPrepare(
 	var skipTypeConv bool
 	err = sqlparser.Walk(func(n sqlparser.SQLNode) (kontinue bool, err error) {
 		switch sqlVal := n.(type) {
+		case sqlparser.GroupBy, sqlparser.OrderBy:
+			// Integer literals here are column ordinals, which a bind variable can't stand in for: MySQL treats
+			// GROUP BY ? as a constant expression, and the server can't resolve an ordinal when it prepares the query.
+			return false, nil
 		case *sqlparser.UnaryExpr:
 			// Character set introducers require a literal, not a bind variable.
 			// Preserve the entire expression, including any COLLATE clause.
@@ -1131,6 +1139,8 @@ func AssertErrPreparedWithCtx(t *testing.T, e QueryEngine, harness Harness, ctx 
 		err = sql.UnwrapError(err)
 		if !IsServerEngine(e) {
 			require.True(t, expectedErrKind.Is(err), "Expected error of type %s but got %s", expectedErrKind, err)
+		} else {
+			t.Skipf("Unimplemented error kind check for harness %T", harness)
 		}
 	}
 	// If there are multiple error strings then we only match against the first

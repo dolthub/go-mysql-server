@@ -16,6 +16,7 @@ package expression
 
 import (
 	"fmt"
+	"strings"
 
 	"gopkg.in/src-d/go-errors.v1"
 
@@ -293,6 +294,28 @@ func (c *comparison) castLeftAndRight(ctx *sql.Context, left, right any) (any, a
 	return castLeftAndRight(ctx, c.Left().Type(ctx), c.Right().Type(ctx), left, right)
 }
 
+// convertForTimeComparison converts |val| to a Timespan for TIME comparisons.
+// Leading and trailing whitespace is trimmed because MySQL still compares padded valid TIME strings
+// as TIME, whereas truncated or overflowing values fall back to non-TIME comparison.
+func convertForTimeComparison(ctx *sql.Context, val any) (types.Timespan, bool) {
+	unwrapped, err := sql.UnwrapAny(ctx, val)
+	if err != nil {
+		return 0, false
+	}
+	if b, ok := unwrapped.([]byte); ok {
+		unwrapped = string(b)
+	}
+	if s, ok := unwrapped.(string); ok {
+		unwrapped = strings.Trim(s, sql.NumericCutSet)
+	}
+	res, _, err := types.TimeMaxPrecision.Convert(ctx, unwrapped)
+	if err != nil {
+		return 0, false
+	}
+	ts, ok := res.(types.Timespan)
+	return ts, ok
+}
+
 func castLeftAndRight(ctx *sql.Context, lTyp, rTyp sql.Type, left, right any) (any, any, sql.Type, error) {
 	leftIsEnumOrSet := types.IsEnum(lTyp) || types.IsSet(lTyp)
 	rightIsEnumOrSet := types.IsEnum(rTyp) || types.IsSet(rTyp)
@@ -326,9 +349,9 @@ func castLeftAndRight(ctx *sql.Context, lTyp, rTyp sql.Type, left, right any) (a
 	}
 
 	if types.IsTimespan(lTyp) || types.IsTimespan(rTyp) {
-		if l, err := types.Time.ConvertToTimespan(left); err == nil {
-			if r, err := types.Time.ConvertToTimespan(right); err == nil {
-				return l, r, types.Time, nil
+		if l, ok := convertForTimeComparison(ctx, left); ok {
+			if r, ok := convertForTimeComparison(ctx, right); ok {
+				return l, r, types.TimeMaxPrecision, nil
 			}
 		}
 	}

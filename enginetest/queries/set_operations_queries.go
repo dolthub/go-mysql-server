@@ -23,6 +23,57 @@ import (
 // SetOperationsScriptTests contains self-contained set operations script tests.
 var SetOperationsScriptTests = []ScriptTest{
 	{
+		Name: "UNION chains generalize column types over every part",
+		SetUpScript: []string{
+			"CREATE TABLE t (a BIGINT NOT NULL, b TEXT NOT NULL)",
+			"INSERT INTO t VALUES (0, 'r0'), (1, 'r1'), (2, 'r2')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:           "SELECT a FROM t UNION ALL SELECT b FROM t",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.LongText}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"2"}, {"r0"}, {"r1"}, {"r2"}},
+			},
+			{
+				Query:           "SELECT a FROM t UNION ALL SELECT NULL UNION ALL SELECT 1.5",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.MustCreateColumnDecimalType(20, 1)}},
+				Expected:        []sql.Row{{"0.0"}, {"1.0"}, {"2.0"}, {nil}, {"1.5"}},
+				Dialect:         "mysql",
+			},
+			{
+				Query:           "SELECT 1 UNION ALL SELECT 'x' UNION ALL SELECT 2.5",
+				ExpectedColumns: sql.Schema{{Name: "1", Type: types.LongText}},
+				Expected:        []sql.Row{{"1"}, {"x"}, {"2.5"}},
+			},
+			{
+				Query:           "SELECT 1 UNION ALL SELECT 2.5 UNION ALL SELECT 'x' UNION ALL SELECT NULL",
+				ExpectedColumns: sql.Schema{{Name: "1", Type: types.LongText}},
+				Expected:        []sql.Row{{"1"}, {"2.5"}, {"x"}, {nil}},
+			},
+			{
+				Query:           "(SELECT a FROM t UNION ALL SELECT b FROM t) UNION ALL SELECT 1.5",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.LongText}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"2"}, {"r0"}, {"r1"}, {"r2"}, {"1.5"}},
+			},
+			{
+				Query:           "SELECT a FROM t UNION ALL (SELECT 1.5 UNION ALL SELECT 'x')",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.LongText}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"2"}, {"1.5"}, {"x"}},
+			},
+			{
+				Query:           "SELECT a, b FROM t UNION SELECT b, a FROM t UNION ALL SELECT NULL, NULL",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.LongText}, {Name: "b", Type: types.LongText}},
+				Expected:        []sql.Row{{"0", "r0"}, {"1", "r1"}, {"2", "r2"}, {"r0", "0"}, {"r1", "1"}, {"r2", "2"}, {nil, nil}},
+			},
+			{
+				Query:           "SELECT * FROM (SELECT a FROM t UNION ALL SELECT 1.5 UNION ALL SELECT a FROM t) AS u ORDER BY 1",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.MustCreateColumnDecimalType(20, 1)}},
+				Expected:        []sql.Row{{"0.0"}, {"0.0"}, {"1.0"}, {"1.0"}, {"1.5"}, {"2.0"}, {"2.0"}},
+				Dialect:         "mysql",
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/go-mysql-server/issues/3216
 		Name: "UNION ALL with BLOB columns",
 		SetUpScript: []string{
@@ -899,6 +950,194 @@ select * from t1 except (
 			{
 				Query:    "select b as c from u except select a from t order by c;",
 				Expected: []sql.Row{{1}, {4}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name: "ORDER BY ordinal on set operations with expressions",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT, e DOUBLE);",
+			"INSERT INTO t VALUES (1, 1, 0.5), (2, 2, -1.5), (3, 4, 2.25), (4, 3, -2), (5, 1, 3.5), (6, 7, 0), (7, 2, 1e10), (8, 0, -0.25);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT CEIL(a) FROM t WHERE id <= 3 UNION SELECT CEIL(a) FROM t WHERE id >= 6 ORDER BY 1 DESC LIMIT 3;",
+				Expected: []sql.Row{{7}, {4}, {2}},
+			},
+			{
+				Query:    "SELECT ABS(id), e FROM t WHERE id <= 2 UNION ALL SELECT ABS(id), e FROM t WHERE id >= 7 ORDER BY 1 DESC, 2 LIMIT 3;",
+				Expected: []sql.Row{{8, -0.25}, {7, 1e10}, {2, -1.5}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(a) FROM t WHERE id <= 4 INTERSECT SELECT DISTINCT CEIL(a) FROM t WHERE id >= 3 ORDER BY 1 DESC;",
+				Expected: []sql.Row{{4}, {3}, {2}, {1}},
+			},
+			{
+				Query:    "SELECT DISTINCT CEIL(a) FROM t WHERE id <= 5 EXCEPT SELECT DISTINCT CEIL(a) FROM t WHERE id >= 5 ORDER BY 1 DESC;",
+				Expected: []sql.Row{{4}, {3}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4067
+		Name:    "set operations compare integers, decimals and doubles by value",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE setop_nums (id INT PRIMARY KEY, m MEDIUMINT, i64 BIGINT, u64 BIGINT UNSIGNED, d DECIMAL(6,2), d1 DECIMAL(2,1), d2 DECIMAL(4,1), d3 DECIMAL(6,3), f FLOAT, e DOUBLE, y YEAR, b BIT(8));",
+			"INSERT INTO setop_nums VALUES (-1, -1, -9223372036854775808, 18446744073709551615, -1.00, -1.0, 1.0, 1.000, 1, 1, 2001, b'00000001'), (2, 2, 2, 2, 2.50, 2.5, 2.5, 2.500, 2.5, 2.5, 2002, b'00000010'), (5, 5, 5, 5, 5.00, 5.0, 5.0, 5.000, 5, 5, 2005, b'00000101'), (10, 10, 10, 10, 10.00, 1.0, 5.0, 5.000, 5, 10, 2010, b'00001010');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:           "SELECT id FROM setop_nums INTERSECT SELECT d FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.MustCreateColumnDecimalType(12, 2)}},
+				Expected:        []sql.Row{{"-1.00"}, {"5.00"}, {"10.00"}},
+			},
+			{
+				Query:           "SELECT id FROM setop_nums EXCEPT SELECT d FROM setop_nums;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.MustCreateColumnDecimalType(12, 2)}},
+				Expected:        []sql.Row{{"2.00"}},
+			},
+			{
+				Query:           "SELECT id FROM setop_nums EXCEPT ALL SELECT d FROM setop_nums;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.MustCreateColumnDecimalType(12, 2)}},
+				Expected:        []sql.Row{{"2.00"}},
+			},
+			{
+				Query:           "SELECT id FROM setop_nums UNION SELECT d FROM setop_nums ORDER BY 1 DESC;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.MustCreateColumnDecimalType(12, 2)}},
+				Expected:        []sql.Row{{"10.00"}, {"5.00"}, {"2.50"}, {"2.00"}, {"-1.00"}},
+			},
+			{
+				Query:           "SELECT id FROM setop_nums INTERSECT SELECT e FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Float64}},
+				Expected:        []sql.Row{{5.0}, {10.0}},
+			},
+			{
+				Query:    "SELECT 5 UNION SELECT 5.0;",
+				Expected: []sql.Row{{"5.0"}},
+			},
+			{
+				Query:           "SELECT m FROM setop_nums UNION SELECT d1 FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "m", Type: types.MustCreateColumnDecimalType(9, 1)}},
+				Expected:        []sql.Row{{"-1.0"}, {"1.0"}, {"2.0"}, {"2.5"}, {"5.0"}, {"10.0"}},
+			},
+			{
+				Query:           "SELECT i64 FROM setop_nums WHERE i64 < 0 UNION SELECT d FROM setop_nums WHERE d > 5 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "i64", Type: types.MustCreateColumnDecimalType(21, 2)}},
+				Expected:        []sql.Row{{"-9223372036854775808.00"}, {"10.00"}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE u64 > 100 UNION SELECT d FROM setop_nums WHERE d > 5 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(22, 2)}},
+				Expected:        []sql.Row{{"10.00"}, {"18446744073709551615.00"}},
+			},
+			{
+				// https://github.com/dolthub/dolt/issues/12619
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(20, 0)}},
+				Expected:        []sql.Row{{"-9223372036854775808"}, {"18446744073709551615"}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums UNION SELECT m FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(20, 0)}},
+				Expected:        []sql.Row{{"-1"}, {"2"}, {"5"}, {"10"}, {"18446744073709551615"}},
+			},
+			{
+				Query:    "SELECT 1 UNION ALL SELECT 18446744073709551615;",
+				Expected: []sql.Row{{"1"}, {"18446744073709551615"}},
+			},
+			{
+				Query:    "SELECT -1 UNION SELECT 18446744073709551615 ORDER BY 1;",
+				Expected: []sql.Row{{"-1"}, {"18446744073709551615"}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 UNION SELECT e * 1.5e-35 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.Float64}},
+				Expected:        []sql.Row{{-9223372036854775808.0}, {1.5e-35}, {18446744073709551615.0}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT e * 1.5e-35 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.Float64}},
+				Expected:        []sql.Row{{-9223372036854775808.0}, {1.5e-35}, {18446744073709551615.0}},
+			},
+			{
+				Query:           "SELECT e * 1.5e-35 AS x FROM setop_nums WHERE id = -1 UNION SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.Float64}},
+				Expected:        []sql.Row{{-9223372036854775808.0}, {1.5e-35}, {18446744073709551615.0}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 UNION SELECT m FROM setop_nums WHERE id = -1 UNION SELECT e * 1.5e-35 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.Float64}},
+				Expected:        []sql.Row{{-9223372036854775808.0}, {-1.0}, {1.5e-35}, {18446744073709551615.0}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 UNION SELECT NULL UNION SELECT e * 1.5e-35 FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.Float64}},
+				Expected:        []sql.Row{{nil}, {-9223372036854775808.0}, {1.5e-35}, {18446744073709551615.0}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums WHERE id = -1 UNION SELECT i64 FROM setop_nums WHERE id = -1 UNION SELECT d FROM setop_nums WHERE id = -1 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(22, 2)}},
+				Expected:        []sql.Row{{"-9223372036854775808.00"}, {"-1.00"}, {"18446744073709551615.00"}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums INTERSECT SELECT i64 FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(20, 0)}},
+				Expected:        []sql.Row{{"2"}, {"5"}, {"10"}},
+			},
+			{
+				Query:           "SELECT u64 FROM setop_nums EXCEPT SELECT m FROM setop_nums;",
+				ExpectedColumns: sql.Schema{{Name: "u64", Type: types.MustCreateColumnDecimalType(20, 0)}},
+				Expected:        []sql.Row{{"18446744073709551615"}},
+			},
+			{
+				Query:           "SELECT d2 FROM setop_nums INTERSECT SELECT d3 FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "d2", Type: types.MustCreateColumnDecimalType(6, 3)}},
+				Expected:        []sql.Row{{"1.000"}, {"2.500"}, {"5.000"}},
+			},
+			{
+				Query:           "SELECT b FROM setop_nums INTERSECT SELECT d FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "b", Type: types.MustCreateColumnDecimalType(10, 2)}},
+				Expected:        []sql.Row{{"5.00"}, {"10.00"}},
+			},
+			{
+				Query:           "SELECT NULL AS d UNION SELECT d FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "d", Type: types.MustCreateColumnDecimalType(6, 2)}},
+				Expected:        []sql.Row{{nil}, {"-1.00"}, {"2.50"}, {"5.00"}, {"10.00"}},
+			},
+			{
+				Query:           "SELECT id FROM setop_nums UNION SELECT NULL UNION SELECT d FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.MustCreateColumnDecimalType(12, 2)}},
+				Expected:        []sql.Row{{nil}, {"-1.00"}, {"2.00"}, {"2.50"}, {"5.00"}, {"10.00"}},
+			},
+			{
+				Query:           "SELECT NULL AS e UNION SELECT e FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "e", Type: types.Float64}},
+				Expected:        []sql.Row{{nil}, {1.0}, {2.5}, {5.0}, {10.0}},
+			},
+			{
+				Query:           "SELECT y FROM setop_nums UNION SELECT d1 FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "y", Type: types.MustCreateColumnDecimalType(5, 1)}},
+				Expected:        []sql.Row{{"-1.0"}, {"1.0"}, {"2.5"}, {"5.0"}, {"2001.0"}, {"2002.0"}, {"2005.0"}, {"2010.0"}},
+			},
+			{
+				Query:           "SELECT f FROM setop_nums UNION SELECT e FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "f", Type: types.Float64}},
+				Expected:        []sql.Row{{1.0}, {2.5}, {5.0}, {10.0}},
+			},
+			{
+				Query:           "SELECT 1 UNION SELECT 1.0 UNION SELECT 'x' ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "1", Type: types.LongText}},
+				Expected:        []sql.Row{{"1"}, {"1.0"}, {"x"}},
+			},
+			{
+				Query:    "CREATE TABLE setop_types AS SELECT id, m, i64, u64, d2, NULL AS nd, NULL AS ne, y, b, f FROM setop_nums UNION SELECT d, d1, d, d, d3, d, e, d1, d, e FROM setop_nums;",
+				Expected: []sql.Row{{types.NewOkResult(8)}},
+			},
+			{
+				Query:    "SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.columns WHERE table_name = 'setop_types' ORDER BY ORDINAL_POSITION;",
+				Expected: []sql.Row{{"id", "decimal(12,2)"}, {"m", "decimal(9,1)"}, {"i64", "decimal(21,2)"}, {"u64", "decimal(22,2)"}, {"d2", "decimal(6,3)"}, {"nd", "decimal(6,2)"}, {"ne", "double"}, {"y", "decimal(5,1)"}, {"b", "decimal(10,2)"}, {"f", "double"}},
 			},
 		},
 	},

@@ -82,11 +82,14 @@ func (lit *Literal) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (lit *Literal) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
+	if lit.Typ == nil || types.IsNullType(lit.Typ) {
+		return sql.Collation_binary, sql.CoercibilityIgnorable
+	}
 	if types.IsText(lit.Typ) {
 		collation, _ = lit.Typ.CollationCoercibility(ctx)
-		return collation, 4
+		return collation, sql.CoercibilityCoercible
 	}
-	return sql.Collation_binary, 5
+	return sql.Collation_binary, sql.CoercibilityNumeric
 }
 
 // Eval implements the Expression interface.
@@ -106,24 +109,24 @@ func (lit *Literal) String() string {
 				return fmt.Sprintf("0x%X", litVal)
 			}
 		}
-		return quoteSQLString(litVal)
+		return QuoteStringLiteral(litVal)
 	case *apd.Decimal:
 		return litVal.Text('f')
 	case []byte:
 		return fmt.Sprintf("0x%X", litVal)
 	case time.Time:
 		if lit.Typ != nil && lit.Typ.Type() == query.Type_DATE {
-			return quoteSQLString(litVal.Format("2006-01-02"))
+			return QuoteStringLiteral(litVal.Format("2006-01-02"))
 		}
-		return quoteSQLString(litVal.Format(sql.TimestampDatetimeLayout))
+		return QuoteStringLiteral(litVal.Format(sql.TimestampDatetimeLayout))
 	case types.Timespan:
-		return quoteSQLString(litVal.String())
+		return QuoteStringLiteral(litVal.String())
 	case sql.JSONWrapper:
 		jsonString, err := types.JsonToMySqlString(context.Background(), litVal)
 		if err == nil {
-			return fmt.Sprintf("CAST(%s AS JSON)", quoteSQLString(jsonString))
+			return fmt.Sprintf("CAST(%s AS JSON)", QuoteStringLiteral(jsonString))
 		}
-		return quoteSQLString(fmt.Sprint(litVal))
+		return QuoteStringLiteral(fmt.Sprint(litVal))
 	case types.GeometryValue:
 		serialized := litVal.Serialize()
 		return fmt.Sprintf("ST_GeomFromWKB(0x%X, %d)", serialized[types.SRIDSize:], litVal.GetSRID())
@@ -133,6 +136,10 @@ func (lit *Literal) String() string {
 		return fmt.Sprint(litVal)
 	}
 }
+
+// QuoteStringLiteral returns |value| quoted as a string literal, for the string form of a Literal. As an exported
+// variable, it allows integrators to quote literals for their own dialect.
+var QuoteStringLiteral func(value string) string = quoteSQLString
 
 func quoteSQLString(value string) string {
 	// Conversion of \' to \'\' is required because this string will be interpreted by the SQL engine.

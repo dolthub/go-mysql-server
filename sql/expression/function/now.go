@@ -41,7 +41,14 @@ func (n *Now) IsNonDeterministic() bool {
 	return true
 }
 
+// IsVolatile implements [sql.VolatileExpression], reporting true only when the
+// expression reads the current clock on each call.
+func (n *Now) IsVolatile() bool {
+	return n.alwaysUseExactTime
+}
+
 var _ sql.FunctionExpression = (*Now)(nil)
+var _ sql.VolatileExpression = (*Now)(nil)
 var _ sql.CollationCoercible = (*Now)(nil)
 
 // NewNow returns a new Now node.

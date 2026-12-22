@@ -16,6 +16,7 @@ package function
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 
@@ -191,11 +192,11 @@ func (r *RegexpLike) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	err = r.re.SetMatchString(ctx, textStr)
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 	ok, err := r.re.Matches(ctx, 0, 0)
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 	var outVal int8
 	if ok {
@@ -299,11 +300,55 @@ func compileRegex(ctx *sql.Context, pattern, text, flags sql.Expression, funcNam
 		ctx.Warn(1193, `System variable for regular expressions "regexp_buffer_size" is missing`)
 	}
 	re := regex.CreateRegex(bufferSize)
-	if err = re.SetRegexString(ctx, patternValStr, regexFlags); err != nil {
+	if err = setRegexLimits(ctx, re); err != nil {
 		_ = re.Close()
 		return nil, err
 	}
+	if err = re.SetRegexString(ctx, patternValStr, regexFlags); err != nil {
+		_ = re.Close()
+		return nil, regexpError(err)
+	}
 	return re, nil
+}
+
+// regexpError returns the [sql] error for a regex limit error. The sql package can't recognize these itself, because
+// internal/regex doesn't build without cgo or the gms_pure_go tag.
+func regexpError(err error) error {
+	switch {
+	case regex.ErrTimeOut.Is(err):
+		return sql.ErrRegexpTimeOut.New()
+	case regex.ErrStackOverflow.Is(err):
+		return sql.ErrRegexpStackOverflow.New()
+	default:
+		return err
+	}
+}
+
+// setRegexLimits applies the regexp_time_limit and regexp_stack_limit system variables to |re|. They are read when the
+// regex is compiled, as in MySQL. Without them, as in Doltgres, a regex has no time limit and ICU's default stack limit,
+// following Postgres, which has no regex step limit. Either way, a match stops when the query is cancelled.
+func setRegexLimits(ctx *sql.Context, re regex.Regex) error {
+	timeLimit, ok := regexLimit(ctx, "regexp_time_limit")
+	if !ok {
+		return nil
+	}
+	stackLimit, ok := regexLimit(ctx, "regexp_stack_limit")
+	if !ok {
+		return nil
+	}
+	return re.SetLimits(timeLimit, stackLimit)
+}
+
+func regexLimit(ctx *sql.Context, name string) (int32, bool) {
+	_, val, ok := ctx.SystemVariables().GetGlobal(name)
+	if !ok {
+		return 0, false
+	}
+	i, ok := val.(int64)
+	if !ok || i < 0 || i > math.MaxInt32 {
+		return 0, false
+	}
+	return int32(i), true
 }
 
 // consolidateRegexpFlags consolidates regexp flags by removing duplicates, resolving order of conflicting flags, and

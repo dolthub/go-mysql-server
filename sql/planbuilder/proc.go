@@ -253,8 +253,14 @@ func BuildProcedureHelper(ctx *sql.Context, cat sql.Catalog, isCreateProc bool, 
 		// TODO: we want to skip certain validations for CREATE PROCEDURE
 		b.qFlags.Set(sql.QFlagCreateProcedure)
 	}
-	stmt, _, _, _ := b.parser.ParseWithOptions(b.ctx, procDetails.CreateStatement, ';', false, b.parserOpts)
-	procStmt := stmt.(*ast.DDL)
+	stmt, _, _, err := b.parser.ParseWithOptions(b.ctx, procDetails.CreateStatement, ';', false, b.parserOpts)
+	if err != nil {
+		b.handleErr(sql.ErrSyntaxError.New(fmt.Sprintf("stored procedure %s.%s cannot be parsed: %s", db.Name(), procDetails.Name, err)))
+	}
+	procStmt, ok := stmt.(*ast.DDL)
+	if !ok || procStmt.ProcedureSpec == nil {
+		b.handleErr(sql.ErrProcedureCreateStatementInvalid.New(procDetails.CreateStatement))
+	}
 
 	ops, err := procedures.Parse(procStmt.ProcedureSpec.Body)
 	if err != nil {
@@ -301,12 +307,12 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 	}
 
 	var db sql.Database = nil
-	if b.ProcCtx().DbName != "" {
+	if dbName := c.ProcName.Qualifier.String(); dbName != "" {
+		db = b.resolveDb(dbName)
+	} else if b.ProcCtx().DbName != "" {
 		db = b.resolveDb(b.ProcCtx().DbName)
 	} else if b.ViewCtx().DbName != "" {
 		db = b.resolveDb(b.ViewCtx().DbName)
-	} else if dbName := c.ProcName.Qualifier.String(); dbName != "" {
-		db = b.resolveDb(dbName)
 	} else if b.ctx.GetCurrentDatabase() != "" {
 		if esp == nil {
 			db = b.currentDb()
@@ -381,7 +387,11 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 	}
 
 	outScope = inScope.push()
-	outScope.node = plan.NewCall(db, procName, params, proc, asOf, b.cat, nil)
+	call := plan.NewCall(db, procName, params, proc, asOf, b.cat, nil)
+	if esp != nil {
+		call.ExternalProcDatabase = c.ProcName.Qualifier.String()
+	}
+	outScope.node = call
 	return outScope
 }
 
@@ -546,7 +556,7 @@ func (b *Builder) buildBodyStatement(inScope *scope, stmt ast.Statement, subQuer
 // reports that routines can't be nested instead of that it commits.
 func createsRoutine(stmt ast.Statement) bool {
 	ddl, ok := stmt.(*ast.DDL)
-	return ok && ddl.Action == ast.CreateStr && (ddl.ProcedureSpec != nil || ddl.EventSpec != nil)
+	return ok && ddl.Action == ast.CreateStr && (ddl.ProcedureSpec != nil || ddl.FunctionSpec != nil || ddl.EventSpec != nil)
 }
 
 func (b *Builder) buildFetchCursor(inScope *scope, fetchCursor *ast.FetchCursor) (outScope *scope) {

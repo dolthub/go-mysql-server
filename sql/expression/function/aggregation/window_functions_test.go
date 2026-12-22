@@ -94,6 +94,32 @@ func TestFirstAndLastValueCacheSourceRows(t *testing.T) {
 	_, err = last.Compute(ctx, sql.WindowInterval{Start: 0, End: 3}, buffer)
 	require.NoError(t, err)
 	require.Equal(t, 4, lastCount)
+
+	nthCount := 0
+	nth := NewNthValueAgg(&windowCountingExpr{
+		Expression: expression.NewGetField(0, types.Int64, "value", true),
+		count:      &nthCount,
+	}, 2)
+	require.NoError(t, nth.StartPartition(ctx, sql.WindowInterval{Start: 0, End: 3}, buffer))
+	for _, test := range []struct {
+		interval sql.WindowInterval
+		expected interface{}
+	}{
+		{sql.WindowInterval{Start: 0, End: 1}, nil},
+		{sql.WindowInterval{Start: 0, End: 2}, 1},
+		{sql.WindowInterval{Start: 0, End: 3}, 1},
+		{sql.WindowInterval{Start: 1, End: 3}, 2},
+		{sql.WindowInterval{Start: 1, End: 3}, 2},
+	} {
+		actual, err := nth.Compute(ctx, test.interval, buffer)
+		require.NoError(t, err)
+		require.Equal(t, test.expected, actual)
+	}
+	require.Equal(t, 2, nthCount)
+	require.NoError(t, nth.StartPartition(ctx, sql.WindowInterval{Start: 0, End: 3}, buffer))
+	_, err = nth.Compute(ctx, sql.WindowInterval{Start: 0, End: 3}, buffer)
+	require.NoError(t, err)
+	require.Equal(t, 3, nthCount)
 }
 
 func TestGroupedAggFuncs(t *testing.T) {
@@ -434,6 +460,24 @@ func TestWindowedAggFuncs(t *testing.T) {
 				float64(0), float64(1) / float64(5), float64(1) / float64(5), float64(3) / float64(5), float64(3) / float64(5), float64(1),
 			},
 		},
+		{
+			Name: "cume dist no order by",
+			Agg:  NewCumeDist([]sql.Expression{}),
+			Expected: sql.Row{
+				float64(1), float64(1), float64(1), float64(1),
+				float64(1), float64(1), float64(1), float64(1),
+				float64(1), float64(1), float64(1), float64(1), float64(1), float64(1),
+			},
+		},
+		{
+			Name: "cume dist peer groups",
+			Agg:  NewCumeDist([]sql.Expression{expression.NewGetField(5, types.LongText, "x", true)}),
+			Expected: sql.Row{
+				float64(2) / float64(4), float64(2) / float64(4), float64(3) / float64(4), float64(1),
+				float64(1) / float64(4), float64(3) / float64(4), float64(3) / float64(4), float64(1),
+				float64(1) / float64(6), float64(3) / float64(6), float64(3) / float64(6), float64(5) / float64(6), float64(5) / float64(6), float64(1),
+			},
+		},
 	}
 
 	buf := []sql.Row{
@@ -539,6 +583,12 @@ func TestWindowedAggFuncsWithExclusion(t *testing.T) {
 			Expected:  sql.Row{int64(50), int64(50), int64(50), int64(50), nil, int64(11), int64(11), int64(11), int64(9)},
 		},
 		{
+			Name:      "nth_value exclude current row",
+			Agg:       NewNthValueAgg(x, 2),
+			Exclusion: sql.WindowFrameExcludeCurrentRow,
+			Expected:  sql.Row{int64(30), int64(30), nil, int64(50), nil, int64(9), int64(9), int64(11), nil},
+		},
+		{
 			Name:      "stddev_samp exclude current row",
 			Agg:       NewStdDevSampAgg(x),
 			Exclusion: sql.WindowFrameExcludeCurrentRow,
@@ -593,6 +643,12 @@ func TestWindowedAggFuncsWithExclusion(t *testing.T) {
 			Expected:  sql.Row{int64(50), int64(50), int64(50), int64(50), nil, int64(11), int64(11), int64(11), int64(9)},
 		},
 		{
+			Name:      "nth_value exclude group",
+			Agg:       NewNthValueAgg(x, 2),
+			Exclusion: sql.WindowFrameExcludeGroup,
+			Expected:  sql.Row{int64(30), nil, int64(50), int64(50), nil, nil, nil, nil, nil},
+		},
+		{
 			Name:      "stddev_samp exclude group",
 			Agg:       NewStdDevSampAgg(x),
 			Exclusion: sql.WindowFrameExcludeGroup,
@@ -645,6 +701,12 @@ func TestWindowedAggFuncsWithExclusion(t *testing.T) {
 			Agg:       NewLastAgg(x),
 			Exclusion: sql.WindowFrameExcludeTies,
 			Expected:  sql.Row{int64(50), int64(50), int64(50), int64(50), int64(50), int64(11), int64(11), int64(11), int64(11)},
+		},
+		{
+			Name:      "nth_value exclude ties",
+			Agg:       NewNthValueAgg(x, 2),
+			Exclusion: sql.WindowFrameExcludeTies,
+			Expected:  sql.Row{int64(20), int64(20), nil, nil, int64(50), int64(11), int64(11), int64(11), int64(11)},
 		},
 		{
 			Name:      "stddev_samp exclude ties",

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/mysql"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -84,6 +85,36 @@ func evalInt64(ctx *sql.Context, expr sql.Expression, row sql.Row) (int64, bool,
 	return n, ok, nil
 }
 
+// evalDecimal evaluates |expr| against |row| and converts the result to a decimal, recording a warning on |ctx| for
+// values that are truncated during the conversion. It returns (nil, false, nil) if the evaluated value is SQL NULL.
+func evalDecimal(ctx *sql.Context, expr sql.Expression, row sql.Row) (*apd.Decimal, bool, error) {
+	if expr == nil {
+		return nil, false, nil
+	}
+	v, err := expr.Eval(ctx, row)
+	if err != nil || v == nil {
+		return nil, false, err
+	}
+	var d any
+	// Blob type here is not interpreted as a hexadecimal
+	if typ := expr.Type(ctx); types.IsBlobType(typ) {
+		d, _, err = types.InternalDecimalType.Convert(ctx, v)
+	} else {
+		d, _, err = types.TypeAwareConversion(ctx, v, typ, types.InternalDecimalType)
+	}
+	if err != nil {
+		if !sql.ErrTruncatedIncorrect.Is(err) {
+			return nil, false, err
+		}
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+	}
+	dec, ok := d.(*apd.Decimal)
+	if !ok {
+		dec = new(apd.Decimal)
+	}
+	return dec, true, nil
+}
+
 // evalString evaluates |expr| against |row| and coerces the result
 // to a string in the given target collation. It returns ("", false, nil)
 // if the evaluated value is SQL NULL.
@@ -139,4 +170,26 @@ func unwrapBytes(ctx *sql.Context, v interface{}) ([]byte, error) {
 		return nil, sql.ErrInvalidType.New(fmt.Sprintf("%T", v))
 	}
 	return b, nil
+}
+
+// timeFuncPrecFromType returns the resulting precision for time functions based on the type of the input argument.
+func timeFuncPrecFromType(typ sql.Type) (int, bool) {
+	switch t := typ.(type) {
+	case sql.NullType, types.YearType_:
+		return 0, true
+	case types.TimeType:
+		return t.Precision(), true
+	case sql.DatetimeType:
+		return t.Precision(), true
+	case sql.DecimalType:
+		return min(int(t.Scale()), types.MaxDatetimePrecision), true
+	case sql.NumberType:
+		if t.IsFloat() {
+			return types.MaxDatetimePrecision, true
+		}
+		return 0, true
+	// TODO: StringType arguments infer the precision based on the actual string value
+	default:
+		return 0, false
+	}
 }

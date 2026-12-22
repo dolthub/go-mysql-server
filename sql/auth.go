@@ -18,6 +18,11 @@ import (
 	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 )
 
+// AuthType_CONNECTION_ADMIN is an AuthType that the parser does not produce. The planbuilder checks it to decide
+// whether KILL may target another user's thread. Handlers that don't recognize it should return an error, which limits
+// KILL to the caller's own threads.
+const AuthType_CONNECTION_ADMIN = "CONNECTION_ADMIN"
+
 // AuthorizationQueryState contains any state that should be retained for an entire query, so that it is loaded once and
 // then reused. If an error was created in NewQueryState, then that error should be retained here and returned in
 // HandleAuth.

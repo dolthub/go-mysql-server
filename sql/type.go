@@ -357,7 +357,6 @@ type DecimalType interface {
 // 5.45 rounded with scale of 1 = 5.5
 // 545 rounded with scale of -1 = 550
 func DecimalRound(val *apd.Decimal, scale int32) (*apd.Decimal, error) {
-	newVal := new(apd.Decimal)
 	// Must use decimal context with precision set to non-zero to use .Quantize() method.
 	// Instead of using MaxExponent, find the big enough precision
 	p := val.NumDigits()
@@ -367,6 +366,7 @@ func DecimalRound(val *apd.Decimal, scale int32) (*apd.Decimal, error) {
 	if scale > 0 {
 		p += int64(scale)
 	}
+	newVal := new(apd.Decimal)
 	_, err := DecimalCtx.WithPrecision(uint32(p)).Quantize(newVal, val, -scale)
 	return newVal, err
 }

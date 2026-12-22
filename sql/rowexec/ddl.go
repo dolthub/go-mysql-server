@@ -813,6 +813,32 @@ func (b *BaseBuilder) buildDropIndex(ctx *sql.Context, n *plan.DropIndex, row sq
 		return nil, err
 	}
 
+	schemaName := n.SchemaName
+	if schemaName == "" {
+		if rt, ok := n.Table.(*plan.ResolvedTable); ok {
+			if ds, ok := rt.SqlDatabase.(sql.DatabaseSchema); ok {
+				schemaName = ds.SchemaName()
+			}
+		}
+	}
+
+	if schemaName != "" {
+		sdb, ok := db.(sql.SchemaDatabase)
+		if !ok {
+			return nil, sql.ErrDatabaseSchemasNotSupported.New(n.CurrentDatabase)
+		}
+
+		sch, schemaExists, err := sdb.GetSchema(ctx, schemaName)
+		if err != nil {
+			return nil, err
+		}
+		if !schemaExists {
+			return nil, sql.ErrDatabaseSchemaNotFound.New(schemaName)
+		}
+
+		db = sch
+	}
+
 	tableNode, ok := n.Table.(sql.TableNode)
 	if !ok {
 		return nil, fmt.Errorf("expected sql.TableNode, but found: %T", n.Table)
@@ -841,6 +867,25 @@ func (b *BaseBuilder) buildDropProcedure(ctx *sql.Context, n *plan.DropProcedure
 	} else if err != nil {
 		return nil, err
 	}
+	return rowIterWithOkResultWithZeroRowsAffected(), nil
+}
+
+func (b *BaseBuilder) buildDropFunction(ctx *sql.Context, n *plan.DropFunction, row sql.Row) (sql.RowIter, error) {
+	funcDb, ok := n.Db.(sql.StoredFunctionDatabase)
+	if !ok {
+		if n.IfExists {
+			return rowIterWithOkResultWithZeroRowsAffected(), nil
+		}
+		return nil, sql.ErrStoredFunctionsNotSupported.New(n.Db.Name())
+	}
+
+	err := funcDb.DropStoredFunction(ctx, n.FunctionName)
+	if n.IfExists && sql.ErrStoredFunctionDoesNotExist.Is(err) {
+		return rowIterWithOkResultWithZeroRowsAffected(), nil
+	} else if err != nil {
+		return nil, err
+	}
+
 	return rowIterWithOkResultWithZeroRowsAffected(), nil
 }
 
@@ -1321,20 +1366,31 @@ func (b *BaseBuilder) buildCreateTableForeignKeys(ctx *sql.Context, n *plan.Crea
 		if err != nil {
 			return err
 		}
+
+		fk := *fkDef
+		if fk.SchemaName == "" {
+			if dst, ok := fkTbl.(sql.DatabaseSchemaTable); ok {
+				fk.SchemaName = dst.DatabaseSchema().SchemaName()
+			}
+		}
+
 		if fkChecks.(int8) == 1 {
 			fkParentTbl := parentForeignKeyTables[i]
 			// If a foreign key is self-referential then the analyzer uses a nil since the table does not yet exist
 			if fkParentTbl == nil {
 				fkParentTbl = fkTbl
+				if fk.ParentSchema == "" {
+					fk.ParentSchema = fk.SchemaName
+				}
 			}
 			// If foreign_key_checks are true, then the referenced tables will be populated
-			err = plan.ResolveForeignKey(ctx, fkTbl, fkParentTbl, *fkDef, true, true, true)
+			err = plan.ResolveForeignKey(ctx, fkTbl, fkParentTbl, fk, true, true, true)
 			if err != nil {
 				return err
 			}
 		} else {
 			// If foreign_key_checks are true, then the referenced tables will be populated
-			err = plan.ResolveForeignKey(ctx, fkTbl, nil, *fkDef, true, false, false)
+			err = plan.ResolveForeignKey(ctx, fkTbl, nil, fk, true, false, false)
 			if err != nil {
 				return err
 			}
@@ -1456,6 +1512,13 @@ func createIndexesForCreateTable(ctx *sql.Context, db sql.Database, tableNode sq
 func (b *BaseBuilder) buildCreateProcedure(ctx *sql.Context, n *plan.CreateProcedure, row sql.Row) (sql.RowIter, error) {
 	return &createProcedureIter{
 		spd: n.StoredProcDetails,
+		db:  n.Database(),
+	}, nil
+}
+
+func (b *BaseBuilder) buildCreateFunction(ctx *sql.Context, n *plan.CreateFunction, row sql.Row) (sql.RowIter, error) {
+	return &createFunctionIter{
+		sfd: n.StoredFuncDetails,
 		db:  n.Database(),
 	}, nil
 }
@@ -1588,6 +1651,12 @@ func (b *BaseBuilder) buildCreateForeignKey(ctx *sql.Context, n *plan.CreateFore
 	}
 
 	// If we didn't have an explicit schema, fill in the resolved schema for the fk table defn
+	if n.FkDef.SchemaName == "" {
+		if dst, ok := tbl.(sql.DatabaseSchemaTable); ok {
+			n.FkDef.SchemaName = dst.DatabaseSchema().SchemaName()
+		}
+	}
+
 	if n.FkDef.ParentSchema == "" {
 		dst, ok := refTbl.(sql.DatabaseSchemaTable)
 		if ok {

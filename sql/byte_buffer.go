@@ -18,12 +18,28 @@ import (
 	"sync"
 )
 
-const defaultByteBuffCap = 4096
+const (
+	defaultByteBuffCap = 4096
+	// maxPooledByteBuffCap is the largest backing array PutByteBuffer returns to ByteBufPool.
+	maxPooledByteBuffCap = 64 * 1024
+)
 
 var ByteBufPool = sync.Pool{
 	New: func() any {
 		return NewByteBuffer(defaultByteBuffCap)
 	},
+}
+
+// PutByteBuffer resets |b| and returns it to ByteBufPool, unless its backing array has grown past
+// maxPooledByteBuffCap, in which case it is dropped so the pool doesn't pin a large array.
+func PutByteBuffer(b *ByteBuffer) {
+	if b == nil {
+		return
+	}
+	b.Reset()
+	if len(b.buf) <= maxPooledByteBuffCap {
+		ByteBufPool.Put(b)
+	}
 }
 
 type ByteBuffer struct {
