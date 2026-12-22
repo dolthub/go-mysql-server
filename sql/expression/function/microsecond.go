@@ -15,8 +15,6 @@
 package function
 
 import (
-	"time"
-
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -46,18 +44,9 @@ func NewMicrosecond(ctx *sql.Context, arg sql.Expression) sql.Expression {
 
 // Eval implements the sql.Expression interface.
 func (m *Microsecond) Eval(ctx *sql.Context, row sql.Row) (any, error) {
-	val, err := m.EvalChild(ctx, row)
-	if err != nil {
-		return nil, err
-	}
-	dt, ok := val.(time.Time)
-	if !ok {
-		return nil, nil
-	}
-	if types.ZeroTime.Equal(dt) {
-		return 0, nil
-	}
-	return uint64(dt.Nanosecond()) / 1000, nil
+	return getTimePart(ctx, m.UnaryExpressionStub, row, func(t types.Timespan) uint64 {
+		return uint64(t.Microseconds())
+	})
 }
 
 // WithChildren implements the sql.Expression interface.
