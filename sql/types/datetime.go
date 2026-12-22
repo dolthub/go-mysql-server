@@ -600,8 +600,82 @@ func readMicros(str string) (string, string) {
 // datetime string, preserving trailing zeros. Invalid strings return maximum precision.
 func DatetimePrecisionFromString(str string) int {
 	typ := datetimeType{baseType: sqltypes.Datetime, precision: MaxDatetimePrecision}
-	_, precision, _ := typ.parseDatetimeHelper(str, false)
+	_, precision, _, _, _ := typ.parseDatetimeHelper(str, false)
 	return precision
+}
+
+// ParseDateLiteral parses a SQL DATE '...' literal according to MySQL rules.
+func ParseDateLiteral(origStr string) (time.Time, error) {
+	res, _, hasTime, hasTrailingJunk, err := Date.(datetimeType).parseDatetimeHelper(origStr, false)
+	if hasTime || hasTrailingJunk || (err != nil && !sql.ErrDeprecatedDelimiter.Is(err)) {
+		return time.Time{}, sql.ErrIncorrectValue.New("DATE", origStr)
+	}
+	tm, ok := res.(time.Time)
+	if !ok || ZeroTime.Equal(tm) || ValidateTime(tm) == nil {
+		return time.Time{}, sql.ErrIncorrectValue.New("DATE", origStr)
+	}
+	return tm.Truncate(24 * time.Hour), nil
+}
+
+// ParseTimestampLiteral parses a SQL TIMESTAMP '...' literal according to MySQL rules.
+// In MySQL, TIMESTAMP literals evaluate to DATETIME(p) where p is the fractional digit count (0-6).
+func ParseTimestampLiteral(origStr string) (time.Time, sql.DatetimeType, error) {
+	trimmed, str := readFuncN(origStr, -1, isMySQLDatetimeWhitespace)
+	_ = trimmed
+	if len(str) > 0 {
+		if tm, prec, ok := parseTimestampLiteralWithOffset(str); ok {
+			if ZeroTime.Equal(tm) || ValidateTime(tm) == nil {
+				return time.Time{}, nil, sql.ErrIncorrectValue.New("DATETIME", origStr)
+			}
+			return tm, MustCreateDatetimeType(sqltypes.Datetime, prec), nil
+		}
+	}
+	res, precision, hasTime, hasTrailingJunk, err := DatetimeMaxPrecision.(datetimeType).parseDatetimeHelper(origStr, false)
+	if !hasTime || hasTrailingJunk || (err != nil && !sql.ErrDeprecatedDelimiter.Is(err)) {
+		return time.Time{}, nil, sql.ErrIncorrectValue.New("DATETIME", origStr)
+	}
+	tm, ok := res.(time.Time)
+	if !ok || ZeroTime.Equal(tm) || ValidateTime(tm) == nil {
+		return time.Time{}, nil, sql.ErrIncorrectValue.New("DATETIME", origStr)
+	}
+	return tm, MustCreateDatetimeType(sqltypes.Datetime, precision), nil
+}
+
+func parseTimestampLiteralWithOffset(str string) (time.Time, int, bool) {
+	// Trim trailing whitespace before checking for an explicit timezone offset.
+	end := len(str)
+	for end > 0 && isMySQLDatetimeWhitespace(rune(str[end-1])) {
+		end--
+	}
+	s := str[:end]
+	if len(s) < 6 {
+		return time.Time{}, 0, false
+	}
+	tail := s[len(s)-6:]
+	if (tail[0] != '+' && tail[0] != '-') || tail[3] != ':' {
+		return time.Time{}, 0, false
+	}
+	if _, ok := readJSONDatetimeOffset(tail); !ok {
+		return time.Time{}, 0, false
+	}
+	sign := 1
+	if tail[0] == '-' {
+		sign = -1
+	}
+	offHours := int(tail[1]-'0')*10 + int(tail[2]-'0')
+	offMins := int(tail[4]-'0')*10 + int(tail[5]-'0')
+	offsetSec := sign * (offHours*3600 + offMins*60)
+
+	base := s[:len(s)-6]
+	res, precision, hasTime, hasTrailingJunk, err := DatetimeMaxPrecision.(datetimeType).parseDatetimeHelper(base, false)
+	if !hasTime || hasTrailingJunk || (err != nil && !sql.ErrDeprecatedDelimiter.Is(err)) {
+		return time.Time{}, 0, false
+	}
+	tm, ok := res.(time.Time)
+	if !ok {
+		return time.Time{}, 0, false
+	}
+	return tm.Add(-time.Duration(offsetSec) * time.Second).UTC(), precision, true
 }
 
 // parseDatetime parses a Datetime according to MySQL rules.
@@ -623,7 +697,7 @@ func (t datetimeType) parseDatetime(origStr string) (any, error) {
 			return res, nil
 		}
 	}
-	res, _, err := t.parseDatetimeHelper(origStr, false)
+	res, _, _, _, err := t.parseDatetimeHelper(origStr, false)
 	return res, err
 }
 
@@ -633,27 +707,28 @@ func (t datetimeType) parseDatetime(origStr string) (any, error) {
 // on March 19. A cast of the same text as an ordinary SQL string rounds to
 // midnight on March 20 under MySQL's default SQL mode.
 func (t datetimeType) parseJsonDatetime(str string) (any, error) {
-	res, _, err := t.parseDatetimeHelper(str, true)
+	res, _, _, _, err := t.parseDatetimeHelper(str, true)
 	return res, err
 }
 
 // parseDatetimeHelper parses MySQL datetime syntax and returns its fractional
-// digit count.
+// digit count, whether any time component was present, and whether non-whitespace
+// trailing characters remained.
 //
 // jsonParseMode follows MySQL's separate conversion rules for JSON strings.
 // It truncates to microseconds before the caller applies the target precision,
 // validates time zone offsets while preserving the wall time, and rejects
 // trailing junk.
-func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) (any, int, error) {
+func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) (any, int, bool, bool, error) {
 	if len(origStr) == 0 {
-		return nil, MaxDatetimePrecision, sql.ErrIncorrectValue.New(t.String(), origStr)
+		return nil, MaxDatetimePrecision, false, false, sql.ErrIncorrectValue.New(t.String(), origStr)
 	}
 
 	// Trim whitespaces
 	var err error
 	trimStr, str := readFuncN(origStr, -1, isMySQLDatetimeWhitespace)
 	if len(str) == 0 {
-		return nil, MaxDatetimePrecision, sql.ErrIncorrectValue.New(t.String(), origStr)
+		return nil, MaxDatetimePrecision, false, false, sql.ErrIncorrectValue.New(t.String(), origStr)
 	}
 	if len(trimStr) > 0 {
 		err = sql.ErrDeprecatedDelimiter.New(origStr[0], t.String(), origStr)
@@ -676,7 +751,7 @@ func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) (a
 	}
 
 	if len(str) == 0 {
-		return nil, MaxDatetimePrecision, sql.ErrIncorrectValue.New(t.String(), origStr)
+		return nil, MaxDatetimePrecision, false, false, sql.ErrIncorrectValue.New(t.String(), origStr)
 	}
 
 	delim := rune(str[0])
@@ -724,7 +799,7 @@ func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) (a
 	// Trailing whitespace(s) after hour results in NULL
 	trimStr, str = readFuncN(str, -1, isMySQLDatetimeWhitespace)
 	if len(hourStr) > 0 && len(trimStr) > 0 {
-		return nil, MaxDatetimePrecision, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+		return nil, MaxDatetimePrecision, true, len(str) > 0, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 	}
 
 	minStr, str = readFuncN(str, numDigits, unicode.IsDigit)
@@ -736,7 +811,7 @@ func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) (a
 	// Trailing whitespace(s) after minute results in NULL
 	trimStr, str = readFuncN(str, -1, isMySQLDatetimeWhitespace)
 	if len(minStr) > 0 && len(trimStr) > 0 {
-		return nil, MaxDatetimePrecision, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+		return nil, MaxDatetimePrecision, true, len(str) > 0, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 	}
 
 	secStr, str = readFuncN(str, numDigits, unicode.IsDigit)
@@ -750,20 +825,23 @@ func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) (a
 		var ok bool
 		str, ok = readJSONDatetimeOffset(str)
 		if !ok || len(secStr) == 0 {
-			return nil, MaxDatetimePrecision, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+			return nil, MaxDatetimePrecision, len(hourStr) > 0, true, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 		}
 	}
 
+	hasTime := len(hourStr) > 0 || len(minStr) > 0 || len(secStr) > 0 || len(microStr) > 0
+	var hasTrailingJunk bool
 	if len(str) > 0 {
 		// Trailing '-' after everything results in NULL
 		if str[0] == '-' {
-			return nil, MaxDatetimePrecision, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+			return nil, MaxDatetimePrecision, hasTime, true, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 		}
 
 		// Trailing whitespace are considered a delimiter error, everything else is a truncation error
 		trimStr, str = readFuncN(str, -1, isMySQLDatetimeWhitespace)
-		if jsonParseMode && len(str) > 0 {
-			return nil, MaxDatetimePrecision, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+		hasTrailingJunk = len(str) > 0
+		if jsonParseMode && hasTrailingJunk {
+			return nil, MaxDatetimePrecision, hasTime, true, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 		}
 		if len(trimStr) > 0 {
 			err = sql.ErrDeprecatedDelimiter.New(delim, t.String(), origStr)
@@ -774,15 +852,15 @@ func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) (a
 
 	year, month, day, ok := parseDateParts(yearStr, monthStr, dayStr)
 	if !ok {
-		return nil, MaxDatetimePrecision, sql.ErrIncorrectValue.New(t.String(), origStr)
+		return nil, MaxDatetimePrecision, hasTime, hasTrailingJunk, sql.ErrIncorrectValue.New(t.String(), origStr)
 	}
 	hours, mins, secs, ok := parseTimeParts(hourStr, minStr, secStr)
 	if !ok {
-		return nil, MaxDatetimePrecision, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+		return nil, MaxDatetimePrecision, hasTime, hasTrailingJunk, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 	}
 	micros, ok := parseMicros(microStr)
 	if !ok {
-		return nil, MaxDatetimePrecision, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+		return nil, MaxDatetimePrecision, hasTime, hasTrailingJunk, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 	}
 
 	precision := min(max(len(microStr)-1, 0), MaxDatetimePrecision)
@@ -792,13 +870,13 @@ func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) (a
 		// Validate their other fields before retaining the fractional digit count.
 		if month == 0 || day == 0 {
 			if _, ok := makeDatetime(year, max(month, 1), max(day, 1), hours, mins, secs, micros*int(nanosPerMicro)); ok {
-				return nil, precision, sql.ErrIncorrectValue.New(t.String(), origStr)
+				return nil, precision, hasTime, hasTrailingJunk, sql.ErrIncorrectValue.New(t.String(), origStr)
 			}
 		}
-		return nil, MaxDatetimePrecision, sql.ErrIncorrectValue.New(t.String(), origStr)
+		return nil, MaxDatetimePrecision, hasTime, hasTrailingJunk, sql.ErrIncorrectValue.New(t.String(), origStr)
 	}
 
-	return res, precision, err
+	return res, precision, hasTime, hasTrailingJunk, err
 }
 
 // readJSONDatetimeOffset validates an offset while leaving JSON datetime wall time unchanged.

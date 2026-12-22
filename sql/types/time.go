@@ -545,6 +545,83 @@ func (t TimespanType_) parseTimeDatetime(str string) (any, error) {
 	return t.makeTime(false, int64(hours), int64(mins), int64(secs), nanos), err
 }
 
+// ParseTimeLiteral parses a SQL TIME '...' literal according to MySQL rules,
+// returning the parsed Timespan and a TimeType with the literal's fractional precision (0-6).
+func ParseTimeLiteral(origStr string) (Timespan, TimeType, error) {
+	str := strings.TrimFunc(origStr, isMySQLDatetimeWhitespace)
+	if len(str) == 0 {
+		return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+	}
+
+	isNeg := false
+	if str[0] == '-' {
+		isNeg = true
+		str = str[1:]
+		if len(str) == 0 {
+			return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+		}
+	}
+
+	// Determine fractional precision from any decimal point at the end.
+	precision := 0
+	if dotIdx := strings.LastIndexByte(str, '.'); dotIdx >= 0 {
+		fracDigits := 0
+		for i := dotIdx + 1; i < len(str) && unicode.IsDigit(rune(str[i])); i++ {
+			fracDigits++
+		}
+		precision = min(fracDigits, MaxDatetimePrecision)
+	}
+	timeType := MustCreateTimespanType(precision)
+	tt := timeType.(TimespanType_)
+
+	// Check for optional day prefix: "D HH[:MM[:SS]][.fff]".
+	firstDigits, rest := readFuncN(str, -1, unicode.IsDigit)
+	if len(firstDigits) > 0 && len(rest) > 0 && isMySQLDatetimeWhitespace(rune(rest[0])) {
+		_, afterWS := readFuncN(rest, -1, isMySQLDatetimeWhitespace)
+		if len(afterWS) > 0 && unicode.IsDigit(rune(afterWS[0])) {
+			days, err := strconv.ParseInt(firstDigits, 10, 64)
+			if err != nil || days > 35 {
+				return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+			}
+			hourStr, rem := readFuncN(afterWS, -1, unicode.IsDigit)
+			minStr, rem := parseTimePart(rem)
+			secStr, rem := parseTimePart(rem)
+			microStr, rem := readMicros(rem)
+			if len(rem) > 0 {
+				return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+			}
+			hours, mins, secs, micros, ok := tt.parseTimeParts(hourStr, minStr, secStr, microStr)
+			if !ok || mins > MaxMinute || secs > MaxSecond {
+				return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+			}
+			hours += days * 24
+			if hours > MaxTimeHour {
+				return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+			}
+			ts := tt.makeTime(isNeg, hours, mins, secs, micros*nanosPerMicro)
+			if _, didClip := clipTimespan(ts); didClip {
+				return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+			}
+			return ts, timeType, nil
+		}
+	}
+
+	// Re-attach sign for standard parseTime on trimmed input.
+	trimmedInput := str
+	if isNeg {
+		trimmedInput = "-" + str
+	}
+	res, err := tt.parseTime(trimmedInput)
+	if err != nil {
+		return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+	}
+	ts, ok := res.(Timespan)
+	if !ok {
+		return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+	}
+	return ts, timeType, nil
+}
+
 func (t TimespanType_) parseTime(origStr string) (any, error) {
 	if len(origStr) == 0 {
 		return nil, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
