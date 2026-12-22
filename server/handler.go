@@ -53,7 +53,72 @@ var ErrConnectionWasClosed = errors.NewKind("connection was closed")
 // set this to true to get verbose error logging on every query (print a stack trace for most errors)
 var verboseErrorLogging = false
 
-const rowsBatch = 128
+const (
+	rowsBatch = 128
+	// maxBatchBytes sends a batch before it reaches rowsBatch rows once its values hold this many bytes, which bounds
+	// the memory held by batches waiting in resChan for wide rows.
+	maxBatchBytes = 256 * 1024
+	resChanSize   = 4
+)
+
+// resultBatch is a batch of converted rows and the ByteBuffer that holds their bytes.
+type resultBatch struct {
+	res *sqltypes.Result
+	buf *sql.ByteBuffer
+}
+
+// batchBuffers gives each result batch its own ByteBuffer and reuses it once the callback for that batch has returned.
+// One buffer can't be shared and reset between batches, since the converter writes later batches while the callback
+// sends an earlier one. Reuse relies on the callback not keeping the rows or their bytes after it returns: Vitess writes
+// them to the connection before returning, and copies the rows it keeps for a server-side cursor.
+type batchBuffers struct {
+	free chan *sql.ByteBuffer
+}
+
+func newBatchBuffers() *batchBuffers {
+	// The converter fills one buffer, resChan holds resChanSize and the callback holds one.
+	return &batchBuffers{free: make(chan *sql.ByteBuffer, resChanSize+2)}
+}
+
+func (b *batchBuffers) get() *sql.ByteBuffer {
+	select {
+	case buf := <-b.free:
+		return buf
+	default:
+		return sql.ByteBufPool.Get().(*sql.ByteBuffer)
+	}
+}
+
+// put reuses |buf| for a later batch. Call it only after the callback for |buf|'s batch has returned.
+func (b *batchBuffers) put(buf *sql.ByteBuffer) {
+	buf.Reset()
+	select {
+	case b.free <- buf:
+	default:
+		sql.PutByteBuffer(buf)
+	}
+}
+
+// close returns the unused buffers to sql.ByteBufPool.
+func (b *batchBuffers) close() {
+	for {
+		select {
+		case buf := <-b.free:
+			sql.PutByteBuffer(buf)
+		default:
+			return
+		}
+	}
+}
+
+// valuesLen returns the number of bytes held by the values of |row|.
+func valuesLen(row []sqltypes.Value) int {
+	n := 0
+	for _, v := range row {
+		n += v.Len()
+	}
+	return n
+}
 
 type MultiStmtMode int
 
@@ -552,10 +617,10 @@ func (h *Handler) doQuery(
 	var r *sqltypes.Result
 	var processedAtLeastOneBatch bool
 
-	buf := sql.ByteBufPool.Get().(*sql.ByteBuffer)
+	// finalBuf holds the bytes of |r|, so it goes back to the pool only after the last callback below returns.
+	var finalBuf *sql.ByteBuffer
 	defer func() {
-		buf.Reset()
-		sql.ByteBufPool.Put(buf)
+		sql.PutByteBuffer(finalBuf)
 	}()
 
 	// zero/single return schema use spooling shortcut
@@ -564,14 +629,15 @@ func (h *Handler) doQuery(
 	} else if schema == nil {
 		r, err = resultForEmptyIter(sqlCtx, rowIter, resultFields)
 	} else if analyzer.FlagIsSet(qFlags, sql.QFlagMax1Row) {
-		r, err = resultForMax1RowIter(sqlCtx, schema, rowIter, resultFields, buf)
+		finalBuf = sql.ByteBufPool.Get().(*sql.ByteBuffer)
+		r, err = resultForMax1RowIter(sqlCtx, schema, rowIter, resultFields, finalBuf)
 	} else if vr, ok := rowIter.(sql.ValueRowIter); ok && vr.IsValueRowIter(sqlCtx) {
-		r, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, schema, vr, resultFields, buf, callback, more)
+		r, finalBuf, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, schema, vr, resultFields, callback, more)
 	} else if vr, ok := rowIter.(sql.ValueRowWriter); ok && vr.IsValueRowWriter(sqlCtx) {
 		iter := sql.ProjectValueRowWriter(vr)
-		r, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, schema, iter, resultFields, buf, callback, more)
+		r, finalBuf, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, schema, iter, resultFields, callback, more)
 	} else {
-		r, processedAtLeastOneBatch, err = h.resultForDefaultIter(sqlCtx, schema, rowIter, callback, resultFields, more, buf)
+		r, finalBuf, processedAtLeastOneBatch, err = h.resultForDefaultIter(sqlCtx, schema, rowIter, callback, resultFields, more)
 	}
 	if err != nil {
 		return remainder, err
@@ -707,9 +773,10 @@ func resultForMax1RowIter(ctx *sql.Context, schema sql.Schema, iter sql.RowIter,
 	return &sqltypes.Result{Fields: resultFields, Rows: [][]sqltypes.Value{outputRow}, RowsAffected: 1}, nil
 }
 
-// resultForDefaultIter reads batches of rows from the iterator
-// and writes results into the callback function.
-func (h *Handler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter sql.RowIter, callback func(*sqltypes.Result, bool) error, resultFields []*querypb.Field, more bool, buf *sql.ByteBuffer) (*sqltypes.Result, bool, error) {
+// resultForDefaultIter reads batches of rows from the iterator and writes results into the callback function. It
+// returns the last, partial batch and the ByteBuffer holding its bytes, which the caller returns to the pool after
+// sending the batch.
+func (h *Handler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter sql.RowIter, callback func(*sqltypes.Result, bool) error, resultFields []*querypb.Field, more bool) (*sqltypes.Result, *sql.ByteBuffer, bool, error) {
 	defer trace.StartRegion(ctx, "Handler.resultForDefaultIter").End()
 
 	eg, ctx := ctx.NewErrgroup()
@@ -724,6 +791,9 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter
 	}
 	timer := time.NewTimer(waitTime)
 	defer timer.Stop()
+
+	bufs := newBatchBuffers()
+	defer bufs.close()
 
 	iter, projs := GetDeferredProjections(iter)
 
@@ -757,18 +827,22 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter
 	})
 
 	// Drain rows from rowChan, convert to wire format, and send to resChan
-	var resChan = make(chan *sqltypes.Result, 4)
+	var resChan = make(chan resultBatch, resChanSize)
 	var res *sqltypes.Result
+	var buf *sql.ByteBuffer
 	errguard.Go(eg, func() error {
 		defer wg.Done()
 		defer close(resChan)
 
+		var batchBytes int
 		for {
 			if res == nil {
 				res = &sqltypes.Result{
 					Fields: resultFields,
 					Rows:   make([][]sqltypes.Value, 0, rowsBatch),
 				}
+				buf = bufs.get()
+				batchBytes = 0
 			}
 
 			select {
@@ -803,13 +877,14 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter
 				ctx.GetLogger().Tracef("spooling result row %s", outRow)
 				res.Rows = append(res.Rows, outRow)
 				res.RowsAffected++
+				batchBytes += valuesLen(outRow)
 
-				if res.RowsAffected == rowsBatch {
+				if res.RowsAffected == rowsBatch || batchBytes >= maxBatchBytes {
 					select {
 					case <-ctx.Done():
 						return context.Cause(ctx)
-					case resChan <- res:
-						res = nil
+					case resChan <- resultBatch{res: res, buf: buf}:
+						res, buf = nil, nil
 					}
 				}
 			}
@@ -826,15 +901,16 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter
 			select {
 			case <-ctx.Done():
 				return context.Cause(ctx)
-			case r, ok := <-resChan:
+			case batch, ok := <-resChan:
 				if !ok {
 					return nil
 				}
 				processedAtLeastOneBatch = true
-				err = callback(r, more)
+				err = callback(batch.res, more)
 				if err != nil {
 					return err
 				}
+				bufs.put(batch.buf)
 			}
 		}
 	})
@@ -851,12 +927,14 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter
 		if verboseErrorLogging {
 			fmt.Printf("Err: %+v", err)
 		}
-		return nil, false, err
+		sql.PutByteBuffer(buf)
+		return nil, nil, false, err
 	}
-	return res, processedAtLeastOneBatch, nil
+	return res, buf, processedAtLeastOneBatch, nil
 }
 
-func (h *Handler) resultForValueRowIter(ctx *sql.Context, schema sql.Schema, iter sql.ValueRowIter, resultFields []*querypb.Field, buf *sql.ByteBuffer, callback func(*sqltypes.Result, bool) error, more bool) (*sqltypes.Result, bool, error) {
+// resultForValueRowIter is resultForDefaultIter for iterators that return sql.ValueRow.
+func (h *Handler) resultForValueRowIter(ctx *sql.Context, schema sql.Schema, iter sql.ValueRowIter, resultFields []*querypb.Field, callback func(*sqltypes.Result, bool) error, more bool) (*sqltypes.Result, *sql.ByteBuffer, bool, error) {
 	defer trace.StartRegion(ctx, "Handler.resultForValueRowIter").End()
 
 	eg, ctx := ctx.NewErrgroup()
@@ -871,6 +949,9 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, schema sql.Schema, ite
 	}
 	timer := time.NewTimer(waitTime)
 	defer timer.Stop()
+
+	bufs := newBatchBuffers()
+	defer bufs.close()
 
 	wg := sync.WaitGroup{}
 	wg.Add(3)
@@ -902,18 +983,22 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, schema sql.Schema, ite
 	})
 
 	// Drain rows from rowChan, convert to wire format, and send to resChan
-	var resChan = make(chan *sqltypes.Result, 4)
+	var resChan = make(chan resultBatch, resChanSize)
 	var res *sqltypes.Result
+	var buf *sql.ByteBuffer
 	errguard.Go(eg, func() error {
 		defer close(resChan)
 		defer wg.Done()
 
+		var batchBytes int
 		for {
 			if res == nil {
 				res = &sqltypes.Result{
 					Fields: resultFields,
 					Rows:   make([][]sqltypes.Value, rowsBatch),
 				}
+				buf = bufs.get()
+				batchBytes = 0
 			}
 
 			select {
@@ -940,13 +1025,15 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, schema sql.Schema, ite
 				ctx.GetLogger().Tracef("spooling result row %s", outRow)
 				res.Rows[res.RowsAffected] = outRow
 				res.RowsAffected++
+				batchBytes += valuesLen(outRow)
 
-				if res.RowsAffected == rowsBatch {
+				if res.RowsAffected == rowsBatch || batchBytes >= maxBatchBytes {
+					res.Rows = res.Rows[:res.RowsAffected]
 					select {
 					case <-ctx.Done():
 						return context.Cause(ctx)
-					case resChan <- res:
-						res = nil
+					case resChan <- resultBatch{res: res, buf: buf}:
+						res, buf = nil, nil
 					}
 				}
 			}
@@ -963,15 +1050,16 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, schema sql.Schema, ite
 			select {
 			case <-ctx.Done():
 				return context.Cause(ctx)
-			case r, ok := <-resChan:
+			case batch, ok := <-resChan:
 				if !ok {
 					return nil
 				}
 				processedAtLeastOneBatch = true
-				err = callback(r, more)
+				err = callback(batch.res, more)
 				if err != nil {
 					return err
 				}
+				bufs.put(batch.buf)
 			}
 		}
 	})
@@ -988,11 +1076,12 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, schema sql.Schema, ite
 		if verboseErrorLogging {
 			fmt.Printf("Err: %+v", err)
 		}
-		return nil, false, err
+		sql.PutByteBuffer(buf)
+		return nil, nil, false, err
 	}
 
 	res.Rows = res.Rows[:res.RowsAffected]
-	return res, processedAtLeastOneBatch, err
+	return res, buf, processedAtLeastOneBatch, nil
 }
 
 // See https://dev.mysql.com/doc/internals/en/status-flags.html
