@@ -15,6 +15,8 @@
 package queries
 
 import (
+	"time"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -3021,11 +3023,11 @@ END`,
 			},
 			{
 				Query:    "CALL add_month('2001-09-11')",
-				Expected: []sql.Row{{"2001-10-11 00:00:00"}},
+				Expected: []sql.Row{{time.Date(2001, 10, 11, 0, 0, 0, 0, time.UTC)}},
 			},
 			{
 				Query:    "CALL add_month('2025-01-01')",
-				Expected: []sql.Row{{"2025-02-01 00:00:00"}},
+				Expected: []sql.Row{{time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC)}},
 			},
 		},
 	},

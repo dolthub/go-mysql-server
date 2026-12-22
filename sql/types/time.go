@@ -87,6 +87,8 @@ type TimeType interface {
 	Precision() int
 	// ToFloat64 converts the given Timespan to its numeric float64 representation ([-]HHMMSS.ffffff)
 	ToFloat64(Timespan) (float64, error)
+	// ToDecimal converts the given Timespan to its numeric *apd.Decimal representation ([-]HHMMSS.ffffff)
+	ToDecimal(Timespan) (*apd.Decimal, error)
 	// ToString converts the given valid Timespan to its string representation
 	ToString(Timespan) (string, error)
 }
@@ -798,8 +800,7 @@ func (t TimespanType_) Precision() int {
 	return t.precision
 }
 
-// ToFloat64 implements the TimeType interface.
-func (t TimespanType_) ToFloat64(val Timespan) (float64, error) {
+func (t TimespanType_) getNumericParts(val Timespan) (int64, int64) {
 	isNeg, hours, mins, secs, micros := val.timespanToUnits()
 	whole := int64(hours)*100_00 + int64(mins)*100 + int64(secs)
 	m := int64(micros)
@@ -807,7 +808,40 @@ func (t TimespanType_) ToFloat64(val Timespan) (float64, error) {
 		whole = -whole
 		m = -m
 	}
-	return float64(whole) + float64(m)/1e6, nil
+	return whole, m
+}
+
+func (t TimespanType_) toInt64(val Timespan) int64 {
+	micros := val.AsMicroseconds()
+	var secs int64
+	if micros >= 0 {
+		secs = (micros + MicrosPerSec/2) / MicrosPerSec
+	} else {
+		secs = -((-micros + MicrosPerSec/2) / MicrosPerSec)
+	}
+	whole, _ := t.getNumericParts(Timespan(secs * MicrosPerSec))
+	return whole
+}
+
+// ToFloat64 implements the TimeType interface.
+func (t TimespanType_) ToFloat64(val Timespan) (float64, error) {
+	whole, micros := t.getNumericParts(val)
+	return float64(whole) + float64(micros)/1e6, nil
+}
+
+// ToDecimal implements the TimeType interface.
+func (t TimespanType_) ToDecimal(val Timespan) (*apd.Decimal, error) {
+	whole, micros := t.getNumericParts(val)
+	prec := t.precision
+	if prec == 0 && micros == 0 {
+		return apd.New(whole, 0), nil
+	}
+	if prec == 0 {
+		prec = MaxDatetimePrecision
+	}
+	scaleFactor := precisionConversion[prec]
+	subSec := micros / precisionConversion[MaxDatetimePrecision-prec]
+	return apd.New(whole*scaleFactor+subSec, -int32(prec)), nil
 }
 
 // ToString implements the sql.TimeType interface.

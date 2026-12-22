@@ -271,7 +271,8 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 			if procParam.Direction == plan.ProcedureParamDirection_Out && !spp.HasBeenSet {
 				val = nil
 			}
-			val, varType, err := types.FormatTemporalForUserVar(ctx, val, spp.Type, spp.Type)
+			var varType sql.Type
+			val, varType, err = types.FormatTemporalForUserVar(ctx, val, spp.Type, spp.Type)
 			if err != nil {
 				return nil, err
 			}

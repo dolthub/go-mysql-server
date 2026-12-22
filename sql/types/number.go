@@ -981,6 +981,8 @@ func convertToInt64(t NumberTypeImpl_, v any, round Round) (int64, sql.ConvertIn
 			return 0, sql.InRange, err
 		}
 		return int64(f64), sql.InRange, nil
+	case Timespan:
+		return TimeMaxPrecision.(TimespanType_).toInt64(v), sql.InRange, nil
 	case int:
 		return int64(v), sql.InRange, nil
 	case int8:
@@ -1089,6 +1091,12 @@ func convertToUint64(t NumberTypeImpl_, v any, round Round) (uint64, sql.Convert
 			return 0, sql.InRange, err
 		}
 		return uint64(f64), sql.InRange, nil
+	case Timespan:
+		i64 := TimeMaxPrecision.(TimespanType_).toInt64(v)
+		if i64 < 0 {
+			return uint64(i64), sql.Underflow, nil
+		}
+		return uint64(i64), sql.InRange, nil
 	case int:
 		if v < 0 {
 			return uint64(v), sql.Underflow, nil

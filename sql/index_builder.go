@@ -371,6 +371,10 @@ func IsConvertibleKeyType(colType Type, keyType Type) bool {
 		}
 	case IsStringType(colType):
 		return !(IsNumberType(keyType) || IsDecimalType(keyType) || isTemporalKeyType(keyType))
+	case isTemporalKeyType(colType):
+		return !(IsNumberType(keyType) || IsDecimalType(keyType))
+	case IsNumberType(colType) || IsDecimalType(colType):
+		return !isTemporalKeyType(keyType)
 	}
 	return true
 }
@@ -386,6 +390,9 @@ func (b *MySQLIndexBuilder) convertKey(ctx *Context, colType Type, keyType Type,
 		k, inRange, err := colType.Convert(ctx, key)
 		if err != nil && !IsConvertWarning(err) {
 			return nil, Overflow, err
+		}
+		if key != nil && k == nil {
+			return nil, Overflow, ErrInvalidValueType.New(key, colType)
 		}
 
 		return k, inRange, nil

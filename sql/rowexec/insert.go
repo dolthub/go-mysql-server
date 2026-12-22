@@ -207,6 +207,25 @@ func (i *insertIter) initSourceTypes(ctx *sql.Context, source sql.Node) {
 	}
 }
 
+func unwrapExprType(ctx *sql.Context, e sql.Expression) sql.Type {
+	if w, ok := e.(*expression.Wrapper); ok {
+		e = w.Unwrap()
+	}
+	if cdv, ok := e.(*sql.ColumnDefaultValue); ok {
+		if cdv == nil {
+			return nil
+		}
+		if cdv.Expr != nil {
+			return cdv.Expr.Type(ctx)
+		}
+		return cdv.Type(ctx)
+	}
+	if e == nil {
+		return nil
+	}
+	return e.Type(ctx)
+}
+
 func (i *insertIter) sourceTypeAt(ctx *sql.Context, colIdx int) sql.Type {
 	rowIdx := int(i.rowNumber - 1)
 	if i.sourceProject != nil {
@@ -214,56 +233,16 @@ func (i *insertIter) sourceTypeAt(ctx *sql.Context, colIdx int) sql.Type {
 			return nil
 		}
 		expr := i.sourceProject.Projections[colIdx]
-		if gf, ok := expr.(*expression.GetField); ok {
-			srcIdx := gf.Index()
-			if i.sourceValues != nil {
-				if rowIdx >= 0 && rowIdx < len(i.sourceValues.ExpressionTuples) &&
-					srcIdx >= 0 && srcIdx < len(i.sourceValues.ExpressionTuples[rowIdx]) {
-					e := i.sourceValues.ExpressionTuples[rowIdx][srcIdx]
-					if w, ok := e.(*expression.Wrapper); ok {
-						e = w.Unwrap()
-					}
-					if cdv, ok := e.(*sql.ColumnDefaultValue); ok {
-						if cdv == nil {
-							return nil
-						}
-						if cdv.Expr != nil {
-							return cdv.Expr.Type(ctx)
-						}
-						return cdv.Type(ctx)
-					}
-					if e != nil {
-						return e.Type(ctx)
-					}
-				}
-				return nil
-			}
-			if srcIdx >= 0 && srcIdx < len(i.sourceSchema) {
-				return i.sourceSchema[srcIdx].Type
-			}
-			return nil
+		gf, ok := expr.(*expression.GetField)
+		if !ok {
+			return unwrapExprType(ctx, expr)
 		}
-		if cdv, ok := expr.(*sql.ColumnDefaultValue); ok {
-			if cdv == nil {
-				return nil
-			}
-			if cdv.Expr != nil {
-				return cdv.Expr.Type(ctx)
-			}
-			return cdv.Type(ctx)
-		}
-		if expr != nil {
-			return expr.Type(ctx)
-		}
-		return nil
+		colIdx = gf.Index()
 	}
 	if i.sourceValues != nil {
 		if rowIdx >= 0 && rowIdx < len(i.sourceValues.ExpressionTuples) &&
 			colIdx >= 0 && colIdx < len(i.sourceValues.ExpressionTuples[rowIdx]) {
-			e := i.sourceValues.ExpressionTuples[rowIdx][colIdx]
-			if e != nil {
-				return e.Type(ctx)
-			}
+			return unwrapExprType(ctx, i.sourceValues.ExpressionTuples[rowIdx][colIdx])
 		}
 		return nil
 	}
@@ -352,10 +331,15 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 			var converted any
 			var inRange sql.ConvertInRange
 			var cErr error
-			if typ, ok := col.Type.(sql.RoundingNumberType); ok {
+			srcType := i.sourceTypeAt(ctx, idx)
+			if types.IsText(col.Type) || types.IsEnum(col.Type) || types.IsSet(col.Type) {
+				converted, inRange, cErr = types.ConvertTemporalForStringTarget(ctxWithColumnInfo, val, srcType, col.Type)
+			} else if types.IsNumber(col.Type) && srcType != nil &&
+				!(types.IsDateType(srcType) && types.IsInteger(col.Type) && i.sourceValues == nil) &&
+				types.IsTemporalValueForType(val, srcType) {
+				converted, inRange, cErr = types.TypeAwareConversion(ctxWithColumnInfo, val, srcType, col.Type)
+			} else if typ, ok := col.Type.(sql.RoundingNumberType); ok {
 				converted, inRange, cErr = typ.ConvertRound(ctx, val)
-			} else if types.IsText(col.Type) || types.IsEnum(col.Type) || types.IsSet(col.Type) {
-				converted, inRange, cErr = types.ConvertTemporalForStringTarget(ctxWithColumnInfo, val, i.sourceTypeAt(ctx, idx), col.Type)
 			} else {
 				converted, inRange, cErr = col.Type.Convert(ctxWithColumnInfo, val)
 			}

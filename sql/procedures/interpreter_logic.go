@@ -344,12 +344,16 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 				}
 				continue
 			}
-			err = stack.SetVariable(intoVar, row[i])
+			intoVal, cErr := convertStoredProcTarget(ctx, stack, intoVar, row[i], schema[i].Type)
+			if cErr != nil {
+				return 0, nil, nil, nil, cErr
+			}
+			err = stack.SetVariable(intoVar, intoVal)
 			if err != nil {
 				if !stack.HasSessionParam(intoVar) {
 					return 0, nil, nil, nil, err
 				}
-				err = ctx.Session.SetStoredProcParam(intoVar, row[i])
+				err = ctx.Session.SetStoredProcParam(intoVar, intoVal)
 				if err != nil {
 					return 0, nil, nil, nil, err
 				}
@@ -578,7 +582,11 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 				}
 				continue
 			}
-			err = stack.SetVariable(varName, row[i])
+			fetchVal, cErr := convertStoredProcTarget(ctx, stack, varName, row[i], cursor.Schema[i].Type)
+			if cErr != nil {
+				return 0, nil, nil, nil, cErr
+			}
+			err = stack.SetVariable(varName, fetchVal)
 			if err != nil {
 				return 0, nil, nil, nil, err
 			}
@@ -628,14 +636,10 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 
 		setVal := row[0]
 		if len(setSchema) > 0 && setVal != nil {
-			if iv := stack.GetVariable(operation.Target); iv != nil && iv.Type != nil {
-				if converted, _, cErr := types.ConvertTemporalForStringTarget(ctx, setVal, setSchema[0].Type, iv.Type); cErr == nil {
-					setVal = converted
-				}
-			} else if spp := ctx.Session.GetStoredProcParam(operation.Target); spp != nil && spp.Type != nil {
-				if converted, _, cErr := types.ConvertTemporalForStringTarget(ctx, setVal, setSchema[0].Type, spp.Type); cErr == nil {
-					setVal = converted
-				}
+			var cErr error
+			setVal, cErr = convertStoredProcTarget(ctx, stack, operation.Target, setVal, setSchema[0].Type)
+			if cErr != nil {
+				return 0, nil, nil, nil, cErr
 			}
 		}
 
@@ -1273,6 +1277,26 @@ func evalReturnOp(ctx *sql.Context, runner sql.StatementRunner, stack *Interpret
 		return nil, err
 	}
 	return converted, nil
+}
+
+func convertStoredProcTarget(ctx *sql.Context, stack *InterpreterStack, target string, val any, srcType sql.Type) (any, error) {
+	if !types.IsTemporalValueForType(val, srcType) {
+		return val, nil
+	}
+	var dstType sql.Type
+	if iv := stack.GetVariable(target); iv != nil && iv.Type != nil {
+		dstType = iv.Type
+	} else if spp := ctx.Session.GetStoredProcParam(target); spp != nil && spp.Type != nil {
+		dstType = spp.Type
+	}
+	if dstType == nil {
+		return val, nil
+	}
+	if types.IsText(dstType) || types.IsEnum(dstType) || types.IsSet(dstType) || types.IsNumber(dstType) {
+		converted, _, err := types.TypeAwareConversion(ctx, val, srcType, dstType)
+		return converted, err
+	}
+	return val, nil
 }
 
 func drainRowIter(ctx *sql.Context, iter sql.RowIter) error {

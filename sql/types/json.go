@@ -25,6 +25,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/sqltypes"
@@ -124,6 +125,8 @@ func (t JsonType) Convert(c context.Context, v interface{}) (interface{}, sql.Co
 		return JSONDocument{Val: v}, sql.InRange, nil
 	case *apd.Decimal:
 		return JSONDocument{Val: v}, sql.InRange, nil
+	case time.Time, Timespan:
+		return nil, sql.InRange, sql.ErrInvalidJson{Message: "Invalid value."}
 	default:
 		return convertJSONValue(v)
 	}
@@ -228,7 +231,8 @@ func DeepCopyJson(v interface{}) interface{} {
 		return newArray
 	case bool, string, float64, float32,
 		int, int8, int16, int32, int64,
-		uint, uint8, uint16, uint32, uint64:
+		uint, uint8, uint16, uint32, uint64,
+		time.Time, Timespan, JSONDate, *apd.Decimal:
 		return v
 	default:
 		return nil

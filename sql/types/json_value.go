@@ -16,6 +16,7 @@ package types
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql/driver"
 	"encoding/json"
@@ -29,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/cockroachdb/apd/v3"
@@ -561,6 +563,15 @@ func ContainsJSON(a, b interface{}) (bool, error) {
 		return containsJSONString(a, b)
 	case float64, int64, uint64:
 		return containsJSONNumber(a, b)
+	case time.Time:
+		bb, ok := b.(time.Time)
+		return ok && a.Equal(bb), nil
+	case Timespan:
+		bb, ok := b.(Timespan)
+		return ok && a == bb, nil
+	case JSONDate:
+		bb, ok := b.(JSONDate)
+		return ok && compareJSONDateValues(a, bb) == 0, nil
 	default:
 		return false, sql.ErrInvalidType.New(a)
 	}
@@ -759,6 +770,12 @@ func CompareJSON(ctx context.Context, a, b interface{}) (int, error) {
 	}
 
 	switch a := a.(type) {
+	case time.Time:
+		return compareJSONDatetime(a, b)
+	case Timespan:
+		return compareJSONTime(a, b)
+	case JSONDate:
+		return compareJSONDate(a, b)
 	case bool:
 		return compareJSONBool(a, b)
 	case JsonArray:
@@ -783,8 +800,52 @@ func CompareJSON(ctx context.Context, a, b interface{}) (int, error) {
 	}
 }
 
+func compareJSONDateValues(a, b JSONDate) int {
+	ta, tb := time.Time(a), time.Time(b)
+	if c := cmp.Compare(ta.Year(), tb.Year()); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(ta.Month(), tb.Month()); c != 0 {
+		return c
+	}
+	return cmp.Compare(ta.Day(), tb.Day())
+}
+
+func compareJSONDatetime(a time.Time, b interface{}) (int, error) {
+	switch b := b.(type) {
+	case time.Time:
+		return a.Compare(b), nil
+	default:
+		return 1, nil
+	}
+}
+
+func compareJSONTime(a Timespan, b interface{}) (int, error) {
+	switch b := b.(type) {
+	case time.Time:
+		return -1, nil
+	case Timespan:
+		return cmp.Compare(a, b), nil
+	default:
+		return 1, nil
+	}
+}
+
+func compareJSONDate(a JSONDate, b interface{}) (int, error) {
+	switch b := b.(type) {
+	case time.Time, Timespan:
+		return -1, nil
+	case JSONDate:
+		return compareJSONDateValues(a, b), nil
+	default:
+		return 1, nil
+	}
+}
+
 func compareJSONBool(a bool, b interface{}) (int, error) {
 	switch b := b.(type) {
+	case time.Time, Timespan, JSONDate:
+		return -1, nil
 	case bool:
 		// The JSON false literal is less than the JSON true literal.
 		if a == b {
@@ -806,7 +867,7 @@ func compareJSONBool(a bool, b interface{}) (int, error) {
 
 func compareJSONArray(ctx context.Context, a JsonArray, b interface{}) (int, error) {
 	switch b := b.(type) {
-	case bool:
+	case time.Time, Timespan, JSONDate, bool:
 		// a is lower precedence
 		return -1, nil
 
@@ -844,6 +905,9 @@ func compareJSONArray(ctx context.Context, a JsonArray, b interface{}) (int, err
 func compareJSONObject(ctx context.Context, a JsonObject, b interface{}) (int, error) {
 	switch b := b.(type) {
 	case
+		time.Time,
+		Timespan,
+		JSONDate,
 		bool,
 		JsonArray:
 		// a is lower precedence
@@ -890,6 +954,9 @@ func compareJSONObject(ctx context.Context, a JsonObject, b interface{}) (int, e
 func compareJSONString(a string, b interface{}) (int, error) {
 	switch b := b.(type) {
 	case
+		time.Time,
+		Timespan,
+		JSONDate,
 		bool,
 		JsonArray,
 		JsonObject:
@@ -907,7 +974,7 @@ func compareJSONString(a string, b interface{}) (int, error) {
 
 func compareJSONNumber(a, b interface{}) (int, error) {
 	switch v := b.(type) {
-	case bool, JsonArray, JsonObject, string:
+	case time.Time, Timespan, JSONDate, bool, JsonArray, JsonObject, string:
 		// a is lower precedence
 		return -1, nil
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:

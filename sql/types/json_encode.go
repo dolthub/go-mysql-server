@@ -10,9 +10,19 @@ import (
 	"time"
 
 	"github.com/cockroachdb/apd/v3"
-
-	"github.com/dolthub/go-mysql-server/sql"
 )
+
+// JSONDate represents a SQL DATE value inside a JSONDocument so it retains
+// its DATE type (distinct from DATETIME and STRING) while marshaling as YYYY-MM-DD.
+type JSONDate time.Time
+
+func (d JSONDate) MarshalJSON() ([]byte, error) {
+	formatted, err := Date.ToString(time.Time(d))
+	if err != nil {
+		return nil, err
+	}
+	return []byte(`"` + formatted + `"`), nil
+}
 
 const hexDigits = "0123456789abcdef"
 
@@ -324,9 +334,22 @@ func writeMarshalledValue(writer io.Writer, val interface{}) error {
 		writer.Write([]byte("null"))
 		return nil
 
-	case time.Time:
+	case JSONDate:
+		formatted, err := Date.ToString(time.Time(val))
+		if err != nil {
+			return err
+		}
 		writer.Write([]byte{'"'})
-		writer.Write([]byte(val.Format(sql.DatetimeLayoutNoTrim)))
+		writer.Write([]byte(formatted))
+		writer.Write([]byte{'"'})
+		return nil
+	case time.Time:
+		formatted, err := DatetimeMaxPrecision.ToString(val)
+		if err != nil {
+			return err
+		}
+		writer.Write([]byte{'"'})
+		writer.Write([]byte(formatted))
 		writer.Write([]byte{'"'})
 		return nil
 	case Timespan:

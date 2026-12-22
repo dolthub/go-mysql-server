@@ -17,6 +17,7 @@ package expression
 import (
 	"testing"
 
+	"github.com/dolthub/vitess/go/sqltypes"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -239,7 +240,12 @@ func TestCaseType(t *testing.T) {
 		{
 			"date and timestamp becomes datetime",
 			caseExpr(NewLiteral("2020-04-07", types.Date), NewLiteral("2020-04-07T00:00:00Z", types.Timestamp)),
-			types.DatetimeMaxPrecision,
+			types.Datetime,
+		},
+		{
+			"date and timestamp(3) becomes datetime(3)",
+			caseExpr(NewLiteral("2020-04-07", types.Date), NewLiteral("2020-04-07T00:00:00.123Z", types.MustCreateDatetimeType(sqltypes.Timestamp, 3))),
+			types.Datetime3,
 		},
 	}
 

@@ -172,10 +172,7 @@ func (j *jsonObjectBuffer) Update(ctx *sql.Context, row sql.Row) error {
 			return err
 		}
 	} else {
-		val, err = types.FormatTemporalForJSON(val, j.joa.value.Type(ctx))
-		if err != nil {
-			return err
-		}
+		val = types.WrapTemporalForJSON(val, j.joa.value.Type(ctx))
 	}
 
 	// Update the map.

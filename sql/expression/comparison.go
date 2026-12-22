@@ -348,10 +348,27 @@ func castLeftAndRight(ctx *sql.Context, lTyp, rTyp sql.Type, left, right any) (a
 		return left, r, lTyp, nil
 	}
 
+	leftIsTemporal := types.IsTime(lTyp) || types.IsTimespan(lTyp)
+	rightIsTemporal := types.IsTime(rTyp) || types.IsTimespan(rTyp)
+	if (leftIsTemporal && types.IsNumber(rTyp)) || (rightIsTemporal && types.IsNumber(lTyp)) {
+		cmpType := types.GetCompareType(lTyp, rTyp)
+		l, _, err := types.TypeAwareConversion(ctx, left, lTyp, cmpType)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		r, _, err := types.TypeAwareConversion(ctx, right, rTyp, cmpType)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return l, r, cmpType, nil
+	}
+
 	if types.IsTimespan(lTyp) || types.IsTimespan(rTyp) {
-		if l, ok := convertForTimeComparison(ctx, left); ok {
-			if r, ok := convertForTimeComparison(ctx, right); ok {
-				return l, r, types.TimeMaxPrecision, nil
+		if !types.IsTime(lTyp) && !types.IsTime(rTyp) {
+			if l, ok := convertForTimeComparison(ctx, left); ok {
+				if r, ok := convertForTimeComparison(ctx, right); ok {
+					return l, r, types.TimeMaxPrecision, nil
+				}
 			}
 		}
 	}

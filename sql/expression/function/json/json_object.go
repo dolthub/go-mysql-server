@@ -121,10 +121,7 @@ func (j JSONObject) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 					return nil, err
 				}
 			} else {
-				val, err = types.FormatTemporalForJSON(val, expr.Type(ctx))
-				if err != nil {
-					return nil, err
-				}
+				val = types.WrapTemporalForJSON(val, expr.Type(ctx))
 			}
 			obj[key] = val
 		}

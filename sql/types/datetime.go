@@ -365,6 +365,9 @@ func (t datetimeType) roundAndValidate(tm time.Time) (time.Time, bool) {
 // - |whole| an int64 representing the date (and time) portion
 // - |nsec| an int64 representing the nanoseconds
 func (t datetimeType) getNumericParts(val time.Time) (int64, int64, error) {
+	if ZeroTime.Equal(val) {
+		return 0, 0, nil
+	}
 	var nsec int64
 	year, month, day := val.Date()
 	hour, mins, sec := val.Clock()

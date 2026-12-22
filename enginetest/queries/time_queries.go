@@ -191,7 +191,7 @@ var TimeQueryTests = []ScriptTest{
 			},
 			{
 				Query:    "SELECT IF(1, DATE'2020-02-29', 'x'), COALESCE(NULL, DATE'2020-02-29'), JSON_OBJECT('a', DATE'2020-02-29')",
-				Expected: []sql.Row{{"2020-02-29", "2020-02-29", types.MustJSON(`{"a": "2020-02-29"}`)}},
+				Expected: []sql.Row{{"2020-02-29", time.Date(2020, 2, 29, 0, 0, 0, 0, time.UTC), types.MustJSON(`{"a": "2020-02-29"}`)}},
 			},
 			{
 				Query:    "SELECT IF(TIME'12:34:56', 1, 0), NOT TIME'12:34:56'",
@@ -798,7 +798,7 @@ var TemporalScriptTests = []ScriptTest{
 			},
 			{
 				Query:    "SELECT UNIX_TIMESTAMP(CONVERT_TZ('2023-09-25 07:02:57', '+00:00', @@session.time_zone));",
-				Expected: []sql.Row{{"1695625377.000000"}},
+				Expected: []sql.Row{{"1695625377"}},
 			},
 			{
 				Query:    "SET time_zone = '+00:00';",
@@ -1829,6 +1829,134 @@ var TemporalScriptTests = []ScriptTest{
 				Expected: []sql.Row{
 					{types.MustJSON(`{"d": "2020-02-29", "dt": "2020-02-29 12:34:56.000000", "dt3": "2020-02-29 12:34:56.789000", "t": "12:34:56.000000", "t3": "12:34:56.789000"}`)},
 				},
+			},
+			{
+				Query:    "SELECT CAST(d AS JSON) = '2020-02-29', CAST(d AS JSON) = CAST(DATE'2020-02-29' AS JSON), CAST(dt AS JSON) = '2020-02-29 12:34:56.000000', CAST(t AS JSON) = '12:34:56.000000' FROM json_temporal WHERE id = 1;",
+				Expected: []sql.Row{{false, true, false, false}},
+			},
+			{
+				Query:    "SELECT JSON_SEARCH(JSON_ARRAY(d), 'one', '2020-02-29'), JSON_SEARCH(JSON_ARRAY(dt), 'one', '2020-02-29%'), JSON_SEARCH(JSON_ARRAY(t), 'one', '12:34:%') FROM json_temporal WHERE id = 1;",
+				Expected: []sql.Row{{nil, nil, nil}},
+			},
+			{
+				Query:    "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', d), '$.a')), JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', dt), '$.a')), JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', t), '$.a')) FROM json_temporal WHERE id = 1;",
+				Expected: []sql.Row{{"DATE", "DATETIME", "TIME"}},
+			},
+			{
+				Query:    "SELECT JSON_CONTAINS(JSON_ARRAY(d), CAST(DATE'2020-02-29' AS JSON)), JSON_CONTAINS(JSON_ARRAY(d), '\"2020-02-29\"') FROM json_temporal WHERE id = 1;",
+				Expected: []sql.Row{{true, false}},
+			},
+		},
+	},
+	{
+		Name:    "Temporal literals in numeric/JSON DML, precision preservation, TIME truthiness/casts, numeric comparisons, and stored procedures",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE dml_src (id INT PRIMARY KEY, n INT, d DATE, dt DATETIME, dt3 DATETIME(3), t TIME, t3 TIME(3));",
+			"INSERT INTO dml_src VALUES (1, -5, '2020-02-29', '2020-02-29 12:34:56', '2020-02-29 12:34:56.789', '12:34:56', '12:34:56.789'), (2, 7, '2021-03-15', '2021-03-15 01:02:03', '2021-03-15 01:02:03.456', '-01:02:03', '-01:02:03.456');",
+			"CREATE TABLE dml_num (id INT PRIMARY KEY, n BIGINT, f DOUBLE, i INT, dc DECIMAL(20, 3));",
+			"INSERT INTO dml_num VALUES (1, DATE'2020-02-29', DATE'2020-02-29', DATE'2020-02-29', DATE'2020-02-29');",
+			"INSERT INTO dml_num VALUES (2, TIME'12:34:56', TIME'12:34:56', TIME'12:34:56', TIME'12:34:56');",
+			"INSERT INTO dml_num VALUES (3, TIMESTAMP'2020-02-29 12:34:56', TIMESTAMP'2020-02-29 12:34:56', 0, TIMESTAMP'2020-02-29 12:34:56.789');",
+			"INSERT INTO dml_num (id, n, f, dc) SELECT 4, d, d, d FROM dml_src WHERE id = 1;",
+			"CREATE TABLE dml_json (id INT PRIMARY KEY, j JSON);",
+			"CREATE PROCEDURE sp_local_date() BEGIN DECLARE c DATE; SET c = DATE'2020-02-29'; SELECT CONCAT(c, 'z'), c + 0; END;",
+			"CREATE PROCEDURE sp_select_into_varchar() BEGIN DECLARE a VARCHAR(30); DECLARE b VARCHAR(30); SELECT d, t INTO a, b FROM dml_src WHERE id = 1; SELECT a, b; END;",
+			"CREATE PROCEDURE sp_fetch_varchar() BEGIN DECLARE a VARCHAR(30); DECLARE b VARCHAR(30); DECLARE cur CURSOR FOR SELECT d, t FROM dml_src WHERE id = 1; OPEN cur; FETCH cur INTO a, b; CLOSE cur; SELECT a, b; END;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, n, f, i, dc FROM dml_num ORDER BY id;",
+				Expected: []sql.Row{
+					{1, int64(20200229), float64(20200229), int32(20200229), "20200229.000"},
+					{2, int64(123456), float64(123456), int32(123456), "123456.000"},
+					{3, int64(20200229123456), float64(20200229123456), int32(0), "20200229123456.789"},
+					{4, int64(20200229000000), float64(20200229), nil, "20200229.000"},
+				},
+			},
+			{
+				Query:    "UPDATE dml_num SET n = DATE'2020-02-29', f = TIME'12:34:56', i = TIME'12:34:56', dc = TIME'12:34:56.789' WHERE id = 4;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "SELECT id, n, f, i, dc FROM dml_num WHERE id = 4;",
+				Expected: []sql.Row{{4, int64(20200229), float64(123456), int32(123456), "123456.789"}},
+			},
+			{
+				Query:          "INSERT INTO dml_json VALUES (1, DATE'2020-02-29');",
+				ExpectedErrStr: `Invalid JSON text: "Invalid value."`,
+			},
+			{
+				Query:          "INSERT INTO dml_json VALUES (2, TIME'12:34:56');",
+				ExpectedErrStr: `Invalid JSON text: "Invalid value."`,
+			},
+			{
+				Query:          "INSERT INTO dml_json VALUES (3, TIMESTAMP'2020-02-29 12:34:56');",
+				ExpectedErrStr: `Invalid JSON text: "Invalid value."`,
+			},
+			{
+				Query:    "SET SESSION time_zone = '+00:00';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT CONCAT(DATE_ADD(dt, INTERVAL 1 DAY), 'z'), CONCAT(DATE_ADD(dt3, INTERVAL 1 DAY), 'z'), CONCAT(DATE_SUB(dt, INTERVAL 1 DAY), 'z'), CONCAT(TIMESTAMPADD(DAY, 1, dt), 'z'), CONCAT(TIMESTAMPADD(DAY, 1, dt3), 'z'), CONCAT(DATE_ADD(d, INTERVAL 1 HOUR), 'z'), CONCAT(DATE_ADD(d, INTERVAL 1 MICROSECOND), 'z') FROM dml_src WHERE id = 1;",
+				Expected: []sql.Row{{"2020-03-01 12:34:56z", "2020-03-01 12:34:56.789z", "2020-02-28 12:34:56z", "2020-03-01 12:34:56z", "2020-03-01 12:34:56.789z", "2020-02-29 01:00:00z", "2020-02-29 00:00:00.000001z"}},
+			},
+			{
+				Query:    "SELECT CONCAT(FROM_UNIXTIME(1582979696), 'z'), CONCAT(FROM_UNIXTIME(1582979696.5), 'z'), CONCAT(CONVERT_TZ(dt, '+00:00', '+01:00'), 'z'), CONCAT(CONVERT_TZ(dt3, '+00:00', '+01:00'), 'z'), LENGTH(CONCAT(UTC_TIMESTAMP(), 'z')), LENGTH(CONCAT(UTC_TIMESTAMP(3), 'z')), MD5(DATE_ADD(dt, INTERVAL 1 DAY)) = MD5('2020-03-01 12:34:56') FROM dml_src WHERE id = 1;",
+				Expected: []sql.Row{{"2020-02-29 12:34:56z", "2020-02-29 12:34:56.5z", "2020-02-29 13:34:56z", "2020-02-29 13:34:56.789z", int32(20), int32(24), true}},
+			},
+			{
+				Query:    "SELECT CONCAT(CASE WHEN 1 THEN dt ELSE d END, 'z'), CONCAT(CASE WHEN 1 THEN d ELSE dt END, 'z'), CONCAT(IF(1, d, dt), 'z'), CONCAT(IF(1, d, dt3), 'z'), CONCAT(COALESCE(d, dt), 'z'), CONCAT(COALESCE(d, dt3), 'z'), CONCAT(TIMESTAMP(d), 'z'), CONCAT(TIMESTAMP(dt3), 'z') FROM dml_src WHERE id = 1;",
+				Expected: []sql.Row{{"2020-02-29 12:34:56z", "2020-02-29 00:00:00z", "2020-02-29 00:00:00z", "2020-02-29 00:00:00.000z", "2020-02-29 00:00:00z", "2020-02-29 00:00:00.000z", "2020-02-29 00:00:00z", "2020-02-29 12:34:56.789z"}},
+			},
+			{
+				Query:    "SET SESSION time_zone = DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT IF(TIME'12:34:56', 1, 0), IF(TIME'00:00:00', 1, 0), NOT TIME'12:34:56', NOT TIME'00:00:00', CAST(TIME'12:34:56' AS SIGNED), CAST(TIME'-01:02:03' AS SIGNED), CAST(TIME'12:34:56.789' AS SIGNED), CAST(TIME'12:34:56' AS DECIMAL(10,2)), CAST(TIME'12:34:56.78' AS DECIMAL(10,2)), TIME'12:34:56' DIV 1, ROUND(TIME'12:34:56'), ROUND(TIME'12:34:56.789');",
+				Expected: []sql.Row{{int64(1), int64(0), false, true, int64(123456), int64(-10203), int64(123457), "123456.00", "123456.78", int64(123456), float64(123456), float64(123457)}},
+			},
+			{
+				Query:    "SELECT 1 WHERE TIME'12:34:56';",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT 1 WHERE TIME'00:00:00';",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT id FROM dml_src WHERE n < DATE'2020-02-29' ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT -5 < DATE'2020-02-29', 7 < DATE'2020-02-29', 20200229 = DATE'2020-02-29', 20200230 > DATE'2020-02-29', 7 IN (DATE'2020-02-29', 7), 20200229 IN (DATE'2020-02-29', 7);",
+				Expected: []sql.Row{{true, true, true, true, true, true}},
+			},
+			{
+				Query:    "SET SESSION sql_mode = '';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT DATE'0000-00-00' + 0, CAST(DATE'0000-00-00' AS DECIMAL(10,0));",
+				Expected: []sql.Row{{int64(0), "0"}},
+			},
+			{
+				Query:    "SET SESSION sql_mode = DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "CALL sp_local_date();",
+				Expected: []sql.Row{{"2020-02-29z", int64(20200229)}},
+			},
+			{
+				Query:    "CALL sp_select_into_varchar();",
+				Expected: []sql.Row{{"2020-02-29", "12:34:56"}},
+			},
+			{
+				Query:    "CALL sp_fetch_varchar();",
+				Expected: []sql.Row{{"2020-02-29", "12:34:56"}},
 			},
 		},
 	},

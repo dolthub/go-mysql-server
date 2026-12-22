@@ -72,7 +72,14 @@ func (s *SetField) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 	if val != nil {
-		convertedVal, _, err := types.ConvertTemporalForStringTarget(ctx, val, s.RightChild.Type(ctx), getField.fieldType)
+		var convertedVal any
+		var err error
+		srcType := s.RightChild.Type(ctx)
+		if types.IsNumber(getField.fieldType) && types.IsTemporalValueForType(val, srcType) {
+			convertedVal, _, err = types.TypeAwareConversion(ctx, val, srcType, getField.fieldType)
+		} else {
+			convertedVal, _, err = types.ConvertTemporalForStringTarget(ctx, val, srcType, getField.fieldType)
+		}
 		if err != nil {
 			invalidVal := val
 			if convertedVal != nil {

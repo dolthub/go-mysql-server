@@ -206,12 +206,12 @@ func TestGeneralizeTypes(t *testing.T) {
 		{Int64, Text, LongText},
 		{Int8, Null, Int8},
 		{Time, Time, Time},
-		{Time, Date, DatetimeMaxPrecision},
+		{Time, Date, Datetime},
 		{Date, Date, Date},
-		{Date, Timestamp, DatetimeMaxPrecision},
+		{Date, Timestamp, Datetime},
 		{Timestamp, Timestamp, Timestamp},
 		{Timestamp, TimestampMaxPrecision, TimestampMaxPrecision},
-		{Timestamp, Datetime, DatetimeMaxPrecision},
+		{Timestamp, Datetime, Datetime},
 		{Null, Int64, Int64},
 		{Null, Null, Null},
 	}
@@ -252,7 +252,7 @@ func TestTypeAwareConversionExtendedType(t *testing.T) {
 	require.Equal(t, int32(5), result)
 }
 
-func TestFormatTemporalForJSON(t *testing.T) {
+func TestWrapTemporalForJSON(t *testing.T) {
 	d := time.Date(2020, 2, 29, 0, 0, 0, 0, time.UTC)
 	dt := time.Date(2020, 2, 29, 12, 34, 56, 789000000, time.UTC)
 	ts := Timespan(45296_000000)
@@ -265,20 +265,19 @@ func TestFormatTemporalForJSON(t *testing.T) {
 		expected any
 	}{
 		{"nil", nil, Date, nil},
-		{"date", d, Date, "2020-02-29"},
-		{"datetime(0)", dt, Datetime, "2020-02-29 12:34:56.789000"},
-		{"datetime(3)", dt, Datetime3, "2020-02-29 12:34:56.789000"},
-		{"timestamp", dt, Timestamp, "2020-02-29 12:34:56.789000"},
-		{"time(0)", ts, Time, "12:34:56.000000"},
-		{"negative time(3)", negTS, MustCreateTimespanType(3), "-01:02:03.456000"},
+		{"date", d, Date, JSONDate(d)},
+		{"datetime(0)", dt, Datetime, dt},
+		{"datetime(3)", dt, Datetime3, dt},
+		{"timestamp", dt, Timestamp, dt},
+		{"time(0)", ts, Time, ts},
+		{"negative time(3)", negTS, MustCreateTimespanType(3), negTS},
 		{"non-temporal passthrough", int64(42), Int64, int64(42)},
 		{"mismatched runtime value passthrough", "2020-02-29", Date, "2020-02-29"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := FormatTemporalForJSON(tc.val, tc.origType)
-			require.NoError(t, err)
+			res := WrapTemporalForJSON(tc.val, tc.origType)
 			require.Equal(t, tc.expected, res)
 		})
 	}

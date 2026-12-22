@@ -670,18 +670,17 @@ func GeneralizeTypes(a, b sql.Type) sql.Type {
 	aIsTimespan := IsTimespan(a)
 	bIsTimespan := IsTimespan(b)
 	if aIsTimespan && bIsTimespan {
-		return Time
+		return MustCreateTimespanType(max(temporalPrecision(a), temporalPrecision(b)))
 	}
 	if (IsTime(a) || aIsTimespan) && (IsTime(b) || bIsTimespan) {
 		if IsDateType(a) && IsDateType(b) {
 			return Date
 		}
+		prec := max(temporalPrecision(a), temporalPrecision(b))
 		if IsTimestampType(a) && IsTimestampType(b) {
-			// TODO: match precision to max precision of the two timestamps
-			return TimestampMaxPrecision
+			return MustCreateDatetimeType(sqltypes.Timestamp, prec)
 		}
-		// TODO: match precision to max precision of the two time types
-		return DatetimeMaxPrecision
+		return MustCreateDatetimeType(sqltypes.Datetime, prec)
 	}
 
 	if IsBlobType(a) || IsBlobType(b) {
@@ -814,11 +813,7 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 		case IsText(convType), IsEnum(convType), IsSet(convType):
 			val, err = dtType.ToString(timeVal)
 		case IsJSON(convType):
-			formatted, ferr := FormatTemporalForJSON(timeVal, origType)
-			if ferr != nil {
-				return nil, sql.InRange, ferr
-			}
-			return JSONDocument{Val: formatted}, sql.InRange, nil
+			return JSONDocument{Val: WrapTemporalForJSON(timeVal, origType)}, sql.InRange, nil
 		}
 		if err != nil {
 			return nil, sql.InRange, err
@@ -833,16 +828,16 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 			return nil, sql.InRange, sql.ErrInvalidType.New(val)
 		}
 		switch {
+		case IsInteger(convType):
+			val = timeType.(TimespanType_).toInt64(timeVal)
 		case IsFloat(convType):
 			val, err = timeType.ToFloat64(timeVal)
+		case IsDecimal(convType):
+			val, err = timeType.ToDecimal(timeVal)
 		case IsText(convType), IsEnum(convType), IsSet(convType):
 			val, err = timeType.ToString(timeVal)
 		case IsJSON(convType):
-			formatted, ferr := FormatTemporalForJSON(timeVal, origType)
-			if ferr != nil {
-				return nil, sql.InRange, ferr
-			}
-			return JSONDocument{Val: formatted}, sql.InRange, nil
+			return JSONDocument{Val: WrapTemporalForJSON(timeVal, origType)}, sql.InRange, nil
 		}
 		if err != nil {
 			return nil, sql.InRange, err
@@ -852,15 +847,39 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 	return convType.Convert(ctx, val)
 }
 
+func temporalPrecision(t sql.Type) int {
+	switch tt := t.(type) {
+	case sql.DatetimeType:
+		if IsDateType(tt) {
+			return 0
+		}
+		return tt.Precision()
+	case TimeType:
+		return tt.Precision()
+	}
+	return 0
+}
+
+// IsTemporalValueForType reports whether |val| is a temporal Go value matching |srcType|.
+func IsTemporalValueForType(val any, srcType sql.Type) bool {
+	if val == nil || srcType == nil {
+		return false
+	}
+	switch val.(type) {
+	case time.Time:
+		return IsTime(srcType)
+	case Timespan:
+		return IsTimespan(srcType)
+	default:
+		return false
+	}
+}
+
 // ConvertTemporalForStringTarget converts |val| to |dstType|, formatting temporal
 // values using |srcType| when |dstType| is a text, ENUM, or SET type.
 func ConvertTemporalForStringTarget(ctx *sql.Context, val any, srcType, dstType sql.Type) (any, sql.ConvertInRange, error) {
-	if val != nil && srcType != nil && (IsText(dstType) || IsEnum(dstType) || IsSet(dstType)) {
-		_, isTime := val.(time.Time)
-		_, isTS := val.(Timespan)
-		if (IsTime(srcType) && isTime) || (IsTimespan(srcType) && isTS) {
-			return TypeAwareConversion(ctx, val, srcType, dstType)
-		}
+	if (IsText(dstType) || IsEnum(dstType) || IsSet(dstType)) && IsTemporalValueForType(val, srcType) {
+		return TypeAwareConversion(ctx, val, srcType, dstType)
 	}
 	return dstType.Convert(ctx, val)
 }
@@ -903,27 +922,19 @@ func FormatTemporalForUserVar(ctx *sql.Context, val any, srcType, fallbackType s
 	return val, fallbackType, nil
 }
 
-// FormatTemporalForJSON formats DATE, DATETIME, TIMESTAMP, and TIME values to
-// their MySQL JSON string representations, leaving other values unchanged.
-func FormatTemporalForJSON(val any, origType sql.Type) (any, error) {
+// WrapTemporalForJSON preserves DATE, DATETIME, TIMESTAMP, and TIME values as
+// typed JSON scalars, wrapping DATE as JSONDate so it remains distinct from
+// DATETIME and STRING inside JSONDocument.
+func WrapTemporalForJSON(val any, origType sql.Type) any {
 	if val == nil {
-		return nil, nil
+		return nil
 	}
-	switch {
-	case IsDateType(origType):
+	if IsDateType(origType) {
 		if tm, ok := val.(time.Time); ok {
-			return Date.ToString(tm)
-		}
-	case IsTime(origType):
-		if tm, ok := val.(time.Time); ok {
-			return DatetimeMaxPrecision.ToString(tm)
-		}
-	case IsTimespan(origType):
-		if ts, ok := val.(Timespan); ok {
-			return TimeMaxPrecision.ToString(ts)
+			return JSONDate(tm)
 		}
 	}
-	return val, nil
+	return val
 }
 
 // ConvertOrTruncate converts the value |i| to type |t| and returns the converted value; if the value does not convert

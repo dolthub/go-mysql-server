@@ -164,12 +164,25 @@ func (iv *InterpreterVariable) ToAST() ast.Expr {
 		}
 	}
 	if t, ok := iv.Value.(time.Time); ok {
+		if dtType, ok := iv.Type.(sql.DatetimeType); ok {
+			if formatted, err := dtType.ToString(t); err == nil {
+				if types.IsDateType(dtType) {
+					return ast.NewDateVal([]byte(formatted))
+				}
+				return ast.NewTimestampVal([]byte(formatted))
+			}
+		}
 		if t.Nanosecond() != 0 {
 			return ast.NewStrVal([]byte(t.Format(sql.TimestampDatetimeLayout)))
 		}
 		return ast.NewStrVal([]byte(t.Format("2006-01-02 15:04:05")))
 	}
 	if ts, ok := iv.Value.(types.Timespan); ok {
+		if timeType, ok := iv.Type.(types.TimeType); ok {
+			if formatted, err := timeType.ToString(ts); err == nil {
+				return ast.NewTimeVal([]byte(formatted))
+			}
+		}
 		return ast.NewStrVal([]byte(ts.String()))
 	}
 	if b, ok := iv.Value.([]byte); ok {
