@@ -756,7 +756,7 @@ func (b *BaseBuilder) buildInto(ctx *sql.Context, n *plan.Into, row sql.Row) (sq
 			if j < len(srcSchema) {
 				srcType = srcSchema[j].Type
 			}
-			val, varType, err := types.NormalizeUserVarValue(ctx, rowValues[j], srcType, types.ApproximateTypeFromValue(rowValues[j]))
+			val, varType, err := types.FormatTemporalForUserVar(ctx, rowValues[j], srcType, types.ApproximateTypeFromValue(rowValues[j]))
 			if err != nil {
 				return nil, err
 			}

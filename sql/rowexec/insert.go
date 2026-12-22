@@ -355,7 +355,7 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 			if typ, ok := col.Type.(sql.RoundingNumberType); ok {
 				converted, inRange, cErr = typ.ConvertRound(ctx, val)
 			} else if types.IsText(col.Type) || types.IsEnum(col.Type) || types.IsSet(col.Type) {
-				converted, inRange, cErr = types.ConvertForStringLikeTarget(ctxWithColumnInfo, val, i.sourceTypeAt(ctx, idx), col.Type)
+				converted, inRange, cErr = types.ConvertTemporalForStringTarget(ctxWithColumnInfo, val, i.sourceTypeAt(ctx, idx), col.Type)
 			} else {
 				converted, inRange, cErr = col.Type.Convert(ctxWithColumnInfo, val)
 			}

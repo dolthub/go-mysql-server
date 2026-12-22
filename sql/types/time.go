@@ -671,7 +671,7 @@ func (t TimespanType_) parseTimeInternal(origStr string, literalMode bool) (any,
 			err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 		}
 		// mysql special case
-		if res == nil && (didTrim || hadSpaceAfterSign) && !literalMode {
+		if res == nil && hadSpaceAfterSign && !literalMode {
 			res = Timespan(0)
 		}
 		return res, err

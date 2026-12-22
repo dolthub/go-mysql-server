@@ -852,9 +852,9 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 	return convType.Convert(ctx, val)
 }
 
-// ConvertForStringLikeTarget converts |val| to |dstType|, formatting temporal
+// ConvertTemporalForStringTarget converts |val| to |dstType|, formatting temporal
 // values using |srcType| when |dstType| is a text, ENUM, or SET type.
-func ConvertForStringLikeTarget(ctx *sql.Context, val any, srcType, dstType sql.Type) (any, sql.ConvertInRange, error) {
+func ConvertTemporalForStringTarget(ctx *sql.Context, val any, srcType, dstType sql.Type) (any, sql.ConvertInRange, error) {
 	if val != nil && srcType != nil && (IsText(dstType) || IsEnum(dstType) || IsSet(dstType)) {
 		_, isTime := val.(time.Time)
 		_, isTS := val.(Timespan)
@@ -865,9 +865,9 @@ func ConvertForStringLikeTarget(ctx *sql.Context, val any, srcType, dstType sql.
 	return dstType.Convert(ctx, val)
 }
 
-// NormalizeUserVarValue converts temporal values assigned to user variables
+// FormatTemporalForUserVar converts temporal values assigned to user variables
 // into their string representations, matching MySQL's user variable types.
-func NormalizeUserVarValue(ctx *sql.Context, val any, srcType, fallbackType sql.Type) (any, sql.Type, error) {
+func FormatTemporalForUserVar(ctx *sql.Context, val any, srcType, fallbackType sql.Type) (any, sql.Type, error) {
 	switch v := val.(type) {
 	case time.Time:
 		typ := srcType

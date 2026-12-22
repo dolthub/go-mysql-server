@@ -202,7 +202,7 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 			paramName := n.Procedure.Params[i].Name
 			paramType := n.Procedure.Params[i].Type
 			if types.IsText(paramType) || types.IsEnum(paramType) || types.IsSet(paramType) {
-				val, _, err = types.ConvertForStringLikeTarget(ctx, val, paramExpr.Type(ctx), paramType)
+				val, _, err = types.ConvertTemporalForStringTarget(ctx, val, paramExpr.Type(ctx), paramType)
 				if err != nil {
 					return nil, err
 				}
@@ -233,7 +233,7 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 		if err != nil {
 			return nil, err
 		}
-		paramVal, _, err = types.ConvertForStringLikeTarget(ctx, paramVal, paramExpr.Type(ctx), param.Type)
+		paramVal, _, err = types.ConvertTemporalForStringTarget(ctx, paramVal, paramExpr.Type(ctx), param.Type)
 		if err != nil {
 			return nil, err
 		}
@@ -271,7 +271,7 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 			if procParam.Direction == plan.ProcedureParamDirection_Out && !spp.HasBeenSet {
 				val = nil
 			}
-			val, varType, err := types.NormalizeUserVarValue(ctx, val, spp.Type, spp.Type)
+			val, varType, err := types.FormatTemporalForUserVar(ctx, val, spp.Type, spp.Type)
 			if err != nil {
 				return nil, err
 			}

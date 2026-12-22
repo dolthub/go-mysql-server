@@ -72,7 +72,7 @@ func (s *SetField) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 	if val != nil {
-		convertedVal, _, err := types.ConvertForStringLikeTarget(ctx, val, s.RightChild.Type(ctx), getField.fieldType)
+		convertedVal, _, err := types.ConvertTemporalForStringTarget(ctx, val, s.RightChild.Type(ctx), getField.fieldType)
 		if err != nil {
 			invalidVal := val
 			if convertedVal != nil {
