@@ -3489,7 +3489,7 @@ order by
 			"         └─ GroupBy\n" +
 			"             ├─ select: COUNT(1), supplier.s_name\n" +
 			"             ├─ group: supplier.s_name\n" +
-			"             └─ SemiLookupJoin (estimated cost=3996.680 rows=1250)\n" +
+			"             └─ SemiLookupJoin (estimated cost=268155.000 rows=1250)\n" +
 			"                 ├─ (NOT((l2.l_suppkey = l1.l_suppkey)))\n" +
 			"                 ├─ AntiJoinIncludingNulls (estimated cost=365712.500 rows=1062)\n" +
 			"                 │   ├─ ((l3.l_orderkey = l1.l_orderkey) AND (NOT((l3.l_suppkey = l1.l_suppkey))))\n" +
@@ -3536,7 +3536,7 @@ order by
 			"         └─ GroupBy\n" +
 			"             ├─ select: COUNT(1), supplier.s_name\n" +
 			"             ├─ group: supplier.s_name\n" +
-			"             └─ SemiLookupJoin (estimated cost=3996.680 rows=1250) (actual rows=0 loops=1)\n" +
+			"             └─ SemiLookupJoin (estimated cost=268155.000 rows=1250) (actual rows=0 loops=1)\n" +
 			"                 ├─ (NOT((l2.l_suppkey = l1.l_suppkey)))\n" +
 			"                 ├─ AntiJoinIncludingNulls (estimated cost=365712.500 rows=1062) (actual rows=0 loops=1)\n" +
 			"                 │   ├─ ((l3.l_orderkey = l1.l_orderkey) AND (NOT((l3.l_suppkey = l1.l_suppkey))))\n" +
