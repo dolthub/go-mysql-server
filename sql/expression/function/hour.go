@@ -63,7 +63,7 @@ func (h *Hour) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 	if err != nil || val == nil {
 		return nil, err
 	}
-	timespan, err := types.Time.ConvertToTimespan(val)
+	timespan, err := types.TimeMaxPrecision.ConvertToTimespan(val)
 	if err == nil {
 		return hourFromTimespan(timespan), nil
 	}

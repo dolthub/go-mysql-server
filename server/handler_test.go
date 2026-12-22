@@ -1698,6 +1698,50 @@ func TestResultForOkAndEmptyIterCloseAndReportErrors(t *testing.T) {
 	}
 }
 
+// TestHandlerResultWithServerCursorStatus checks that a result is sent whole while the connection's status says a
+// server-side cursor exists.
+func TestHandlerResultWithServerCursorStatus(t *testing.T) {
+	e, pro := setupMemDB(require.New(t))
+	handler := &Handler{
+		e: e,
+		sm: newTestSessionManager(e,
+			sql.NewContext,
+			testSessionBuilder(e, pro),
+			sql.NoopTracer,
+			pro.Database,
+			sql.NewMemoryManager(nil),
+			"foo",
+		),
+		readTimeout: time.Second,
+	}
+	conn := newConn(1)
+	handler.NewConnection(conn)
+	conn.StatusFlags |= uint16(mysql.ServerCursorExists)
+
+	for _, tt := range []struct {
+		query  string
+		suffix string
+	}{
+		{query: "select c1 from test.test", suffix: ""},
+		{query: "select concat(c1, 'x') from test.test where c1 in (select c1 from test.test)", suffix: "x"},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			var got []string
+			err := handler.ComQuery(context.Background(), conn, tt.query, func(r *sqltypes.Result, _ bool) error {
+				for _, row := range r.Rows {
+					got = append(got, row[0].ToString())
+				}
+				return nil
+			})
+			require.NoError(t, err)
+			require.Len(t, got, 1010)
+			for i, v := range got {
+				require.Equal(t, strconv.Itoa(i)+tt.suffix, v)
+			}
+		})
+	}
+}
+
 func setupMemDB(require *require.Assertions) (*sqle.Engine, *memory.DbProvider) {
 	return setupMemDBWithOverrides(require, sql.EngineOverrides{})
 }

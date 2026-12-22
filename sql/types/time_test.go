@@ -134,6 +134,7 @@ func TestTimeConvert(t *testing.T) {
 		{"-838:59:59.1", "-838:59:59", true},
 		{"838:59:59.1", "838:59:59", true},
 		{time.Date(2019, 12, 12, 12, 12, 12, 0, time.UTC), "12:12:12", false},
+		{time.Date(2019, 12, 12, 12, 12, 12, 789012000, time.UTC), "12:12:12.789012", false},
 
 		{1060, nil, true},
 		{60, nil, true},
