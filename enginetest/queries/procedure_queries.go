@@ -2721,7 +2721,7 @@ var ProcedureCallTests = []ScriptTest{
 				Expected: []sql.Row{{"otherdb,otherdb t,otherdb f", "mydb"}},
 			},
 			{
-				SkipResultCheckOnServerEngine: true, // the rows affected by a CALL differ over the wire
+				SkipResultCheckOnServerEngine: true, // the harness runs CALL with Query(), which discards the rows affected
 				Query:                         "call otherdb.r()",
 				Expected:                      []sql.Row{{types.NewOkResult(1)}},
 			},
@@ -2746,7 +2746,7 @@ var ProcedureCallTests = []ScriptTest{
 				Expected: []sql.Row{{"mydb"}},
 			},
 			{
-				SkipResultCheckOnServerEngine: true, // the rows affected by a CALL differ over the wire
+				SkipResultCheckOnServerEngine: true, // the harness runs CALL with Query(), which discards the rows affected
 				Query:                         "call q()",
 				Expected:                      []sql.Row{{types.NewOkResult(1)}},
 			},
