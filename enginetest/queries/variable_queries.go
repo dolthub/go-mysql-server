@@ -613,20 +613,36 @@ var VariableQueries = []ScriptTest{
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
-				Query:    "select @@transaction_isolation, @@transaction_read_only",
-				Expected: []sql.Row{{"SERIALIZABLE", 1}},
+				Query:    "select @@transaction_isolation, @@tx_isolation, @@transaction_read_only",
+				Expected: []sql.Row{{"SERIALIZABLE", "SERIALIZABLE", 1}},
 			},
 			{
 				Query:    "set global transaction read write, isolation level read uncommitted",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
-				Query:    "select @@transaction_isolation, @@transaction_read_only",
-				Expected: []sql.Row{{"SERIALIZABLE", 1}},
+				Query:    "select @@transaction_isolation, @@tx_isolation, @@transaction_read_only",
+				Expected: []sql.Row{{"SERIALIZABLE", "SERIALIZABLE", 1}},
 			},
 			{
-				Query:    "select @@global.transaction_isolation, @@global.transaction_read_only",
-				Expected: []sql.Row{{"READ-UNCOMMITTED", 0}},
+				Query:    "select @@global.transaction_isolation, @@global.tx_isolation, @@global.transaction_read_only",
+				Expected: []sql.Row{{"READ-UNCOMMITTED", "READ-UNCOMMITTED", 0}},
+			},
+			{
+				Query:    "set @@session.tx_isolation = 'READ-COMMITTED'",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select @@transaction_isolation, @@tx_isolation",
+				Expected: []sql.Row{{"READ-COMMITTED", "READ-COMMITTED"}},
+			},
+			{
+				Query:    "set @@global.tx_isolation = 'REPEATABLE-READ'",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select @@global.transaction_isolation, @@global.tx_isolation",
+				Expected: []sql.Row{{"REPEATABLE-READ", "REPEATABLE-READ"}},
 			},
 		},
 	},
