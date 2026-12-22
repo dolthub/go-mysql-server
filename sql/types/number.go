@@ -1221,6 +1221,8 @@ func convertToFloat64(t NumberTypeImpl_, v interface{}) (float64, error) {
 		// TODO: types.TypeAwareConversion() should be used a majority of the time as the original precision should be
 		//  preserved. Use MaxDatetimePrecision to cover cases that avoid that code path for now.
 		return DatetimeMaxPrecision.ToFloat64(v)
+	case Timespan:
+		return TimeMaxPrecision.ToFloat64(v)
 	case int:
 		return float64(v), nil
 	case int8:

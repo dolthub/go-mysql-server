@@ -16,10 +16,12 @@ package expression
 
 import (
 	"fmt"
+	"time"
 
 	"gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 var errCannotSetField = errors.NewKind("Expected GetField expression on left but got %T")
@@ -71,7 +73,20 @@ func (s *SetField) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 	if val != nil {
-		convertedVal, _, err := getField.fieldType.Convert(ctx, val)
+		var convertedVal any
+		var err error
+		if types.IsText(getField.fieldType) {
+			srcType := s.RightChild.Type(ctx)
+			_, isTime := val.(time.Time)
+			_, isTS := val.(types.Timespan)
+			if (types.IsTime(srcType) && isTime) || (types.IsTimespan(srcType) && isTS) {
+				convertedVal, _, err = types.TypeAwareConversion(ctx, val, srcType, getField.fieldType)
+			} else {
+				convertedVal, _, err = getField.fieldType.Convert(ctx, val)
+			}
+		} else {
+			convertedVal, _, err = getField.fieldType.Convert(ctx, val)
+		}
 		if err != nil {
 			invalidVal := val
 			if convertedVal != nil {

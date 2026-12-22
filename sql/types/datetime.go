@@ -16,6 +16,7 @@ package types
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -597,6 +598,10 @@ func readMicros(str string) (string, string) {
 	return str[:idx], str[idx:]
 }
 
+// ErrUnrepresentableDateLiteral indicates a date or timestamp literal allowed by sql_mode
+// (zero month/day or ALLOW_INVALID_DATES) that cannot be represented in Go's time.Time.
+var ErrUnrepresentableDateLiteral = errors.New("unrepresentable date literal")
+
 // parsedDatetime holds the result and structural flags from parseDatetimeHelper.
 type parsedDatetime struct {
 	val             any
@@ -606,6 +611,8 @@ type parsedDatetime struct {
 	hasDelim        bool
 	hasTrailingT    bool
 	hasTrailingJunk bool
+	hasZeroInDate   bool
+	hasInvalidDay   bool
 	err             error
 }
 
@@ -619,7 +626,22 @@ func DatetimePrecisionFromString(str string) int {
 // ParseDateLiteral parses a SQL DATE '...' literal according to MySQL rules.
 func ParseDateLiteral(ctx *sql.Context, origStr string) (time.Time, error) {
 	parsed := Date.(datetimeType).parseDatetimeHelper(origStr, false)
-	if parsed.hasTime || parsed.hasTrailingT || parsed.hasTrailingJunk || (parsed.err != nil && !sql.ErrDeprecatedDelimiter.Is(parsed.err)) {
+	if parsed.hasTime || parsed.hasTrailingT || parsed.hasTrailingJunk {
+		return time.Time{}, sql.ErrIncorrectValue.New("DATE", origStr)
+	}
+	if parsed.hasZeroInDate {
+		if ctx != nil && !sql.LoadSqlMode(ctx).ModeEnabled(sql.NO_ZERO_IN_DATE) {
+			return time.Time{}, ErrUnrepresentableDateLiteral
+		}
+		return time.Time{}, sql.ErrIncorrectValue.New("DATE", origStr)
+	}
+	if parsed.hasInvalidDay {
+		if ctx != nil && sql.LoadSqlMode(ctx).ModeEnabled(sql.ALLOW_INVALID_DATES) {
+			return time.Time{}, ErrUnrepresentableDateLiteral
+		}
+		return time.Time{}, sql.ErrIncorrectValue.New("DATE", origStr)
+	}
+	if parsed.err != nil && !sql.ErrDeprecatedDelimiter.Is(parsed.err) {
 		return time.Time{}, sql.ErrIncorrectValue.New("DATE", origStr)
 	}
 	tm, ok := parsed.val.(time.Time)
@@ -651,7 +673,22 @@ func ParseTimestampLiteral(ctx *sql.Context, origStr string) (time.Time, sql.Dat
 		}
 	}
 	parsed := DatetimeMaxPrecision.(datetimeType).parseDatetimeHelper(origStr, false)
-	if !parsed.hasTime || parsed.hasTrailingJunk || (parsed.err != nil && !sql.ErrDeprecatedDelimiter.Is(parsed.err)) {
+	if !parsed.hasTime || parsed.hasTrailingJunk {
+		return time.Time{}, nil, sql.ErrIncorrectValue.New("DATETIME", origStr)
+	}
+	if parsed.hasZeroInDate {
+		if ctx != nil && !sql.LoadSqlMode(ctx).ModeEnabled(sql.NO_ZERO_IN_DATE) {
+			return time.Time{}, nil, ErrUnrepresentableDateLiteral
+		}
+		return time.Time{}, nil, sql.ErrIncorrectValue.New("DATETIME", origStr)
+	}
+	if parsed.hasInvalidDay {
+		if ctx != nil && sql.LoadSqlMode(ctx).ModeEnabled(sql.ALLOW_INVALID_DATES) {
+			return time.Time{}, nil, ErrUnrepresentableDateLiteral
+		}
+		return time.Time{}, nil, sql.ErrIncorrectValue.New("DATETIME", origStr)
+	}
+	if parsed.err != nil && !sql.ErrDeprecatedDelimiter.Is(parsed.err) {
 		return time.Time{}, nil, sql.ErrIncorrectValue.New("DATETIME", origStr)
 	}
 	tm, ok := parsed.val.(time.Time)
@@ -921,7 +958,11 @@ func (t datetimeType) parseDatetimeHelper(origStr string, jsonParseMode bool) pa
 		// Validate their other fields before retaining the fractional digit count.
 		if month == 0 || day == 0 {
 			if _, ok := makeDatetime(year, max(month, 1), max(day, 1), hours, mins, secs, micros*int(nanosPerMicro)); ok {
-				return parsedDatetime{precision: precision, hasTime: hasTime, hasSec: hasSec, hasDelim: hasDelim, hasTrailingT: hasTrailingT, hasTrailingJunk: hasTrailingJunk, err: sql.ErrIncorrectValue.New(t.String(), origStr)}
+				return parsedDatetime{precision: precision, hasTime: hasTime, hasSec: hasSec, hasDelim: hasDelim, hasTrailingT: hasTrailingT, hasTrailingJunk: hasTrailingJunk, hasZeroInDate: true, err: sql.ErrIncorrectValue.New(t.String(), origStr)}
+			}
+		} else if month >= 1 && month <= MaxMonth && day >= 1 && day <= MaxDay {
+			if _, ok := makeDatetime(year, month, 1, hours, mins, secs, micros*int(nanosPerMicro)); ok {
+				return parsedDatetime{precision: MaxDatetimePrecision, hasTime: hasTime, hasSec: hasSec, hasDelim: hasDelim, hasTrailingT: hasTrailingT, hasTrailingJunk: hasTrailingJunk, hasInvalidDay: true, err: sql.ErrIncorrectValue.New(t.String(), origStr)}
 			}
 		}
 		return parsedDatetime{precision: MaxDatetimePrecision, hasTime: hasTime, hasSec: hasSec, hasDelim: hasDelim, hasTrailingT: hasTrailingT, hasTrailingJunk: hasTrailingJunk, err: sql.ErrIncorrectValue.New(t.String(), origStr)}

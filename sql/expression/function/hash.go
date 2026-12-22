@@ -67,7 +67,7 @@ func (f *MD5) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	val, _, err := types.LongBlob.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, f.Child.Type(ctx), types.LongBlob)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +126,7 @@ func (f *SHA1) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	val, _, err := types.LongBlob.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, f.Child.Type(ctx), types.LongBlob)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (f *SHA2) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	val, _, err := types.LongBlob.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, f.LeftChild.Type(ctx), types.LongBlob)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +292,7 @@ func (f *Compress) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	val, _, err := types.LongBlob.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, f.Child.Type(ctx), types.LongBlob)
 	if err != nil {
 		return nil, err
 	}
@@ -549,7 +549,7 @@ func (f *ValidatePasswordStrength) Eval(ctx *sql.Context, row sql.Row) (interfac
 		return nil, nil
 	}
 
-	val, _, err := types.LongText.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, f.Child.Type(ctx), types.LongText)
 	if err != nil {
 		return 0, nil
 	}

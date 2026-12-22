@@ -81,7 +81,7 @@ func (t *ToBase64) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 		strBytes = encodedBytes
 	} else {
-		val, _, err = types.LongBlob.Convert(ctx, val)
+		val, _, err = types.TypeAwareConversion(ctx, val, t.Child.Type(ctx), types.LongBlob)
 		if err != nil {
 			return nil, sql.ErrInvalidType.New(reflect.TypeOf(val))
 		}

@@ -17,6 +17,7 @@ package rowexec
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/dolthub/vitess/go/mysql"
 	"github.com/dolthub/vitess/go/vt/proto/query"
@@ -66,6 +67,9 @@ type insertIter struct {
 	deferredDefaults sets.FastIntSet
 	checks           sql.CheckConstraints
 	schema           sql.Schema
+	sourceProject    *plan.Project
+	sourceValues     *plan.Values
+	sourceSchema     sql.Schema
 	returnSchema     sql.Schema
 	returnExprs      []sql.Expression
 	insertExprs      []sql.Expression
@@ -115,6 +119,7 @@ func (b *BaseBuilder) newInsertIter(
 	if vct, ok := findVirtualColumnTable(ii.Destination); ok && len(vct.Projections) == len(i.schema) {
 		i.virtualColumns = vct.Projections
 	}
+	i.initSourceTypes(ctx, ii.Source)
 
 	if ii.OnDup != nil {
 		i.duplicateKeyHandler = &directDuplicateKeyHandler{insertIter: i}
@@ -176,6 +181,97 @@ func getInsertExpressions(ctx *sql.Context, values sql.Node) []sql.Expression {
 		return true
 	})
 	return exprs
+}
+
+func (i *insertIter) initSourceTypes(ctx *sql.Context, source sql.Node) {
+	if source == nil {
+		return
+	}
+	transform.InspectWithOpaque(ctx, source, func(ctx *sql.Context, node sql.Node) bool {
+		if proj, ok := node.(*plan.Project); ok {
+			i.sourceProject = proj
+			if vals, ok := proj.Child.(*plan.Values); ok {
+				i.sourceValues = vals
+			} else if proj.Child != nil {
+				i.sourceSchema = proj.Child.Schema(ctx)
+			}
+			return false
+		}
+		return true
+	})
+	if i.sourceProject == nil {
+		if vals, ok := source.(*plan.Values); ok {
+			i.sourceValues = vals
+		} else {
+			i.sourceSchema = source.Schema(ctx)
+		}
+	}
+}
+
+func (i *insertIter) sourceTypeAt(ctx *sql.Context, colIdx int) sql.Type {
+	rowIdx := int(i.rowNumber - 1)
+	if i.sourceProject != nil {
+		if colIdx < 0 || colIdx >= len(i.sourceProject.Projections) {
+			return nil
+		}
+		expr := i.sourceProject.Projections[colIdx]
+		if gf, ok := expr.(*expression.GetField); ok {
+			srcIdx := gf.Index()
+			if i.sourceValues != nil {
+				if rowIdx >= 0 && rowIdx < len(i.sourceValues.ExpressionTuples) &&
+					srcIdx >= 0 && srcIdx < len(i.sourceValues.ExpressionTuples[rowIdx]) {
+					e := i.sourceValues.ExpressionTuples[rowIdx][srcIdx]
+					if w, ok := e.(*expression.Wrapper); ok {
+						e = w.Unwrap()
+					}
+					if cdv, ok := e.(*sql.ColumnDefaultValue); ok {
+						if cdv == nil {
+							return nil
+						}
+						if cdv.Expr != nil {
+							return cdv.Expr.Type(ctx)
+						}
+						return cdv.Type(ctx)
+					}
+					if e != nil {
+						return e.Type(ctx)
+					}
+				}
+				return nil
+			}
+			if srcIdx >= 0 && srcIdx < len(i.sourceSchema) {
+				return i.sourceSchema[srcIdx].Type
+			}
+			return nil
+		}
+		if cdv, ok := expr.(*sql.ColumnDefaultValue); ok {
+			if cdv == nil {
+				return nil
+			}
+			if cdv.Expr != nil {
+				return cdv.Expr.Type(ctx)
+			}
+			return cdv.Type(ctx)
+		}
+		if expr != nil {
+			return expr.Type(ctx)
+		}
+		return nil
+	}
+	if i.sourceValues != nil {
+		if rowIdx >= 0 && rowIdx < len(i.sourceValues.ExpressionTuples) &&
+			colIdx >= 0 && colIdx < len(i.sourceValues.ExpressionTuples[rowIdx]) {
+			e := i.sourceValues.ExpressionTuples[rowIdx][colIdx]
+			if e != nil {
+				return e.Type(ctx)
+			}
+		}
+		return nil
+	}
+	if colIdx >= 0 && colIdx < len(i.sourceSchema) {
+		return i.sourceSchema[colIdx].Type
+	}
+	return nil
 }
 
 func (i *insertIter) Next(ctx *sql.Context) (returnRow sql.Row, returnErr error) {
@@ -259,6 +355,15 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 			var cErr error
 			if typ, ok := col.Type.(sql.RoundingNumberType); ok {
 				converted, inRange, cErr = typ.ConvertRound(ctx, val)
+			} else if types.IsText(col.Type) {
+				srcType := i.sourceTypeAt(ctx, idx)
+				_, isTime := val.(time.Time)
+				_, isTS := val.(types.Timespan)
+				if srcType != nil && ((types.IsTime(srcType) && isTime) || (types.IsTimespan(srcType) && isTS)) {
+					converted, inRange, cErr = types.TypeAwareConversion(ctxWithColumnInfo, val, srcType, col.Type)
+				} else {
+					converted, inRange, cErr = col.Type.Convert(ctxWithColumnInfo, val)
+				}
 			} else {
 				converted, inRange, cErr = col.Type.Convert(ctxWithColumnInfo, val)
 			}

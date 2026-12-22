@@ -329,6 +329,15 @@ func writeMarshalledValue(writer io.Writer, val interface{}) error {
 		writer.Write([]byte(val.Format(sql.DatetimeLayoutNoTrim)))
 		writer.Write([]byte{'"'})
 		return nil
+	case Timespan:
+		formatted, err := TimeMaxPrecision.ToString(val)
+		if err != nil {
+			return err
+		}
+		writer.Write([]byte{'"'})
+		writer.Write([]byte(formatted))
+		writer.Write([]byte{'"'})
+		return nil
 	case *apd.Decimal:
 		writer.Write([]byte(val.Text('f')))
 		return nil

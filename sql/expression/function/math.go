@@ -792,6 +792,12 @@ func (c *Crc32) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		} else {
 			bytes = []byte{0}
 		}
+	case time.Time, types.Timespan:
+		s, _, err := types.TypeAwareConversion(ctx, arg, c.Child.Type(ctx), types.LongText)
+		if err != nil {
+			return nil, err
+		}
+		bytes = []byte(s.(string))
 	default:
 		return nil, sql.ErrInvalidArgumentDetails.New("crc32", fmt.Sprint(arg))
 	}

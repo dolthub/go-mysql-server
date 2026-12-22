@@ -102,25 +102,13 @@ func (j JSONObject) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			return nil, err
 		}
 		if i%2 == 0 {
-			// TODO: update type-aware implementation for datetime types
-			//  This is a placeholder implementation for existing tests
-			switch typ := expr.Type(ctx).(type) {
-			case sql.DatetimeType:
-				str, err := typ.SQL(ctx, nil, val)
-				if err != nil {
-					return nil, err
-				}
-				key = str.ToString()
-			default:
-				// TODO: this should probably use TypeAwareConversion
-				val, _, err = types.LongText.Convert(ctx, val)
-				if err != nil {
-					return nil, err
-				}
-				key, _, err = sql.Unwrap[string](ctx, val)
-				if err != nil {
-					return nil, err
-				}
+			val, _, err = types.TypeAwareConversion(ctx, val, expr.Type(ctx), types.LongText)
+			if err != nil {
+				return nil, err
+			}
+			key, _, err = sql.Unwrap[string](ctx, val)
+			if err != nil {
+				return nil, err
 			}
 		} else {
 			val, err = sql.UnwrapAny(ctx, val)
@@ -129,6 +117,11 @@ func (j JSONObject) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			}
 			if json, ok := val.(sql.JSONWrapper); ok {
 				val, err = json.ToInterface(ctx)
+				if err != nil {
+					return nil, err
+				}
+			} else {
+				val, err = types.FormatTemporalForJSON(val, expr.Type(ctx))
 				if err != nil {
 					return nil, err
 				}

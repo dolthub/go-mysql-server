@@ -85,6 +85,8 @@ type TimeType interface {
 
 	// Precision returns the specified precision for this TimeType instance
 	Precision() int
+	// ToFloat64 converts the given Timespan to its numeric float64 representation ([-]HHMMSS.ffffff)
+	ToFloat64(Timespan) (float64, error)
 	// ToString converts the given valid Timespan to its string representation
 	ToString(Timespan) (string, error)
 }
@@ -794,6 +796,18 @@ func (_ TimespanType_) MicrosecondsToTimespan(v int64) Timespan {
 // Precision implements the TimeType interface.
 func (t TimespanType_) Precision() int {
 	return t.precision
+}
+
+// ToFloat64 implements the TimeType interface.
+func (t TimespanType_) ToFloat64(val Timespan) (float64, error) {
+	isNeg, hours, mins, secs, micros := val.timespanToUnits()
+	whole := int64(hours)*100_00 + int64(mins)*100 + int64(secs)
+	m := int64(micros)
+	if isNeg {
+		whole = -whole
+		m = -m
+	}
+	return float64(whole) + float64(m)/1e6, nil
 }
 
 // ToString implements the sql.TimeType interface.

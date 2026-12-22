@@ -85,7 +85,7 @@ func (s *Substring) Eval(
 		return nil, err
 	}
 
-	str, _, err = types.LongText.Convert(ctx, str)
+	str, _, err = types.TypeAwareConversion(ctx, str, s.Str.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +231,7 @@ func (s *SubstringIndex) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 	if ex == nil || err != nil {
 		return nil, err
 	}
-	ex, _, err = types.LongText.Convert(ctx, ex)
+	ex, _, err = types.TypeAwareConversion(ctx, ex, s.str.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (s *SubstringIndex) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 	if ex == nil || err != nil {
 		return nil, err
 	}
-	ex, _, err = types.LongText.Convert(ctx, ex)
+	ex, _, err = types.TypeAwareConversion(ctx, ex, s.delim.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +373,7 @@ func (l Left) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if str == nil {
 		return nil, nil
 	}
-	s, _, err := types.ConvertToString(ctx, str, types.LongText, nil)
+	s, _, err := types.ConvertToCollatedString(ctx, str, l.str.Type(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +469,7 @@ func (r Right) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if str == nil {
 		return nil, nil
 	}
-	s, _, err := types.ConvertToString(ctx, str, types.LongText, nil)
+	s, _, err := types.ConvertToCollatedString(ctx, str, r.str.Type(ctx))
 	if err != nil {
 		return nil, err
 	}

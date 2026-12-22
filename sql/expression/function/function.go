@@ -126,7 +126,7 @@ func evalString(ctx *sql.Context, expr sql.Expression, row sql.Row, targetCollat
 	if err != nil || v == nil {
 		return "", false, err
 	}
-	c, _, err := types.LongText.Convert(ctx, v)
+	c, _, err := types.TypeAwareConversion(ctx, v, expr.Type(ctx), types.LongText)
 	if err != nil {
 		return "", false, err
 	}

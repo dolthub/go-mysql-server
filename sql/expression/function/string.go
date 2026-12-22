@@ -238,16 +238,12 @@ func (h *Hex) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 		return "0", nil
 
-	case time.Time:
-		s, err := formatDate("%Y-%m-%d %H:%i:%s", val)
-
+	case time.Time, types.Timespan:
+		s, _, err := types.TypeAwareConversion(ctx, val, h.Child.Type(ctx), types.LongText)
 		if err != nil {
 			return nil, err
 		}
-
-		s += fractionOfSecString(val)
-
-		return hexForString(s), nil
+		return hexForString(s.(string)), nil
 
 	case []byte, sql.BytesWrapper:
 		b, _, err := sql.Unwrap[[]byte](ctx, val)
@@ -354,7 +350,7 @@ func (h *Unhex) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	val, _, err := types.LongText.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, h.Child.Type(ctx), types.LongText)
 
 	if err != nil {
 		return nil, err
@@ -630,7 +626,7 @@ func (q *Quote) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	val, _, err := types.Blob.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, q.Child.Type(ctx), types.Blob)
 	if err != nil {
 		return nil, err
 	}

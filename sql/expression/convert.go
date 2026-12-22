@@ -417,7 +417,7 @@ func convertValue(ctx *sql.Context, val any, castTo string, origType sql.Type, t
 		}
 		return val, nil
 	case ConvertToJSON:
-		val, _, err = types.JSON.Convert(ctx, val)
+		val, _, err = types.TypeAwareConversion(ctx, val, origType, types.JSON)
 		if err != nil {
 			return nil, err
 		}

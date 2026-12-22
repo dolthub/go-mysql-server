@@ -60,7 +60,7 @@ func (s *Soundex) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	v, _, err = types.LongText.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, s.Child.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}

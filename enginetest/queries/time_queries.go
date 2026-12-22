@@ -1438,6 +1438,19 @@ var TemporalScriptTests = []ScriptTest{
 				Expected: []sql.Row{{types.Timespan(45297_000000), types.Timespan(45296_000000), types.Timespan(-3724_000000), types.Timespan(45300_000000)}},
 			},
 			{
+				Query:    "SELECT CONCAT(DATE'2020-02-29', 'x'), CONCAT(TIME'12:34:56', 'x'), CONCAT(TIME'12:34:56.7', 'x'), LENGTH(DATE'2020-02-29'), LENGTH(TIME'12:34:56'), IF(1, DATE'2020-02-29', 'x'), COALESCE(NULL, DATE'2020-02-29', 'x'), SUBSTRING(DATE'2020-02-29', 1, 12), REPLACE(DATE'2020-02-29', '-', '/'), CONCAT_WS(',', DATE'2020-02-29', TIME'12:34:56'), HEX(DATE'2020-02-29'), MD5(DATE'2020-02-29') = MD5('2020-02-29');",
+				Expected: []sql.Row{{"2020-02-29x", "12:34:56x", "12:34:56.7x", int32(10), int32(8), "2020-02-29", "2020-02-29", "2020-02-29", "2020/02/29", "2020-02-29,12:34:56", "323032302D30322D3239", true}},
+			},
+			{
+				Query: "SELECT JSON_OBJECT('a', DATE'2020-02-29'), JSON_ARRAY(TIME'12:34:56'), FLOOR(TIME'12:34:56'), FLOOR(TIME'-01:02:03.5');",
+				Expected: []sql.Row{{
+					types.MustJSON(`{"a": "2020-02-29"}`),
+					types.MustJSON(`["12:34:56.000000"]`),
+					float64(123456),
+					float64(-10204),
+				}},
+			},
+			{
 				Query:       "SELECT DATE'not-a-date';",
 				ExpectedErr: sql.ErrIncorrectValue,
 			},
@@ -1525,6 +1538,13 @@ var TemporalScriptTests = []ScriptTest{
 			"INSERT INTO time_round_ins VALUES (1, TIME'12:34:56.7'), (2, TIME'12:34:56.4'), (3, TIME'-01:02:03.7');",
 			"CREATE TABLE lit_ddl (id INT PRIMARY KEY, d_def INT DEFAULT (DATE'2020-02-29' + 0), d_gen INT GENERATED ALWAYS AS (DATE'2020-02-29' + id) STORED, n INT CHECK (n < DATE'2020-02-29' + 0));",
 			"INSERT INTO lit_ddl (id, n) VALUES (1, 5000);",
+			"CREATE TABLE lit_varchar (id INT PRIMARY KEY, v VARCHAR(40));",
+			"INSERT INTO lit_varchar VALUES (1, DATE'2020-02-29'), (2, TIME'12:34:56'), (3, TIME'12:34:56.78'), (4, TIMESTAMP'2020-02-29 12:34:56');",
+			"CREATE TABLE lit_src (id INT PRIMARY KEY, d DATE, t TIME);",
+			"INSERT INTO lit_src VALUES (10, '2020-02-29', '12:34:56');",
+			"INSERT INTO lit_varchar SELECT 5, d FROM lit_src;",
+			"INSERT INTO lit_varchar SELECT 6, t FROM lit_src;",
+			"UPDATE lit_varchar SET v = DATE'2021-03-15' WHERE id = 4;",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
@@ -1550,6 +1570,21 @@ var TemporalScriptTests = []ScriptTest{
 			{
 				Query:    "SELECT id, d_def, d_gen, n FROM lit_ddl;",
 				Expected: []sql.Row{{1, 20200229, 20200230, 5000}},
+			},
+			{
+				Query: "SELECT id, v FROM lit_varchar ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020-02-29"},
+					{2, "12:34:56"},
+					{3, "12:34:56.78"},
+					{4, "2021-03-15"},
+					{5, "2020-02-29"},
+					{6, "12:34:56"},
+				},
+			},
+			{
+				Query:    "SELECT GROUP_CONCAT(DATE'2020-02-29'), GROUP_CONCAT(TIME'12:34:56') FROM lit_src;",
+				Expected: []sql.Row{{"2020-02-29", "12:34:56"}},
 			},
 			{
 				Query:       "INSERT INTO lit_ddl (id, n) VALUES (2, 20200229);",
@@ -1580,12 +1615,166 @@ var TemporalScriptTests = []ScriptTest{
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
-				Query:    "SELECT CAST(DATE'0000-00-00' AS CHAR), CAST(TIMESTAMP'0000-00-00 00:00:00' AS CHAR);",
-				Expected: []sql.Row{{"0000-00-00", "0000-00-00 00:00:00"}},
+				Query:    "SELECT CAST(DATE'0000-00-00' AS CHAR), CAST(TIMESTAMP'0000-00-00 00:00:00' AS CHAR), DATE'2020-01-00', DATE'2020-00-01', DATE'2020-00-00', TIMESTAMP'2020-01-00 12:34:56';",
+				Expected: []sql.Row{{"0000-00-00", "0000-00-00 00:00:00", "2020-01-00", "2020-00-01", "2020-00-00", "2020-01-00 12:34:56"}},
+			},
+			{
+				Query:       "SELECT DATE'2020-02-30';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:    "SET SESSION sql_mode = 'NO_ZERO_IN_DATE';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "SELECT DATE'2020-01-00';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:    "SET SESSION sql_mode = 'ALLOW_INVALID_DATES';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT DATE'2020-02-30', DATE'2020-04-31', TIMESTAMP'2020-02-30 12:34:56', DATE'2020-01-00';",
+				Expected: []sql.Row{{"2020-02-30", "2020-04-31", "2020-02-30 12:34:56", "2020-01-00"}},
+			},
+			{
+				Query:       "SELECT DATE'2020-02-32';",
+				ExpectedErr: sql.ErrIncorrectValue,
+			},
+			{
+				Query:       "SELECT DATE'2020-13-01';",
+				ExpectedErr: sql.ErrIncorrectValue,
 			},
 			{
 				Query:    "SET SESSION sql_mode = DEFAULT;",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
+		Name:    "DATE, DATETIME, and TIME text conversions",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE str_temporal (id INT PRIMARY KEY, n INT, d DATE, dt DATETIME, dt3 DATETIME(3), t TIME, t3 TIME(3), s VARCHAR(10));",
+			"INSERT INTO str_temporal VALUES (1, -5, '2020-02-29', '2020-02-29 12:34:56', '2020-02-29 12:34:56.789', '12:34:56', '12:34:56.789', 'x'), (2, 7, '0001-01-01', '9999-12-31 23:59:59', '9999-12-31 23:59:59.001', '-01:02:03', '-01:02:03.456', 'y');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, CONCAT(s, d), CONCAT_WS(',', s, d), LENGTH(d), REPLACE(d, '-', '/'), LPAD(d, 12, '*'), RPAD(d, 12, '*') FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "x2020-02-29", "x,2020-02-29", int32(10), "2020/02/29", "**2020-02-29", "2020-02-29**"},
+					{2, "y0001-01-01", "y,0001-01-01", int32(10), "0001/01/01", "**0001-01-01", "0001-01-01**"},
+				},
+			},
+			{
+				Query: "SELECT id, CONCAT(s, dt3), CONCAT(s, t), CONCAT(s, t3), LENGTH(dt3), LENGTH(t), LENGTH(t3) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "x2020-02-29 12:34:56.789", "x12:34:56", "x12:34:56.789", int32(23), int32(8), int32(12)},
+					{2, "y9999-12-31 23:59:59.001", "y-01:02:03", "y-01:02:03.456", int32(23), int32(9), int32(13)},
+				},
+			},
+			{
+				Query: "SELECT id, COALESCE(d, n), IFNULL(d, n), IF(id > 0, d, n), COALESCE(t, n), IFNULL(t, n), IF(id > 0, t, n) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020-02-29", "2020-02-29", "2020-02-29", "12:34:56", "12:34:56", "12:34:56"},
+					{2, "0001-01-01", "0001-01-01", "0001-01-01", "-01:02:03", "-01:02:03", "-01:02:03"},
+				},
+			},
+			{
+				Query: "SELECT GROUP_CONCAT(d ORDER BY id), GROUP_CONCAT(t ORDER BY id), GROUP_CONCAT(dt3 ORDER BY id), GROUP_CONCAT(t3 ORDER BY id) FROM str_temporal;",
+				Expected: []sql.Row{
+					{"2020-02-29,0001-01-01", "12:34:56,-01:02:03", "2020-02-29 12:34:56.789,9999-12-31 23:59:59.001", "12:34:56.789,-01:02:03.456"},
+				},
+			},
+			{
+				Query: "SELECT id, CONCAT(DATE(dt), 'z'), CONCAT(DATE_ADD(d, INTERVAL 1 DAY), 'z'), CONCAT('a', CAST('2020-02-29' AS DATE)) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020-02-29z", "2020-03-01z", "a2020-02-29"},
+					{2, "9999-12-31z", "0001-01-02z", "a2020-02-29"},
+				},
+			},
+			{
+				Query: "SELECT id, LEFT(d, 4), LEFT(d, 15), RIGHT(d, 4), SUBSTRING(d, 6), SUBSTRING_INDEX(d, '-', 2), REVERSE(d), REPEAT(d, 2), LOCATE('02', d), INSTR(d, '29'), TRIM(LEADING '20' FROM d) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020", "2020-02-29", "2-29", "02-29", "2020-02", "92-20-0202", "2020-02-292020-02-29", int64(2), int64(9), "-02-29"},
+					{2, "0001", "0001-01-01", "1-01", "01-01", "0001-01", "10-10-1000", "0001-01-010001-01-01", int64(0), int64(0), "0001-01-01"},
+				},
+			},
+			{
+				Query: "SELECT id, CASE WHEN id = 1 THEN d ELSE 'x' END, CASE WHEN id = 1 THEN d ELSE 1 END, CASE WHEN id = 1 THEN t ELSE 'x' END, CASE WHEN id = 1 THEN t ELSE 1 END, ELT(1, d, 'x'), ELT(1, t, 'x') FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020-02-29", "2020-02-29", "12:34:56", "12:34:56", "2020-02-29", "12:34:56"},
+					{2, "x", "1", "x", "1", "0001-01-01", "-01:02:03"},
+				},
+			},
+			{
+				Query: "SELECT id, FIELD(d, '2020-02-29', '0001-01-01'), FIELD(d, '2020-02-29 00:00:00'), FIELD(d, 20200229, 10101), FIELD(t, '12:34:56', '-01:02:03'), FIELD(t, 123456, -10203), FIELD(t3, 123456.789, -10203.456), FIELD(d, '2020-02-29', 20200229) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, int64(1), int64(0), int64(1), int64(1), int64(1), int64(1), int64(2)},
+					{2, int64(2), int64(0), int64(2), int64(2), int64(2), int64(2), int64(0)},
+				},
+			},
+			{
+				Query:    "SELECT INSERT(d, 5, 3, '-XX'), HEX(d), HEX(t), QUOTE(d), QUOTE(t), d LIKE '2020-02-29', d LIKE '%00:00:00%', t LIKE '12:34:%', MD5(d) = MD5('2020-02-29'), SHA1(d) = SHA1('2020-02-29'), SHA2(d, 256) = SHA2('2020-02-29', 256), CRC32(d) = CRC32('2020-02-29'), TO_BASE64(d) = TO_BASE64('2020-02-29'), STRCMP(d, '2020-02-29') FROM str_temporal WHERE id = 1;",
+				Expected: []sql.Row{{"2020-XX-29", "323032302D30322D3239", "31323A33343A3536", "'2020-02-29'", "'12:34:56'", true, false, true, true, true, true, true, true, int8(0)}},
+			},
+			{
+				Query: "SELECT id, GREATEST(d, -5), LEAST(d, -5), GREATEST(d, 20200228), LEAST(d, 20200228), GREATEST(t, 0), LEAST(t, 0), GREATEST(d, 9), LEAST(d, 9) FROM str_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020-02-29", "-5", "2020-02-29", "2020-02-28", "12:34:56", "0", "2020-02-29", "2020-02-29"},
+					{2, "0001-01-01", "-5", "2020-02-28", "0001-01-01", "0", "-01:02:03", "0001-01-01", "0001-01-01"},
+				},
+			},
+		},
+	},
+	{
+		Name:    "DATE, DATETIME, and TIME JSON conversions",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE json_temporal (id INT PRIMARY KEY, d DATE, dt DATETIME, dt3 DATETIME(3), t TIME, t3 TIME(3));",
+			"INSERT INTO json_temporal VALUES (1, '2020-02-29', '2020-02-29 12:34:56', '2020-02-29 12:34:56.789', '12:34:56', '12:34:56.789'), (2, '0001-01-01', '9999-12-31 23:59:59', '9999-12-31 23:59:59.001', '-01:02:03', '-01:02:03.456');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT JSON_ARRAYAGG(d), JSON_ARRAYAGG(dt), JSON_ARRAYAGG(t), JSON_OBJECTAGG(d, t) FROM json_temporal;",
+				Expected: []sql.Row{
+					{
+						types.MustJSON(`["2020-02-29", "0001-01-01"]`),
+						types.MustJSON(`["2020-02-29 12:34:56.000000", "9999-12-31 23:59:59.000000"]`),
+						types.MustJSON(`["12:34:56.000000", "-01:02:03.000000"]`),
+						types.MustJSON(`{"0001-01-01": "-01:02:03.000000", "2020-02-29": "12:34:56.000000"}`),
+					},
+				},
+			},
+			{
+				Query: "SELECT id, JSON_ARRAY(d), JSON_OBJECT('k', d), JSON_ARRAY(t), JSON_OBJECT('k', t), CAST(d AS JSON), CAST(t AS JSON) FROM json_temporal ORDER BY id;",
+				Expected: []sql.Row{
+					{
+						1,
+						types.MustJSON(`["2020-02-29"]`),
+						types.MustJSON(`{"k": "2020-02-29"}`),
+						types.MustJSON(`["12:34:56.000000"]`),
+						types.MustJSON(`{"k": "12:34:56.000000"}`),
+						types.MustJSON(`"2020-02-29"`),
+						types.MustJSON(`"12:34:56.000000"`),
+					},
+					{
+						2,
+						types.MustJSON(`["0001-01-01"]`),
+						types.MustJSON(`{"k": "0001-01-01"}`),
+						types.MustJSON(`["-01:02:03.000000"]`),
+						types.MustJSON(`{"k": "-01:02:03.000000"}`),
+						types.MustJSON(`"0001-01-01"`),
+						types.MustJSON(`"-01:02:03.000000"`),
+					},
+				},
+			},
+			{
+				Query: "SELECT JSON_SET('{}', '$.d', d, '$.dt', dt, '$.dt3', dt3, '$.t', t, '$.t3', t3) FROM json_temporal WHERE id = 1;",
+				Expected: []sql.Row{
+					{types.MustJSON(`{"d": "2020-02-29", "dt": "2020-02-29 12:34:56.000000", "dt3": "2020-02-29 12:34:56.789000", "t": "12:34:56.000000", "t3": "12:34:56.789000"}`)},
+				},
 			},
 		},
 	},

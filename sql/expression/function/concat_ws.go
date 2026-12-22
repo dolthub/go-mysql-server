@@ -110,7 +110,7 @@ func (f *ConcatWithSeparator) Eval(ctx *sql.Context, row sql.Row) (interface{}, 
 			continue
 		}
 
-		val, _, err = types.LongText.Convert(ctx, val)
+		val, _, err = types.TypeAwareConversion(ctx, val, arg.Type(ctx), types.LongText)
 		if err != nil {
 			return nil, err
 		}

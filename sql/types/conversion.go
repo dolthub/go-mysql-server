@@ -813,6 +813,12 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 			val, err = dtType.ToDecimal(timeVal)
 		case IsText(convType):
 			val, err = dtType.ToString(timeVal)
+		case IsJSON(convType):
+			formatted, ferr := FormatTemporalForJSON(timeVal, origType)
+			if ferr != nil {
+				return nil, sql.InRange, ferr
+			}
+			return JSONDocument{Val: formatted}, sql.InRange, nil
 		}
 		if err != nil {
 			return nil, sql.InRange, err
@@ -827,8 +833,16 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 			return nil, sql.InRange, sql.ErrInvalidType.New(val)
 		}
 		switch {
+		case IsFloat(convType):
+			val, err = timeType.ToFloat64(timeVal)
 		case IsText(convType):
 			val, err = timeType.ToString(timeVal)
+		case IsJSON(convType):
+			formatted, ferr := FormatTemporalForJSON(timeVal, origType)
+			if ferr != nil {
+				return nil, sql.InRange, ferr
+			}
+			return JSONDocument{Val: formatted}, sql.InRange, nil
 		}
 		if err != nil {
 			return nil, sql.InRange, err
@@ -836,6 +850,29 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 	}
 
 	return convType.Convert(ctx, val)
+}
+
+// FormatTemporalForJSON formats DATE, DATETIME, TIMESTAMP, and TIME values to
+// their MySQL JSON string representations, leaving other values unchanged.
+func FormatTemporalForJSON(val any, origType sql.Type) (any, error) {
+	if val == nil {
+		return nil, nil
+	}
+	switch {
+	case IsDateType(origType):
+		if tm, ok := val.(time.Time); ok {
+			return Date.ToString(tm)
+		}
+	case IsTime(origType):
+		if tm, ok := val.(time.Time); ok {
+			return DatetimeMaxPrecision.ToString(tm)
+		}
+	case IsTimespan(origType):
+		if ts, ok := val.(Timespan); ok {
+			return TimeMaxPrecision.ToString(ts)
+		}
+	}
+	return val, nil
 }
 
 // ConvertOrTruncate converts the value |i| to type |t| and returns the converted value; if the value does not convert
