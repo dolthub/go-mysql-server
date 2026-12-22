@@ -148,9 +148,14 @@ func convertPrivilegeLevel(privLevel ast.PrivilegeLevel) plan.PrivilegeLevel {
 	}
 }
 
+// buildAuthenticatedUser returns the account that |user| names, with an omitted
+// host resolved to "%", and its authentication.
 func (b *Builder) buildAuthenticatedUser(user ast.AccountWithAuth) plan.AuthenticatedUser {
 	authUser := plan.AuthenticatedUser{
 		UserName: convertAccountName(user.AccountName)[0],
+	}
+	if authUser.Host == "" {
+		authUser.Host = "%"
 	}
 	if user.Auth1 != nil {
 		authUser.Identity = user.Auth1.Identity
