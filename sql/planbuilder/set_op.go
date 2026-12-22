@@ -253,9 +253,6 @@ type columnConversion struct {
 	length int
 	// scale is the DECIMAL scale passed to buildConvert.
 	scale int
-	// integersAsDecimal is set when a DECIMAL target only exists to hold mixed
-	// sign integers. Unlike a real DECIMAL, it joins with a float as DOUBLE.
-	integersAsDecimal bool
 }
 
 // joinSetOpColumns joins the column types across every operand of |root|. It
@@ -298,9 +295,6 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 	for i := range schema {
 		colType := schema[i].Type
 		conv := &cols[i]
-		if types.IsDecimal(colType) {
-			conv.integersAsDecimal = false
-		}
 		if conv.target.Equals(colType) {
 			continue
 		}
@@ -327,15 +321,10 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 			*conv = c
 			continue
 		}
-		target := conv.target
-		if conv.integersAsDecimal && types.IsDecimal(target) && types.IsFloat(colType) {
-			target = types.Int64
-		}
-		c, err := joinSetOpType(ctx, target, colType)
+		c, err := joinSetOpType(ctx, conv.target, colType)
 		if err != nil {
 			return err
 		}
-		c.integersAsDecimal = c.integersAsDecimal || conv.integersAsDecimal
 		*conv = c
 	}
 	return nil
@@ -404,31 +393,29 @@ func joinSetOpType(ctx *sql.Context, l, r sql.Type) (columnConversion, error) {
 	kind := expression.GetConvertToType(l, r)
 	hasFloat := types.IsFloat(l) || types.IsFloat(r)
 
-	integersAsDecimal := kind == expression.ConvertToSigned && isMixedSignBigintUnsigned(l, r)
-	if integersAsDecimal {
+	if kind == expression.ConvertToSigned && isMixedSignBigintUnsigned(l, r) {
 		// CAST AS SIGNED would wrap BIGINT UNSIGNED values above MaxInt64 (e.g.
 		// 18446744073709551615 becomes -1). MySQL combines BIGINT UNSIGNED with
 		// a signed integer as DECIMAL(20,0), which holds both ranges.
 		kind = expression.ConvertToDecimal
 	}
 
-	if kind == expression.ConvertToChar && types.IsNumber(l) && types.IsNumber(r) && hasFloat {
-		// Combine floats with other numbers as DOUBLE instead of strings.
-		// DECIMAL and float stay DECIMAL because SUM of integers returns float.
+	if hasFloat && types.IsNumber(l) && types.IsNumber(r) {
+		// As in MySQL, a float joins any other number as DOUBLE. A DECIMAL would turn doubles
+		// outside its range into 0.
 		return columnConversion{target: types.Float64, kind: expression.ConvertToDouble}, nil
 	}
-	if kind == expression.ConvertToDecimal && !hasFloat {
+	if kind == expression.ConvertToDecimal {
 		// Align both sides to one scale so equal values like 5 and 5.00 match.
 		dt, err := types.JoinDecimal(ctx, l, r)
 		if err != nil {
 			return columnConversion{}, err
 		}
 		return columnConversion{
-			target:            dt,
-			kind:              kind,
-			length:            int(dt.Precision()),
-			scale:             int(dt.Scale()),
-			integersAsDecimal: integersAsDecimal,
+			target: dt,
+			kind:   kind,
+			length: int(dt.Precision()),
+			scale:  int(dt.Scale()),
 		}, nil
 	}
 	joined, err := expression.CreateConvertType(kind, 0, 0)
