@@ -7,7 +7,7 @@ require (
 	github.com/dolthub/go-icu-regex v0.0.0-20261215145740-ba906af35fe7
 	github.com/dolthub/jsonpath v0.0.2-0.20261106005357-131d88a5ca62
 	github.com/dolthub/sqllogictest/go v0.0.0-20240618184124-ca47f9354216
-	github.com/dolthub/vitess v0.0.0-20261217000049-fab100f61921
+	github.com/dolthub/vitess v0.0.0-20261222010247-eab89c3d1bb0
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/gocraft/dbr/v2 v2.7.2
 	github.com/google/uuid v1.6.0

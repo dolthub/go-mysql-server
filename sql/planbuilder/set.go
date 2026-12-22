@@ -307,7 +307,9 @@ func (b *Builder) simplifySetExpr(name *ast.ColName, varScope ast.SetScope, val 
 	// can |val| be nested?
 	switch val := val.(type) {
 	case *ast.SQLVal:
-		if val.Type != ast.StrVal {
+		switch val.Type {
+		case ast.StrVal, ast.DateVal, ast.TimeVal, ast.TimestampVal:
+		default:
 			return nil, false
 		}
 		e := expression.NewLiteral(string(val.Val), types.Text)
