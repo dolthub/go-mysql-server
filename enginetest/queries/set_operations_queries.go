@@ -413,7 +413,8 @@ var SetOperationsScriptTests = []ScriptTest{
 				ExpectedErrStr: "Expression #2 of ORDER BY contains aggregate function and applies to a UNION, EXCEPT or INTERSECT",
 			},
 			{
-				Query: "select i, sum(i) over () as s from t1 union all select i, sum(i) over () as s from t2 order by s, i;",
+				Query:           "select i, sum(i) over () as s from t1 union all select i, sum(i) over () as s from t2 order by s, i;",
+				ExpectedColumns: sql.Schema{{Name: "i", Type: types.Int32}, {Name: "s", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
 					{1, "4"},
 					{3, "4"},
@@ -423,7 +424,8 @@ var SetOperationsScriptTests = []ScriptTest{
 				},
 			},
 			{
-				Query: "select i, sum(i) over () as s from t1 union all select i, sum(i) over () as s from t2 order by 2, 1;",
+				Query:           "select i, sum(i) over () as s from t1 union all select i, sum(i) over () as s from t2 order by 2, 1;",
+				ExpectedColumns: sql.Schema{{Name: "i", Type: types.Int32}, {Name: "s", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
 					{1, "4"},
 					{3, "4"},
