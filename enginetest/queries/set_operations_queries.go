@@ -986,6 +986,8 @@ select * from t1 except (
 		SetUpScript: []string{
 			"CREATE TABLE setop_nums (id INT PRIMARY KEY, m MEDIUMINT, i64 BIGINT, u64 BIGINT UNSIGNED, d DECIMAL(6,2), d1 DECIMAL(2,1), d2 DECIMAL(4,1), d3 DECIMAL(6,3), f FLOAT, e DOUBLE, y YEAR, b BIT(8));",
 			"INSERT INTO setop_nums VALUES (-1, -1, -9223372036854775808, 18446744073709551615, -1.00, -1.0, 1.0, 1.000, 1, 1, 2001, b'00000001'), (2, 2, 2, 2, 2.50, 2.5, 2.5, 2.500, 2.5, 2.5, 2002, b'00000010'), (5, 5, 5, 5, 5.00, 5.0, 5.0, 5.000, 5, 5, 2005, b'00000101'), (10, 10, 10, 10, 10.00, 1.0, 5.0, 5.000, 5, 10, 2010, b'00001010');",
+			"CREATE TABLE setop_totals (total DECIMAL(32,0), small DECIMAL(6,4));",
+			"INSERT INTO setop_totals VALUES (7, 0.0001);",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
@@ -1183,6 +1185,61 @@ select * from t1 except (
 				Query:           "SELECT SUM(m) FROM setop_nums UNION ALL SELECT e * 1e300 FROM setop_nums WHERE id = 2 ORDER BY 1;",
 				ExpectedColumns: sql.Schema{{Name: "SUM(m)", Type: types.Float64}},
 				Expected:        []sql.Row{{16.0}, {2.5e300}},
+			},
+			{
+				// SUM of a DECIMAL column joined with a DOUBLE must convert its runtime decimal value to DOUBLE.
+				Query:           "SELECT SUM(d) AS x FROM setop_nums UNION ALL SELECT e FROM setop_nums WHERE id = 2 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.Float64}},
+				Expected:        []sql.Row{{2.5}, {16.5}},
+			},
+			{
+				Query:           "SELECT SUM(d) AS x FROM setop_nums UNION SELECT 16.5e0;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.Float64}},
+				Expected:        []sql.Row{{16.5}},
+			},
+			{
+				// SUM joined with a column whose DECIMAL type equals SUM's inferred type still converts the SUM operand.
+				Query:           "SELECT SUM(id) AS x FROM setop_nums UNION ALL SELECT total FROM setop_totals ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"16"}},
+			},
+			{
+				Query:           "SELECT total AS x FROM setop_totals UNION ALL SELECT SUM(id) FROM setop_nums ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"16"}},
+			},
+			{
+				Query:           "SELECT AVG(id) AS x FROM setop_nums UNION ALL SELECT d FROM setop_nums WHERE id = 2 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.MustCreateColumnDecimalType(14, 4)}},
+				Expected:        []sql.Row{{"2.5000"}, {"4.0000"}},
+			},
+			{
+				Query:           "SELECT (SELECT SUM(d) FROM setop_nums) AS x UNION ALL SELECT d FROM setop_nums WHERE id = 2 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.MustCreateColumnDecimalType(28, 2)}},
+				Expected:        []sql.Row{{"2.50"}, {"16.50"}},
+			},
+			{
+				Query:           "SELECT SUM(s) AS x FROM (SELECT SUM(d) AS s FROM setop_nums GROUP BY id) t UNION ALL SELECT d FROM setop_nums WHERE id = 2 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.MustCreateColumnDecimalType(50, 2)}},
+				Expected:        []sql.Row{{"2.50"}, {"16.50"}},
+			},
+			{
+				// Derived table over SUM UNION DECIMAL sees the converted DECIMAL scope type.
+				Query:           "SELECT x FROM (SELECT SUM(id) AS x FROM setop_nums UNION ALL SELECT d FROM setop_nums WHERE id = 2) t ORDER BY x;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.MustCreateColumnDecimalType(34, 2)}},
+				Expected:        []sql.Row{{"2.50"}, {"16.00"}},
+			},
+			{
+				// Compound expressions over SUM stay DOUBLE (matching standalone SELECT) and do not truncate quotients.
+				Query:           "SELECT 1 / SUM(small) AS x FROM setop_totals UNION ALL SELECT 1.0 ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.Float64}},
+				Expected:        []sql.Row{{1.0}, {10000.0}},
+			},
+			{
+				// A union of identical SUM columns keeps DOUBLE, matching standalone SELECT SUM(...).
+				Query:           "SELECT SUM(id) AS x FROM setop_nums UNION ALL SELECT SUM(id) FROM setop_nums;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.Float64}},
+				Expected:        []sql.Row{{16.0}, {16.0}},
 			},
 			{
 				Query:           "SELECT 1 UNION SELECT 1.0 UNION SELECT 'x' ORDER BY 1;",

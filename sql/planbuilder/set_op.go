@@ -57,6 +57,11 @@ func (b *Builder) buildSetOp(inScope *scope, u *ast.SetOp) *scope {
 		if err != nil {
 			b.handleErr(err)
 		}
+		for i, conv := range conversions {
+			if conv.kind != "" && types.IsDecimal(conv.target) {
+				outScope.cols[i].typ = conv.target
+			}
+		}
 	}
 	return outScope
 }
@@ -247,6 +252,9 @@ func (b *Builder) mergeSetOpScopeColumns(left, right []scopeColumn, tabId sql.Ta
 type columnConversion struct {
 	// target is the joined column type across visited operands.
 	target sql.Type
+	// schemaType is the first operand's declared schema type, used to detect
+	// when operands disagree in schema even if their inferred target matches.
+	schemaType sql.Type
 	// kind is the conversion kind passed to buildConvert, or empty when no
 	// conversion is needed.
 	kind string
@@ -280,11 +288,15 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 		return joinSetOpNode(ctx, setOp.Right(), conversions, hasDiff)
 	}
 
+	schema := node.Schema(ctx)
 	colTypes := setOpOperandTypes(ctx, node)
 	if *conversions == nil {
 		*conversions = make([]columnConversion, len(colTypes))
 		for i := range colTypes {
-			(*conversions)[i].target = colTypes[i]
+			(*conversions)[i] = columnConversion{
+				target:     colTypes[i],
+				schemaType: schema[i].Type,
+			}
 		}
 		return nil
 	}
@@ -295,7 +307,7 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 	cols := *conversions
 	for i, colType := range colTypes {
 		conv := &cols[i]
-		if conv.target.Equals(colType) {
+		if conv.target.Equals(colType) && (conv.kind != "" || conv.schemaType.Equals(schema[i].Type)) {
 			continue
 		}
 		*hasDiff = true
@@ -308,6 +320,7 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 				}
 				// Preserve the narrower non-NULL target in case another operand widens it.
 				c.target = conv.target
+				c.schemaType = conv.schemaType
 				*conv = c
 			}
 			continue
@@ -318,6 +331,7 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 				return err
 			}
 			c.target = colType
+			c.schemaType = conv.schemaType
 			*conv = c
 			continue
 		}
@@ -325,15 +339,16 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 		if err != nil {
 			return err
 		}
+		c.schemaType = conv.schemaType
 		*conv = c
 	}
 	return nil
 }
 
 // setOpOperandTypes returns the column types of set operation operand |n| as
-// they join with the other operands. [aggregation.Sum] reports DOUBLE, but
-// MySQL types SUM of an exact numeric argument as DECIMAL, so such columns are
-// returned as DECIMAL to keep their exact values when joined with a DECIMAL.
+// they join with the other operands. [aggregation.Sum] and [aggregation.Avg]
+// report DOUBLE, but MySQL types them as DECIMAL when their argument is exact,
+// so such columns are returned as DECIMAL when joined with other types.
 func setOpOperandTypes(ctx *sql.Context, n sql.Node) []sql.Type {
 	schema := n.Schema(ctx)
 	colTypes := make([]sql.Type, len(schema))
@@ -352,7 +367,7 @@ func setOpOperandTypes(ctx *sql.Context, n sql.Node) []sql.Type {
 		if defs == nil {
 			defs = columnDefinitions(ctx, proj.Child)
 		}
-		if dt, ok := exactSumType(ctx, e, defs); ok {
+		if dt, ok := exactAggregateType(ctx, e, defs, 0); ok {
 			colTypes[i] = dt
 		}
 	}
@@ -411,12 +426,12 @@ func columnDefinitions(ctx *sql.Context, n sql.Node) map[sql.ColumnId]sql.Expres
 	return defs
 }
 
-// exactSumType returns the DECIMAL type MySQL gives |e| when |e| resolves
-// through aliases and column references in |defs| to a SUM of an exact
-// numeric argument.
-func exactSumType(ctx *sql.Context, e sql.Expression, defs map[sql.ColumnId]sql.Expression) (sql.Type, bool) {
+// exactAggregateType returns the DECIMAL type MySQL gives |e| when |e| resolves
+// through aliases, column references in |defs|, and scalar subqueries to a SUM
+// or AVG of an exact numeric argument.
+func exactAggregateType(ctx *sql.Context, e sql.Expression, defs map[sql.ColumnId]sql.Expression, depth int) (sql.Type, bool) {
 	// Bound the walk in case column definitions refer to each other.
-	for range len(defs) + 2 {
+	for ; depth <= len(defs)+2; depth++ {
 		switch ee := e.(type) {
 		case *expression.Alias:
 			e = ee.Child
@@ -426,27 +441,43 @@ func exactSumType(ctx *sql.Context, e sql.Expression, defs map[sql.ColumnId]sql.
 				return nil, false
 			}
 			e = def
+		case *plan.Subquery:
+			colTypes := setOpOperandTypes(ctx, ee.Query)
+			if len(colTypes) != 1 || !types.IsDecimal(colTypes[0]) {
+				return nil, false
+			}
+			return colTypes[0], true
 		case *aggregation.Sum:
-			argType := ee.Child.Type(ctx)
-			if !types.IsNumber(argType) || types.IsFloat(argType) {
-				return nil, false
-			}
-			arg, err := types.JoinDecimal(ctx, argType, argType)
-			if err != nil {
-				return nil, false
-			}
-			// MySQL widens the argument's precision by 22 digits for SUM.
-			precision := min(int(arg.Precision())+22, types.DecimalTypeMaxPrecision)
-			dt, err := types.CreateColumnDecimalType(uint8(precision), arg.Scale())
-			if err != nil {
-				return nil, false
-			}
-			return dt, true
+			return widenAggregateType(ctx, ee.Child, defs, depth+1, 22, 0)
+		case *aggregation.Avg:
+			// MySQL adds div_precision_increment (default 4) to precision and scale for AVG.
+			return widenAggregateType(ctx, ee.Child, defs, depth+1, 4, 4)
 		default:
 			return nil, false
 		}
 	}
 	return nil, false
+}
+
+func widenAggregateType(ctx *sql.Context, child sql.Expression, defs map[sql.ColumnId]sql.Expression, depth, precInc, scaleInc int) (sql.Type, bool) {
+	argType := child.Type(ctx)
+	if types.IsFloat(argType) {
+		var ok bool
+		argType, ok = exactAggregateType(ctx, child, defs, depth)
+		if !ok {
+			return nil, false
+		}
+	} else if !types.IsNumber(argType) {
+		return nil, false
+	}
+	arg, err := types.JoinDecimal(ctx, argType, argType)
+	if err != nil {
+		return nil, false
+	}
+	precision := min(int(arg.Precision())+precInc, types.DecimalTypeMaxPrecision)
+	scale := min(int(arg.Scale())+scaleInc, types.DecimalTypeMaxScale)
+	dt, err := types.CreateColumnDecimalType(uint8(precision), uint8(scale))
+	return dt, err == nil
 }
 
 // convertSetOpOperands wraps each operand of |node| in a projection applying
@@ -465,6 +496,7 @@ func convertSetOpOperands(ctx *sql.Context, f *factory, node sql.Node, conversio
 	}
 
 	schema := node.Schema(ctx)
+	colTypes := setOpOperandTypes(ctx, node)
 	ids := colIdsForRel(ctx, node)
 	exprs := make([]sql.Expression, len(schema))
 	for i := range schema {
@@ -473,9 +505,17 @@ func convertSetOpOperands(ctx *sql.Context, f *factory, node sql.Node, conversio
 		if conv.kind == "" {
 			continue
 		}
-		converted, err := f.buildConvert(ctx, exprs[i], conv.kind, "", conv.length, conv.scale, false, false)
-		if err != nil {
-			return nil, err
+		var converted sql.Expression
+		if conv.kind == expression.ConvertToDouble && !schema[i].Type.Equals(colTypes[i]) {
+			// Bypass buildConvert's same-type elimination: SUM/AVG of DECIMAL report
+			// Float64 in the schema but return *apd.Decimal at runtime.
+			converted = expression.NewConvert(exprs[i], types.Float64, expression.ConvertToDouble)
+		} else {
+			var err error
+			converted, err = f.buildConvert(ctx, exprs[i], conv.kind, "", conv.length, conv.scale, false, false)
+			if err != nil {
+				return nil, err
+			}
 		}
 		exprs[i] = expression.NewAlias(ctx, schema[i].Name, converted)
 	}

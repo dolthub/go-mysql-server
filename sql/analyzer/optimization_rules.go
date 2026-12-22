@@ -46,15 +46,26 @@ func eraseProjection(ctx *sql.Context, a *Analyzer, node sql.Node, scope *plan.S
 		if ok {
 			projSch := project.Schema(ctx)
 			childSch := project.Child.Schema(ctx)
-			if projSch.CaseSensitiveEquals(childSch) && !childSch.CaseSensitiveEquals(memory.DualTableSchema.Schema) {
+			if projSch.CaseSensitiveEquals(childSch) && !childSch.CaseSensitiveEquals(memory.DualTableSchema.Schema) && !hasConvertProjection(project) {
 				a.Log("project erased")
 				return project.Child, transform.NewTree, nil
 			}
-
 		}
 
 		return node, transform.SameTree, nil
 	})
+}
+
+func hasConvertProjection(p *plan.Project) bool {
+	for _, expr := range p.Projections {
+		if alias, ok := expr.(*expression.Alias); ok {
+			expr = alias.Child
+		}
+		if _, ok := expr.(*expression.Convert); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func flattenDistinct(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope, sel RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
