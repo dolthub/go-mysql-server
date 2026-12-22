@@ -2798,11 +2798,15 @@ func TestViews(t *testing.T, harness Harness) {
 	}
 
 	t.Run("qualified view with no database selected", func(t *testing.T) {
+		// A server engine runs every query on its latest connection, so this uses its own engine.
+		e := MustNewEngine(t, harness)
+		defer e.Close()
 		ctx := NewContext(harness)
+		RunQueryWithContext(t, e, harness, ctx, "CREATE VIEW mydb.nodb_view AS SELECT * FROM myview WHERE i = 1")
 		ctx.SetCurrentDatabase("")
 		defer ctx.SetCurrentDatabase("mydb")
 		require.NoError(t, CreateNewConnectionForServerEngine(ctx, e))
-		TestQueryWithContext(t, ctx, e, harness, "select * from mydb.myview2", []sql.Row{{int64(1), "first row"}}, nil, nil, nil)
+		TestQueryWithContext(t, ctx, e, harness, "select * from mydb.nodb_view", []sql.Row{{int64(1), "first row"}}, nil, nil, nil)
 	})
 
 	// Views with non-standard select statements
