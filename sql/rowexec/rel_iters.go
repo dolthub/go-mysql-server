@@ -516,7 +516,16 @@ func setSystemVar(ctx *sql.Context, sysVar *expression.SystemVar, right sql.Expr
 
 	// Setting `character_set_connection` and `collation_connection` will set the corresponding variable
 	// Setting `character_set_server` and `collation_server` will set the corresponding variable
+	// Setting `transaction_isolation` and `tx_isolation` will set the corresponding variable
 	switch strings.ToLower(sysVar.Name) {
+	case "transaction_isolation":
+		if _, ok := sysVar.Scope.(*sql.MysqlScope); ok {
+			return sysVar.Scope.SetValue(ctx, "tx_isolation", val)
+		}
+	case "tx_isolation":
+		if _, ok := sysVar.Scope.(*sql.MysqlScope); ok {
+			return sysVar.Scope.SetValue(ctx, "transaction_isolation", val)
+		}
 	case "character_set_connection":
 		if val == nil {
 			return sysVar.Scope.SetValue(ctx, "collation_connection", val)
