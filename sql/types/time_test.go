@@ -131,11 +131,32 @@ func TestTimeConvert(t *testing.T) {
 		{"11:12", "11:12:00", false},
 		{"-850:00:00", "-838:59:59", true},
 		{"850:00:00", "838:59:59", true},
+		{"1000:00:00", "838:59:59", true},
 		{"-838:59:59.1", "-838:59:59", true},
 		{"838:59:59.1", "838:59:59", true},
+		{"20240229123456", "12:34:56", false},
+		{"240229123456", "12:34:56", false},
+		{"20240229123456.5", "12:34:56.500000", false},
+		{"2024-02-29 12:34:56", "12:34:56", false},
+		{"2024-02-29 12:34:56.123456", "12:34:56.123456", false},
+		{"2024-02-29", "00:20:24", true},
+		{" 10:11:12", "10:11:12", true},
+		{"10:11:12 ", "10:11:12", true},
+		{" 10:11:12 ", "10:11:12", true},
+		{" 00:00:00", "00:00:00", true},
+		{"10:11:12abc", "10:11:12", true},
+		{"- ", "00:00:00", true},
 		{time.Date(2019, 12, 12, 12, 12, 12, 0, time.UTC), "12:12:12", false},
 		{time.Date(2019, 12, 12, 12, 12, 12, 789012000, time.UTC), "12:12:12.789012", false},
 
+		{"", nil, true},
+		{" ", nil, true},
+		{"\t", nil, true},
+		{"   abc", nil, true},
+		{"-", nil, true},
+		{":", nil, true},
+		{"::", nil, true},
+		{"abc", nil, true},
 		{1060, nil, true},
 		{60, nil, true},
 		{6040, nil, true},
@@ -173,11 +194,19 @@ func TestTimeConvert(t *testing.T) {
 			}
 			if test.expectedVal == nil {
 				assert.Equal(t, test.expectedVal, val)
+				timespan, tsErr := TimeMaxPrecision.ConvertToTimespan(test.val)
+				assert.Error(t, tsErr)
+				assert.Equal(t, Timespan(0), timespan)
 				return
 			}
 			assert.Equal(t, test.expectedVal, val.(Timespan).String())
 
-			timespan, _ := TimeMaxPrecision.ConvertToTimespan(test.val)
+			timespan, tsErr := TimeMaxPrecision.ConvertToTimespan(test.val)
+			if test.expectedErr {
+				assert.Error(t, tsErr)
+			} else {
+				assert.NoError(t, tsErr)
+			}
 			require.True(t, timespan.Equals(val.(Timespan)))
 			ms := timespan.AsMicroseconds()
 			ums := TimeMaxPrecision.MicrosecondsToTimespan(ms)
@@ -225,4 +254,37 @@ func TestTimeString(t *testing.T) {
 func TestTimeZero(t *testing.T) {
 	_, ok := Time.Zero().(Timespan)
 	require.True(t, ok)
+}
+
+func TestTimespanUnits(t *testing.T) {
+	tests := []struct {
+		name      string
+		ts        Timespan
+		hours     int
+		minutes   int
+		seconds   int
+		micros    int
+		asSeconds int64
+	}{
+		{"zero", Timespan(0), 0, 0, 0, 0, 0},
+		{"positive", Timespan(3723_500000), 1, 2, 3, 500000, 3723},
+		{"negative", Timespan(-3723_500000), 1, 2, 3, 500000, -3723},
+		{"subsecond positive", Timespan(500000), 0, 0, 0, 500000, 0},
+		{"subsecond negative", Timespan(-500000), 0, 0, 0, 500000, 0},
+		{"extended hours", Timespan(25*MicrosPerHour + 30*MicrosPerMin + 45*MicrosPerSec + 123456), 25, 30, 45, 123456, 91845},
+		{"max timespan", MaxTimespan, 838, 59, 59, 0, 3020399},
+		{"min timespan", MinTimespan, 838, 59, 59, 0, -3020399},
+		{"max numeric timespan", MaxNumericTimespan, 838, 59, 59, 999999, 3020399},
+		{"min numeric timespan", MinNumericTimespan, 838, 59, 59, 999999, -3020399},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.hours, tt.ts.Hours())
+			assert.Equal(t, tt.minutes, tt.ts.Minutes())
+			assert.Equal(t, tt.seconds, tt.ts.Seconds())
+			assert.Equal(t, tt.micros, tt.ts.Microseconds())
+			assert.Equal(t, tt.asSeconds, tt.ts.AsSeconds())
+		})
+	}
 }
