@@ -224,6 +224,25 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		Name: "decimals in stored json are numbers",
+		SetUpScript: []string{
+			`CREATE TABLE decimals (pk INT PRIMARY KEY, j JSON);`,
+			`INSERT INTO decimals VALUES (1, JSON_OBJECT('a', 1.5, 'b', JSON_ARRAY(2.5))), (2, CAST(3.5 AS JSON));`,
+			`UPDATE decimals SET j = JSON_SET(j, '$.c', 4.5) WHERE pk = 1;`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// The number type depends on how the integrator stores the document
+				Query:    `SELECT JSON_TYPE(j->'$.a') IN ('DECIMAL', 'DOUBLE'), JSON_TYPE(j->'$.b[0]') IN ('DECIMAL', 'DOUBLE'), JSON_TYPE(j->'$.c') IN ('DECIMAL', 'DOUBLE') FROM decimals WHERE pk = 1;`,
+				Expected: []sql.Row{{true, true, true}},
+			},
+			{
+				Query:    `SELECT JSON_TYPE(j) IN ('DECIMAL', 'DOUBLE') FROM decimals WHERE pk = 2;`,
+				Expected: []sql.Row{{true}},
+			},
+		},
+	},
+	{
 		Name: "json_object works on text values from tables",
 		Assertions: []ScriptTestAssertion{
 			{
