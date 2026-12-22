@@ -25,6 +25,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 // ifElseIter is the row iterator for *IfElseBlock.
@@ -156,6 +157,10 @@ func (ci *callIter) Close(ctx *sql.Context) error {
 
 			switch callParam := ci.call.Params[i].(type) {
 			case *expression.UserVar:
+				val, typ, err = types.NormalizeUserVarValue(ctx, val, typ, typ)
+				if err != nil {
+					return err
+				}
 				err = ctx.SetUserVariable(ctx, callParam.Name, val, typ)
 				if err != nil {
 					return err

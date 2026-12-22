@@ -1653,6 +1653,60 @@ var TemporalScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name:    "DATE, TIME, and TIMESTAMP literals in user variables, defaults, generated columns, procedures, and ENUM/SET",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE uv_varchar (id INT PRIMARY KEY, a VARCHAR(40), b VARCHAR(40));",
+			"CREATE TABLE lit_def_gen (id INT PRIMARY KEY, d_def VARCHAR(30) DEFAULT (DATE'2020-02-29'), t_def VARCHAR(30) DEFAULT (TIME'12:34:56'), d_stored VARCHAR(30) GENERATED ALWAYS AS (DATE'2020-02-29') STORED, t_virt VARCHAR(30) GENERATED ALWAYS AS (TIME'12:34:56') VIRTUAL);",
+			"INSERT INTO lit_def_gen (id) VALUES (1);",
+			"INSERT INTO lit_def_gen (id, d_def, t_def) VALUES (2, DEFAULT, DEFAULT);",
+			"CREATE TABLE lit_enum_set (id INT PRIMARY KEY, x ENUM('2020-02-29','b'), st SET('2020-02-29','b'), tx ENUM('12:34:56','b'));",
+			"INSERT INTO lit_enum_set VALUES (1, DATE'2020-02-29', DATE'2020-02-29', TIME'12:34:56');",
+			"CREATE PROCEDURE lit_proc(IN a VARCHAR(30), IN b VARCHAR(30)) SELECT a, CONCAT(a, 'x'), b;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SET @lit_d = DATE'2020-08-01', @lit_t = TIME'12:34:56', @lit_ts = TIMESTAMP'2020-08-01 12:34:56';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT @lit_d, CONCAT(@lit_d, 'x'), LENGTH(@lit_d), @lit_t, @lit_ts;",
+				Expected: []sql.Row{{"2020-08-01", "2020-08-01x", int32(10), "12:34:56", "2020-08-01 12:34:56"}},
+			},
+			{
+				Query:    "SELECT JSON_OBJECT('x', @lit_d, 't', @lit_t), @lit_d + 0, @lit_t + 0;",
+				Expected: []sql.Row{{types.MustJSON(`{"t": "12:34:56", "x": "2020-08-01"}`), float64(2020), float64(12)}},
+			},
+			{
+				Query:    "INSERT INTO uv_varchar VALUES (30, @lit_d, CONCAT(@lit_d));",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT id, a, b FROM uv_varchar;",
+				Expected: []sql.Row{{30, "2020-08-01", "2020-08-01"}},
+			},
+			{
+				Query: "SELECT id, d_def, t_def, d_stored, t_virt FROM lit_def_gen ORDER BY id;",
+				Expected: []sql.Row{
+					{1, "2020-02-29", "12:34:56", "2020-02-29", "12:34:56"},
+					{2, "2020-02-29", "12:34:56", "2020-02-29", "12:34:56"},
+				},
+			},
+			{
+				Query:    "CALL lit_proc(DATE'2020-02-29', TIME'12:34:56');",
+				Expected: []sql.Row{{"2020-02-29", "2020-02-29x", "12:34:56"}},
+			},
+			{
+				Query:    "SELECT id, x, st, tx FROM lit_enum_set;",
+				Expected: []sql.Row{{1, "2020-02-29", "2020-02-29", "12:34:56"}},
+			},
+			{
+				Query:    "SELECT CAST(x AS CHAR), CAST(st AS CHAR), CAST(tx AS CHAR) FROM lit_enum_set;",
+				Expected: []sql.Row{{"2020-02-29", "2020-02-29", "12:34:56"}},
+			},
+		},
+	},
+	{
 		Name:    "DATE, DATETIME, and TIME text conversions",
 		Dialect: "mysql",
 		SetUpScript: []string{

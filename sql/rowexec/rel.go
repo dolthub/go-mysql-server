@@ -748,11 +748,19 @@ func (b *BaseBuilder) buildInto(ctx *sql.Context, n *plan.Into, row sql.Row) (sq
 	var rowValues = make([]interface{}, len(rows[0]))
 	copy(rowValues, rows[0])
 
+	srcSchema := n.Child.Schema(ctx)
 	for j, v := range n.IntoVars {
 		switch variable := v.(type) {
 		case *expression.UserVar:
-			varType := types.ApproximateTypeFromValue(rowValues[j])
-			err = ctx.SetUserVariable(ctx, variable.Name, rowValues[j], varType)
+			var srcType sql.Type
+			if j < len(srcSchema) {
+				srcType = srcSchema[j].Type
+			}
+			val, varType, err := types.NormalizeUserVarValue(ctx, rowValues[j], srcType, types.ApproximateTypeFromValue(rowValues[j]))
+			if err != nil {
+				return nil, err
+			}
+			err = ctx.SetUserVariable(ctx, variable.Name, val, varType)
 			if err != nil {
 				return nil, err
 			}

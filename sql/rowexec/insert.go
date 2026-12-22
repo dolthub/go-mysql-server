@@ -17,7 +17,6 @@ package rowexec
 import (
 	"context"
 	"io"
-	"time"
 
 	"github.com/dolthub/vitess/go/mysql"
 	"github.com/dolthub/vitess/go/vt/proto/query"
@@ -355,15 +354,8 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 			var cErr error
 			if typ, ok := col.Type.(sql.RoundingNumberType); ok {
 				converted, inRange, cErr = typ.ConvertRound(ctx, val)
-			} else if types.IsText(col.Type) {
-				srcType := i.sourceTypeAt(ctx, idx)
-				_, isTime := val.(time.Time)
-				_, isTS := val.(types.Timespan)
-				if srcType != nil && ((types.IsTime(srcType) && isTime) || (types.IsTimespan(srcType) && isTS)) {
-					converted, inRange, cErr = types.TypeAwareConversion(ctxWithColumnInfo, val, srcType, col.Type)
-				} else {
-					converted, inRange, cErr = col.Type.Convert(ctxWithColumnInfo, val)
-				}
+			} else if types.IsText(col.Type) || types.IsEnum(col.Type) || types.IsSet(col.Type) {
+				converted, inRange, cErr = types.ConvertForStringLikeTarget(ctxWithColumnInfo, val, i.sourceTypeAt(ctx, idx), col.Type)
 			} else {
 				converted, inRange, cErr = col.Type.Convert(ctxWithColumnInfo, val)
 			}

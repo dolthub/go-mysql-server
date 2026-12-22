@@ -811,7 +811,7 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 			val, err = dtType.ToFloat64(timeVal)
 		case IsDecimal(convType):
 			val, err = dtType.ToDecimal(timeVal)
-		case IsText(convType):
+		case IsText(convType), IsEnum(convType), IsSet(convType):
 			val, err = dtType.ToString(timeVal)
 		case IsJSON(convType):
 			formatted, ferr := FormatTemporalForJSON(timeVal, origType)
@@ -835,7 +835,7 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 		switch {
 		case IsFloat(convType):
 			val, err = timeType.ToFloat64(timeVal)
-		case IsText(convType):
+		case IsText(convType), IsEnum(convType), IsSet(convType):
 			val, err = timeType.ToString(timeVal)
 		case IsJSON(convType):
 			formatted, ferr := FormatTemporalForJSON(timeVal, origType)
@@ -850,6 +850,57 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 	}
 
 	return convType.Convert(ctx, val)
+}
+
+// ConvertForStringLikeTarget converts |val| to |dstType|, formatting temporal
+// values using |srcType| when |dstType| is a text, ENUM, or SET type.
+func ConvertForStringLikeTarget(ctx *sql.Context, val any, srcType, dstType sql.Type) (any, sql.ConvertInRange, error) {
+	if val != nil && srcType != nil && (IsText(dstType) || IsEnum(dstType) || IsSet(dstType)) {
+		_, isTime := val.(time.Time)
+		_, isTS := val.(Timespan)
+		if (IsTime(srcType) && isTime) || (IsTimespan(srcType) && isTS) {
+			return TypeAwareConversion(ctx, val, srcType, dstType)
+		}
+	}
+	return dstType.Convert(ctx, val)
+}
+
+// NormalizeUserVarValue converts temporal values assigned to user variables
+// into their string representations, matching MySQL's user variable types.
+func NormalizeUserVarValue(ctx *sql.Context, val any, srcType, fallbackType sql.Type) (any, sql.Type, error) {
+	switch v := val.(type) {
+	case time.Time:
+		typ := srcType
+		if !IsTime(typ) {
+			if v.Nanosecond() == 0 {
+				typ = Datetime
+			} else {
+				typ = DatetimeMaxPrecision
+			}
+		}
+		strType := CreateLongText(ctx.GetCollation())
+		converted, _, err := TypeAwareConversion(ctx, v, typ, strType)
+		if err != nil {
+			return nil, nil, err
+		}
+		return converted, strType, nil
+	case Timespan:
+		typ := srcType
+		if !IsTimespan(typ) {
+			if int64(v)%MicrosPerSec == 0 {
+				typ = Time
+			} else {
+				typ = TimeMaxPrecision
+			}
+		}
+		strType := CreateLongText(ctx.GetCollation())
+		converted, _, err := TypeAwareConversion(ctx, v, typ, strType)
+		if err != nil {
+			return nil, nil, err
+		}
+		return converted, strType, nil
+	}
+	return val, fallbackType, nil
 }
 
 // FormatTemporalForJSON formats DATE, DATETIME, TIMESTAMP, and TIME values to
