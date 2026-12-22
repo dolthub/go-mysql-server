@@ -246,6 +246,10 @@ var (
 	// ErrStoredProcedureDoesNotExist is returned when a stored procedure does not exist.
 	ErrStoredProcedureDoesNotExist = errors.NewKind(`stored procedure "%s" does not exist`)
 
+	// ErrExternalProcedureNotCurrentDatabase is returned when a CALL qualifies an external procedure with a database other
+	// than the current one. External procedures act on the current database, so such a qualifier would be ignored.
+	ErrExternalProcedureNotCurrentDatabase = errors.NewKind("cannot call %s.%s: %s acts on the current database, so it can only be qualified with the current database")
+
 	// ErrProcedureCreateStatementInvalid is returned when a StoredProcedureDatabase returns a CREATE PROCEDURE statement that is invalid.
 	ErrProcedureCreateStatementInvalid = errors.NewKind(`Invalid CREATE PROCEDURE statement: %s`)
 

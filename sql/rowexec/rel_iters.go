@@ -178,7 +178,7 @@ var _ sql.ValueRowIter = &ProjectIter{}
 func NewProjectIter(ctx *sql.Context, projections []sql.Expression, childIter sql.RowIter, canDefer bool, hasNestedIters bool) *ProjectIter {
 	iter := &ProjectIter{
 		projs:          projections,
-		canDefer:       canDefer,
+		canDefer:       canDefer && plan.IsColumnProjection(projections),
 		hasNestedIters: hasNestedIters,
 		childIter:      childIter,
 	}
@@ -237,6 +237,8 @@ func (i *ProjectIter) GetProjections() []sql.Expression {
 	return i.projs
 }
 
+// CanDefer returns whether the projections can be deferred to row spooling, which requires that it was allowed when the
+// iterator was created and that they select only columns; see plan.Project.CanDefer.
 func (i *ProjectIter) CanDefer() bool {
 	return i.canDefer
 }
