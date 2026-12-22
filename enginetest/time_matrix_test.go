@@ -71,7 +71,7 @@ var timeMatrixFuncs = []struct {
 
 // TestTimeMatrix verifies TIME reading across 1,672 queries against MySQL 8.4 ground truth:
 // 129 literal/expression inputs x 8 functions, 60 typed-column cells x 8 functions, and 160 TIME comparisons.
-// All 97 remaining differences from MySQL 8.4 are isolated in timeMatrixKnownDiffs below with explicit skip flags.
+// All 38 remaining differences from MySQL 8.4 are isolated in timeMatrixKnownDiffs below with explicit skip flags.
 func TestTimeMatrix(t *testing.T) {
 	harness := enginetest.NewDefaultMemoryHarness()
 	harness.Setup(setup.MydbData)
@@ -190,46 +190,9 @@ func evalMatrixScalar(t *testing.T, engine enginetest.QueryEngine, ctx *sql.Cont
 	return sqlVal.ToString()
 }
 
-// timeMatrixKnownDiffs lists all 97 queries where GMS currently diverges from MySQL 8.4, grouped by root cause.
+// timeMatrixKnownDiffs lists all 38 queries where GMS currently diverges from MySQL 8.4, grouped by root cause.
 // Flip skip to false (or delete the entry) as bugs are fixed.
 var timeMatrixKnownDiffs = []timeMatrixKnownDiff{
-	// Day-prefix TIME strings (D HH:MM:SS not implemented in parseTime) (35 queries)
-	{query: "SELECT HOUR('1 10:11:12')", mysql: "34", gms: "0", skip: true},
-	{query: "SELECT HOUR('2 10:11')", mysql: "58", gms: "0", skip: true},
-	{query: "SELECT HOUR('-1 10:11:12')", mysql: "34", gms: "0", skip: true},
-	{query: "SELECT HOUR('34 22:59:59')", mysql: "838", gms: "0", skip: true},
-	{query: "SELECT HOUR('35 00:00:00')", mysql: "838", gms: "0", skip: true},
-	{query: "SELECT MINUTE('1 10:11:12')", mysql: "11", gms: "0", skip: true},
-	{query: "SELECT MINUTE('2 10:11')", mysql: "11", gms: "0", skip: true},
-	{query: "SELECT MINUTE('-1 10:11:12')", mysql: "11", gms: "0", skip: true},
-	{query: "SELECT MINUTE('34 22:59:59')", mysql: "59", gms: "0", skip: true},
-	{query: "SELECT MINUTE('35 00:00:00')", mysql: "59", gms: "0", skip: true},
-	{query: "SELECT SECOND('1 10:11:12')", mysql: "12", gms: "1", skip: true},
-	{query: "SELECT SECOND('2 10:11')", mysql: "0", gms: "2", skip: true},
-	{query: "SELECT SECOND('-1 10:11:12')", mysql: "12", gms: "1", skip: true},
-	{query: "SELECT SECOND('34 22:59:59')", mysql: "59", gms: "34", skip: true},
-	{query: "SELECT SECOND('35 00:00:00')", mysql: "59", gms: "35", skip: true},
-	{query: "SELECT TIME_TO_SEC('1 10:11:12')", mysql: "123072", gms: "1", skip: true},
-	{query: "SELECT TIME_TO_SEC('2 10:11')", mysql: "209460", gms: "2", skip: true},
-	{query: "SELECT TIME_TO_SEC('-1 10:11:12')", mysql: "-123072", gms: "-1", skip: true},
-	{query: "SELECT TIME_TO_SEC('34 22:59:59')", mysql: "3020399", gms: "34", skip: true},
-	{query: "SELECT TIME_TO_SEC('35 00:00:00')", mysql: "3020399", gms: "35", skip: true},
-	{query: "SELECT TIME_FORMAT('1 10:11:12', '%H:%i:%s.%f')", mysql: "34:11:12.000000", gms: "00:00:01.000000", skip: true},
-	{query: "SELECT TIME_FORMAT('2 10:11', '%H:%i:%s.%f')", mysql: "58:11:00.000000", gms: "00:00:02.000000", skip: true},
-	{query: "SELECT TIME_FORMAT('-1 10:11:12', '%H:%i:%s.%f')", mysql: "-34:11:12.000000", gms: "-00:00:01.000000", skip: true},
-	{query: "SELECT TIME_FORMAT('34 22:59:59', '%H:%i:%s.%f')", mysql: "838:59:59.000000", gms: "00:00:34.000000", skip: true},
-	{query: "SELECT TIME_FORMAT('35 00:00:00', '%H:%i:%s.%f')", mysql: "838:59:59.000000", gms: "00:00:35.000000", skip: true},
-	{query: "SELECT CAST('1 10:11:12' AS TIME(6))", mysql: "34:11:12.000000", gms: "00:00:01.000000", skip: true},
-	{query: "SELECT CAST('2 10:11' AS TIME(6))", mysql: "58:11:00.000000", gms: "00:00:02.000000", skip: true},
-	{query: "SELECT CAST('-1 10:11:12' AS TIME(6))", mysql: "-34:11:12.000000", gms: "-00:00:01.000000", skip: true},
-	{query: "SELECT CAST('34 22:59:59' AS TIME(6))", mysql: "838:59:59.000000", gms: "00:00:34.000000", skip: true},
-	{query: "SELECT CAST('35 00:00:00' AS TIME(6))", mysql: "838:59:59.000000", gms: "00:00:35.000000", skip: true},
-	{query: "SELECT CAST('1 10:11:12' AS TIME)", mysql: "34:11:12", gms: "00:00:01", skip: true},
-	{query: "SELECT CAST('2 10:11' AS TIME)", mysql: "58:11:00", gms: "00:00:02", skip: true},
-	{query: "SELECT CAST('-1 10:11:12' AS TIME)", mysql: "-34:11:12", gms: "-00:00:01", skip: true},
-	{query: "SELECT CAST('34 22:59:59' AS TIME)", mysql: "838:59:59", gms: "00:00:34", skip: true},
-	{query: "SELECT CAST('35 00:00:00' AS TIME)", mysql: "838:59:59", gms: "00:00:35", skip: true},
-
 	// UTC offsets in datetime strings (parseDatetime offset handling) (18 queries)
 	{query: "SELECT HOUR('2024-02-29 12:34:56+05:00')", mysql: "7", gms: "12", skip: true},
 	{query: "SELECT HOUR('2024-02-29 12:34:56-05:00')", mysql: "17", gms: "NULL", skip: true},
@@ -250,24 +213,6 @@ var timeMatrixKnownDiffs = []timeMatrixKnownDiff{
 	{query: "SELECT CAST(c_vc AS TIME(6)) FROM t_vals WHERE id = 5", mysql: "07:34:56.000000", gms: "12:34:56.000000", skip: true},
 	{query: "SELECT CAST(c_vc AS TIME) FROM t_vals WHERE id = 5", mysql: "07:34:56", gms: "12:34:56", skip: true},
 
-	// CAST(TIME(m) AS TIME(n)) precision and rounding preservation (16 queries)
-	{query: "SELECT CAST(SEC_TO_TIME(-3723) AS TIME(6))", mysql: "-01:02:03.000000", gms: "-01:02:03", skip: true},
-	{query: "SELECT CAST(SEC_TO_TIME(90061) AS TIME(6))", mysql: "25:01:01.000000", gms: "25:01:01", skip: true},
-	{query: "SELECT CAST(SEC_TO_TIME(-0.5) AS TIME(6))", mysql: "-00:00:00.500000", gms: "-00:00:00.5", skip: true},
-	{query: "SELECT CAST(TIMEDIFF('10:11:12', '12:13:15') AS TIME)", mysql: "-02:02:03", gms: "-02:02:03.000000", skip: true},
-	{query: "SELECT CAST(TIMEDIFF('12:13:15.5', '10:11:12.25') AS TIME)", mysql: "02:02:03", gms: "02:02:03.250000", skip: true},
-	{query: "SELECT CAST(SEC_TO_TIME(-0.5) AS TIME)", mysql: "-00:00:01", gms: "-00:00:00.5", skip: true},
-	{query: "SELECT CAST(c_time0 AS TIME(6)) FROM t_vals WHERE id = 1", mysql: "10:11:12.000000", gms: "10:11:12", skip: true},
-	{query: "SELECT CAST(c_time0 AS TIME(6)) FROM t_vals WHERE id = 2", mysql: "-01:02:03.000000", gms: "-01:02:03", skip: true},
-	{query: "SELECT CAST(c_time0 AS TIME(6)) FROM t_vals WHERE id = 3", mysql: "25:30:45.000000", gms: "25:30:45", skip: true},
-	{query: "SELECT CAST(c_time0 AS TIME(6)) FROM t_vals WHERE id = 4", mysql: "-838:59:59.000000", gms: "-838:59:59", skip: true},
-	{query: "SELECT CAST(c_time0 AS TIME(6)) FROM t_vals WHERE id = 5", mysql: "00:00:00.000000", gms: "00:00:00", skip: true},
-	{query: "SELECT CAST(c_time6 AS TIME) FROM t_vals WHERE id = 1", mysql: "10:11:13", gms: "10:11:12.500000", skip: true},
-	{query: "SELECT CAST(c_time6 AS TIME) FROM t_vals WHERE id = 2", mysql: "-01:02:04", gms: "-01:02:03.500000", skip: true},
-	{query: "SELECT CAST(c_time6 AS TIME) FROM t_vals WHERE id = 3", mysql: "838:59:59", gms: "838:59:59.000000", skip: true},
-	{query: "SELECT CAST(c_time6 AS TIME) FROM t_vals WHERE id = 4", mysql: "-838:59:59", gms: "-838:59:59.000000", skip: true},
-	{query: "SELECT CAST(c_time6 AS TIME) FROM t_vals WHERE id = 5", mysql: "00:00:00", gms: "00:00:00.000000", skip: true},
-
 	// ISO-8601 T/Z datetime strings (GMS parseDatetime accepts T/Z; MySQL STR_TO_TIME does not) (14 queries)
 	{query: "SELECT HOUR('2024-02-29T12:34:56')", mysql: "0", gms: "12", skip: true},
 	{query: "SELECT HOUR('2024-02-29T12:34:56Z')", mysql: "0", gms: "12", skip: true},
@@ -283,16 +228,6 @@ var timeMatrixKnownDiffs = []timeMatrixKnownDiff{
 	{query: "SELECT CAST('2024-02-29T12:34:56Z' AS TIME(6))", mysql: "00:20:24.000000", gms: "12:34:56.000000", skip: true},
 	{query: "SELECT CAST('2024-02-29T12:34:56' AS TIME)", mysql: "00:20:24", gms: "12:34:56", skip: true},
 	{query: "SELECT CAST('2024-02-29T12:34:56Z' AS TIME)", mysql: "00:20:24", gms: "12:34:56", skip: true},
-
-	// TIME comparisons (comparison.go uses precision-0 types.Time and falls through on truncation) (8 queries)
-	{query: "SELECT c_time6 = '10:11:12.5' FROM t_vals WHERE id = 1", mysql: "1", gms: "0", skip: true},
-	{query: "SELECT c_time6 = '2024-02-29 10:11:12.5' FROM t_vals WHERE id = 1", mysql: "1", gms: "0", skip: true},
-	{query: "SELECT c_time6 = '-01:02:03.5' FROM t_vals WHERE id = 2", mysql: "1", gms: "0", skip: true},
-	{query: "SELECT c_time6 < '10:11:12.5' FROM t_vals WHERE id = 1", mysql: "0", gms: "1", skip: true},
-	{query: "SELECT c_time6 < ' 10:11:12' FROM t_vals WHERE id = 2", mysql: "1", gms: "0", skip: true},
-	{query: "SELECT c_time6 < ' 10:11:12' FROM t_vals WHERE id = 4", mysql: "1", gms: "0", skip: true},
-	{query: "SELECT c_time6 < ' 10:11:12' FROM t_vals WHERE id = 5", mysql: "1", gms: "0", skip: true},
-	{query: "SELECT c_time6 < '2024-02-29 10:11:12.5' FROM t_vals WHERE id = 1", mysql: "0", gms: "1", skip: true},
 
 	// Negative zero Timespan (Timespan is signed int64, cannot represent -00:00:00) (6 queries)
 	{query: "SELECT TIME_FORMAT('-00:00:00', '%H:%i:%s.%f')", mysql: "-00:00:00.000000", gms: "00:00:00.000000", skip: true},

@@ -146,6 +146,19 @@ func TestTimeConvert(t *testing.T) {
 		{" 00:00:00", "00:00:00", true},
 		{"10:11:12abc", "10:11:12", true},
 		{"- ", "00:00:00", true},
+		{"1 10", "34:00:00", false},
+		{"1 10:11", "34:11:00", false},
+		{"1 10:11:12", "34:11:12", false},
+		{"1 10:11:12.5", "34:11:12.500000", false},
+		{"-1 10:11:12", "-34:11:12", false},
+		{"0 10:11:12", "10:11:12", false},
+		{"-0 10:11:12", "-10:11:12", false},
+		{"34 22:59:59", "838:59:59", false},
+		{"35 00:00:00", "838:59:59", true},
+		{"1   10:11:12", "34:11:12", true},
+		{"1 10:11:12 abc", "34:11:12", true},
+		{"1 abc", "00:00:01", true},
+		{"1 10:60:00", nil, true},
 		{time.Date(2019, 12, 12, 12, 12, 12, 0, time.UTC), "12:12:12", false},
 		{time.Date(2019, 12, 12, 12, 12, 12, 789012000, time.UTC), "12:12:12.789012", false},
 
@@ -254,6 +267,26 @@ func TestTimeString(t *testing.T) {
 func TestTimeZero(t *testing.T) {
 	_, ok := Time.Zero().(Timespan)
 	require.True(t, ok)
+}
+
+func TestTimeEqualsAndPrecisionConvert(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	require.True(t, Time.Equals(MustCreateTimespanType(0)))
+	require.False(t, Time.Equals(TimeMaxPrecision))
+	require.False(t, MustCreateTimespanType(3).Equals(TimeMaxPrecision))
+
+	// Narrowing precision rounds Timespan values.
+	val, _, err := Time.Convert(ctx, Timespan(36672_500000)) // 10:11:12.5
+	require.NoError(t, err)
+	require.Equal(t, "10:11:13", val.(Timespan).String())
+
+	val, _, err = Time.Convert(ctx, Timespan(-3723_500000)) // -01:02:03.5
+	require.NoError(t, err)
+	require.Equal(t, "-01:02:04", val.(Timespan).String())
+
+	val, _, err = Time.Convert(ctx, Timespan(-500000)) // -00:00:00.5
+	require.NoError(t, err)
+	require.Equal(t, "-00:00:01", val.(Timespan).String())
 }
 
 func TestTimespanUnits(t *testing.T) {
