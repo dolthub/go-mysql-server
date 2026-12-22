@@ -37,6 +37,7 @@ const (
 	biasFactor                = 1e5
 	defaultFilterSelectivity  = .85
 	perKeyCostReductionFactor = 0.5
+	buildCostFactor           = 1.0
 	defaultTableSize          = 100.0
 )
 
@@ -98,14 +99,17 @@ func (c *coster) costRel(ctx *sql.Context, n RelExpr, s sql.StatsProvider) (floa
 		case jp.Op.IsInner():
 			// arbitrary +1 penalty, prefer lookup
 			return (lBest*rBest+1)*seqIOCostFactor + (lBest*rBest)*cpuCostFactor, nil
+
 		case jp.Op.IsHash():
 			if jp.Op.IsPartial() {
 				cost := lBest * (rBest / 2.0) * (seqIOCostFactor + cpuCostFactor)
 				return cost * .5, nil
 			}
 			return float64(lBest*(seqIOCostFactor+cpuCostFactor)) + float64(rBest)*(seqIOCostFactor+memCostFactor) + selfJoinCard*cpuCostFactor, nil
+
 		case jp.Op.IsCross():
 			return ((lBest*rBest)*seqIOCostFactor + (lBest*rBest)*cpuCostFactor) * degeneratePenalty, nil
+
 		case jp.Op.IsLateral():
 			return (lBest*rBest-1)*seqIOCostFactor + (lBest*rBest)*cpuCostFactor, nil
 
@@ -126,6 +130,7 @@ func (c *coster) costRel(ctx *sql.Context, n RelExpr, s sql.StatsProvider) (floa
 			// for this merge filter's cardinality
 			// TODO: estimate memory overhead
 			return float64(float64(lTableScan+rTableScan)*float64(seqIOCostFactor+cpuCostFactor)) + cpuCostFactor*selfJoinCard, nil
+
 		case jp.Op.IsLookup():
 			switch n := n.(type) {
 			case *LookupJoin:
@@ -133,6 +138,11 @@ func (c *coster) costRel(ctx *sql.Context, n RelExpr, s sql.StatsProvider) (floa
 					// partial index completion is undesirable
 					// TODO don't do this whe we have stats
 					selfJoinCard = math.Max(0, selfJoinCard+float64(indexCoverageAdjustment(n.Lookup)))
+				}
+
+				if jp.Op.IsPartial() {
+					cost := lBest * (rBest / 2.0) * (seqIOCostFactor + cpuCostFactor)
+					return cost * .5, nil
 				}
 
 				// read the whole left table and randIO into table equivalent to
@@ -143,15 +153,20 @@ func (c *coster) costRel(ctx *sql.Context, n RelExpr, s sql.StatsProvider) (floa
 			case *ConcatJoin:
 				return c.costConcatJoin(ctx, n, s)
 			}
+
 		case jp.Op.IsRange():
 			expectedNumberOfOverlappingJoins := rBest * perKeyCostReductionFactor
 			return lBest * expectedNumberOfOverlappingJoins * (seqIOCostFactor), nil
+
 		case jp.Op.IsPartial():
 			return lBest*seqIOCostFactor + lBest*(rBest/2.0)*(seqIOCostFactor+cpuCostFactor), nil
+
 		case jp.Op.IsFullOuter():
 			return ((lBest*rBest-1)*seqIOCostFactor + (lBest*rBest)*cpuCostFactor) * degeneratePenalty, nil
+
 		case jp.Op.IsLeftOuter():
 			return (lBest*rBest-1)*seqIOCostFactor + (lBest*rBest)*cpuCostFactor, nil
+
 		default:
 		}
 		return 0, fmt.Errorf("unhandled join type: %T (%s)", n, jp.Op)

@@ -117,7 +117,7 @@ func unnestInSubqueries(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 				default:
 				}
 				// TODO: we should NOT pick semi join if the filter has no correlation with the outside
-				if sq != nil && sq.CanCacheResults() && !sq.Correlated().Empty() {
+				if sq != nil && sq.CanCacheResults() /*&& !sq.Correlated().Empty()*/ {
 					matches = append(matches, applyJoin{
 						l:        l,
 						r:        sq,
