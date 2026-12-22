@@ -133,9 +133,16 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 	case ast.AuthType_ALTER_ROUTINE:
 		privilegeTypes = []sql.PrivilegeType{sql.PrivilegeType_AlterRoutine}
 	case ast.AuthType_ALTER_USER:
+		if len(auth.TargetNames) != 2 {
+			return fmt.Errorf("ALTER_USER expected 2 TargetNames")
+		}
+		targetHost := auth.TargetNames[1]
+		if targetHost == "" {
+			targetHost = "%"
+		}
 		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{Database: "mysql"}, sql.PrivilegeType_Update)) ||
 			state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{}, sql.PrivilegeType_CreateUser)) ||
-			state.user.User == auth.TargetNames[0]
+			(state.user.User == auth.TargetNames[0] && state.user.Host == targetHost)
 	case ast.AuthType_BINLOG:
 		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{}, sql.PrivilegeType_Super)) ||
 			state.db.UserHasPrivileges(ctx, sql.NewDynamicPrivilegedOperation(plan.DynamicPrivilege_BinlogAdmin)) ||
