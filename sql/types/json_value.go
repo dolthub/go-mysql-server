@@ -954,20 +954,13 @@ const (
 	ARRAY_INSERT
 )
 
-// JSONUpdater applies updates to JSON documents without writing into any object or array that it did not allocate
-// itself.
+// JSONUpdater applies updates to JSON documents without modifying any object or array that it didn't allocate. The
+// documents and values passed to the JSON functions can be shared with other rows and expressions, so before it writes
+// into a container it didn't allocate, it makes a shallow copy and writes into the copy instead. A series of updates
+// made with one JSONUpdater copies each container on the paths it writes at most once.
 //
-// The objects and arrays in a JSON document, and in the values passed to the functions that update one, can be shared
-// with other rows, other expressions and other goroutines: a derived table or a subquery result is computed once and
-// read many times, a user variable is read by every expression that names it, and an IndexedJsonDocument caches the
-// value its ToInterface returns. A JSONUpdater treats every object and array as borrowed unless it allocated it. Before
-// it writes into a borrowed container, it makes a shallow copy, which it owns, and writes into the copy instead. The
-// containers in the copy remain borrowed until it writes into them in turn. So a series of updates made with one
-// JSONUpdater copies only the containers on the paths it writes, and each of them at most once, however many updates
-// write into it.
-//
-// Use one JSONUpdater for the updates that one function call makes, and don't use it concurrently: it may write
-// again into any value it has returned. The zero value is ready to use.
+// Use one JSONUpdater for the updates that one function call makes, and don't use it concurrently. The zero value is
+// ready to use.
 type JSONUpdater struct {
 	// owned holds the objects and arrays this JSONUpdater allocated, keyed by the map pointer or the address of the
 	// array's first element. The keys also keep these allocations alive, so their addresses can't be reused by a
@@ -1172,8 +1165,8 @@ type parseErr struct {
 // Currently, our implementation focuses specifically on the mutation operations, so '*','**', and range index paths are
 // not supported.
 //
-// It writes only into containers that |u| owns, so it returns a new value for each container on the path it changes,
-// and its callers must store the returned value.
+// It doesn't modify |doc|: containers on the path that |u| doesn't own are copied before they're changed, so callers
+// must use the returned value.
 func (u *JSONUpdater) walkPathAndUpdate(path string, doc interface{}, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
 	if path == "" {
 		// End of Path is kind of a special snowflake for each type and mode.

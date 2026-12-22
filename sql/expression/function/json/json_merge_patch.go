@@ -123,7 +123,6 @@ func (j *JSONMergePatch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 		return nil, err
 	}
 
-	// merge copies what it writes into, so the first document needs no copy.
 	result := val
 	var updater types.JSONUpdater
 	for i, json := range j.JSONs[1:] {

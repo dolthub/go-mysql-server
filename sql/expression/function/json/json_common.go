@@ -26,8 +26,7 @@ var ErrInvalidPath = fmt.Errorf("Invalid JSON path expression")
 var ErrPathWildcard = fmt.Errorf("Path expressions may not contain the * and ** tokens")
 
 // getMutableJSONVal returns a MutableJSON from the given row and expression, to be updated with a types.JSONUpdater.
-// A JSONUpdater copies what it writes into, so the value is not copied here, except for a MutableJSON implementation
-// other than types.JSONDocument, whose own methods may write into it.
+// A MutableJSON implementation other than types.JSONDocument is deep copied, since its own methods may write into it.
 // nil will be returned only if the inputs are nil. This will not return an error, so callers must check.
 func getMutableJSONVal(ctx *sql.Context, row sql.Row, json sql.Expression) (types.MutableJSON, error) {
 	doc, err := getJSONDocumentFromRow(ctx, row, json)
