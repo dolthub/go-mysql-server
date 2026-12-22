@@ -15,6 +15,8 @@
 package queries
 
 import (
+	"time"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -582,8 +584,22 @@ var JSONTableScriptTests = []ScriptTest{
 				},
 			},
 			{
+				Query: "SELECT * FROM JSON_TABLE('{\"c1\":[1,2]}', '$' COLUMNS(c1 VARCHAR(10) PATH '$.c1' DEFAULT '\"err\"' ON ERROR)) as jt;",
+				Expected: []sql.Row{
+					{"err"},
+				},
+			},
+			{
 				Query:          "SELECT * FROM JSON_TABLE('{\"c1\":\"abc\"}', '$' COLUMNS(c1 INT PATH '$.c1' DEFAULT 'def' ON ERROR)) as jt;",
 				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query:          "SELECT * FROM JSON_TABLE('{\"c1\":\"abc\"}', '$' COLUMNS(c1 INT PATH '$.c1' DEFAULT '\"def\"' ON ERROR)) as jt;",
+				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query:       "SELECT * FROM JSON_TABLE('{\"c1\":1}', '$' COLUMNS(c1 VARCHAR(10) PATH '$.c1' DEFAULT '[99]' ON ERROR)) as jt;",
+				ExpectedErr: sql.ErrInvalidColumnDefaultValue,
 			},
 		},
 	},
@@ -604,10 +620,105 @@ var JSONTableScriptTests = []ScriptTest{
 				},
 			},
 			{
-				// MySQL only supports string type for DEFAULT
-				Query: "SELECT * FROM JSON_TABLE('{}', '$' COLUMNS(c1 INT PATH '$.c1' DEFAULT 123 ON EMPTY)) as jt;",
+				Query: "SELECT v from JSON_TABLE('[[]]', '$[*]' COLUMNS (v VARCHAR(10) PATH '$[0]' DEFAULT '\"1\"' ON EMPTY)) as t;",
 				Expected: []sql.Row{
-					{123},
+					{"1"},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT '\"hello\"' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{"hello"},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT '\"\"' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{""},
+				},
+			},
+			{
+				Query: `SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT '"a\\"b"' ON EMPTY)) as t;`,
+				Expected: []sql.Row{
+					{`a"b`},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v DATE PATH '$.a' DEFAULT '\"2001-01-01\"' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v JSON PATH '$.a' DEFAULT '\"1\"' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{types.MustJSON(`"1"`)},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v JSON PATH '$.a' DEFAULT '\"hello\"' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{types.MustJSON(`"hello"`)},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v JSON PATH '$.a' DEFAULT '[1, 2]' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{types.MustJSON(`[1, 2]`)},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v JSON PATH '$.a' DEFAULT 'null' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{types.MustJSON(`null`)},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v JSON PATH '$.a' NULL ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT 'null' ON EMPTY)) as t;",
+				Expected: []sql.Row{
+					{"null"},
+				},
+			},
+			{
+				Query: "SELECT * FROM JSON_TABLE('[{\"a\":\"ok\"},{\"b\":1},{\"a\":[1,2]}]', '$[*]' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT '\"empty\"' ON EMPTY DEFAULT '\"err\"' ON ERROR)) as t;",
+				Expected: []sql.Row{
+					{"ok"},
+					{"empty"},
+					{"err"},
+				},
+			},
+			{
+				Query: "SELECT * FROM JSON_TABLE('[{\"a\":1, \"b\":[{}]}]', '$[*]' COLUMNS (a INT PATH '$.a', NESTED PATH '$.b[*]' COLUMNS (v VARCHAR(10) PATH '$.x' DEFAULT '\"missing\"' ON EMPTY))) as t;",
+				Expected: []sql.Row{
+					{1, "missing"},
+				},
+			},
+			{
+				Query:          "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT 'notjson' ON EMPTY)) as t;",
+				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query:          "SELECT v from JSON_TABLE('{\"a\":\"ok\"}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT 'notjson' ON EMPTY)) as t;",
+				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query:       "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.a' DEFAULT '[1, 2]' ON EMPTY)) as t;",
+				ExpectedErr: sql.ErrInvalidColumnDefaultValue,
+			},
+			{
+				Query:          "SELECT v from JSON_TABLE('{}', '$' COLUMNS (v INT PATH '$.a' DEFAULT '\"abc\"' ON EMPTY DEFAULT '999' ON ERROR)) as t;",
+				ExpectedErrStr: "Invalid JSON text in argument 1 to function JSON_TABLE: \"Invalid value.\"",
+			},
+			{
+				Query: "SELECT v FROM JSON_TABLE('{}', '$' COLUMNS (v VARCHAR(10) PATH '$.x' DEFAULT 'true' ON EMPTY)) AS jt;",
+				Expected: []sql.Row{
+					{"true"},
 				},
 			},
 		},
@@ -762,6 +873,31 @@ JSON_TABLE(
 					{2, 456, 456, 456, 1, 456, 456, 456, nil, nil, nil, nil, 1, 456, 456, 456, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil},
 					{2, 456, 456, 456, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, 1, 456, 456, 456, 1, 456, 456, 456, nil, nil, nil, nil},
 					{2, 456, 456, 456, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, 1, 456, 456, 456, nil, nil, nil, nil, 1, 456, 456, 456},
+				},
+			},
+		},
+	},
+	{
+		Name:        "test NESTED with no matches",
+		SetUpScript: []string{},
+		Assertions: []ScriptTestAssertion{
+			{
+				// A NESTED PATH that matches nothing leaves one row whose nested columns are all NULL including ordinality.
+				Query: `SELECT i, k, v FROM JSON_TABLE('[[], [null], ["x"]]', '$[*]' COLUMNS (i JSON PATH '$', NESTED PATH '$[*]' COLUMNS (k FOR ORDINALITY, v LONGTEXT PATH '$'))) AS t;`,
+				Expected: []sql.Row{
+					{"[]", nil, nil},
+					{"[null]", 1, nil},
+					{`["x"]`, 1, "x"},
+				},
+			},
+			{
+				// An unmatched NESTED PATH containing another NESTED PATH emit a single all-NULL row,
+				// and EXISTS / DEFAULT ON EMPTY columns inside an unmatched NESTED PATH must be NULL.
+				Query: `SELECT outer_ord, k, ex, def_v, x FROM JSON_TABLE('[[], [[10, 20]]]', '$[*]' COLUMNS (outer_ord FOR ORDINALITY, NESTED PATH '$[*]' COLUMNS (k FOR ORDINALITY, ex INT EXISTS PATH '$', def_v VARCHAR(10) PATH '$.missing' DEFAULT '1' ON EMPTY, NESTED PATH '$[*]' COLUMNS (x INT PATH '$')))) AS t;`,
+				Expected: []sql.Row{
+					{1, nil, nil, nil, nil},
+					{2, 1, 1, "1", 10},
+					{2, 1, 1, "1", 20},
 				},
 			},
 		},

@@ -501,6 +501,7 @@ func IsDDLNode(node sql.Node) bool {
 		*CreateView, *DropView,
 		*CreateIndex, *AlterIndex, *DropIndex,
 		*CreateProcedure, *DropProcedure,
+		*CreateFunction, *DropFunction,
 		*CreateEvent, *DropEvent,
 		*CreateForeignKey, *DropForeignKey,
 		*CreateCheck, *DropCheck,

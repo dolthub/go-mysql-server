@@ -234,30 +234,33 @@ func (b *Builder) selectExprToExpression(inScope *scope, se ast.SelectExpr) sql.
 	return nil
 }
 
-func (b *Builder) markDeferProjection(proj sql.Node, inScope, outScope *scope) {
+func (b *Builder) markDeferProjection(proj sql.Node, inScope, outScope *scope) sql.Node {
 	if !b.qFlags.IsSet(sql.QFlagDeferProjections) || b.qFlags.IsSet(sql.QFlagUndeferrableExprs) {
-		return
+		return proj
 	}
 	if inScope.parent != nil && inScope.parent.activeSubquery != nil {
-		return
+		return proj
 	}
-	if _, isProj := proj.(*plan.Project); !isProj {
-		return
+	if p, isProj := proj.(*plan.Project); isProj {
+		return p.WithCanDefer(true)
 	}
-	proj.(*plan.Project).CanDefer = true
+	return proj
 }
 
+// buildProjection wraps |inScope|'s plan node in a [plan.Project] carrying the
+// output expressions and column IDs from |outScope|.
 func (b *Builder) buildProjection(inScope, outScope *scope) {
 	projections := make([]sql.Expression, len(outScope.cols))
+	colIds := make([]sql.ColumnId, len(outScope.cols))
 	for i, sc := range outScope.cols {
 		projections[i] = sc.scalar
+		colIds[i] = sql.ColumnId(sc.id)
 	}
-	proj, err := b.f.buildProject(b.ctx, plan.NewProject(b.ctx, projections, inScope.node), outScope.refsSubquery)
+	proj, err := b.f.buildProject(b.ctx, plan.NewProject(b.ctx, projections, inScope.node).WithColIds(colIds), outScope.refsSubquery)
 	if err != nil {
 		b.handleErr(err)
 	}
-	b.markDeferProjection(proj, inScope, outScope)
-	outScope.node = proj
+	outScope.node = b.markDeferProjection(proj, inScope, outScope)
 }
 
 func selectExprNeedsAlias(ctx *sql.Context, e *ast.AliasedExpr, expr sql.Expression) bool {

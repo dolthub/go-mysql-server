@@ -35,6 +35,7 @@ func TestLPad(t *testing.T) {
 		expression.NewGetField(2, types.LongText, "padStr", false),
 	)
 	require.NoError(t, err)
+	require.True(t, f.IsNullable(sql.NewEmptyContext()))
 	testCases := []struct {
 		name     string
 		row      sql.Row
@@ -93,6 +94,7 @@ func TestRPad(t *testing.T) {
 		expression.NewGetField(2, types.LongText, "padStr", false),
 	)
 	require.NoError(t, err)
+	require.True(t, f.IsNullable(sql.NewEmptyContext()))
 	testCases := []struct {
 		name     string
 		row      sql.Row

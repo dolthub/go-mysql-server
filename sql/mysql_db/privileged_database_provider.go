@@ -148,6 +148,7 @@ var _ sql.TableDropper = PrivilegedDatabase{}
 var _ sql.TableRenamer = PrivilegedDatabase{}
 var _ sql.TriggerDatabase = PrivilegedDatabase{}
 var _ sql.StoredProcedureDatabase = PrivilegedDatabase{}
+var _ sql.StoredFunctionDatabase = PrivilegedDatabase{}
 var _ sql.EventDatabase = PrivilegedDatabase{}
 var _ sql.TableCopierDatabase = PrivilegedDatabase{}
 var _ sql.ReadOnlyDatabase = PrivilegedDatabase{}
@@ -327,6 +328,38 @@ func (pdb PrivilegedDatabase) DropStoredProcedure(ctx *sql.Context, name string)
 		return db.DropStoredProcedure(ctx, name)
 	}
 	return sql.ErrStoredProceduresNotSupported.New(pdb.db.Name())
+}
+
+// GetStoredFunction implements the interface sql.StoredFunctionDatabase.
+func (pdb PrivilegedDatabase) GetStoredFunction(ctx *sql.Context, name string) (sql.StoredFunctionDetails, bool, error) {
+	if db, ok := pdb.db.(sql.StoredFunctionDatabase); ok {
+		return db.GetStoredFunction(ctx, name)
+	}
+	return sql.StoredFunctionDetails{}, false, sql.ErrStoredFunctionsNotSupported.New(pdb.db.Name())
+}
+
+// GetStoredFunctions implements the interface sql.StoredFunctionDatabase.
+func (pdb PrivilegedDatabase) GetStoredFunctions(ctx *sql.Context) ([]sql.StoredFunctionDetails, error) {
+	if db, ok := pdb.db.(sql.StoredFunctionDatabase); ok {
+		return db.GetStoredFunctions(ctx)
+	}
+	return nil, sql.ErrStoredFunctionsNotSupported.New(pdb.db.Name())
+}
+
+// SaveStoredFunction implements the interface sql.StoredFunctionDatabase.
+func (pdb PrivilegedDatabase) SaveStoredFunction(ctx *sql.Context, sfd sql.StoredFunctionDetails) error {
+	if db, ok := pdb.db.(sql.StoredFunctionDatabase); ok {
+		return db.SaveStoredFunction(ctx, sfd)
+	}
+	return sql.ErrStoredFunctionsNotSupported.New(pdb.db.Name())
+}
+
+// DropStoredFunction implements the interface sql.StoredFunctionDatabase.
+func (pdb PrivilegedDatabase) DropStoredFunction(ctx *sql.Context, name string) error {
+	if db, ok := pdb.db.(sql.StoredFunctionDatabase); ok {
+		return db.DropStoredFunction(ctx, name)
+	}
+	return sql.ErrStoredFunctionsNotSupported.New(pdb.db.Name())
 }
 
 // GetEvent implements sql.EventDatabase

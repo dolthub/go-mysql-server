@@ -219,8 +219,7 @@ func (t TimespanType_) Convert(ctx context.Context, v any) (any, sql.ConvertInRa
 		return t.MicrosecondsToTimespan(micros), sql.InRange, nil
 	case time.Time:
 		hours, mins, secs := value.Clock()
-		micros := int64(value.Nanosecond()) / nanosPerMicro
-		res = t.makeTime(false, int64(hours), int64(mins), int64(secs), micros)
+		res = t.makeTime(false, int64(hours), int64(mins), int64(secs), int64(value.Nanosecond()))
 	case []byte:
 		return t.Convert(ctx, string(value))
 	case string:
@@ -301,8 +300,7 @@ func (t TimespanType_) ConvertToTimespan(v any) (Timespan, error) {
 		return t.MicrosecondsToTimespan(micros), nil
 	case time.Time:
 		hours, mins, secs := value.Clock()
-		micros := int64(value.Nanosecond()) / nanosPerMicro
-		res = t.makeTime(false, int64(hours), int64(mins), int64(secs), micros)
+		res = t.makeTime(false, int64(hours), int64(mins), int64(secs), int64(value.Nanosecond()))
 	case []byte:
 		return t.ConvertToTimespan(string(value))
 	case string:

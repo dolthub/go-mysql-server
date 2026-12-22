@@ -2447,6 +2447,24 @@ WHERE total <> fourcount + twosum;`,
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name: "ORDER BY ordinal with DISTINCT over window functions",
+		SetUpScript: []string{
+			"CREATE TABLE w (id INT PRIMARY KEY, g INT NOT NULL, k INT NOT NULL);",
+			"INSERT INTO w VALUES (1, 0, 0), (2, 0, 1), (3, 0, 2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT DISTINCT g, DENSE_RANK() OVER (PARTITION BY g ORDER BY k DESC) FROM w ORDER BY g, 2 DESC;",
+				Expected: []sql.Row{{0, uint64(3)}, {0, uint64(2)}, {0, uint64(1)}},
+			},
+			{
+				Query:    "SELECT DISTINCT g, RANK() OVER (PARTITION BY g ORDER BY k ASC) AS r FROM w ORDER BY g, 2;",
+				Expected: []sql.Row{{0, uint64(1)}, {0, uint64(2)}, {0, uint64(3)}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12684
 		Name:    "star arguments in window functions",
 		Dialect: "mysql",
@@ -2470,6 +2488,717 @@ WHERE total <> fourcount + twosum;`,
 			{
 				Query:    "SELECT COUNT(*) OVER () FROM t",
 				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
+		Name: "cume_dist window function",
+		SetUpScript: []string{
+			"CREATE TABLE t1 (a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)",
+			"INSERT INTO t1 VALUES (0,0,0), (1,1,1), (2,2,0), (3,0,0), (4,1,0), (5,3,0)",
+			"CREATE TABLE t_one (a INTEGER PRIMARY KEY)",
+			"INSERT INTO t_one VALUES (1)",
+			"CREATE TABLE t_empty (a INTEGER PRIMARY KEY)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6)},
+					{1, float64(4) / float64(6)},
+					{2, float64(5) / float64(6)},
+					{3, float64(2) / float64(6)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1)},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b DESC) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(1)},
+					{1, float64(4) / float64(6)},
+					{2, float64(2) / float64(6)},
+					{3, float64(1)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1) / float64(6)},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (PARTITION BY c ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0.4},
+					{1, 1.0},
+					{2, 0.8},
+					{3, 0.4},
+					{4, 0.6},
+					{5, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (PARTITION BY b ORDER BY c) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 1.0},
+					{2, 1.0},
+					{3, 1.0},
+					{4, 0.5},
+					{5, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (PARTITION BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 1.0},
+					{2, 1.0},
+					{3, 1.0},
+					{4, 1.0},
+					{5, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER () FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 1.0},
+					{2, 1.0},
+					{3, 1.0},
+					{4, 1.0},
+					{5, 1.0},
+				},
+			},
+			{
+				// Explicit frames are ignored for CUME_DIST().
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6)},
+					{1, float64(4) / float64(6)},
+					{2, float64(5) / float64(6)},
+					{3, float64(2) / float64(6)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1)},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b ROWS BETWEEN CURRENT ROW AND CURRENT ROW) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6)},
+					{1, float64(4) / float64(6)},
+					{2, float64(5) / float64(6)},
+					{3, float64(2) / float64(6)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1)},
+				},
+			},
+			{
+				Query:    `SELECT a, cume_dist() OVER (ORDER BY a) FROM t_one`,
+				Expected: []sql.Row{{1, 1.0}},
+			},
+			{
+				Query:    `SELECT a, cume_dist() OVER () FROM t_one`,
+				Expected: []sql.Row{{1, 1.0}},
+			},
+			{
+				Query:    `SELECT a, cume_dist() OVER (ORDER BY a) FROM t_empty`,
+				Expected: []sql.Row{},
+			},
+			{
+				Query: `SELECT a, b, cume_dist() OVER w FROM t1 WINDOW w AS (ORDER BY b) ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0, float64(2) / float64(6)},
+					{1, 1, float64(4) / float64(6)},
+					{2, 2, float64(5) / float64(6)},
+					{3, 0, float64(2) / float64(6)},
+					{4, 1, float64(4) / float64(6)},
+					{5, 3, float64(1)},
+				},
+			},
+			{
+				Query: `SELECT a, b, cume_dist() OVER (w ORDER BY b) FROM t1 WINDOW w AS (PARTITION BY c) ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0, 0.4},
+					{1, 1, 1.0},
+					{2, 2, 0.8},
+					{3, 0, 0.4},
+					{4, 1, 0.6},
+					{5, 3, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b), percent_rank() OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6), 0.0},
+					{1, float64(4) / float64(6), 0.4},
+					{2, float64(5) / float64(6), 0.8},
+					{3, float64(2) / float64(6), 0.0},
+					{4, float64(4) / float64(6), 0.4},
+					{5, float64(1), 1.0},
+				},
+			},
+			{
+				Query:       `SELECT cume_dist(1) OVER () FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       `SELECT cume_dist() FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       `SELECT cume_dist(DISTINCT a) OVER () FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+		},
+	},
+	{
+		Name:    "cume_dist window function (mysql)",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t1 (a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)",
+			"INSERT INTO t1 VALUES (0,0,0), (1,1,1), (2,2,0), (3,0,0), (4,1,0), (5,3,0)",
+			"CREATE TABLE t_null (a INTEGER PRIMARY KEY, b INTEGER)",
+			"INSERT INTO t_null VALUES (1, NULL), (2, NULL), (3, 1), (4, 2), (5, 2)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT a, b, cume_dist() OVER (ORDER BY b) FROM t_null ORDER BY a`,
+				Expected: []sql.Row{
+					{1, nil, 0.4},
+					{2, nil, 0.4},
+					{3, 1, 0.6},
+					{4, 2, 1.0},
+					{5, 2, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, b, cume_dist() OVER (ORDER BY b DESC) FROM t_null ORDER BY a`,
+				Expected: []sql.Row{
+					{1, nil, 1.0},
+					{2, nil, 1.0},
+					{3, 1, 0.6},
+					{4, 2, 0.4},
+					{5, 2, 0.4},
+				},
+			},
+			{
+				Query: `SELECT a, ROUND(cume_dist() OVER (ORDER BY b), 4) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0.3333},
+					{1, 0.6667},
+					{2, 0.8333},
+					{3, 0.3333},
+					{4, 0.6667},
+					{5, 1.0},
+				},
+			},
+		},
+	},
+	{
+		Name:    "cume_dist CTAS type and nullability",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE cd_in (a INT PRIMARY KEY, b INT)",
+			"INSERT INTO cd_in VALUES (0, 0), (1, 1)",
+			"CREATE TABLE cd_out AS SELECT a, cume_dist() OVER (ORDER BY b) AS cd FROM cd_in",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT a, cd FROM cd_out ORDER BY a",
+				Expected: []sql.Row{{0, 0.5}, {1, 1.0}},
+			},
+			{
+				Query: "SHOW COLUMNS FROM cd_out WHERE Field = 'cd'",
+				Expected: []sql.Row{
+					{"cd", "double", "NO", "", nil, ""},
+				},
+			},
+		},
+	},
+	{
+		Name: "nth_value window function",
+		SetUpScript: []string{
+			"CREATE TABLE t1 (a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)",
+			"INSERT INTO t1 VALUES (0,0,0), (1,1,1), (2,2,0), (3,0,0), (4,1,0), (5,3,0)",
+			"CREATE TABLE t_null (a INTEGER PRIMARY KEY, b INTEGER)",
+			"INSERT INTO t_null VALUES (1, NULL), (2, NULL), (3, 1), (4, 2), (5, 2)",
+			"CREATE TABLE t_empty (a INTEGER PRIMARY KEY)",
+			"CREATE TABLE t_str (id INTEGER PRIMARY KEY, s VARCHAR(20))",
+			"INSERT INTO t_str VALUES (1, 'alpha'), (2, 'beta'), (3, 'gamma')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 1) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0},
+					{1, 0},
+					{2, 0},
+					{3, 0},
+					{4, 0},
+					{5, 0},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a DESC) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 4},
+					{1, 4},
+					{2, 4},
+					{3, 4},
+					{4, 4},
+					{5, nil},
+				},
+			},
+			{
+				// Default frame with ORDER BY extends through all peers of the current row.
+				Query: `SELECT a, nth_value(b, 2) OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0},
+					{1, 0},
+					{2, 0},
+					{3, 0},
+					{4, 0},
+					{5, 0},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(b, 3) OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, nil},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 3},
+					{1, 3},
+					{2, 3},
+					{3, 3},
+					{4, 3},
+					{5, 3},
+				},
+			},
+			{
+				// Without ORDER BY the default frame is the entire partition.
+				Query: `SELECT a, nth_value(a, 2) OVER () FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (PARTITION BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 3},
+					{1, 4},
+					{2, nil},
+					{3, 3},
+					{4, 4},
+					{5, nil},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (PARTITION BY c ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, 2},
+					{3, 2},
+					{4, 2},
+					{5, 2},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1},
+					{1, 1},
+					{2, 2},
+					{3, 3},
+					{4, 4},
+					{5, 5},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 2},
+					{1, 3},
+					{2, 4},
+					{3, 5},
+					{4, nil},
+					{5, nil},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, 1},
+					{3, 2},
+					{4, 3},
+					{5, 4},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1},
+					{1, 1},
+					{2, 2},
+					{3, 3},
+					{4, 4},
+					{5, 5},
+				},
+			},
+			{
+				Query: `SELECT a, b,
+					nth_value(b, 1) OVER (ORDER BY b RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING),
+					nth_value(b, 3) OVER (ORDER BY b RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING),
+					nth_value(b, 5) OVER (ORDER BY b RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING)
+				FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0, 0, 1, nil},
+					{1, 1, 0, 1, 2},
+					{2, 2, 1, 2, nil},
+					{3, 0, 0, 1, nil},
+					{4, 1, 0, 1, 2},
+					{5, 3, 2, nil, nil},
+				},
+			},
+			{
+				// Multiple sibling NTH_VALUE calls with different N on the same window must not collide.
+				Query: `SELECT a, nth_value(a, 1) OVER (ORDER BY a), nth_value(a, 2) OVER (ORDER BY a), nth_value(a, 3) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0, nil, nil},
+					{1, 0, 1, nil},
+					{2, 0, 1, 2},
+					{3, 0, 1, 2},
+					{4, 0, 1, 2},
+					{5, 0, 1, 2},
+				},
+			},
+			{
+				Query: `SELECT a, b, nth_value(b, 1) OVER (ORDER BY a), nth_value(b, 2) OVER (ORDER BY a), nth_value(b, 3) OVER (ORDER BY a) FROM t_null ORDER BY a`,
+				Expected: []sql.Row{
+					{1, nil, nil, nil, nil},
+					{2, nil, nil, nil, nil},
+					{3, 1, nil, nil, 1},
+					{4, 2, nil, nil, 1},
+					{5, 2, nil, nil, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a + 10, 2) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 11},
+					{2, 11},
+					{3, 11},
+					{4, 11},
+					{5, 11},
+				},
+			},
+			{
+				Query: `SELECT id, nth_value(s, 2) OVER (ORDER BY id) FROM t_str ORDER BY id`,
+				Expected: []sql.Row{
+					{1, nil},
+					{2, "beta"},
+					{3, "beta"},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER w FROM t1 WINDOW w AS (ORDER BY a) ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (w ORDER BY a) FROM t1 WINDOW w AS (PARTITION BY c) ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, 2},
+					{3, 2},
+					{4, 2},
+					{5, 2},
+				},
+			},
+			{
+				Query:    `SELECT a, nth_value(a, 1) OVER (ORDER BY a) FROM t_empty`,
+				Expected: []sql.Row{},
+			},
+			{
+				Query: `SELECT a, nth_value(a, +2) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, (2)) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, (1 + 1)) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 1) FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+		},
+	},
+	{
+		Name:    "nth_value window function (mysql)",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t1 (a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)",
+			"INSERT INTO t1 VALUES (0,0,0), (1,1,1), (2,2,0), (3,0,0), (4,1,0), (5,3,0)",
+			"CREATE TABLE t_empty (a INTEGER PRIMARY KEY)",
+			"SET @n_pos = 2",
+			"SET @n_zero = 0",
+			"SET @n_neg = -1",
+			"SET @n_null = NULL",
+			"SET @n_str = '2'",
+			"SET @n_dec = 2.5",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT a, nth_value(a, TRUE) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0},
+					{1, 0},
+					{2, 0},
+					{3, 0},
+					{4, 0},
+					{5, 0},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, CAST(2 AS UNSIGNED)) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, CAST(2 AS SIGNED)) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, @n_pos) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, (SELECT 2)) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 9223372036854775807) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, nil},
+					{3, nil},
+					{4, nil},
+					{5, nil},
+				},
+			},
+			{
+				Query:       `SELECT a, nth_value(a, (SELECT a)) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 0) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 0) OVER (ORDER BY a) FROM t_empty`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, -1) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, NULL) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 1.5) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 1.0) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 1e0) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, '2') OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 'abc') OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, FALSE) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, a) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 9223372036854775808) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 18446744073709551615) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 9999999999999999999999) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, RAND()) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, @n_zero) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, @n_neg) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, @n_null) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, @n_str) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, @n_dec) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrInvalidArgumentNumber,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 1, 2) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrInvalidArgumentNumber,
+			},
+		},
+	},
+	{
+		Name:    "nth_value CTAS nullability",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE nv_in (id INT PRIMARY KEY, v INT NOT NULL, s VARCHAR(20) NOT NULL)",
+			"INSERT INTO nv_in VALUES (1, 10, 'abc'), (2, 20, 'def')",
+			"CREATE TABLE nv_out AS SELECT id, nth_value(v, 2) OVER (ORDER BY id) AS nv_int, nth_value(s, 2) OVER (ORDER BY id) AS nv_str FROM nv_in",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, nv_int, nv_str FROM nv_out ORDER BY id",
+				Expected: []sql.Row{
+					{1, nil, nil},
+					{2, 20, "def"},
+				},
+			},
+			{
+				Query: "SHOW COLUMNS FROM nv_out WHERE Field IN ('nv_int', 'nv_str')",
+				Expected: []sql.Row{
+					{"nv_int", "int", "YES", "", nil, ""},
+					{"nv_str", "varchar(20)", "YES", "", nil, ""},
+				},
 			},
 		},
 	},

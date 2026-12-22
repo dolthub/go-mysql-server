@@ -28,6 +28,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	jsonStrings "github.com/dolthub/go-mysql-server/internal/strings"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/aggregation"
@@ -152,6 +153,54 @@ func (b *BaseBuilder) buildOffset(ctx *sql.Context, n *plan.Offset, row sql.Row)
 	}), nil
 }
 
+func parseJSONTableDefault(ctx *sql.Context, val interface{}, colType sql.Type, colName string) (interface{}, error) {
+	if val == nil {
+		return nil, nil
+	}
+
+	if sw, ok := val.(sql.StringWrapper); ok {
+		var err error
+		val, err = sw.Unwrap(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if s, ok := val.(string); ok {
+		var parsed interface{}
+		if err := types.JsonUnmarshal([]byte(s), &parsed); err != nil {
+			return nil, sql.ErrInvalidJSONText.New(1, "JSON_TABLE", "Invalid value.")
+		}
+		if types.IsJSON(colType) {
+			return types.JSONDocument{Val: parsed}, nil
+		}
+		switch parsed.(type) {
+		case []interface{}, map[string]interface{}:
+			return nil, sql.ErrInvalidColumnDefaultValue.New(colName)
+		}
+		val = parsed
+	}
+
+	var doc types.JSONDocument
+	if val == nil {
+		doc = types.JSONDocument{Val: nil}
+	} else {
+		doc = types.JSONDocument{Val: val}
+	}
+
+	converted, _, err := colType.Convert(ctx, doc)
+	if err != nil {
+		if sql.ErrTruncatedIncorrect.Is(err) {
+			return nil, sql.ErrInvalidJSONText.New(1, "JSON_TABLE", "Invalid value.")
+		}
+		return nil, sql.ErrInvalidJSONText.New(1, "JSON_TABLE", err.Error())
+	}
+	if types.IsText(colType) {
+		return jsonStrings.Unquote(converted.(string))
+	}
+	return converted, nil
+}
+
 func (b *BaseBuilder) buildJSONTableCols(ctx *sql.Context, jtCols []plan.JSONTableCol, row sql.Row) ([]*iters.JsonTableCol, error) {
 	var cols []*iters.JsonTableCol
 	for _, col := range jtCols {
@@ -171,10 +220,20 @@ func (b *BaseBuilder) buildJSONTableCols(ctx *sql.Context, jtCols []plan.JSONTab
 		if err != nil {
 			return nil, err
 		}
+		defErrVal, err = parseJSONTableDefault(ctx, defErrVal, col.Opts.Type, col.Opts.Name)
+		if err != nil {
+			return nil, err
+		}
+
 		defEmpVal, err := col.Opts.DefEmptyVal.Eval(ctx, row)
 		if err != nil {
 			return nil, err
 		}
+		defEmpVal, err = parseJSONTableDefault(ctx, defEmpVal, col.Opts.Type, col.Opts.Name)
+		if err != nil {
+			return nil, err
+		}
+
 		cols = append(cols, &iters.JsonTableCol{
 			Path: col.Path,
 			Opts: &iters.JsonTableColOpts{
@@ -199,6 +258,11 @@ func (b *BaseBuilder) buildJSONTable(ctx *sql.Context, n *plan.JSONTable, row sq
 		return nil, err
 	}
 
+	cols, err := b.buildJSONTableCols(ctx, n.Cols, row)
+	if err != nil {
+		return nil, err
+	}
+
 	if data == nil {
 		return &iters.JsonTableRowIter{}, nil
 	}
@@ -215,8 +279,6 @@ func (b *BaseBuilder) buildJSONTable(ctx *sql.Context, n *plan.JSONTable, row sq
 	if _, ok := jsonPathData.([]interface{}); !ok {
 		jsonPathData = []interface{}{jsonPathData}
 	}
-
-	cols, err := b.buildJSONTableCols(ctx, n.Cols, row)
 
 	rowIter := &iters.JsonTableRowIter{
 		Data: jsonPathData.([]interface{}),
@@ -321,7 +383,7 @@ func (b *BaseBuilder) buildProject(ctx *sql.Context, n *plan.Project, row sql.Ro
 		return nil, err
 	}
 
-	return sql.NewSpanIter(span, NewProjectIter(ctx, n.Projections, i, n.CanDefer, n.IncludesNestedIters)), nil
+	return sql.NewSpanIter(span, NewProjectIter(ctx, n.Projections, i, n.CanDefer(), n.IncludesNestedIters)), nil
 }
 
 func (b *BaseBuilder) buildVirtualColumnTable(ctx *sql.Context, n *plan.VirtualColumnTable, tableIter sql.RowIter, row sql.Row) (sql.RowIter, error) {
@@ -414,6 +476,8 @@ func (b *BaseBuilder) buildGroupBy(ctx *sql.Context, n *plan.GroupBy, row sql.Ro
 	var iter sql.RowIter
 	if len(n.GroupByExprs) == 0 {
 		iter = newGroupByIter(n.SelectDeps, i)
+	} else if n.Rollup {
+		iter = newGroupByRollupIter(ctx, n.SelectDeps, n.GroupByExprs, i)
 	} else {
 		iter = newGroupByGroupingIter(ctx, n.SelectDeps, n.GroupByExprs, i)
 	}

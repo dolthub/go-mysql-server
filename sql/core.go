@@ -80,6 +80,15 @@ type NonDeterministicExpression interface {
 	IsNonDeterministic() bool
 }
 
+// VolatileExpression is a NonDeterministicExpression whose result may vary
+// between evaluations within a single statement. Statement-stable expressions
+// are nondeterministic across statements but not volatile.
+type VolatileExpression interface {
+	NonDeterministicExpression
+	// IsVolatile reports whether this expression is volatile.
+	IsVolatile() bool
+}
+
 // IsNullExpression indicates that this expression tests for IS NULL.
 type IsNullExpression interface {
 	Expression

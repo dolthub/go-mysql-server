@@ -109,3 +109,25 @@ func BenchmarkProject(b *testing.B) {
 		}
 	}
 }
+
+func TestProjectCanDefer(t *testing.T) {
+	ctx := newContext(memory.NewDBProvider(memory.NewDatabase("test")))
+	col := expression.NewGetField(0, types.Int64, "c", false)
+	columns := []sql.Expression{col, expression.NewAlias(ctx, "x", col)}
+	evaluated := []sql.Expression{col, expression.NewArithmetic(col, expression.NewLiteral(int64(1), types.Int64), "+")}
+	child := plan.NewEmptyTableWithSchema(sql.Schema{{Name: "c", Type: types.Int64}})
+
+	p := plan.NewProject(ctx, columns, child)
+	require.False(t, p.CanDefer(), "deferral wasn't allowed")
+	p = p.WithCanDefer(true)
+	require.True(t, p.CanDefer())
+
+	// A projection allowed to be deferred that comes to evaluate an expression isn't deferred.
+	n, err := p.WithExpressions(ctx, evaluated...)
+	require.NoError(t, err)
+	require.False(t, n.(*plan.Project).CanDefer())
+
+	require.True(t, NewProjectIter(ctx, columns, nil, true, false).CanDefer())
+	require.False(t, NewProjectIter(ctx, evaluated, nil, true, false).CanDefer())
+	require.False(t, NewProjectIter(ctx, columns, nil, false, false).CanDefer())
+}

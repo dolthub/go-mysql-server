@@ -144,6 +144,10 @@ func TestSetCreateTooLarge(t *testing.T) {
 }
 
 func TestSetConvert(t *testing.T) {
+
+	t.Run("boolean inputs match integers", func(t *testing.T) {
+		assertBooleanConversion(t, MustCreateSetType([]string{"x", "y"}, sql.Collation_Default))
+	})
 	ctx := sql.NewEmptyContext()
 	tests := []struct {
 		vals        []string

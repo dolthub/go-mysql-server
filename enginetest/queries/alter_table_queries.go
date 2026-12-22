@@ -1781,10 +1781,11 @@ var AlterTableScripts = []ScriptTest{
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
+				// MySQL computes generated columns before BEFORE triggers run and again after them, warning both times.
 				Query:                           "insert into t_trunc_gen (id, s) values (4, 'b');",
 				Expected:                        []sql.Row{{types.NewOkResult(1)}},
 				ExpectedWarning:                 1265,
-				ExpectedWarningsCount:           1,
+				ExpectedWarningsCount:           2,
 				ExpectedWarningMessageSubstring: "Data truncated for column 'g2'",
 			},
 			{

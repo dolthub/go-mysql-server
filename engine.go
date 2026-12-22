@@ -824,7 +824,27 @@ func (e *Engine) InitializeEventScheduler(ctxGetterFunc func() (*sql.Context, er
 	if err != nil {
 		return err
 	}
+	switch status {
+	case eventscheduler.SchedulerOn, eventscheduler.SchedulerOff, eventscheduler.SchedulerDisabled:
+		e.bindEventSchedulerVariable(status)
+	}
 	return nil
+}
+
+// bindEventSchedulerVariable replaces this engine's `event_scheduler` system variable with one whose value is the
+// EventScheduler's |status| and whose changes set the EventScheduler's status. Like a persisted value, |status| is also
+// the definition's default.
+func (e *Engine) bindEventSchedulerVariable(status eventscheduler.SchedulerStatus) {
+	es := e.EventScheduler
+	e.variables.System.AddSystemVariables([]sql.SystemVariable{
+		variables.NewEventSchedulerSystemVariable(string(status), func(_ *sql.Context, _ sql.SystemVariableScope, v sql.SystemVarValue) error {
+			s, ok := v.Val.(string)
+			if !ok {
+				return sql.ErrInvalidSystemVariableValue.New("event_scheduler", v.Val)
+			}
+			return es.SetStatus(eventscheduler.SchedulerStatus(strings.ToUpper(s)))
+		}),
+	})
 }
 
 // executeEvent executes an event with this Engine. The event is executed against the |dbName| database, and by the

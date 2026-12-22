@@ -33,6 +33,14 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{{"25", "25", "5"}},
 	},
 	{
+		Query:    `SELECT TIME_FORMAT('100:00:00', '%H %k %h %I %l'), TIME_FORMAT('838:59:59', '%T'), TIME_FORMAT('-01:30:00', '%H:%i')`,
+		Expected: []sql.Row{{"100 100 04 04 4", "838:59:59", "-01:30"}},
+	},
+	{
+		Query:    `SELECT TIME_FORMAT('-01:30:00', ''), TIME_FORMAT('01:30:00', '')`,
+		Expected: []sql.Row{{nil, nil}},
+	},
+	{
 		Query:    `SELECT FIRST_VALUE(TIME_TO_SEC('25:00:00')) OVER ()`,
 		Expected: []sql.Row{{int64(90000)}},
 	},
@@ -978,6 +986,10 @@ var FunctionQueryTests = []QueryTest{
 		ExpectedWarning:                 mysql.ERTruncatedWrongValue,
 		ExpectedWarningsCount:           1,
 		ExpectedWarningMessageSubstring: sql.ErrIncorrectValue.New("datetime", types.ZeroDateStr).Error(),
+	},
+	{
+		Query:    "SELECT DATE_FORMAT('2000-02-03', '%y'), DATE_FORMAT('2005-02-03', '%y'), DATE_FORMAT('2009-02-03', '%y'), DATE_FORMAT('2010-02-03', '%y'), DATE_FORMAT('1999-02-03', '%y')",
+		Expected: []sql.Row{{"00", "05", "09", "10", "99"}},
 	},
 	{
 		Query: "select time_format(time_col, '%h%p') from datetime_table order by 1",
@@ -6015,5 +6027,15 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query:    `SELECT INSERT('a🔥b', 2, 1, 'X')`,
 		Expected: []sql.Row{{"aXb"}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    `SELECT CAST('9223372036854775807' AS JSON) < CAST('9223372036854775808.0' AS JSON), CAST('9223372036854775807' AS JSON) = CAST('9223372036854775808.0' AS JSON)`,
+		Expected: []sql.Row{{true, false}},
+	},
+	{
+		Dialect:  "mysql",
+		Query:    `SELECT CAST('18446744073709551615' AS JSON) < CAST('18446744073709551616.0' AS JSON), CAST('18446744073709551615' AS JSON) = CAST('18446744073709551616.0' AS JSON)`,
+		Expected: []sql.Row{{true, false}},
 	},
 }

@@ -5551,6 +5551,14 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{},
 	},
 	{
+		Query:    `SHOW VARIABLES WHERE NULL`,
+		Expected: []sql.Row{},
+	},
+	{
+		Query:    `SHOW VARIABLES WHERE Variable_name = NULL`,
+		Expected: []sql.Row{},
+	},
+	{
 		Query: `SHOW GLOBAL VARIABLES LIKE '%mode'`,
 		Expected: []sql.Row{
 			{"block_encryption_mode", "aes-128-ecb"},
@@ -6236,6 +6244,18 @@ SELECT * FROM cte WHERE  d = 2;`,
 	{
 		Query:    "select repeat(s, 2) from mytable order by i",
 		Expected: []sql.Row{{"first rowfirst row"}, {"second rowsecond row"}, {"third rowthird row"}},
+	},
+	{
+		Query:    "select i, repeat(s, 1 - i) from mytable order by i",
+		Expected: []sql.Row{{1, ""}, {2, ""}, {3, ""}},
+	},
+	{
+		Query:    "select repeat('ab', -1), repeat('ab', -2147483648)",
+		Expected: []sql.Row{{"", ""}},
+	},
+	{
+		Query:    "select repeat('ab', -9999999999), repeat('ab', '-1'), repeat(null, -1)",
+		Expected: []sql.Row{{"", "", nil}},
 	},
 	{
 		Query:    "select replace(s, 'row', '') from mytable order by i",

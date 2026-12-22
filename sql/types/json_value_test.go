@@ -123,3 +123,9 @@ func TestLookupJsonMemberWildcardFollowedByLegs(t *testing.T) {
 		})
 	}
 }
+
+func TestJsonZero(t *testing.T) {
+	v, ok := JSON.Zero().(JSONDocument)
+	require.True(t, ok)
+	require.Equal(t, JSONDocument{Val: nil}, v)
+}

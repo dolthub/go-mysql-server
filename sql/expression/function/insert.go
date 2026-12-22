@@ -57,9 +57,10 @@ func (i *Insert) Resolved() bool {
 	return i.str.Resolved() && i.pos.Resolved() && i.length.Resolved() && i.newStr.Resolved()
 }
 
-// IsNullable implements the Expression interface
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when no argument is.
 func (i *Insert) IsNullable(ctx *sql.Context) bool {
-	return i.str.IsNullable(ctx) || i.pos.IsNullable(ctx) || i.length.IsNullable(ctx) || i.newStr.IsNullable(ctx)
+	return true
 }
 
 // Type implements the Expression interface
@@ -135,6 +136,11 @@ func (i *Insert) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	}
 	endByte, err := handler.CharPos(s, int(endIdx))
 	if err != nil {
+		return nil, err
+	}
+
+	resultLen := int64(startByte) + int64(len(n)) + int64(len(s)-endByte)
+	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, i.FunctionName(), resultLen, 0, 1); err != nil || exceeded {
 		return nil, err
 	}
 

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/dolthub/vitess/go/mysql"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,6 +28,7 @@ func TestSQLErrorCast(t *testing.T) {
 		{fmt.Errorf("generic error"), mysql.ERUnknownError, ""},
 		{nil, mysql.ERUnknownError, ""},
 		{ErrGeneratedColumnValue.New("g", "t0"), 3105, "HY000"},
+		{ErrNonUpdatableTable.New("p", "UPDATE"), mysql.ERNonUpdateableTable, mysql.SSUnknownSQLState},
 		{err: ErrUnsupportedPreparedStatement.New(), code: 1295, sqlState: "HY000"},
 		{ErrSyntaxError.New("syntax error"), mysql.ERParseError, mysql.SSClientError},
 		{ErrStarUnsupported.New(), mysql.ERParseError, mysql.SSClientError},
@@ -36,6 +36,12 @@ func TestSQLErrorCast(t *testing.T) {
 		{err: dataTooLongErr, code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
 		{err: NewWrappedInsertError(Row{1, "long"}, dataTooLongErr), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
 		{err: NewWrappedTypeConversionError("long", 1, "value", dataTooLongErr), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
+		{err: ErrInTrigger.Wrap(ErrTableNotFound.New("t"), "trg"), code: mysql.ERNoSuchTable},
+		{err: ErrInTrigger.Wrap(dataTooLongErr, "trg"), code: mysql.ERDataTooLong, sqlState: mysql.SSDataTooLong},
+		{err: ErrInTrigger.Wrap(mysql.NewSQLError(mysql.ERDupEntry, mysql.SSConstraintViolation, "dup"), "trg"), code: mysql.ERDupEntry, sqlState: mysql.SSConstraintViolation},
+		{err: ErrInTrigger.Wrap(fmt.Errorf("generic error"), "trg"), code: mysql.ERUnknownError},
+		{err: ErrRegexpTimeOut.New(), code: mysql.ERRegexpTimeOut, sqlState: mysql.SSUnknownSQLState},
+		{err: ErrRegexpStackOverflow.New(), code: mysql.ERRegexpStackOverflow, sqlState: mysql.SSUnknownSQLState},
 	}
 
 	for _, test := range tests {

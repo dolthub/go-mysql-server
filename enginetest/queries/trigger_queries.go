@@ -25,6 +25,201 @@ import (
 var TriggerTests = []ScriptTest{
 	// INSERT triggers
 	{
+		// https://github.com/dolthub/dolt/issues/12988
+		Name: "before insert trigger changing a column recomputes the generated columns that depend on it",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int, c int generated always as (a * 2) stored, v int generated always as (a + 1) virtual)",
+			"create index idx_c on t (c)",
+			"create index idx_v on t (v)",
+			"create trigger tr_bi before insert on t for each row set new.a = new.a * 10",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into t (id, a) values (1, 5)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "insert into t (id, a) values (2, 5) on duplicate key update a = values(a)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "replace into t (id, a) values (3, 5)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "insert into t (id, a) select 4, 5",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select id, a, c, v from t order by id",
+				Expected: []sql.Row{{1, 50, 100, 51}, {2, 50, 100, 51}, {3, 50, 100, 51}, {4, 50, 100, 51}},
+			},
+			{
+				Query:    "select id from t where c = 100 order by id",
+				Expected: []sql.Row{{1}, {2}, {3}, {4}},
+			},
+			{
+				Query:    "select id from t where v = 51 order by id",
+				Expected: []sql.Row{{1}, {2}, {3}, {4}},
+			},
+			{
+				Query:    "insert into t (id, a) values (1, 7) on duplicate key update a = values(a)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select id, a, c, v from t where c = 140",
+				Expected: []sql.Row{{1, 70, 140, 71}},
+			},
+		},
+	},
+	{
+		Name: "multiple before insert triggers changing a column recompute the generated columns that depend on it",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int, c int generated always as (a * 2) stored, c2 int generated always as (c + 1) stored)",
+			"create index idx_c on t (c)",
+			"create index idx_c2 on t (c2)",
+			"create trigger tr_bi1 before insert on t for each row set new.a = new.a * 10",
+			"create trigger tr_bi2 before insert on t for each row begin if new.id > 0 then set new.a = new.a + 1; end if; end",
+			"create table log (c int)",
+			"create trigger tr_ai after insert on t for each row insert into log values (new.c)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into t (id, a) values (1, 5), (2, 6)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select id, a, c, c2 from t order by id",
+				Expected: []sql.Row{{1, 51, 102, 103}, {2, 61, 122, 123}},
+			},
+			{
+				Query:    "select id from t where c = 102",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "select id from t where c2 = 123",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "select c from log order by c",
+				Expected: []sql.Row{{102}, {122}},
+			},
+		},
+	},
+	{
+		// Checked against MySQL: generated columns are computed before the BEFORE triggers run, and once more after all of
+		// them ran, whatever they did. Each computation warns.
+		Name: "generated columns are computed again once after all before triggers",
+		SetUpScript: []string{
+			"set sql_mode = ''",
+			"create table lg (x int)",
+			"create table t1 (id int primary key, s set('a','b'), g set('a') generated always as (s) stored, d int)",
+			"create trigger t1a before insert on t1 for each row set new.d = 1",
+			"create trigger t1b before insert on t1 for each row insert into lg values (new.id)",
+			"create table t2 (id int primary key, a int, c int generated always as (a * 2) stored, d int)",
+			"create trigger t2a before insert on t2 for each row set new.a = new.a + 1",
+			"create trigger t2b before insert on t2 for each row set new.d = new.c",
+			"create table t3 (id int primary key, s set('a','b'), g set('a') generated always as (s) stored)",
+			"insert into t3 (id, s) values (1, 'a'), (2, 'a')",
+			"create trigger t3a before update on t3 for each row insert into lg values (new.id)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                 "insert into t1 (id, s) values (1, 'b')",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       1265,
+				ExpectedWarningsCount: 2,
+			},
+			{
+				Query:    "insert into t2 (id, a) values (1, 5)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				// The second trigger sees NEW.c computed before the triggers ran.
+				Query:    "select a, c, d from t2",
+				Expected: []sql.Row{{6, 12, 10}},
+			},
+			{
+				Query:                 "update t3 set s = 'b'",
+				Expected:              []sql.Row{{types.OkResult{RowsAffected: 2, Info: plan.UpdateInfo{Matched: 2, Updated: 2}}}},
+				ExpectedWarning:       1265,
+				ExpectedWarningsCount: 4,
+			},
+		},
+	},
+	{
+		Name: "before update trigger changing a column recomputes the generated columns that depend on it",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int, c int generated always as (a * 2) stored)",
+			"create index idx_c on t (c)",
+			"insert into t (id, a) values (1, 1), (2, 2)",
+			"create trigger tr_bu before update on t for each row set new.a = new.a + 1",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "update t set a = 10 where id = 1",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "insert into t (id, a) values (2, 20) on duplicate key update a = values(a)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select id, a, c from t order by id",
+				Expected: []sql.Row{{1, 11, 22}, {2, 21, 42}},
+			},
+			{
+				Query:    "select id from t where c = 22",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "select id from t where c = 42",
+				Expected: []sql.Row{{2}},
+			},
+		},
+	},
+	{
+		Name: "multiple before update triggers changing a column recompute the generated columns that depend on it",
+		SetUpScript: []string{
+			"create table t1 (id int primary key, a int, c int generated always as (a * 2) stored)",
+			"create index idx_c on t1 (c)",
+			"insert into t1 (id, a) values (1, 1)",
+			"create trigger t1_bu1 before update on t1 for each row set new.a = new.a + 1",
+			"create trigger t1_bu2 before update on t1 for each row set @x = 1",
+			"create table t2 (id int primary key, a int, c int generated always as (a * 2) stored)",
+			"create index idx_c on t2 (c)",
+			"insert into t2 (id, a) values (1, 1)",
+			"create trigger t2_bu1 before update on t2 for each row set @x = 1",
+			"create trigger t2_bu2 before update on t2 for each row set new.a = new.a + 1",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "update t1 set a = 10",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "select id, a, c from t1",
+				Expected: []sql.Row{{1, 11, 22}},
+			},
+			{
+				Query:    "select id from t1 where c = 22",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "update t2 set a = 10",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "select id, a, c from t2",
+				Expected: []sql.Row{{1, 11, 22}},
+			},
+			{
+				Query:    "select id from t2 where c = 22",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
 		Name: "trigger before inserts, use updated reference to other table",
 		SetUpScript: []string{
 			"create table a (i int primary key, j int)",
@@ -596,6 +791,202 @@ where d.x = new.x`,
 				Expected: []sql.Row{
 					{types.OkResult{RowsAffected: 2}},
 				},
+			},
+		},
+	},
+	{
+		Name: "triggers fire for writes from another database",
+		SetUpScript: []string{
+			"create table foo.t (id int primary key, v int)",
+			"create table foo.audit (id int primary key auto_increment, msg varchar(64))",
+			"create table foo.factor (f int)",
+			"insert into foo.factor values (10)",
+			"create table mydb.t (id int primary key, v int)",
+			"create table mydb.audit (id int primary key auto_increment, msg varchar(64))",
+			"create table mydb.factor (f int)",
+			"insert into mydb.factor values (1000)",
+			"use foo",
+			"create trigger t_bi before insert on t for each row begin if new.v < 0 then signal sqlstate '45000' set message_text = 'negative v'; end if; set new.v = new.v * (select f from factor); end",
+			"create trigger t_ai after insert on t for each row insert into audit (msg) values (concat('ai ', new.id))",
+			"create trigger t_bu before update on t for each row set new.v = new.v + (select f from factor)",
+			"create trigger t_au after update on t for each row insert into foo.audit (msg) values (concat('au ', new.id))",
+			"create trigger t_bd before delete on t for each row insert into audit (msg) values (concat('bd ', old.id))",
+			"create trigger t_ad after delete on t for each row insert into audit (msg) values (concat('ad ', old.id))",
+			"create table foo.g (v int)",
+			"create trigger g_bi before insert on g for each row begin if new.v < 0 then signal sqlstate '45000' set message_text = 'negative g'; end if; end",
+			"create trigger g_bu before update on g for each row begin if new.v < 0 then signal sqlstate '45000' set message_text = 'negative g'; end if; end",
+			"create trigger g_bd before delete on g for each row begin if old.v = 1 then signal sqlstate '45000' set message_text = 'keep g'; end if; end",
+			"use mydb",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into foo.t values (1, 1), (2, 2)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:          "insert into foo.t values (3, -1)",
+				ExpectedErrStr: "negative v (errno 1644) (sqlstate 45000)",
+			},
+			{
+				Query:    "update foo.t set v = 5 where id = 1",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "delete from foo.t where id = 2",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select * from foo.t",
+				Expected: []sql.Row{{1, 15}},
+			},
+			{
+				Query:    "select msg from foo.audit order by id",
+				Expected: []sql.Row{{"ai 1"}, {"ai 2"}, {"au 1"}, {"bd 2"}, {"ad 2"}},
+			},
+			{
+				Query:    "select (select count(*) from mydb.t), (select count(*) from mydb.audit)",
+				Expected: []sql.Row{{0, 0}},
+			},
+			{
+				// mydb has no table g, so g's triggers can't be bound in the session's database.
+				Query:          "insert into foo.g values (-1)",
+				ExpectedErrStr: "negative g (errno 1644) (sqlstate 45000)",
+			},
+			{
+				Query:    "insert into foo.g values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:          "update foo.g set v = -1",
+				ExpectedErrStr: "negative g (errno 1644) (sqlstate 45000)",
+			},
+			{
+				Query:          "delete from foo.g",
+				ExpectedErrStr: "keep g (errno 1644) (sqlstate 45000)",
+			},
+			{
+				Query:    "select * from foo.g",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				// The session's database doesn't change how a trigger is bound.
+				Query:    "insert into t values (1, 1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select (select count(*) from mydb.t), (select count(*) from mydb.audit), (select count(*) from foo.audit)",
+				Expected: []sql.Row{{1, 0, 5}},
+			},
+		},
+	},
+	{
+		Name: "CALL in a trigger runs a qualified procedure from the database it names",
+		SetUpScript: []string{
+			"create table mydb.log (msg varchar(64))",
+			"create procedure mydb.p(x int) insert into mydb.log values (concat('mydb ', x))",
+			"create procedure foo.p(x int) insert into mydb.log values (concat('foo ', x))",
+			"create table mydb.t (id int primary key)",
+			"use mydb",
+			"create trigger t_ai after insert on t for each row call foo.p(new.id)",
+			"create trigger t_ai2 after insert on t for each row follows t_ai call p(new.id)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into t values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "use foo",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "insert into mydb.t values (2)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select msg from mydb.log order by msg",
+				Expected: []sql.Row{{"foo 1"}, {"foo 2"}, {"mydb 1"}, {"mydb 2"}},
+			},
+		},
+	},
+	{
+		Name: "trigger after update, insert into unqualified table of another database",
+		SetUpScript: []string{
+			"create table foo.a (x int primary key)",
+			"create table foo.b (y int primary key)",
+			"insert into foo.a values (0), (2), (4), (6), (8)",
+			"insert into foo.b values (1), (3), (5), (7), (9)",
+			"use foo",
+			"create trigger insert_into_b after update on a for each row insert into b values (old.x + new.x + 1)",
+			"use mydb",
+			"update foo.a set x = x + 1 where x in (2,4)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select x from foo.a order by 1",
+				Expected: []sql.Row{
+					{0}, {3}, {5}, {6}, {8},
+				},
+			},
+			{
+				Query: "select y from foo.b order by 1",
+				Expected: []sql.Row{
+					{1}, {3}, {5}, {6}, {7}, {9}, {10},
+				},
+			},
+		},
+	},
+	{
+		Name: "trigger whose body no longer binds fails only writes to its table",
+		SetUpScript: []string{
+			"create table a (x int primary key)",
+			"create table b (y int primary key)",
+			"create table c (z int primary key)",
+			"create table lg (msg varchar(64))",
+			"create trigger a_ai after insert on a for each row insert into c values (new.x)",
+			"create trigger b_ai after insert on b for each row insert into lg values (concat('b ', new.y))",
+			"drop table c",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "insert into a values (1)",
+				ExpectedErr:    sql.ErrTableNotFound,
+				ExpectedErrStr: "error in trigger 'a_ai': table not found: c",
+			},
+			{
+				Query:    "insert into b values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "delete from b",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select * from lg",
+				Expected: []sql.Row{{"b 1"}},
+			},
+			{
+				Query:    "drop trigger a_ai",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "insert into a values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+		},
+	},
+	{
+		Name: "trigger ordered after a trigger that doesn't fire",
+		SetUpScript: []string{
+			"create table a (x int primary key)",
+			"create trigger a_bu before update on a for each row set new.x = new.x + 1",
+			"create trigger a_bi before insert on a for each row follows a_bu set new.x = new.x + 1",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "insert into a values (1)",
+				ExpectedErr:    sql.ErrReferencedTriggerDoesNotExist,
+				ExpectedErrStr: "Referenced trigger 'a_bu' for the given action time and event type does not exist.",
 			},
 		},
 	},
@@ -2812,8 +3203,9 @@ end;`,
 				Expected: []sql.Row{{types.OkResult{}}},
 			},
 			{
-				Query:       "insert into a values (1), (3), (5)",
-				ExpectedErr: sql.ErrTableNotFound,
+				Query:          "insert into a values (1), (3), (5)",
+				ExpectedErr:    sql.ErrTableNotFound,
+				ExpectedErrStr: "error in trigger 'insert_into_b': table not found: b",
 			},
 			{
 				Query:    "create table b (y int primary key)",
@@ -2867,16 +3259,19 @@ end;`,
 				Expected: []sql.Row{{types.OkResult{}}},
 			},
 			{
-				Query:       "INSERT INTO `film` VALUES (3,'ADAPTATION HOLES','An Astounding Reflection in A Baloon Factory'),(4,'AFFAIR PREJUDICE','A Fanciful Documentary in A Shark Tank')",
-				ExpectedErr: sql.ErrTableNotFound,
+				Query:          "INSERT INTO `film` VALUES (3,'ADAPTATION HOLES','An Astounding Reflection in A Baloon Factory'),(4,'AFFAIR PREJUDICE','A Fanciful Documentary in A Shark Tank')",
+				ExpectedErr:    sql.ErrTableNotFound,
+				ExpectedErrStr: "error in trigger 'ins_film': table not found: film_text",
 			},
 			{
-				Query:       "UPDATE film SET title = 'THE ACADEMY DINOSAUR' WHERE title = 'ACADEMY DINOSAUR'",
-				ExpectedErr: sql.ErrTableNotFound,
+				Query:          "UPDATE film SET title = 'THE ACADEMY DINOSAUR' WHERE title = 'ACADEMY DINOSAUR'",
+				ExpectedErr:    sql.ErrTableNotFound,
+				ExpectedErrStr: "error in trigger 'upd_film': table not found: film_text",
 			},
 			{
-				Query:       "DELETE FROM film WHERE title = 'ACE GOLDFINGER'",
-				ExpectedErr: sql.ErrTableNotFound,
+				Query:          "DELETE FROM film WHERE title = 'ACE GOLDFINGER'",
+				ExpectedErr:    sql.ErrTableNotFound,
+				ExpectedErrStr: "error in trigger 'del_film': table not found: film_text",
 			},
 			{
 				Query:    "CREATE TABLE film_text (film_id smallint NOT NULL, title varchar(255) NOT NULL, description text, PRIMARY KEY (film_id))",
@@ -3964,8 +4359,9 @@ end;
 				},
 			},
 			{
-				Query:       "insert into t values (1, 2);",
-				ExpectedErr: sql.ErrInsertIntoMismatchValueCount,
+				Query:          "insert into t values (1, 2);",
+				ExpectedErr:    sql.ErrInsertIntoMismatchValueCount,
+				ExpectedErrStr: "error in trigger 'trig': number of values does not match number of columns provided",
 			},
 			{
 				Query: "drop trigger trig;",
@@ -4135,8 +4531,9 @@ end;
 				},
 			},
 			{
-				Query:       "update A set A.col0=2 where true",
-				ExpectedErr: sql.ErrTableColumnNotFound,
+				Query:          "update A set A.col0=2 where true",
+				ExpectedErr:    sql.ErrTableColumnNotFound,
+				ExpectedErrStr: `error in trigger 'test_trigger': table "b" does not have column "col0"`,
 			},
 			{
 				Query:    "select * from A",
@@ -5005,34 +5402,6 @@ var BrokenTriggerQueries = []ScriptTest{
 				Query: "SELECT * FROM test2 ORDER BY 1",
 				Expected: []sql.Row{
 					{2, -440},
-				},
-			},
-		},
-	},
-	// This test is failing due to how trigger logic handles trigger logic with a different database then the one set
-	{
-		Name: "trigger after update, delete from other table",
-		SetUpScript: []string{
-			"create table foo.a (x int primary key)",
-			"create table foo.b (y int primary key)",
-			"insert into foo.a values (0), (2), (4), (6), (8)",
-			"insert into foo.b values (1), (3), (5), (7), (9)",
-			"use foo",
-			"create trigger insert_into_b after update on a for each row insert into b values (old.x + new.x + 1)",
-			"use mydb",
-			"update foo.a set x = x + 1 where x in (2,4)",
-		},
-		Assertions: []ScriptTestAssertion{
-			{
-				Query: "select x from foo.a order by 1",
-				Expected: []sql.Row{
-					{0}, {3}, {5}, {6}, {8},
-				},
-			},
-			{
-				Query: "select y from foo.b order by 1",
-				Expected: []sql.Row{
-					{1}, {3}, {7},
 				},
 			},
 		},

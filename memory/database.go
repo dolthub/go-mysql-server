@@ -47,6 +47,7 @@ var _ sql.TableDropper = (*Database)(nil)
 var _ sql.TableRenamer = (*Database)(nil)
 var _ sql.TriggerDatabase = (*Database)(nil)
 var _ sql.StoredProcedureDatabase = (*Database)(nil)
+var _ sql.StoredFunctionDatabase = (*Database)(nil)
 var _ sql.EventDatabase = (*Database)(nil)
 var _ sql.ViewDatabase = (*Database)(nil)
 var _ sql.CollatedDatabase = (*Database)(nil)
@@ -62,6 +63,7 @@ type BaseDatabase struct {
 	name             string
 	triggers         []sql.TriggerDefinition
 	storedProcedures []sql.StoredProcedureDetails
+	storedFunctions  []sql.StoredFunctionDetails
 	events           []sql.EventDefinition
 	collation        sql.CollationID
 }
@@ -436,6 +438,53 @@ func (d *BaseDatabase) DropStoredProcedure(ctx *sql.Context, name string) error 
 	}
 	if !found {
 		return sql.ErrStoredProcedureDoesNotExist.New(name)
+	}
+	return nil
+}
+
+// GetStoredFunction implements sql.StoredFunctionDatabase
+func (d *BaseDatabase) GetStoredFunction(ctx *sql.Context, name string) (sql.StoredFunctionDetails, bool, error) {
+	name = strings.ToLower(name)
+	for _, sfd := range d.storedFunctions {
+		if name == strings.ToLower(sfd.Name) {
+			return sfd, true, nil
+		}
+	}
+	return sql.StoredFunctionDetails{}, false, nil
+}
+
+// GetStoredFunctions implements sql.StoredFunctionDatabase
+func (d *BaseDatabase) GetStoredFunctions(ctx *sql.Context) ([]sql.StoredFunctionDetails, error) {
+	var sfds []sql.StoredFunctionDetails
+	sfds = append(sfds, d.storedFunctions...)
+	return sfds, nil
+}
+
+// SaveStoredFunction implements sql.StoredFunctionDatabase
+func (d *BaseDatabase) SaveStoredFunction(ctx *sql.Context, sfd sql.StoredFunctionDetails) error {
+	loweredName := strings.ToLower(sfd.Name)
+	for _, existing := range d.storedFunctions {
+		if strings.ToLower(existing.Name) == loweredName {
+			return sql.ErrStoredFunctionAlreadyExists.New(sfd.Name)
+		}
+	}
+	d.storedFunctions = append(d.storedFunctions, sfd)
+	return nil
+}
+
+// DropStoredFunction implements sql.StoredFunctionDatabase
+func (d *BaseDatabase) DropStoredFunction(ctx *sql.Context, name string) error {
+	loweredName := strings.ToLower(name)
+	found := false
+	for i, sfd := range d.storedFunctions {
+		if strings.ToLower(sfd.Name) == loweredName {
+			d.storedFunctions = append(d.storedFunctions[:i], d.storedFunctions[i+1:]...)
+			found = true
+			break
+		}
+	}
+	if !found {
+		return sql.ErrStoredFunctionDoesNotExist.New(fmt.Sprintf("%s.%s", d.name, name))
 	}
 	return nil
 }
