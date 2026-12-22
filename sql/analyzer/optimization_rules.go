@@ -47,6 +47,16 @@ func eraseProjection(ctx *sql.Context, a *Analyzer, node sql.Node, scope *plan.S
 			projSch := project.Schema(ctx)
 			childSch := project.Child.Schema(ctx)
 			if projSch.CaseSensitiveEquals(childSch) && !childSch.CaseSensitiveEquals(memory.DualTableSchema.Schema) {
+				// An exact aggregate can advertise DOUBLE while returning a
+				// decimal. A set operation must still convert that value.
+				for _, expr := range project.Projections {
+					if alias, ok := expr.(*expression.Alias); ok {
+						expr = alias.Child
+					}
+					if conv, ok := expr.(*expression.Convert); ok && types.IsFloat(conv.Type(ctx)) && types.IsDecimal(conv.Child.Type(ctx)) {
+						return node, transform.SameTree, nil
+					}
+				}
 				a.Log("project erased")
 				return project.Child, transform.NewTree, nil
 			}

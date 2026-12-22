@@ -247,6 +247,8 @@ func (b *Builder) mergeSetOpScopeColumns(left, right []scopeColumn, tabId sql.Ta
 type columnConversion struct {
 	// target is the joined column type across visited operands.
 	target sql.Type
+	// first is the declared type before aggregate inference.
+	first sql.Type
 	// kind is the conversion kind passed to buildConvert, or empty when no
 	// conversion is needed.
 	kind string
@@ -280,11 +282,12 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 		return joinSetOpNode(ctx, setOp.Right(), conversions, hasDiff)
 	}
 
-	colTypes := setOpOperandTypes(ctx, node)
+	schema := node.Schema(ctx)
+	colTypes := setOpOperandTypes(ctx, node, schema)
 	if *conversions == nil {
 		*conversions = make([]columnConversion, len(colTypes))
 		for i := range colTypes {
-			(*conversions)[i].target = colTypes[i]
+			(*conversions)[i] = columnConversion{target: colTypes[i], first: schema[i].Type}
 		}
 		return nil
 	}
@@ -296,6 +299,15 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 	for i, colType := range colTypes {
 		conv := &cols[i]
 		if conv.target.Equals(colType) {
+			// An exact aggregate can still advertise DOUBLE in the schema.
+			if conv.kind == "" && !schema[i].Type.Equals(conv.first) {
+				c, err := joinSetOpType(ctx, colType, colType)
+				if err != nil {
+					return err
+				}
+				*conv = c
+				*hasDiff = true
+			}
 			continue
 		}
 		*hasDiff = true
@@ -331,11 +343,9 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 }
 
 // setOpOperandTypes returns the column types of set operation operand |n| as
-// they join with the other operands. [aggregation.Sum] reports DOUBLE, but
-// MySQL types SUM of an exact numeric argument as DECIMAL, so such columns are
-// returned as DECIMAL to keep their exact values when joined with a DECIMAL.
-func setOpOperandTypes(ctx *sql.Context, n sql.Node) []sql.Type {
-	schema := n.Schema(ctx)
+// they join with the other operands. SUM and AVG advertise DOUBLE even
+// when their arguments are exact and their results are DECIMAL.
+func setOpOperandTypes(ctx *sql.Context, n sql.Node, schema sql.Schema) []sql.Type {
 	colTypes := make([]sql.Type, len(schema))
 	for i := range schema {
 		colTypes[i] = schema[i].Type
@@ -352,7 +362,7 @@ func setOpOperandTypes(ctx *sql.Context, n sql.Node) []sql.Type {
 		if defs == nil {
 			defs = columnDefinitions(ctx, proj.Child)
 		}
-		if dt, ok := exactSumType(ctx, e, defs); ok {
+		if dt, ok := exactAggregateType(ctx, e, defs, len(defs)+1); ok {
 			colTypes[i] = dt
 		}
 	}
@@ -411,12 +421,10 @@ func columnDefinitions(ctx *sql.Context, n sql.Node) map[sql.ColumnId]sql.Expres
 	return defs
 }
 
-// exactSumType returns the DECIMAL type MySQL gives |e| when |e| resolves
-// through aliases and column references in |defs| to a SUM of an exact
-// numeric argument.
-func exactSumType(ctx *sql.Context, e sql.Expression, defs map[sql.ColumnId]sql.Expression) (sql.Type, bool) {
-	// Bound the walk in case column definitions refer to each other.
-	for range len(defs) + 2 {
+// exactAggregateType follows column definitions to an exact SUM or AVG.
+// Bound the walk across nested aggregates in case definitions form a cycle.
+func exactAggregateType(ctx *sql.Context, e sql.Expression, defs map[sql.ColumnId]sql.Expression, remaining int) (sql.Type, bool) {
+	for remaining > 0 {
 		switch ee := e.(type) {
 		case *expression.Alias:
 			e = ee.Child
@@ -426,8 +434,24 @@ func exactSumType(ctx *sql.Context, e sql.Expression, defs map[sql.ColumnId]sql.
 				return nil, false
 			}
 			e = def
-		case *aggregation.Sum:
-			argType := ee.Child.Type(ctx)
+			remaining--
+		case *plan.Subquery:
+			schema := ee.Query.Schema(ctx)
+			if len(schema) != 1 {
+				return nil, false
+			}
+			t := setOpOperandTypes(ctx, ee.Query, schema)[0]
+			return t, types.IsDecimal(t)
+		case *aggregation.Sum, *aggregation.Avg:
+			child := ee.Children()[0]
+			argType := child.Type(ctx)
+			if types.IsFloat(argType) {
+				var ok bool
+				argType, ok = exactAggregateType(ctx, child, defs, remaining)
+				if !ok {
+					return nil, false
+				}
+			}
 			if !types.IsNumber(argType) || types.IsFloat(argType) {
 				return nil, false
 			}
@@ -435,9 +459,14 @@ func exactSumType(ctx *sql.Context, e sql.Expression, defs map[sql.ColumnId]sql.
 			if err != nil {
 				return nil, false
 			}
-			// MySQL widens the argument's precision by 22 digits for SUM.
-			precision := min(int(arg.Precision())+22, types.DecimalTypeMaxPrecision)
-			dt, err := types.CreateColumnDecimalType(uint8(precision), arg.Scale())
+			// SUM adds 22 integer digits. AVG adds four fractional digits,
+			// matching the division in avgBuffer.
+			precision, scale := int(arg.Precision())+22, int(arg.Scale())
+			if _, avg := ee.(*aggregation.Avg); avg {
+				precision = int(arg.Precision()) + 4
+				scale += 4
+			}
+			dt, err := types.CreateColumnDecimalType(uint8(min(precision, types.DecimalTypeMaxPrecision)), uint8(min(scale, types.DecimalTypeMaxScale)))
 			if err != nil {
 				return nil, false
 			}
@@ -466,9 +495,19 @@ func convertSetOpOperands(ctx *sql.Context, f *factory, node sql.Node, conversio
 
 	schema := node.Schema(ctx)
 	ids := colIdsForRel(ctx, node)
+	var inferred []sql.Type
 	exprs := make([]sql.Expression, len(schema))
 	for i := range schema {
-		exprs[i] = expression.NewGetFieldWithTable(int(ids[i]), 0, schema[i].Type, schema[i].DatabaseSource, schema[i].Source, schema[i].Name, schema[i].Nullable)
+		source := schema[i].Type
+		// Use the actual input type so buildConvert keeps the cast to DOUBLE
+		// when an aggregate produces a decimal at runtime.
+		if conversions[i].kind == expression.ConvertToDouble && types.IsFloat(source) {
+			if inferred == nil {
+				inferred = setOpOperandTypes(ctx, node, schema)
+			}
+			source = inferred[i]
+		}
+		exprs[i] = expression.NewGetFieldWithTable(int(ids[i]), 0, source, schema[i].DatabaseSource, schema[i].Source, schema[i].Name, schema[i].Nullable)
 		conv := &conversions[i]
 		if conv.kind == "" {
 			continue

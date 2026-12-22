@@ -1018,6 +1018,30 @@ select * from t1 except (
 				Expected: []sql.Row{{"5.0"}},
 			},
 			{
+				Query:           "SELECT SUM(CAST(1 AS DECIMAL(1,0))) AS x UNION ALL SELECT CAST(2 AS DECIMAL(23,0));",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.MustCreateColumnDecimalType(23, 0)}},
+				Expected:        []sql.Row{{"1"}, {"2"}},
+			},
+			{
+				Query:    "SELECT SUM(x) FROM (SELECT SUM(1) AS x) t UNION ALL SELECT 2.00;",
+				Expected: []sql.Row{{"1.00"}, {"2.00"}},
+			},
+			{
+				Query:           "SELECT (SELECT SUM(CAST(1 AS DECIMAL(3,2)))) AS x UNION ALL SELECT 2.00;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.MustCreateColumnDecimalType(25, 2)}},
+				Expected:        []sql.Row{{"1.00"}, {"2.00"}},
+			},
+			{
+				Query:           "SELECT AVG(CAST(1 AS DECIMAL(3,2))) AS x UNION ALL SELECT 2.00;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.MustCreateColumnDecimalType(7, 6)}},
+				Expected:        []sql.Row{{"1.000000"}, {"2.000000"}},
+			},
+			{
+				Query:           "SELECT SUM(CAST(9007199254740993 AS DECIMAL(20,0))) AS x UNION SELECT 9007199254740992e0;",
+				ExpectedColumns: sql.Schema{{Name: "x", Type: types.Float64}},
+				Expected:        []sql.Row{{float64(9007199254740992)}},
+			},
+			{
 				// https://github.com/dolthub/dolt/issues/12620
 				Query:           "SELECT 1.5 UNION SELECT 1.7e308;",
 				ExpectedColumns: sql.Schema{{Name: "1.5", Type: types.Float64}},
