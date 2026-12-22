@@ -16,7 +16,6 @@ package function
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
@@ -59,29 +58,7 @@ func (*Hour) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID,
 
 // Eval implements the Expression interface.
 func (h *Hour) Eval(ctx *sql.Context, row sql.Row) (any, error) {
-	val, err := h.Child.Eval(ctx, row)
-	if err != nil || val == nil {
-		return nil, err
-	}
-	timespan, err := types.TimeMaxPrecision.ConvertToTimespan(val)
-	if err == nil {
-		return hourFromTimespan(timespan), nil
-	}
-	val, _, err = types.DatetimeMaxPrecision.Convert(ctx, val)
-	if err != nil {
-		return nil, err
-	}
-	dt := val.(time.Time)
-	return dt.Hour(), nil
-}
-
-// hourFromTimespan returns the number of whole hours in |timespan|, ignoring its sign.
-func hourFromTimespan(timespan types.Timespan) int {
-	microseconds := timespan.AsMicroseconds()
-	if microseconds < 0 {
-		microseconds = -microseconds
-	}
-	return int(microseconds / int64(time.Hour/time.Microsecond))
+	return getTimePart(ctx, h.UnaryExpressionStub, row, types.Timespan.Hours)
 }
 
 // WithChildren implements the Expression interface.

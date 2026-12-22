@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/dolthub/vitess/go/mysql"
 	"github.com/lestrrat-go/strftime"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -157,9 +158,16 @@ func (f *TimeFormat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	d, err := types.TimeMaxPrecision.ConvertToTimeDuration(left)
-	if err != nil {
-		return nil, err
+	res, _, err := types.TimeMaxPrecision.Convert(ctx, left)
+	ts, ok := res.(types.Timespan)
+	if !ok {
+		if ctx != nil {
+			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", left).Error())
+		}
+		return nil, nil
+	}
+	if err != nil && ctx != nil {
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
 	}
 
 	right, err := f.RightChild.Eval(ctx, row)
@@ -182,20 +190,19 @@ func (f *TimeFormat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	// MySQL formats the absolute value and prefixes a negative time with '-'
 	sign := ""
-	if d < 0 {
+	if ts < 0 {
 		sign = "-"
-		d = -d
 	}
 
-	res, err := formatTimeDuration(
+	formatted, err := formatTimeDuration(
 		formatStr,
-		time.Date(1980, time.January, 1, int(d.Hours())%24, int(d.Minutes())%60, int(d.Seconds())%60, int(d.Nanoseconds())%1e9, time.UTC),
-		int(d.Hours()),
+		time.Date(1980, time.January, 1, ts.Hours()%24, ts.Minutes(), ts.Seconds(), ts.Microseconds()*int(time.Microsecond), time.UTC),
+		ts.Hours(),
 	)
 	if err != nil {
 		return nil, err
 	}
-	return sign + res, nil
+	return sign + formatted, nil
 }
 
 // Type implements the Expression interface.
