@@ -461,6 +461,9 @@ func (i *sortIter) Next(ctx *sql.Context) (sql.Row, error) {
 		return nil, io.EOF
 	}
 	row := i.sortedRows[i.idx]
+	// Drop the reference to each row once it's returned. Otherwise every sorted row, and every large value in them,
+	// stays reachable until Close, so a large sorted result is held in memory twice while it streams to the client.
+	i.sortedRows[i.idx] = nil
 	i.idx++
 	return row, nil
 }
@@ -485,6 +488,8 @@ func (i *sortIter) WriteNextValueRow(ctx *sql.Context, row sql.ValueRow) error {
 		return io.EOF
 	}
 	src := i.sortedValueRows[i.idx]
+	// As in Next, drop the reference to each row once it's written to |row|.
+	i.sortedValueRows[i.idx] = nil
 	// sortedValueRows only stores the columns from the child, so
 	// we must write them into the destination row.
 	sql.UnprojectValueRow(i.Columns(), src, row)
