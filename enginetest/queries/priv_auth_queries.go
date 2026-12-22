@@ -1215,6 +1215,121 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
+		Name: "ALTER USER requires matching host for unprivileged self-alter",
+		SetUpScript: []string{
+			"CREATE USER 'user1'@'%' IDENTIFIED WITH mysql_native_password BY 'pass_any';",
+			"CREATE USER 'user1'@'10.9.9.%' IDENTIFIED WITH mysql_native_password BY 'pass_net';",
+			"GRANT ALL ON *.* TO 'user1'@'10.9.9.%';",
+			"CREATE USER 'user1'@'localhost' IDENTIFIED WITH mysql_native_password BY 'pass_local';",
+			"CREATE USER 'user2'@'%' IDENTIFIED WITH mysql_native_password BY 'pass_other';",
+			"CREATE USER 'creator'@'localhost';",
+			"GRANT CREATE USER ON *.* TO 'creator'@'localhost';",
+			"CREATE USER 'updater'@'localhost';",
+			"GRANT UPDATE ON mysql.* TO 'updater'@'localhost';",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			// user1@% cannot alter accounts with the same username on other hosts or other users
+			{
+				User:        "user1",
+				Host:        "192.168.1.10",
+				Query:       "ALTER USER 'user1'@'10.9.9.%' IDENTIFIED WITH mysql_native_password BY 'hijacked';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "192.168.1.10",
+				Query:       "ALTER USER IF EXISTS 'user1'@'10.9.9.%' IDENTIFIED WITH mysql_native_password BY 'hijacked';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "192.168.1.10",
+				Query:       "ALTER USER 'user1'@'localhost' IDENTIFIED WITH mysql_native_password BY 'hijacked';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "192.168.1.10",
+				Query:       "ALTER USER 'user2'@'%' IDENTIFIED WITH mysql_native_password BY 'hijacked';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			// user1@localhost cannot alter user1 on another host, including omitted host (which defaults to '%')
+			{
+				User:        "user1",
+				Host:        "localhost",
+				Query:       "ALTER USER 'user1'@'10.9.9.%' IDENTIFIED WITH mysql_native_password BY 'hijacked';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "localhost",
+				Query:       "ALTER USER 'user1'@'%' IDENTIFIED WITH mysql_native_password BY 'hijacked';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "localhost",
+				Query:       "ALTER USER 'user1' IDENTIFIED WITH mysql_native_password BY 'hijacked';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			// None of the denied statements changed stored credentials
+			{
+				Query: "SELECT user, host, authentication_string FROM mysql.user WHERE user = 'user1' ORDER BY host;",
+				Expected: []sql.Row{
+					{"user1", "%", "*3BCA576C71BE97532DD97D2F1E3BD1DDE578A73F"},
+					{"user1", "10.9.9.%", "*A9BCE60C65A07D80FED6408338ABFAE36FA84908"},
+					{"user1", "localhost", "*D3BC2B21B8028543CA4F022FE47F61A5C04F2BD1"},
+				},
+			},
+			// Accounts can alter their own host-matched account (including omitted host for '@%')
+			{
+				User:     "user1",
+				Host:     "192.168.1.10",
+				Query:    "ALTER USER 'user1'@'%' IDENTIFIED WITH mysql_native_password BY 'new_any';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "user1",
+				Host:     "192.168.1.10",
+				Query:    "ALTER USER 'user1' IDENTIFIED WITH mysql_native_password BY 'new_any2';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "user1",
+				Host:     "localhost",
+				Query:    "ALTER USER 'user1'@'localhost' IDENTIFIED WITH mysql_native_password BY 'new_local';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query: "SELECT user, host, authentication_string FROM mysql.user WHERE user = 'user1' ORDER BY host;",
+				Expected: []sql.Row{
+					{"user1", "%", "*BCB0864E8EE0669861DBF0188BA57A7001676416"},
+					{"user1", "10.9.9.%", "*A9BCE60C65A07D80FED6408338ABFAE36FA84908"},
+					{"user1", "localhost", "*F265697D08170A11D0EE598A1BCE19077B8C0D2E"},
+				},
+			},
+			// Accounts with CREATE USER or UPDATE on mysql can still alter other accounts
+			{
+				User:     "creator",
+				Host:     "localhost",
+				Query:    "ALTER USER 'user1'@'10.9.9.%' IDENTIFIED WITH mysql_native_password BY 'by_creator';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "updater",
+				Host:     "localhost",
+				Query:    "ALTER USER 'user1'@'10.9.9.%' IDENTIFIED WITH mysql_native_password BY 'by_updater';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query: "SELECT user, host, authentication_string FROM mysql.user WHERE user = 'user1' AND host = '10.9.9.%';",
+				Expected: []sql.Row{
+					{"user1", "10.9.9.%", "*5AF639DD084A012F375598FC08BEA9BFA1A33AA2"},
+				},
+			},
+		},
+	},
+	{
 		Name: "User creation with SSL/TLS requirements",
 		SetUpScript: []string{
 			"CREATE USER testuser1@`127.0.0.1` REQUIRE NONE;",
