@@ -48,7 +48,7 @@ func doc(v interface{}) types.JSONDocument {
 	return types.JSONDocument{Val: v}
 }
 
-// newBacking returns an array whose spare capacity is visible to its slices, as with JSON_EXTRACT(doc, '$[0:2]').
+// newBacking returns an array whose spare capacity is visible to its slices.
 func newBacking() types.JsonArray {
 	backing := make(types.JsonArray, 10)
 	for i := range backing {
