@@ -41,7 +41,6 @@ type applyJoin struct {
 // TODO decorrelate lhs too
 // TODO non-null-rejecting with dual table
 func unnestInSubqueries(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope, sel RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
-	//return n, transform.SameTree, nil
 	if !qFlags.SubqueryIsSet() {
 		return n, transform.SameTree, nil
 	}
@@ -116,8 +115,7 @@ func unnestInSubqueries(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 					max1 = true
 				default:
 				}
-				// TODO: we should NOT pick semi join if the filter has no correlation with the outside
-				if sq != nil && sq.CanCacheResults() /*&& !sq.Correlated().Empty()*/ {
+				if sq != nil && sq.CanCacheResults() {
 					matches = append(matches, applyJoin{
 						l:        l,
 						r:        sq,

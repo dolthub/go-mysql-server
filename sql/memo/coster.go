@@ -37,7 +37,6 @@ const (
 	biasFactor                = 1e5
 	defaultFilterSelectivity  = .85
 	perKeyCostReductionFactor = 0.5
-	buildCostFactor           = 1.0
 	defaultTableSize          = 100.0
 )
 
