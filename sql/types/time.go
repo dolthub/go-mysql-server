@@ -70,7 +70,8 @@ var (
 // The type of the returned value is Timespan.
 type TimeType interface {
 	sql.Type
-	// ConvertToTimespan returns a Timespan from the given interface using the same conversion rules as Convert.
+	// ConvertToTimespan returns a Timespan from the given interface using the same conversion rules as Convert,
+	// without unwrapping sql.Wrapper values (callers with a context should use Convert).
 	// Returns an error for nil values. On truncation or clamping, returns the converted Timespan alongside the error.
 	ConvertToTimespan(v interface{}) (Timespan, error)
 	// ConvertToTimeDuration returns a time.Duration from the given interface. Follows the same conversion rules as
@@ -160,8 +161,16 @@ func (t TimespanType_) Convert(ctx context.Context, v any) (any, sql.ConvertInRa
 	if err != nil {
 		return nil, sql.InRange, err
 	}
+	if v == nil {
+		return nil, sql.InRange, nil
+	}
+	return t.convert(v)
+}
+
+func (t TimespanType_) convert(v any) (any, sql.ConvertInRange, error) {
 	var res any
 	var ok bool = true
+	var err error
 	switch value := v.(type) {
 	case Timespan:
 		if t.precision < MaxDatetimePrecision {
@@ -227,7 +236,7 @@ func (t TimespanType_) Convert(ctx context.Context, v any) (any, sql.ConvertInRa
 		hours, mins, secs := value.Clock()
 		res = t.makeTime(false, int64(hours), int64(mins), int64(secs), int64(value.Nanosecond()))
 	case []byte:
-		return t.Convert(ctx, string(value))
+		return t.convert(string(value))
 	case string:
 		res, err = t.parseTime(value)
 		if err != nil {
@@ -243,13 +252,14 @@ func (t TimespanType_) Convert(ctx context.Context, v any) (any, sql.ConvertInRa
 	return res, sql.InRange, err
 }
 
-// ConvertToTimespan converts the given value to a Timespan using the same conversion rules as Convert.
+// ConvertToTimespan converts the given value to a Timespan using the same conversion rules as Convert,
+// without unwrapping sql.Wrapper values (callers with a context should use Convert).
 // Returns an error for nil values. On truncation or clamping, returns the converted Timespan alongside the error.
 func (t TimespanType_) ConvertToTimespan(v any) (Timespan, error) {
 	if v == nil {
 		return Timespan(0), sql.ErrConvertToSQL.New(v, t)
 	}
-	res, _, err := t.Convert(context.Background(), v)
+	res, _, err := t.convert(v)
 	if ts, ok := res.(Timespan); ok {
 		return ts, err
 	}
@@ -353,14 +363,21 @@ func (t TimespanType_) Promote() sql.Type {
 }
 
 // SQL implements Type interface.
-func (t TimespanType_) SQL(_ *sql.Context, dest []byte, v any) (sqltypes.Value, error) {
+func (t TimespanType_) SQL(ctx *sql.Context, dest []byte, v any) (sqltypes.Value, error) {
 	if v == nil {
 		return sqltypes.NULL, nil
 	}
 
-	ti, err := t.ConvertToTimespan(v)
+	res, _, err := t.Convert(ctx, v)
 	if err != nil {
 		return sqltypes.Value{}, err
+	}
+	if res == nil {
+		return sqltypes.NULL, nil
+	}
+	ti, ok := res.(Timespan)
+	if !ok {
+		return sqltypes.Value{}, sql.ErrConvertToSQL.New(v, t)
 	}
 	isNeg, hours, mins, secs, micros := ti.timespanToUnits()
 	if isNeg {
