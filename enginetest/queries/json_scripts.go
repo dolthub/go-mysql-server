@@ -1760,4 +1760,46 @@ var JsonScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12804
+		Name: "member wildcard followed by more path legs",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a":[1,2],"b":[3]}', '$.*[*]')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 2, 3]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a":[1,2],"b":[3]}', '$.*[0]')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 3]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"bb":{"x":2},"a":{"x":1},"c":{"y":3}}', '$.*.x')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 2]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a":[1,2],"b":[3]}', '$.*[5]')`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `SELECT JSON_CONTAINS_PATH('{"a":[1,2],"b":[3]}', 'one', '$.*[*]')`,
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a":{"x":1,"y":2},"b":{"z":3}}', '$.*.*')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 2, 3]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a":{"x":[1,2]},"b":{"x":[3]}}', '$.*.x[*]')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 2, 3]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a":1,"b":[2]}', '$.*[0]')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 2]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a":{"x":1},"b":{"x":2}}', '$.*.x[0]')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 2]`)}},
+			},
+		},
+	},
 }

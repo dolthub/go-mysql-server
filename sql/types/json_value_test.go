@@ -21,6 +21,8 @@ import (
 	"unsafe"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/dolthub/go-mysql-server/sql"
 )
 
 func TestPathCannotMatch(t *testing.T) {
@@ -74,6 +76,53 @@ func TestPathCannotMatch(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			require.Equal(t, test.want, pathCannotMatch(test.document, test.path))
+		})
+	}
+}
+
+// TestLookupJsonMemberWildcardFollowedByLegs covers paths in which the member
+// wildcard .* is followed by more legs. MySQL applies the rest of the path to
+// every member, in its member order, and returns the matches as an array.
+// See https://github.com/dolthub/dolt/issues/12804.
+func TestLookupJsonMemberWildcardFollowedByLegs(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	arrays := JsonObject{"a": JsonArray{1.0, 2.0}, "b": JsonArray{3.0}}
+	objects := JsonObject{"bb": JsonObject{"x": 2.0}, "a": JsonObject{"x": 1.0}, "c": JsonObject{"y": 3.0}}
+	nested := JsonObject{"o": arrays}
+
+	tests := []struct {
+		name     string
+		document interface{}
+		path     string
+		want     string
+	}{
+		{"array-cell wildcard", arrays, "$.*[*]", `[1, 2, 3]`},
+		{"index", arrays, "$.*[0]", `[1, 3]`},
+		{"index past some members", arrays, "$.*[1]", `[2]`},
+		{"member, skipping members without it, in member order", objects, "$.*.x", `[1, 2]`},
+		{"after a member", nested, "$.o.*[*]", `[1, 2, 3]`},
+		{"no member matches", arrays, "$.*[5]", ``},
+		{"on an array", JsonArray{1.0}, "$.*[0]", ``},
+		{"two member wildcards", JsonObject{"a": JsonObject{"x": 1.0, "y": 2.0}, "b": JsonObject{"z": 3.0}}, "$.*.*", `[1, 2, 3]`},
+		{"member then array-cell wildcard", JsonObject{"a": JsonObject{"x": JsonArray{1.0, 2.0}}, "b": JsonObject{"x": JsonArray{3.0}}}, "$.*.x[*]", `[1, 2, 3]`},
+		{"member keeps array matches whole", JsonObject{"a": JsonObject{"x": JsonArray{1.0, 2.0}}, "b": JsonObject{"x": 3.0}}, "$.*.x", `[[1, 2], 3]`},
+		{"member skips arrays", JsonObject{"a": JsonArray{JsonObject{"x": 1.0}}, "b": JsonObject{"x": 3.0}}, "$.*.x", `[3]`},
+		{"index 0 selects scalars", JsonObject{"a": 1.0, "b": JsonArray{2.0}}, "$.*[0]", `[1, 2]`},
+		{"index 0 selects objects", JsonObject{"a": JsonObject{"k": 1.0}, "b": JsonArray{2.0}}, "$.*[0]", `[{"k": 1}, 2]`},
+		{"member then index 0", JsonObject{"a": JsonObject{"x": 1.0}, "b": JsonObject{"x": 2.0}}, "$.*.x[0]", `[1, 2]`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := lookupJson(test.document, test.path)
+			require.NoError(t, err)
+			if test.want == "" {
+				require.Nil(t, result)
+				return
+			}
+			require.NotNil(t, result)
+			got, err := JsonToMySqlString(ctx, result.(JSONDocument))
+			require.NoError(t, err)
+			require.Equal(t, test.want, got)
 		})
 	}
 }
