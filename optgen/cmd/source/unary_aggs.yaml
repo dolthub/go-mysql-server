@@ -3,6 +3,7 @@ unaryAggs:
   desc:     "returns the average value of expr in all rows."
   nullable: true
   retType:  "avgType(ctx, a.Child)"
+  bufferTakesCtx: true
 - name:    "BitAnd"
   sqlName: "bit_and"
   desc:    "returns the bitwise AND of all bits in expr."
@@ -38,6 +39,7 @@ unaryAggs:
   desc:     "returns the sum of expr in all rows"
   nullable: true
   retType:  "sumType(ctx, a.Child)"
+  bufferTakesCtx: true
 - name: "StdDevPop"
   sqlName: "stddev_pop"
   desc: "returns the population standard deviation of expr"

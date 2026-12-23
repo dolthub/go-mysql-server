@@ -744,6 +744,18 @@ func JoinDecimal(ctx *sql.Context, a, b sql.Type) (sql.DecimalType, error) {
 	return CreateColumnDecimalType(precision, scale)
 }
 
+// WidenDecimalType returns the column [sql.DecimalType] for values of number type |t| with |extraPrecision| and
+// |extraScale| more digits, capped at DecimalTypeMaxPrecision and DecimalTypeMaxScale.
+func WidenDecimalType(ctx *sql.Context, t sql.Type, extraPrecision, extraScale int) (sql.DecimalType, error) {
+	dt, err := JoinDecimal(ctx, t, t)
+	if err != nil {
+		return nil, err
+	}
+	scale := min(int(dt.Scale())+extraScale, DecimalTypeMaxScale)
+	precision := min(max(int(dt.Precision())+extraPrecision, scale), DecimalTypeMaxPrecision)
+	return CreateColumnDecimalType(uint8(precision), uint8(scale))
+}
+
 // decimalDigits returns the integral and fractional digit counts for numeric or
 // NULL type |t|, using MaxTextResponseByteLength for integer, BIT, and YEAR.
 func decimalDigits(ctx *sql.Context, t sql.Type) (intDigits, fracDigits uint8) {

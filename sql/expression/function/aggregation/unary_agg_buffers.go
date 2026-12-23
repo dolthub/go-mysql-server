@@ -17,20 +17,22 @@ type sumBuffer struct {
 	sum   interface{} // sum is either *apd.Decimal or float64
 	expr  sql.Expression
 	isnil bool
-	// isExact caches isExactNumber of the type of expr once it is known.
-	isExact *bool
-	// scale caches sumScale of expr once isExact is known.
+	// isExact is whether expr is an exact number, which is summed as DECIMAL.
+	isExact bool
+	// scale is the scale of SUM(expr) when isExact.
 	scale int32
 	// intSum holds integers not yet added to sum, so that summing integers needs a DECIMAL
 	// addition only when int64 would overflow.
 	intSum int64
 }
 
-func NewSumBuffer(child sql.Expression) *sumBuffer {
+func NewSumBuffer(ctx *sql.Context, child sql.Expression) *sumBuffer {
 	return &sumBuffer{
-		expr:  child,
-		sum:   float64(0),
-		isnil: true,
+		expr:    child,
+		sum:     float64(0),
+		isnil:   true,
+		isExact: types.IsExactNumber(child.Type(ctx)),
+		scale:   sumScale(ctx, child),
 	}
 }
 
@@ -51,12 +53,7 @@ func (m *sumBuffer) Update(ctx *sql.Context, row sql.Row) error {
 }
 
 func (m *sumBuffer) PerformSum(ctx *sql.Context, v any) {
-	if m.isExact == nil {
-		isExact := isExactNumber(m.expr.Type(ctx))
-		m.isExact = &isExact
-		m.scale = sumScale(ctx, m.expr)
-	}
-	if *m.isExact {
+	if m.isExact {
 		if i, ok := sql.IntegerAsInt64(v); ok {
 			if m.isnil {
 				m.sum = apd.New(0, 0)
@@ -76,7 +73,7 @@ func (m *sumBuffer) PerformSum(ctx *sql.Context, v any) {
 	//  Tracking issue: https://github.com/dolthub/dolt/issues/10278
 	// Exact arguments are summed as DECIMAL. Their values may arrive as integers, or as strings
 	// for DECIMAL literals.
-	if _, isDecimal := v.(*apd.Decimal); !isDecimal && *m.isExact {
+	if _, isDecimal := v.(*apd.Decimal); !isDecimal && m.isExact {
 		val, _, err := types.InternalDecimalType.Convert(ctx, v)
 		if err == nil {
 			v = val
@@ -165,7 +162,7 @@ func (m *sumBuffer) Eval(ctx *sql.Context) (interface{}, error) {
 		m.flushIntSum()
 	}
 	if sum, ok := m.sum.(*apd.Decimal); ok {
-		return padToScale(sum, m.scale), nil
+		return types.DecimalPadToScale(sum, m.scale), nil
 	}
 	return m.sum, nil
 }
@@ -227,14 +224,14 @@ type avgBuffer struct {
 	rows int64
 }
 
-func NewAvgBuffer(child sql.Expression) *avgBuffer {
+func NewAvgBuffer(ctx *sql.Context, child sql.Expression) *avgBuffer {
 	const (
 		rows = int64(0)
 	)
 
 	return &avgBuffer{
 		expr: child,
-		sum:  NewSumBuffer(child),
+		sum:  NewSumBuffer(ctx, child),
 		rows: rows,
 	}
 }

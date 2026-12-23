@@ -87,7 +87,7 @@ func (a *Avg) NewBuffer(ctx *sql.Context) (sql.AggregationBuffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewAvgBuffer(child), nil
+	return NewAvgBuffer(ctx, child), nil
 }
 
 func (a *Avg) NewWindowFunction(ctx *sql.Context) (sql.WindowFunction, error) {
@@ -963,7 +963,7 @@ func (a *Sum) NewBuffer(ctx *sql.Context) (sql.AggregationBuffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewSumBuffer(child), nil
+	return NewSumBuffer(ctx, child), nil
 }
 
 func (a *Sum) NewWindowFunction(ctx *sql.Context) (sql.WindowFunction, error) {

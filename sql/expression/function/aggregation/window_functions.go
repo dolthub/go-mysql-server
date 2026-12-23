@@ -94,10 +94,10 @@ type SumAgg struct {
 	// decPrefixSum is used instead of prefixSum when the summed expression is an exact number,
 	// so the result is exact like the non-window SUM.
 	decPrefixSum   []*apd.Decimal
-	scale          int32
 	nullCnt        []int
 	partitionStart int
 	partitionEnd   int
+	scale          int32
 }
 
 func NewSumAgg(e sql.Expression) *SumAgg {
@@ -132,7 +132,7 @@ func (a *SumAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.partitionStart, a.partitionEnd = interval.Start, interval.End
 	a.Dispose(ctx)
 	var err error
-	if isExactNumber(a.expr.Type(ctx)) {
+	if types.IsExactNumber(a.expr.Type(ctx)) {
 		a.prefixSum = nil
 		a.scale = sumScale(ctx, a.expr)
 		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
@@ -153,7 +153,7 @@ func (a *SumAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.
 		return nil, nil
 	}
 	if a.decPrefixSum != nil {
-		return padToScale(computeDecimalPrefixSum(interval, a.partitionStart, a.decPrefixSum), a.scale), nil
+		return types.DecimalPadToScale(computeDecimalPrefixSum(interval, a.partitionStart, a.decPrefixSum), a.scale), nil
 	}
 	return computePrefixSum(interval, a.partitionStart, a.prefixSum), nil
 }
@@ -306,7 +306,7 @@ func (a *AvgAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.partitionStart = interval.Start
 	a.partitionEnd = interval.End
 	var err error
-	if isExactNumber(a.expr.Type(ctx)) {
+	if types.IsExactNumber(a.expr.Type(ctx)) {
 		a.prefixSum = nil
 		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
 		return err

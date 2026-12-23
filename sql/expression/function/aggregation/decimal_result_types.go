@@ -21,11 +21,6 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
-// isExactNumber returns whether SUM and AVG of a |t| argument are computed and typed as DECIMAL.
-func isExactNumber(t sql.Type) bool {
-	return types.IsNumber(t) && !types.IsFloat(t)
-}
-
 // sumType returns the type of SUM(|e|): DECIMAL with 22 more digits of precision for exact
 // arguments, as in MySQL, and DOUBLE otherwise.
 func sumType(ctx *sql.Context, e sql.Expression) sql.Type {
@@ -40,16 +35,10 @@ func avgType(ctx *sql.Context, e sql.Expression) sql.Type {
 
 func widenedDecimalType(ctx *sql.Context, e sql.Expression, extraPrecision, extraScale int) sql.Type {
 	t := e.Type(ctx)
-	if !isExactNumber(t) {
+	if !types.IsExactNumber(t) {
 		return types.Float64
 	}
-	arg, err := types.JoinDecimal(ctx, t, t)
-	if err != nil {
-		return types.Float64
-	}
-	scale := min(int(arg.Scale())+extraScale, types.DecimalTypeMaxScale)
-	precision := min(max(int(arg.Precision())+extraPrecision, scale), types.DecimalTypeMaxPrecision)
-	dt, err := types.CreateColumnDecimalType(uint8(precision), uint8(scale))
+	dt, err := types.WidenDecimalType(ctx, t, extraPrecision, extraScale)
 	if err != nil {
 		return types.Float64
 	}
@@ -66,7 +55,7 @@ func decimalAverage(ctx *sql.Context, e sql.Expression, sum *apd.Decimal, count 
 	}
 	const digitsPerWord = 9
 	scale := (argScale + 4 + digitsPerWord - 1) / digitsPerWord * digitsPerWord
-	return padToScale(types.DecimalDiv(sum, types.DecimalFromInt64(count), scale, true), scale)
+	return types.DecimalPadToScale(types.DecimalDiv(sum, types.DecimalFromInt64(count), scale, true), scale)
 }
 
 // sumScale returns the scale of SUM(|e|), which is 0 when SUM(|e|) is not DECIMAL.
@@ -75,18 +64,4 @@ func sumScale(ctx *sql.Context, e sql.Expression) int32 {
 		return int32(dt.Scale())
 	}
 	return 0
-}
-
-// padToScale returns |d| with at least |scale| digits after the decimal point, so that a sum or
-// average of whole numbers shows the scale of its type, as in MySQL.
-func padToScale(d *apd.Decimal, scale int32) *apd.Decimal {
-	if d.Exponent <= -scale {
-		return d
-	}
-	padded := new(apd.Decimal)
-	padCtx := apd.BaseContext.WithPrecision(uint32(d.NumDigits()) + uint32(scale) + 1)
-	if _, err := padCtx.Quantize(padded, d, -scale); err != nil {
-		return d
-	}
-	return padded
 }

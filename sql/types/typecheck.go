@@ -135,6 +135,12 @@ func IsNumber(t sql.Type) bool {
 	}
 }
 
+// IsExactNumber returns whether |t| is a number type whose values are stored exactly: an integer, DECIMAL, BIT or
+// YEAR type, but not FLOAT or DOUBLE.
+func IsExactNumber(t sql.Type) bool {
+	return IsNumber(t) && !IsFloat(t)
+}
+
 func IsNullType(t sql.Type) bool {
 	nt, ok := t.(sql.NullType)
 	if !ok {
