@@ -78,6 +78,11 @@ func validateCreateTable(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.
 		return nil, transform.SameTree, err
 	}
 
+	err = validateGeneratedColumnOrder(ctx, sch)
+	if err != nil {
+		return nil, transform.SameTree, err
+	}
+
 	return n, transform.SameTree, nil
 }
 
@@ -237,9 +242,14 @@ func resolveAlterColumn(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 
 	addedColumn := false
 
+	// The columns as the statement leaves them, in order.
+	columns := sch.Copy()
+
 	// Need a TransformUp here because multiple of these statement types can be nested under a Block node.
 	// It doesn't look it, but this is actually an iterative loop over all the independent clauses in an ALTER statement
 	n, same, err := transform.Node(ctx, n, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
+		columns = applyColumnClause(ctx, columns, n)
+
 		switch nn := n.(type) {
 		case *plan.ModifyColumn:
 			n, err := nn.WithTargetSchema(sch.Copy())
@@ -336,6 +346,11 @@ func resolveAlterColumn(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 		return n, transform.SameTree, nil
 	})
 
+	if err != nil {
+		return nil, transform.SameTree, err
+	}
+
+	err = validateGeneratedColumnOrder(ctx, columns)
 	if err != nil {
 		return nil, transform.SameTree, err
 	}
