@@ -86,6 +86,7 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 		}
 	}
 	isReplace := i.Action == ast.ReplaceStr
+	ignore := strings.Contains(strings.ToLower(i.Ignore), "ignore")
 
 	var columns []string
 	{
@@ -108,6 +109,14 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 	sch := destScope.node.Schema(b.ctx)
 	if rt != nil {
 		sch = b.resolveSchemaDefaults(destScope, rt.Schema(b.ctx))
+		if ignore && b.overrides.InsertIgnoreMode == sql.InsertIgnoreModeMySQL {
+			for _, col := range sch {
+				if col.Generated != nil {
+					col.Generated.IgnoreOutOfRange = true
+					col.Generated.ColName = col.Name
+				}
+			}
+		}
 	}
 
 	insertRows := i.Rows
@@ -197,12 +206,6 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 			onDupWhere = b.buildScalar(combinedScope, i.OnDupWhere)
 		}
 		b.insertActive = false
-	}
-
-	ignore := false
-	// TODO: make this a bool in vitess
-	if strings.Contains(strings.ToLower(i.Ignore), "ignore") {
-		ignore = true
 	}
 
 	dest := destScope.node

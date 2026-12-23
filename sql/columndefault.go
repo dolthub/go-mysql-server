@@ -14,7 +14,16 @@
 
 package sql
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/dolthub/vitess/go/sqltypes"
+)
+
+type insertRowNumberKey struct{}
+
+// InsertRowNumberKey identifies the current input row of an INSERT in the context.
+var InsertRowNumberKey insertRowNumberKey
 
 // ColumnDefaultValue is an expression representing the default value of a column. May represent both a default literal
 // and a default expression. A nil pointer of this type represents an implicit default value and is thus valid, so all
@@ -34,6 +43,8 @@ type ColumnDefaultValue struct {
 	Parenthesized bool
 	// ColName is the name of the column that owns this default value.
 	ColName string
+	// IgnoreOutOfRange permits clipping a generated column during INSERT IGNORE.
+	IgnoreOutOfRange bool
 	// TODO: we need a generated marker here so we can tell them apart during analysis, maybe?
 }
 
@@ -124,6 +135,18 @@ func (e *ColumnDefaultValue) Eval(ctx *Context, r Row) (interface{}, error) {
 		return nil, ErrIncompatibleDefaultType.Wrap(err)
 	}
 	if inRange != InRange {
+		if e.IgnoreOutOfRange {
+			if inRange == Underflow && sqltypes.IsUnsigned(e.OutType.Type()) {
+				val = e.OutType.Zero()
+			}
+			rowNumber, ok := ctx.Value(InsertRowNumberKey).(int64)
+			if !ok {
+				rowNumber = 1
+			}
+			warning := ErrValueOutOfRangeForColumn.New(e.ColName, rowNumber)
+			ctx.Warn(CastSQLError(warning).Num, "%s", warning.Error())
+			return val, nil
+		}
 		return nil, ErrValueOutOfRange.New(val, e.OutType)
 	}
 

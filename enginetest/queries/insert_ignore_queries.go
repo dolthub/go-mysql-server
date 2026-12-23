@@ -741,6 +741,65 @@ var IgnoreWithDuplicateUniqueKeyKeylessScripts = []ScriptTest{
 
 var InsertIgnoreRegressionScriptTests = []ScriptTest{
 	{
+		Name: "INSERT IGNORE clips overflowing generated columns",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int, c tinyint generated always as (a * 2) stored)",
+			"create table u (id int primary key, a int, c tinyint unsigned generated always as (a * 2) stored)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                           "insert ignore into t (id, a) values (1, 100), (2, -100)",
+				Expected:                        []sql.Row{{types.NewOkResult(2)}},
+				ExpectedWarning:                 1264,
+				ExpectedWarningsCount:           2,
+				ExpectedWarningMessageSubstring: "Out of range value for column 'c' at row 2",
+			},
+			{
+				Query:    "select id, a, c from t order by id",
+				Expected: []sql.Row{{1, 100, 127}, {2, -100, -128}},
+			},
+			{
+				Query:                           "insert ignore into t values (3, 100, default)",
+				Expected:                        []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:                 1264,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Out of range value for column 'c' at row 1",
+			},
+			{
+				Query:    "select id, a, c from t where id = 3",
+				Expected: []sql.Row{{3, 100, 127}},
+			},
+			{
+				Query:       "insert into t (id, a) values (4, 100)",
+				ExpectedErr: sql.ErrValueOutOfRange,
+			},
+			{
+				Query:                 "insert ignore into u (id, a) values (1, -100)",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       1264,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "select id, a, c from u",
+				Expected: []sql.Row{{1, -100, uint64(0)}},
+			},
+			{
+				Query:    "create trigger tr before insert on t for each row set new.a = 100",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:                 "insert ignore into t (id, a) select 4, 10",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       1264,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "select id, a, c from t where id = 4",
+				Expected: []sql.Row{{4, 100, 127}},
+			},
+		},
+	},
+	{
 		Name:    "INSERT IGNORE correctly truncates column data",
 		Dialect: "mysql",
 		SetUpScript: []string{

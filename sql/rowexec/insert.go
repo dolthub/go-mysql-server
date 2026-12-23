@@ -194,6 +194,9 @@ func (i *insertIter) Next(ctx *sql.Context) (returnRow sql.Row, returnErr error)
 // next processes one row from the insert source.
 func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, returnErr error) {
 	prevWarningCount := ctx.Session.WarningCount()
+	if i.ignore && i.ignoreMode == sql.InsertIgnoreModeMySQL {
+		ctx = ctx.WithContext(context.WithValue(ctx.Context, sql.InsertRowNumberKey, i.rowNumber+1))
+	}
 	row, err := i.rowSource.Next(ctx)
 	if err == io.EOF {
 		return nil, false, err
