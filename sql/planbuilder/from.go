@@ -840,9 +840,9 @@ func (b *Builder) buildResolvedTable(inScope *scope, db, schema, name string, as
 		if !schemaFound {
 			return outScope, false
 		}
-	} else if isScd && schema == "" {
-		// try using builder's current database, if it's SchemaDatabase
-		if _, curDbIsScd := b.currentDatabase.(sql.SchemaDatabase); curDbIsScd {
+	} else if isScd && scd.SupportsDatabaseSchemas() && schema == "" {
+		// try using builder's current database, if it's the same SchemaDatabase
+		if curDb, curDbIsScd := b.currentDatabase.(sql.SchemaDatabase); curDbIsScd && strings.EqualFold(database.Name(), curDb.Name()) {
 			database = b.currentDatabase
 		}
 	}
