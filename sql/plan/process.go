@@ -220,7 +220,7 @@ func GetQueryType(ctx *sql.Context, child sql.Node) queryType {
 				queryType = QueryTypeCall
 			}
 			return false
-		case *Signal:
+		case *Signal, *Set:
 			queryType = QueryTypeDdl
 			return false
 		case nil:

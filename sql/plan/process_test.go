@@ -30,3 +30,11 @@ func TestCallPreservesRowCount(t *testing.T) {
 	require.NoError(t, iter.Close(ctx))
 	require.Equal(t, int64(3), ctx.GetLastQueryInfo().RowCount.Load())
 }
+
+func TestSetRowCount(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	ctx.GetLastQueryInfo().RowCount.Store(3)
+	iter := plan.AddTrackedRowIter(ctx, plan.NewSet(nil), sql.RowsToRowIter())
+	require.NoError(t, iter.Close(ctx))
+	require.Equal(t, int64(0), ctx.GetLastQueryInfo().RowCount.Load())
+}

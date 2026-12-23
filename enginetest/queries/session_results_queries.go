@@ -706,6 +706,8 @@ var SessionResultsScriptTests = []ScriptTest{
 			"create procedure p() insert into t values (1), (2), (3)",
 			"create procedure p2() begin call p(); insert into t values (4), (5); end",
 			"create procedure p3() select 1",
+			"create procedure p4() set @x = 1",
+			"create procedure p5() begin insert into t values (6); set @x = 2; end",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
@@ -731,6 +733,22 @@ var SessionResultsScriptTests = []ScriptTest{
 			{
 				Query:    "select row_count()",
 				Expected: []sql.Row{{-1}},
+			},
+			{
+				Query:    "call p4()",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select row_count()",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "call p5()",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select row_count()",
+				Expected: []sql.Row{{0}},
 			},
 		},
 	},
