@@ -628,6 +628,8 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 				return 0, nil, nil, nil, err
 			}
 		}
+		// The SELECT above evaluates the assignment expression, but SET affects no rows.
+		ctx.GetLastQueryInfo().RowCount.Store(0)
 
 	case OpCode_Call:
 		stmt, err := replaceVariablesInExpr(ctx, stack, operation.PrimaryData, asOf)
