@@ -1238,13 +1238,13 @@ func (b *Builder) ConvertVal(v *ast.SQLVal) sql.Expression {
 		if err != nil {
 			b.handleErr(err)
 		}
-		return expression.NewTemporalLiteral(tm, types.Date)
+		return expression.NewLiteral(tm, types.Date)
 	case ast.TimeVal:
 		ts, timeType, err := types.ParseTimeLiteral(string(v.Val))
 		if err != nil {
 			b.handleErr(err)
 		}
-		return expression.NewTemporalLiteral(ts, timeType)
+		return expression.NewLiteral(ts, timeType)
 	case ast.TimestampVal:
 		tm, dtType, err := types.ParseTimestampLiteral(b.ctx, string(v.Val))
 		if errors.Is(err, types.ErrUnrepresentableDateLiteral) {
@@ -1253,7 +1253,7 @@ func (b *Builder) ConvertVal(v *ast.SQLVal) sql.Expression {
 		if err != nil {
 			b.handleErr(err)
 		}
-		return expression.NewTemporalLiteral(tm, dtType)
+		return expression.NewLiteral(tm, dtType)
 	}
 
 	b.handleErr(sql.ErrInvalidSQLValType.New(v.Type))
