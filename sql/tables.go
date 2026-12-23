@@ -76,6 +76,17 @@ type CatalogTableFunction interface {
 	WithCatalog(c Catalog) (TableFunction, error)
 }
 
+// ProjectedTableFunction is a TableFunction that the analyzer can narrow to the
+// columns a query references, so that it does not compute the rest.
+type ProjectedTableFunction interface {
+	TableFunction
+
+	// WithProjections returns a copy whose Schema and rows hold only |colNames|,
+	// which keep their Schema names and order even when the query aliases them.
+	// An empty |colNames| still produces every row, as COUNT(*) requires.
+	WithProjections(ctx *Context, colNames []string) (TableFunction, error)
+}
+
 // TemporaryTable allows tables to declare that they are temporary (created by CREATE TEMPORARY TABLE).
 // Only used for validation of certain DDL operations -- in almost all respects TemporaryTables are indistinguishable
 // from persisted tables to the engine.
