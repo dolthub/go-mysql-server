@@ -758,6 +758,15 @@ func CompareJSON(ctx context.Context, a, b interface{}) (int, error) {
 		}
 	}
 
+	// A spatial value has no case below. Compare it from the JSON side, which
+	// already orders it, so that the operand order doesn't matter.
+	if _, ok := a.(GeometryValue); ok {
+		if _, ok := b.(GeometryValue); !ok {
+			result, err := CompareJSON(ctx, b, a)
+			return -result, err
+		}
+	}
+
 	switch a := a.(type) {
 	case bool:
 		return compareJSONBool(a, b)
