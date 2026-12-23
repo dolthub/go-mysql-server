@@ -17,7 +17,6 @@ package json
 import (
 	"fmt"
 	"math"
-	"time"
 
 	"github.com/cockroachdb/apd/v3"
 
@@ -144,12 +143,6 @@ func TypeOfJsonValue(val interface{}) string {
 		return "OBJECT"
 	case *apd.Decimal:
 		return "DECIMAL"
-	case types.JSONDate:
-		return "DATE"
-	case time.Time:
-		return "DATETIME"
-	case types.Timespan:
-		return "TIME"
 	default:
 		return "OPAQUE"
 	}

@@ -54,7 +54,7 @@ type temporalMatrixKey struct {
 // parsing, timezones, sql_mode, text/hash/string functions, conditionals, temporal functions,
 // numeric/boolean/cast contexts, comparisons, IN/BETWEEN, indexed lookups, JSON, DML/DDL,
 // user variables, views/CTAS, stored procedures, prepared statements, aggregates, and UNIONs.
-// All 64 remaining differences from MySQL 8.4.13 are isolated in temporalMatrixKnownDiffs below.
+// All 97 remaining differences from MySQL 8.4.13 are isolated in temporalMatrixKnownDiffs below.
 func TestTemporalLiteralsMatrix(t *testing.T) {
 	if os.Getenv("SERVER_ENGINE_TEST") == "true" {
 		t.Skip("ServerEngine parameterizes SQL literals and truncates TIMESTAMP(N) precision in the client harness")
@@ -217,14 +217,47 @@ var temporalMatrixKnownDiffs = []temporalMatrixKnownDiff{
 	{category: "5_indexed_lookups", query: "SELECT id FROM t_idx WHERE s >= DATE'2020-02-29' ORDER BY id", mysql: "1 ; 2 ; 3 ; 4", gms: "ERR", skip: true},
 	{category: "5_indexed_lookups", query: "SELECT id FROM t_idx WHERE s <= DATE'2020-02-29' ORDER BY id", mysql: "1 ; 2 ; 3 ; 5", gms: "ERR", skip: true},
 
-	// JSON_TYPE reports DATETIME instead of TIMESTAMP for TIMESTAMP columns (3 queries)
+	// JSON_TYPE reports DATETIME instead of TIMESTAMP for CAST(TIMESTAMP AS JSON) (1 query)
 	{category: "6_json", query: "SELECT JSON_TYPE(CAST(ts AS JSON)) FROM t_temp WHERE id = 1", mysql: "TIMESTAMP", gms: "DATETIME", skip: true},
-	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', ts), '$.a')) FROM t_temp WHERE id = 1", mysql: "TIMESTAMP", gms: "DATETIME", skip: true},
-	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(ts), '$[0]')) FROM t_temp WHERE id = 1", mysql: "TIMESTAMP", gms: "DATETIME", skip: true},
 
-	// JSON-vs-temporal comparison (CAST(d AS JSON) = d compares as datetime instead of JSON) (2 queries)
-	{category: "6_json_semantics", query: "SELECT CAST(d AS JSON) = d FROM t_temp WHERE id = 1", mysql: "1", gms: "0", skip: true},
-	{category: "6_json_semantics", query: "SELECT CAST(dt AS JSON) = dt FROM t_temp WHERE id = 1", mysql: "1", gms: "0", skip: true},
+	// Typed JSON temporal scalars (JSON_TYPE/JSON_SEARCH/JSON_CONTAINS/CompareJSON treat JSON-embedded temporals as strings) (37 queries)
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', DATE'2020-02-29'), '$.a'))", mysql: "DATE", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(DATE'2020-02-29'), '$[0]'))", mysql: "DATE", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', TIMESTAMP'2020-02-29 12:34:56'), '$.a'))", mysql: "DATETIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(TIMESTAMP'2020-02-29 12:34:56'), '$[0]'))", mysql: "DATETIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', TIMESTAMP'2020-02-29 12:34:56.789'), '$.a'))", mysql: "DATETIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(TIMESTAMP'2020-02-29 12:34:56.789'), '$[0]'))", mysql: "DATETIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', TIME'12:34:56'), '$.a'))", mysql: "TIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(TIME'12:34:56'), '$[0]'))", mysql: "TIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', TIME'-01:02:03.456'), '$.a'))", mysql: "TIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(TIME'-01:02:03.456'), '$[0]'))", mysql: "TIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', d), '$.a')) FROM t_temp WHERE id = 1", mysql: "DATE", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(d), '$[0]')) FROM t_temp WHERE id = 1", mysql: "DATE", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', dt), '$.a')) FROM t_temp WHERE id = 1", mysql: "DATETIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(dt), '$[0]')) FROM t_temp WHERE id = 1", mysql: "DATETIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', dt3), '$.a')) FROM t_temp WHERE id = 1", mysql: "DATETIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(dt3), '$[0]')) FROM t_temp WHERE id = 1", mysql: "DATETIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', ts), '$.a')) FROM t_temp WHERE id = 1", mysql: "TIMESTAMP", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(ts), '$[0]')) FROM t_temp WHERE id = 1", mysql: "TIMESTAMP", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', tm), '$.a')) FROM t_temp WHERE id = 1", mysql: "TIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(tm), '$[0]')) FROM t_temp WHERE id = 1", mysql: "TIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', tm3), '$.a')) FROM t_temp WHERE id = 1", mysql: "TIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(tm3), '$[0]')) FROM t_temp WHERE id = 1", mysql: "TIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', tm), '$.a')) FROM t_temp WHERE id = 2", mysql: "TIME", gms: "STRING", skip: true},
+	{category: "6_json", query: "SELECT JSON_TYPE(JSON_EXTRACT(JSON_ARRAY(tm), '$[0]')) FROM t_temp WHERE id = 2", mysql: "TIME", gms: "STRING", skip: true},
+	{category: "6_json_semantics", query: "SELECT JSON_SEARCH(JSON_ARRAY(d), 'one', '2020-02-29') FROM t_temp WHERE id = 1", mysql: "NULL", gms: "\"$[0]\"", skip: true},
+	{category: "6_json_semantics", query: "SELECT JSON_SEARCH(JSON_ARRAY(dt), 'one', '2020-02-29%') FROM t_temp WHERE id = 1", mysql: "NULL", gms: "\"$[0]\"", skip: true},
+	{category: "6_json_semantics", query: "SELECT JSON_SEARCH(JSON_ARRAY(tm), 'one', '12:34:%') FROM t_temp WHERE id = 1", mysql: "NULL", gms: "\"$[0]\"", skip: true},
+	{category: "6_json_semantics", query: "SELECT JSON_SEARCH(JSON_ARRAY(DATE'2020-02-29'), 'one', '2020-02-29')", mysql: "NULL", gms: "\"$[0]\"", skip: true},
+	{category: "6_json_semantics", query: "SELECT JSON_CONTAINS(JSON_ARRAY(d), '\"2020-02-29\"') FROM t_temp WHERE id = 1", mysql: "0", gms: "1", skip: true},
+	{category: "6_json_semantics", query: "SELECT CAST(d AS JSON) = '2020-02-29' FROM t_temp WHERE id = 1", mysql: "0", gms: "1", skip: true},
+	{category: "6_json_semantics", query: "SELECT CAST(d AS JSON) = CAST('\"2020-02-29\"' AS JSON) FROM t_temp WHERE id = 1", mysql: "0", gms: "1", skip: true},
+	{category: "6_json_semantics", query: "SELECT CAST(dt AS JSON) = '2020-02-29 12:34:56.000000' FROM t_temp WHERE id = 1", mysql: "0", gms: "1", skip: true},
+	{category: "6_json_semantics", query: "SELECT CAST(tm AS JSON) = '12:34:56.000000' FROM t_temp WHERE id = 1", mysql: "0", gms: "1", skip: true},
+	{category: "6_json_semantics", query: "SELECT CAST(tm AS JSON) > CAST(d AS JSON) FROM t_temp WHERE id = 1", mysql: "1", gms: "0", skip: true},
+	{category: "6_json_semantics", query: "SELECT CAST(d AS JSON) > CAST('true' AS JSON) FROM t_temp WHERE id = 1", mysql: "1", gms: "0", skip: true},
+	{category: "6_json_semantics", query: "SELECT CAST(d AS JSON) > CAST('\"2020-02-29\"' AS JSON) FROM t_temp WHERE id = 1", mysql: "1", gms: "0", skip: true},
+	{category: "6_json_semantics", query: "SELECT CAST(tm AS JSON) = tm FROM t_temp WHERE id = 1", mysql: "1", gms: "0", skip: true},
 
 	// UPDATE BIGINT from DATE scalar subquery succeeds instead of MySQL data truncation error (1 queries)
 	{category: "7_dml", query: "UPDATE t_dml SET bi = (SELECT d FROM t_temp WHERE id = 1) WHERE id = 7", mysql: "ERR", gms: "OK", skip: true},

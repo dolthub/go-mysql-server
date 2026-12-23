@@ -1830,22 +1830,6 @@ var TemporalScriptTests = []ScriptTest{
 					{types.MustJSON(`{"d": "2020-02-29", "dt": "2020-02-29 12:34:56.000000", "dt3": "2020-02-29 12:34:56.789000", "t": "12:34:56.000000", "t3": "12:34:56.789000"}`)},
 				},
 			},
-			{
-				Query:    "SELECT CAST(d AS JSON) = '2020-02-29', CAST(d AS JSON) = CAST(DATE'2020-02-29' AS JSON), CAST(dt AS JSON) = '2020-02-29 12:34:56.000000', CAST(t AS JSON) = '12:34:56.000000' FROM json_temporal WHERE id = 1;",
-				Expected: []sql.Row{{false, true, false, false}},
-			},
-			{
-				Query:    "SELECT JSON_SEARCH(JSON_ARRAY(d), 'one', '2020-02-29'), JSON_SEARCH(JSON_ARRAY(dt), 'one', '2020-02-29%'), JSON_SEARCH(JSON_ARRAY(t), 'one', '12:34:%') FROM json_temporal WHERE id = 1;",
-				Expected: []sql.Row{{nil, nil, nil}},
-			},
-			{
-				Query:    "SELECT JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', d), '$.a')), JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', dt), '$.a')), JSON_TYPE(JSON_EXTRACT(JSON_OBJECT('a', t), '$.a')) FROM json_temporal WHERE id = 1;",
-				Expected: []sql.Row{{"DATE", "DATETIME", "TIME"}},
-			},
-			{
-				Query:    "SELECT JSON_CONTAINS(JSON_ARRAY(d), CAST(DATE'2020-02-29' AS JSON)), JSON_CONTAINS(JSON_ARRAY(d), '\"2020-02-29\"') FROM json_temporal WHERE id = 1;",
-				Expected: []sql.Row{{true, false}},
-			},
 		},
 	},
 	{

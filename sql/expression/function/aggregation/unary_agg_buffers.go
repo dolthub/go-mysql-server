@@ -717,7 +717,7 @@ func (j *jsonArrayBuffer) Update(ctx *sql.Context, row sql.Row) error {
 			return err
 		}
 	} else {
-		v = types.WrapTemporalForJSON(v, j.expr.Type(ctx))
+		v = types.FormatTemporalForJSON(v, j.expr.Type(ctx))
 	}
 
 	j.vals = append(j.vals, v)

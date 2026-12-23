@@ -120,7 +120,7 @@ func (j *JSONArray) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		case []byte:
 			val = string(v)
 		default:
-			val = types.WrapTemporalForJSON(val, vs.Type(ctx))
+			val = types.FormatTemporalForJSON(val, vs.Type(ctx))
 		}
 
 		resultArray[i] = val

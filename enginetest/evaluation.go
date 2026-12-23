@@ -1042,24 +1042,6 @@ func widenJSON(val interface{}) interface{} {
 		return widenJSONArray(x)
 	case map[string]interface{}:
 		return widenJSONObject(x)
-	case types.JSONDate:
-		s, err := types.Date.ToString(time.Time(x))
-		if err != nil {
-			panic(err)
-		}
-		return s
-	case time.Time:
-		s, err := types.DatetimeMaxPrecision.ToString(x)
-		if err != nil {
-			panic(err)
-		}
-		return s
-	case types.Timespan:
-		s, err := types.TimeMaxPrecision.ToString(x)
-		if err != nil {
-			panic(err)
-		}
-		return s
 	default:
 		return x
 	}
