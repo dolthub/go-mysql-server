@@ -53,8 +53,8 @@ func TestFiltersMerge(t *testing.T) {
 				expression.NewLiteral("1", types.LongText),
 			},
 			2: []sql.Expression{
-				expression.NewLiteral("2", types.LongText),
 				expression.NewLiteral("2.2", types.LongText),
+				expression.NewLiteral("2", types.LongText),
 			},
 			3: []sql.Expression{
 				expression.NewLiteral("3", types.LongText),

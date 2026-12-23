@@ -131,9 +131,10 @@ func (p *pad) Resolved() bool {
 	return p.str.Resolved() && p.length.Resolved() && p.padStr.Resolved()
 }
 
-// IsNullable implements [sql.Expression].
+// IsNullable implements [sql.Expression]. Results larger than
+// @@max_allowed_packet or with a negative length are NULL.
 func (p *pad) IsNullable(ctx *sql.Context) bool {
-	return p.str.IsNullable(ctx) || p.length.IsNullable(ctx) || p.padStr.IsNullable(ctx)
+	return true
 }
 
 // Type implements [sql.Expression].
@@ -145,7 +146,7 @@ func (p *pad) Type(ctx *sql.Context) sql.Type {
 // returns the collation and coercibility of the string expression,
 // deriving them solely from the first argument.
 func (p *pad) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
-	return sql.ResolveCoercibilityExpressions(ctx, p.str)
+	return sql.ResolveCoercibilityExpressions(ctx, sql.CollationAllowNumericConv, p.str)
 }
 
 // eval pads |p.str| using |funcName| to |p.length| characters with

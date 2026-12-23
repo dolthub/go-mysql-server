@@ -272,6 +272,40 @@ func TestBeginEndOperation(t *testing.T) {
 	pl.EndOperation(subCtx)
 }
 
+// TestBeginQueryWhileRunningOne checks that a connection can't begin a query while one is running, and that the
+// rejected query leaves the running one and Threads_running alone.
+func TestBeginQueryWhileRunningOne(t *testing.T) {
+	vars := variables.NewEngineVariables()
+	pl := NewProcessListWithVariables(vars)
+	pl.AddConnection(1, "")
+	session := sql.NewBaseSessionWithClientServerWithVariables("", sql.Client{}, 1, vars)
+	pl.ConnectionReady(session)
+	running := func() uint64 {
+		_, v, _ := vars.Status.GetGlobal("Threads_running")
+		return v.(uint64)
+	}
+
+	ctx, err := pl.BeginQuery(sql.NewContextWithVariables(context.Background(), vars, sql.WithSession(session), sql.WithPid(1)), "SELECT 1")
+	require.NoError(t, err)
+	_, err = pl.BeginQuery(sql.NewContextWithVariables(context.Background(), vars, sql.WithSession(session), sql.WithPid(2)), "SELECT 2")
+	require.Error(t, err)
+	require.Equal(t, uint64(1), running())
+	procs := pl.Processes()
+	require.Len(t, procs, 1)
+	require.Equal(t, "SELECT 1", procs[0].Query)
+	require.Equal(t, uint64(1), procs[0].QueryPid)
+	require.NoError(t, ctx.Err())
+
+	pl.EndQuery(ctx)
+	require.Equal(t, uint64(0), running())
+	require.Error(t, ctx.Err())
+
+	ctx, err = pl.BeginQuery(sql.NewContextWithVariables(context.Background(), vars, sql.WithSession(session), sql.WithPid(3)), "SELECT 3")
+	require.NoError(t, err)
+	pl.EndQuery(ctx)
+	require.Equal(t, uint64(0), running())
+}
+
 // TestSlowQueryTracking tests that processes that take longer than @@long_query_time increment the
 // Slow_queries status variable.
 func TestSlowQueryTracking(t *testing.T) {

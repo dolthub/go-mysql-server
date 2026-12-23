@@ -364,7 +364,7 @@ func (b *Builder) buildInsertValues(inScope *scope, v *ast.AliasedValues, column
 				exprs[j] = expression.WrapExpression(columnDefaultValues[j])
 				// explicit DEFAULT values need their column indexes assigned early, since we analyze the insert values in
 				// isolation (no access to the destination schema)
-				exprs[j] = assignColumnIndexes(b.ctx, exprs[j], reorderSchema(columnNames, destSchema))
+				exprs[j] = transform.AssignColumnIndexes(b.ctx, exprs[j], reorderSchema(columnNames, destSchema))
 			case *ast.SQLVal:
 				// In the case of an unknown bindvar, give it a target type of the column it's targeting.
 				// We only do this for simple bindvars in tuples, not expressions that contain bindvars.
@@ -522,7 +522,7 @@ func (b *Builder) addDependentUpdateExprs(inScope *scope, schema sql.Schema, upd
 			}
 			if generated != nil {
 				colExpr := b.buildColumnExpr(inScope, col.Name, col.Source, col.DatabaseSource)
-				updateExprs = append(updateExprs, expression.NewSetField(colExpr, assignColumnIndexes(b.ctx, generated, schema)))
+				updateExprs = append(updateExprs, expression.NewSetField(colExpr, transform.AssignColumnIndexes(b.ctx, generated, schema)))
 			}
 		}
 	}
@@ -552,7 +552,8 @@ func (b *Builder) buildDelete(inScope *scope, d *ast.Delete) (outScope *scope) {
 	sql.IncrementStatusVariable(b.ctx, "Com_delete", 1)
 	b.qFlags.Set(sql.QFlagDelete)
 
-	outScope = b.buildFrom(inScope, d.TableExprs)
+	// A DELETE that names its targets reads every table in its FROM, even when there is only one.
+	outScope = b.buildDMLSources(inScope, d.TableExprs, len(d.Targets) > 0, ast.AuthType_DELETE)
 
 	// Capture the table node for simple DELETEs before buildWhere wraps it
 	var targets []sql.Node
@@ -569,21 +570,20 @@ func (b *Builder) buildDelete(inScope *scope, d *ast.Delete) (outScope *scope) {
 	if len(d.Targets) > 0 {
 		hasExplicitTargets = true
 		targets = make([]sql.Node, len(d.Targets))
+		sources := plan.GetTableSourcesById(outScope.node)
 		for i, tableName := range d.Targets {
 			tabName := tableName.Name.String()
 			var target sql.Node
-			if _, ok := outScope.tables[tabName]; ok {
-				transform.InspectUp(b.ctx, outScope.node, func(ctx *sql.Context, n sql.Node) bool {
-					switch n := n.(type) {
-					case sql.NameableNode:
-						if strings.EqualFold(n.Name(), tabName) {
-							target = n
-							return true
-						}
-					default:
-					}
-					return false
-				})
+			if id, ok := outScope.tables[strings.ToLower(tabName)]; ok {
+				// Find the target by id, since an alias can reuse the name of another table in the join.
+				target = sources[id]
+				rt, ok := baseTableOfSource(target)
+				if !ok {
+					b.handleErr(sql.ErrNonUpdatableTable.New(tabName, "DELETE"))
+				}
+				if rt != nil {
+					b.checkWritePrivilege(rt, ast.AuthType_DELETE)
+				}
 			} else {
 				tableScope, ok := b.buildResolvedTableForTablename(inScope, tableName, nil)
 				if !ok {
@@ -618,7 +618,7 @@ func (b *Builder) buildUpdate(inScope *scope, u *ast.Update) (outScope *scope) {
 	sql.IncrementStatusVariable(b.ctx, "Com_update", 1)
 	b.qFlags.Set(sql.QFlagUpdate)
 
-	outScope = b.buildFrom(inScope, u.TableExprs)
+	outScope = b.buildDMLSources(inScope, u.TableExprs, !isSingleTable(u.TableExprs), ast.AuthType_UPDATE)
 
 	_, foundJoin := outScope.node.(*plan.JoinNode)
 
@@ -645,20 +645,19 @@ func (b *Builder) buildUpdate(inScope *scope, u *ast.Update) (outScope *scope) {
 	update.HasSingleRel = !outScope.refsSubquery
 	update.IsProcNested = b.ProcCtx().DbName != ""
 
+	tablesToUpdate := b.resolveUpdateTargets(update.Child, outScope.node)
+
 	var checks []*sql.CheckConstraint
 	if hasJoinNode(b.ctx, outScope.node) {
-		tablesToUpdate, err := getResolvedTablesToUpdate(b.ctx, update.Child, outScope.node)
-		if err != nil {
-			b.handleErr(err)
-		}
-
-		for _, rt := range tablesToUpdate {
+		for _, target := range tablesToUpdate {
+			rt := target.table
+			// Check expressions are resolved against the name the join uses for the table, which may be an alias.
 			tableScope := inScope.push()
 			for _, c := range rt.Schema(b.ctx) {
 				tableScope.addColumn(scopeColumn{
 					db:       rt.SqlDatabase.Name(),
-					table:    strings.ToLower(rt.Name()),
-					tableId:  tableScope.tables[strings.ToLower(rt.Name())],
+					table:    target.name,
+					tableId:  tableScope.tables[target.name],
 					col:      strings.ToLower(c.Name),
 					typ:      c.Type,
 					nullable: c.Nullable,
@@ -696,20 +695,97 @@ func hasJoinNode(ctx *sql.Context, node sql.Node) bool {
 	return updateJoinFound
 }
 
-func getResolvedTablesToUpdate(ctx *sql.Context, node sql.Node, ij sql.Node) (resolvedTables []*plan.ResolvedTable, err error) {
-	namesOfTablesToBeUpdated := plan.GetTablesToBeUpdated(ctx, node)
-	resolvedTablesMap := getResolvedTablesByName(ctx, ij)
+// updateTarget is a base table that an UPDATE writes, along with the name, possibly an alias, that the UPDATE uses for it.
+type updateTarget struct {
+	name  string
+	table *plan.ResolvedTable
+}
 
-	for tableToBeUpdated, _ := range namesOfTablesToBeUpdated {
-		resolvedTable, ok := resolvedTablesMap[strings.ToLower(tableToBeUpdated)]
-		if !ok {
-			return nil, plan.ErrUpdateForTableNotSupported.New(tableToBeUpdated)
+// resolveUpdateTargets returns the base table that each SET target of |update| writes, and checks the UPDATE privilege
+// on it. Each target must be a base table among the sources of |from|; derived tables, CTEs and views are not updatable.
+func (b *Builder) resolveUpdateTargets(update sql.Node, from sql.Node) []updateTarget {
+	sources := plan.GetTableSourcesById(from)
+	var targets []updateTarget
+	for name, id := range plan.GetUpdateTargetIds(b.ctx, update) {
+		source, ok := sources[id]
+		if !ok && !b.TriggerCtx().Call && len(b.TriggerCtx().UnresolvedTables) > 0 {
+			// A trigger definition may update a table that does not exist yet.
+			continue
 		}
-
-		resolvedTables = append(resolvedTables, resolvedTable)
+		rt, ok := baseTableOfSource(source)
+		if !ok {
+			b.handleErr(sql.ErrNonUpdatableTable.New(name, "UPDATE"))
+		}
+		if rt == nil {
+			continue
+		}
+		b.checkWritePrivilege(rt, ast.AuthType_UPDATE)
+		targets = append(targets, updateTarget{name: name, table: rt})
 	}
+	return targets
+}
 
-	return resolvedTables, nil
+// baseTableOfSource returns the base table that the table source |n| names, and whether |n| names a base table. The
+// table is nil if |n| is a table that a trigger definition has not resolved.
+func baseTableOfSource(n sql.Node) (*plan.ResolvedTable, bool) {
+	if ta, ok := n.(*plan.TableAlias); ok {
+		n = ta.Child
+	}
+	switch n := n.(type) {
+	case *plan.ResolvedTable:
+		return n, !plan.IsDualTable(n)
+	case *plan.UnresolvedTable:
+		return nil, true
+	default:
+		return nil, false
+	}
+}
+
+// buildDMLSources builds the FROM of an UPDATE or DELETE whose auth type is |authType|. When the statement is
+// |multiTable|, the tables named are only checked for SELECT, since they may only be read; the caller checks
+// |authType| on each table it writes with checkWritePrivilege.
+func (b *Builder) buildDMLSources(inScope *scope, te ast.TableExprs, multiTable bool, authType string) *scope {
+	_, checksResolvedTables := b.cat.AuthorizationHandler().(sql.ResolvedTableAuthorizationHandler)
+	if multiTable && !checksResolvedTables {
+		prev := b.readSourceAuthType
+		b.readSourceAuthType = authType
+		defer func() { b.readSourceAuthType = prev }()
+	}
+	return b.buildFrom(inScope, te)
+}
+
+// isSingleTable returns whether |te| names exactly one table.
+func isSingleTable(te ast.TableExprs) bool {
+	if len(te) != 1 {
+		return false
+	}
+	at, ok := te[0].(*ast.AliasedTableExpr)
+	if !ok {
+		return false
+	}
+	_, ok = at.Expr.(ast.TableName)
+	return ok
+}
+
+// checkWritePrivilege checks the |authType| privilege, UPDATE or DELETE, on |rt|, a table that an UPDATE or DELETE
+// writes. This checks the table that is written rather than the name that resolved to it.
+func (b *Builder) checkWritePrivilege(rt *plan.ResolvedTable, authType string) {
+	if !b.authEnabled {
+		return
+	}
+	// A ResolvedTableAuthorizationHandler uses its own target names, which include a schema, and it checks each table
+	// source as it is resolved.
+	if _, ok := b.cat.AuthorizationHandler().(sql.ResolvedTableAuthorizationHandler); ok {
+		return
+	}
+	auth := ast.AuthInformation{
+		AuthType:    authType,
+		TargetType:  ast.AuthTargetType_SingleTableIdentifier,
+		TargetNames: []string{plan.CheckPrivilegeNameForDatabase(rt.SqlDatabase), rt.Name()},
+	}
+	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil {
+		b.handleErr(err)
+	}
 }
 
 // getTablesByName takes a node and returns all found resolved tables in a map.

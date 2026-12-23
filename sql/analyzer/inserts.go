@@ -36,6 +36,9 @@ func resolveInsertRows(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Sc
 	if _, ok := n.(*plan.CreateProcedure); ok {
 		return n, transform.SameTree, nil
 	}
+	if _, ok := n.(*plan.CreateFunction); ok {
+		return n, transform.SameTree, nil
+	}
 	// We capture all INSERTs along the tree, such as those inside of block statements.
 	return transform.Node(ctx, n, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
 		insert, ok := n.(*plan.InsertInto)

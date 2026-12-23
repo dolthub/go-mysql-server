@@ -15,8 +15,10 @@
 package spatial
 
 import (
+	"fmt"
 	"testing"
 
+	"github.com/dolthub/vitess/go/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -394,6 +396,23 @@ func TestAsGeoJSON(t *testing.T) {
 		require.NoError(err)
 		require.Equal(nil, v)
 	})
+	t.Run("out of range options value", func(t *testing.T) {
+		for _, flag := range []int{-1, 8, 2000000000} {
+			require := require.New(t)
+			f, err := NewAsGeoJSON(
+				ctx,
+				expression.NewLiteral(types.Point{X: 10, Y: 11}, types.PointType{}),
+				expression.NewLiteral(100, types.Int64),
+				expression.NewLiteral(flag, types.Int64),
+			)
+			require.NoError(err)
+
+			_, err = f.Eval(sql.NewEmptyContext(), nil)
+			require.Error(err)
+			require.Equal(fmt.Sprintf("Incorrect options value: '%d' for function st_asgeojson", flag), err.Error())
+			require.Equal(mysql.ErrWrongValueForType, sql.CastSQLError(err).Num)
+		}
+	})
 }
 
 func TestGeomFromGeoJSON(t *testing.T) {
@@ -602,6 +621,22 @@ func TestGeomFromGeoJSON(t *testing.T) {
 		v, err := f.Eval(sql.NewEmptyContext(), nil)
 		require.NoError(err)
 		require.Equal(nil, v)
+	})
+	t.Run("out of range option value", func(t *testing.T) {
+		for _, flag := range []int{-1, 0, 5} {
+			require := require.New(t)
+			f, err := NewGeomFromGeoJSON(
+				ctx,
+				expression.NewLiteral(`{"type":"Point", "coordinates":[1,2]}`, types.Blob),
+				expression.NewLiteral(flag, types.Int32),
+			)
+			require.NoError(err)
+
+			_, err = f.Eval(sql.NewEmptyContext(), nil)
+			require.Error(err)
+			require.Equal(fmt.Sprintf("Incorrect option value: '%d' for function st_geomfromgeojson", flag), err.Error())
+			require.Equal(mysql.ErrWrongValueForType, sql.CastSQLError(err).Num)
+		}
 	})
 	t.Run("check return type", func(t *testing.T) {
 		require := require.New(t)

@@ -150,10 +150,13 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			innerObj = c.data[c.pos]
 		}
 
+		// If the lookup failed, return NULL for all child columns.
+		noMatch := c.err != nil
+
 		var row sql.Row
 		for i, col := range c.Cols {
 			innerPass := len(col.Cols) != 0 && i != c.currSib
-			rowPart, err := col.Next(ctx, innerObj, pass || innerPass, c.pos+1)
+			rowPart, err := col.Next(ctx, innerObj, pass || innerPass || noMatch, c.pos+1)
 			if err != nil {
 				return nil, err
 			}
@@ -164,7 +167,7 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			return row, nil
 		}
 
-		if c.NextSibling() {
+		if noMatch || c.NextSibling() {
 			for _, col := range c.Cols {
 				col.Reset()
 			}
@@ -203,7 +206,8 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 		if c.Opts.ErrOnEmp {
 			return nil, fmt.Errorf("missing value for JSON_TABLE column '%s'", c.Opts.Name)
 		}
-		val = c.Opts.DefEmpVal
+		c.finished = true
+		return sql.Row{c.Opts.DefEmpVal}, nil
 	}
 
 	val, _, err = c.Opts.Typ.Convert(ctx, val)
@@ -214,13 +218,7 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			}
 			return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", err.Error())
 		}
-		val, _, err = c.Opts.Typ.Convert(ctx, c.Opts.DefErrVal)
-		if err != nil {
-			if sql.ErrTruncatedIncorrect.Is(err) {
-				return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", "Invalid value.")
-			}
-			return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", err.Error())
-		}
+		val = c.Opts.DefErrVal
 	}
 
 	// Base columns are always finished
@@ -463,6 +461,9 @@ func (i *sortIter) Next(ctx *sql.Context) (sql.Row, error) {
 		return nil, io.EOF
 	}
 	row := i.sortedRows[i.idx]
+	// Drop the reference to each row once it's returned. Otherwise every sorted row, and every large value in them,
+	// stays reachable until Close, so a large sorted result is held in memory twice while it streams to the client.
+	i.sortedRows[i.idx] = nil
 	i.idx++
 	return row, nil
 }
@@ -487,6 +488,8 @@ func (i *sortIter) WriteNextValueRow(ctx *sql.Context, row sql.ValueRow) error {
 		return io.EOF
 	}
 	src := i.sortedValueRows[i.idx]
+	// As in Next, drop the reference to each row once it's written to |row|.
+	i.sortedValueRows[i.idx] = nil
 	// sortedValueRows only stores the columns from the child, so
 	// we must write them into the destination row.
 	sql.UnprojectValueRow(i.Columns(), src, row)

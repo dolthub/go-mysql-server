@@ -123,6 +123,11 @@ func (u UUIDFunc) IsNonDeterministic() bool {
 	return true
 }
 
+// IsVolatile implements [sql.VolatileExpression].
+func (u UUIDFunc) IsVolatile() bool {
+	return true
+}
+
 // IS_UUID(string_uuid)
 //
 // Returns 1 if the argument is a valid string-format UUID, 0 if the argument is not a valid UUID, and NULL if the
@@ -632,5 +637,10 @@ func (u *UUIDShortFunc) IsNullable(ctx *sql.Context) bool {
 
 // IsNonDeterministic returns true since UUID_SHORT generates different values on each call.
 func (u *UUIDShortFunc) IsNonDeterministic() bool {
+	return true
+}
+
+// IsVolatile implements [sql.VolatileExpression].
+func (u *UUIDShortFunc) IsVolatile() bool {
 	return true
 }

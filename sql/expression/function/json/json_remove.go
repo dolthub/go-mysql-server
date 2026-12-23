@@ -109,6 +109,7 @@ func (j JSONRemove) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, expression.JsonFunctionError("json_remove", 1, err)
 	}
 
+	var updater types.JSONUpdater
 	for _, path := range j.paths {
 		path, err := buildPath(ctx, path, row)
 		if err != nil {
@@ -118,7 +119,7 @@ func (j JSONRemove) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			return nil, nil
 		}
 
-		doc, _, err = doc.Remove(ctx, *path)
+		doc, _, err = updater.Remove(ctx, doc, *path)
 		if err != nil {
 			return nil, err
 		}

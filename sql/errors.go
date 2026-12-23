@@ -37,7 +37,7 @@ func (err ErrInvalidJson) Error() string {
 
 var (
 	// ErrSyntaxError is returned when a syntax error in vitess is encountered.
-	ErrSyntaxError = errors.NewKind("%s")
+	ErrSyntaxError = newMySQLKind("%s", mysql.ERParseError, mysql.SSClientError)
 
 	// ErrUnsupportedFeature is thrown when a feature is not already supported
 	ErrUnsupportedFeature = errors.NewKind("unsupported feature: %s")
@@ -53,6 +53,10 @@ var (
 
 	// ErrInvalidSystemVariableValue is returned when a system variable is assigned a value that it does not accept.
 	ErrInvalidSystemVariableValue = errors.NewKind("Variable '%s' can't be set to the value of '%v'")
+
+	// ErrEventSchedulerDisabled is returned when setting `event_scheduler` to ON or OFF on a server that started with
+	// the event scheduler DISABLED.
+	ErrEventSchedulerDisabled = errors.NewKind("The server is running with the --event-scheduler=DISABLED or --skip-grant-tables option and the event scheduler cannot be enabled")
 
 	// ErrSystemVariableCodeFail is returned when failing to encode/decode a system variable.
 	ErrSystemVariableCodeFail = errors.NewKind("unable to encode/decode value '%v' for '%s'")
@@ -206,8 +210,19 @@ var (
 	// ErrTriggerDoesNotExist is returned when a trigger does not exist.
 	ErrTriggerDoesNotExist = errors.NewKind(`trigger "%s" does not exist`)
 
-	// ErrTriggerTableInUse is returned when trigger execution calls for a table that invoked a trigger being updated by it
-	ErrTriggerTableInUse = errors.NewKind("Can't update table %s in stored function/trigger because it is already used by statement which invoked this stored function/trigger")
+	// ErrTriggerTableInUse is returned when trigger or stored function execution writes to a table already used by the invoking statement
+	ErrTriggerTableInUse = newMySQLKind("Can't update table '%s' in stored function/trigger because it is already used by statement which invoked this stored function/trigger", 1442, mysql.SSUnknownSQLState)
+
+	// ErrErrorInTriggerBody is returned when a stored trigger that a statement might fire can't be parsed or built.
+	ErrErrorInTriggerBody = newMySQLKind("Trigger '%s' has an error in its body: '%s'", 1710, mysql.SSUnknownSQLState)
+
+	// ErrInTrigger wraps an error building a stored trigger, naming the trigger. It keeps the kind and the MySQL error
+	// code of its cause.
+	ErrInTrigger = errors.NewKind("error in trigger '%s'")
+
+	// ErrReferencedTriggerDoesNotExist is returned when a trigger is ordered relative to a trigger that doesn't fire
+	// for the same statement.
+	ErrReferencedTriggerDoesNotExist = newMySQLKind("Referenced trigger '%s' for the given action time and event type does not exist.", 3011, mysql.SSUnknownSQLState)
 
 	// ErrTriggerCannotBeDropped is returned when dropping a trigger would cause another trigger to reference a non-existent trigger.
 	ErrTriggerCannotBeDropped = errors.NewKind(`trigger "%s" cannot be dropped as it is referenced by trigger "%s"`)
@@ -231,8 +246,42 @@ var (
 	// ErrStoredProcedureDoesNotExist is returned when a stored procedure does not exist.
 	ErrStoredProcedureDoesNotExist = errors.NewKind(`stored procedure "%s" does not exist`)
 
+	// ErrExternalProcedureNotCurrentDatabase is returned when a CALL qualifies an external procedure with a database other
+	// than the current one. External procedures act on the current database, so such a qualifier would be ignored.
+	ErrExternalProcedureNotCurrentDatabase = errors.NewKind("cannot call %s.%s: %s acts on the current database, so it can only be qualified with the current database")
+
 	// ErrProcedureCreateStatementInvalid is returned when a StoredProcedureDatabase returns a CREATE PROCEDURE statement that is invalid.
 	ErrProcedureCreateStatementInvalid = errors.NewKind(`Invalid CREATE PROCEDURE statement: %s`)
+
+	// ErrStoredFunctionsNotSupported is returned when attempting to create a stored function on a database that doesn't support them.
+	ErrStoredFunctionsNotSupported = errors.NewKind(`database "%s" doesn't support stored functions`)
+
+	// ErrStoredFunctionAlreadyExists is returned when a stored function already exists.
+	ErrStoredFunctionAlreadyExists = newMySQLKind("FUNCTION %s already exists", 1304, "42000")
+
+	// ErrStoredFunctionDoesNotExist is returned when a stored function does not exist.
+	ErrStoredFunctionDoesNotExist = newMySQLKind("FUNCTION %s does not exist", 1305, "42000")
+
+	// ErrFunctionCreateStatementInvalid is returned when a StoredFunctionDatabase returns a CREATE FUNCTION statement that is invalid.
+	ErrFunctionCreateStatementInvalid = errors.NewKind(`Invalid CREATE FUNCTION statement: %s`)
+
+	// ErrStoredFunctionNoReturn is returned when a CREATE FUNCTION body contains no RETURN statement.
+	ErrStoredFunctionNoReturn = newMySQLKind("No RETURN found in FUNCTION %s", 1320, "42000")
+
+	// ErrStoredFunctionEndedWithoutReturn is returned when a stored function finishes execution without hitting a RETURN statement.
+	ErrStoredFunctionEndedWithoutReturn = newMySQLKind("FUNCTION %s ended without RETURN", 1321, "2F005")
+
+	// ErrReturnOnlyAllowedInFunction is returned when a RETURN statement is used outside of a stored function.
+	ErrReturnOnlyAllowedInFunction = newMySQLKind("RETURN is only allowed in a FUNCTION", 1313, "42000")
+
+	// ErrFunctionResultSetNotAllowed is returned when a stored function attempts to return a result set.
+	ErrFunctionResultSetNotAllowed = newMySQLKind("Not allowed to return a result set from a function", 1415, "0A000")
+
+	// ErrStoredFunctionIncorrectArgs is returned when a stored function is called with the wrong number of arguments.
+	ErrStoredFunctionIncorrectArgs = newMySQLKind("Incorrect number of arguments for FUNCTION %s; expected %d, got %d", 1318, "42000")
+
+	// ErrStoredFunctionRecursion is returned when a stored function calls itself recursively.
+	ErrStoredFunctionRecursion = newMySQLKind("Recursive stored functions and triggers are not allowed.", 1424, "HY000")
 
 	// ErrProcedureRecursiveCall is returned when a stored procedure has a CALL statement that refers to itself.
 	ErrProcedureRecursiveCall = errors.NewKind("recursive CALL on stored procedure `%s`")
@@ -477,6 +526,9 @@ var (
 	// ErrInsertIntoNonNullableProvidedNull is called when a null value is inserted into a non-nullable column
 	ErrInsertIntoNonNullableProvidedNull = errors.NewKind("column name '%v' is non-nullable but attempted to set a value of null")
 
+	// ErrNullNotIgnorable is returned, even under IGNORE, for a NULL in a non-nullable column whose type has no zero value.
+	ErrNullNotIgnorable = newMySQLKind("Column '%s' cannot be null", 3673, mysql.SSConstraintViolation)
+
 	// ErrForeignKeyChildViolation is called when a rows is added but there is no parent row, and a foreign key constraint fails. Add the parent row first.
 	ErrForeignKeyChildViolation = errors.NewKind("cannot add or update a child row - Foreign key violation on fk: `%s`, table: `%s`, referenced table: `%s`, key: `%s`")
 
@@ -567,6 +619,14 @@ var (
 
 	// ErrInvalidArgumentDetails is returned when the argument is invalid with details of a specific function
 	ErrInvalidArgumentDetails = errors.NewKind("Invalid argument to %s: %s")
+
+	// ErrWrongValueForFunction is returned when a function argument has a value outside the range the function accepts,
+	// such as an out of range options argument to ST_ASGEOJSON. Matches MySQL's ER_WRONG_VALUE_FOR_TYPE.
+	ErrWrongValueForFunction = newMySQLKind("Incorrect %s value: '%v' for function %s", mysql.ErrWrongValueForType, mysql.SSUnknownSQLState)
+
+	// ErrWrongArguments is returned when a function receives arguments it cannot operate on.
+	// Matches MySQL's ER_WRONG_ARGUMENTS.
+	ErrWrongArguments = newMySQLKind("Incorrect arguments to %s", mysql.ERWrongArguments, mysql.SSUnknownSQLState)
 
 	// ErrSavepointDoesNotExist is returned when a RELEASE SAVEPOINT or ROLLBACK TO SAVEPOINT statement references a
 	// non-existent savepoint identifier
@@ -696,13 +756,13 @@ var (
 	ErrSystemVariableCannotBeSetLocal = errors.NewKind("system variable %s cannot be set with transaction-local scope")
 
 	// ErrInvalidGISData is thrown when a "ST_<spatial_type>FromText" function receives a malformed string
-	ErrInvalidGISData = errors.NewKind("invalid GIS data provided to function %s")
+	ErrInvalidGISData = errors.NewKind("Invalid GIS data provided to function %s")
 
 	// ErrInvalidKeyPair is thrown when a function receives an invalid key-pair option
 	ErrInvalidKeyPair = errors.NewKind("the string '%v' is not a valid key paid for function %s")
 
 	// ErrIllegalGISValue is thrown when a spatial type constructor receives a non-geometric when one should be provided
-	ErrIllegalGISValue = errors.NewKind("illegal non geometric '%v' value found during parsing")
+	ErrIllegalGISValue = newMySQLKind("illegal non geometric '%v' value found during parsing", mysql.ERIllegalValueForType, "22007")
 
 	// ErrDiffSRIDs is thrown when comparing two spatial types that have different SRIDs when they should be the same
 	ErrDiffSRIDs = errors.NewKind("binary geometry function %s given two geometries of different srids: %v and %v, which should have been identical")
@@ -797,6 +857,10 @@ var (
 	// ErrPrivilegeCheckFailed is returned when a user does not have the correct privileges to perform an operation.
 	ErrPrivilegeCheckFailed = newMySQLKind("command denied to user %s", 1142, "42000")
 
+	// ErrNonUpdatableTable is returned when the target of an UPDATE or DELETE is not a base table, such as a derived
+	// table, CTE or view.
+	ErrNonUpdatableTable = newMySQLKind("The target table %s of the %s is not updatable", mysql.ERNonUpdateableTable, mysql.SSUnknownSQLState)
+
 	// ErrSpecificAccessDenied is returned when a user lacks a privilege that a
 	// statement requires.
 	ErrSpecificAccessDenied = newMySQLKind("Access denied; you need (at least one of) the %s privilege(s) for this operation", mysql.ERSpecifiedAccessDenied, mysql.SSClientError)
@@ -877,6 +941,10 @@ var (
 	// ErrColumnFunctionalIndexDependency is returned when a column referenced in a functional index is dropped or renamed.
 	// This matches MySQL ERROR 3837 (HY000).
 	ErrColumnFunctionalIndexDependency = newMySQLKind("Column '%s' has a functional index dependency and cannot be dropped or renamed.", 3837, "HY000")
+
+	// ErrColumnGeneratedColumnDependency is returned when a column read by a generated column is dropped.
+	// This matches MySQL ERROR 3108 (HY000).
+	ErrColumnGeneratedColumnDependency = newMySQLKind("Column '%s' has a generated column dependency.", 3108, "HY000")
 
 	// ErrFunctionalIndexFunctionNotAllowed is returned when a functional index expression contains a subquery, a
 	// variable, or a non-deterministic function. This matches MySQL ERROR 3758 (HY000).
@@ -981,9 +1049,7 @@ var (
 	ErrInvalidIndexName = errors.NewKind("invalid index name '%s'")
 
 	// ErrStarUnsupported is called for * expressions seen outside: raw projections, count(*), and arrayagg(*)
-	ErrStarUnsupported = errors.NewKind(
-		"a '*' is in a context where it is not allowed.",
-	)
+	ErrStarUnsupported = newMySQLKind("a '*' is in a context where it is not allowed.", mysql.ERParseError, mysql.SSClientError)
 
 	// ErrAggregationUnsupported is returned when the analyzer has failed
 	// to push down an Aggregation in an expression to a GroupBy node.
@@ -1040,11 +1106,21 @@ var (
 	// ErrUnsupportedOnGeneratedColumn is returned for actions not supported on generated columns
 	ErrUnsupportedOnGeneratedColumn = newMySQLKind("'%s' is not supported for generated columns.", 3106, mysql.SSUnknownSQLState)
 
+	// ErrGeneratedColumnNonPrior is returned when a generated column reads itself, or a generated column or a column
+	// with an expression default that is not defined before it
+	ErrGeneratedColumnNonPrior = newMySQLKind("Generated column can refer only to generated columns defined prior to it.", 3107, mysql.SSUnknownSQLState)
+
 	// ErrVirtualColumnPrimaryKey is returned when a virtual column is defined as a primary key
 	ErrVirtualColumnPrimaryKey = errors.NewKind("Defining a virtual generated column as primary key is not supported")
 
 	// ErrGeneratedColumnWithDefault is returned when a column specifies both a default and a generated value
 	ErrGeneratedColumnWithDefault = newMySQLKind("Incorrect usage of DEFAULT and generated column", 1221, mysql.SSUnknownSQLState)
+
+	// ErrGeneratedColumnFunctionNotAllowed is returned when a generated column expression contains a disallowed function such as a stored function.
+	ErrGeneratedColumnFunctionNotAllowed = newMySQLKind("Expression of generated column '%s' contains a disallowed function: %s.", 3102, mysql.SSUnknownSQLState)
+
+	// ErrDefaultValueFunctionNotAllowed is returned when a column default expression contains a disallowed function such as a stored function.
+	ErrDefaultValueFunctionNotAllowed = newMySQLKind("Default value expression of column '%s' contains a disallowed function: %s.", 3770, mysql.SSUnknownSQLState)
 
 	// ErrJSONIndex is returned when attempting to create an index over a JSON column directly
 	ErrJSONIndex = errors.NewKind("JSON column '%s' supports indexing only via generated columns on a specified JSON path")
@@ -1123,6 +1199,13 @@ var (
 	// ErrTooBigDisplayWidth is returned when a CAST/CONVERT display width exceeds the maximum allowed value.
 	ErrTooBigDisplayWidth = newMySQLKind("Display width out of range for column '%s' (max = %d)", 1439, mysql.SSClientError)
 
+	// ErrLengthBeyondLimit is returned when a string exceeds its type length limit.
+	ErrLengthBeyondLimit = newMySQLKind("string '%v' is too large for column '%v'", mysql.ERDataTooLong, mysql.SSDataTooLong)
+
+	// ErrDataTooLongForColumn is returned when a value exceeds a column's length
+	// limit during a row-modifying statement.
+	ErrDataTooLongForColumn = newMySQLKind("Data too long for column '%s' at row %d", mysql.ERDataTooLong, mysql.SSDataTooLong)
+
 	// ErrDeprecatedDelimiter is returned when a type receives a precision that is too large.
 	// TODO: this error should include position and row number
 	ErrDeprecatedDelimiter = newMySQLKind("Delimiter '%c' in %s value '%s' is superfluous and deprecated. Prefer the standard '-'.", 4095, mysql.SSClientError)
@@ -1130,6 +1213,12 @@ var (
 	// ErrAllowedPacketOverflowed is returned in strict SQL mode when a
 	// string function result exceeds @@max_allowed_packet.
 	ErrAllowedPacketOverflowed = newMySQLKind("%s", 1301, mysql.SSUnknownSQLState)
+
+	// ErrRegexpTimeOut is returned when a regular expression match exceeds regexp_time_limit.
+	ErrRegexpTimeOut = newMySQLKind("Timeout exceeded in regular expression match.", mysql.ERRegexpTimeOut, mysql.SSUnknownSQLState)
+
+	// ErrRegexpStackOverflow is returned when a regular expression match exceeds regexp_stack_limit.
+	ErrRegexpStackOverflow = newMySQLKind("Overflow in the regular expression backtrack stack.", mysql.ERRegexpStackOverflow, mysql.SSUnknownSQLState)
 )
 
 // CastSQLError returns a *mysql.SQLError with the error code and in some cases, also a SQL state, populated for the
@@ -1151,6 +1240,11 @@ func CastSQLError(err error) *mysql.SQLError {
 
 	if wm, ok := err.(WrappedTypeConversionError); ok {
 		return CastSQLError(wm.Err)
+	}
+
+	if e, ok := err.(*errors.Error); ok && e.Cause() != nil && ErrInTrigger.Is(e) && !ErrInTrigger.Is(e.Cause()) {
+		cause := CastSQLError(e.Cause())
+		return mysql.NewSQLError(cause.Num, cause.State, "%s", err.Error())
 	}
 
 	for _, mySQLErr := range mySQLErrors {
@@ -1202,6 +1296,10 @@ func CastSQLError(err error) *mysql.SQLError {
 		code = mysql.ERDropIndexFK
 	case ErrIncorrectValue.Is(err):
 		code = mysql.ERWrongValue
+	case ErrInvalidSystemVariableValue.Is(err):
+		code = mysql.ERWrongValueForVar
+	case ErrEventSchedulerDisabled.Is(err):
+		code = mysql.EROptionPreventsStatement
 	case ErrEventInvalidInterval.Is(err):
 		code = mysql.EREventIntervalNotPositiveOrTooBig
 	case ErrEventEndsBeforeStarts.Is(err):
@@ -1342,11 +1440,13 @@ func (e IgnorableError) Error() string {
 type WrappedTypeConversionError struct {
 	OffendingVal interface{}
 	Err          error
+	ColumnName   string
 	OffendingIdx int
 }
 
-func NewWrappedTypeConversionError(offendingVal interface{}, idx int, err error) WrappedTypeConversionError {
-	return WrappedTypeConversionError{OffendingVal: offendingVal, OffendingIdx: idx, Err: err}
+// NewWrappedTypeConversionError wraps a conversion error with column metadata.
+func NewWrappedTypeConversionError(offendingVal interface{}, idx int, columnName string, err error) WrappedTypeConversionError {
+	return WrappedTypeConversionError{OffendingVal: offendingVal, OffendingIdx: idx, ColumnName: columnName, Err: err}
 }
 
 func (w WrappedTypeConversionError) Error() string {

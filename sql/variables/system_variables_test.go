@@ -93,7 +93,6 @@ func TestInitSystemVars(t *testing.T) {
 }
 
 func TestInitSystemVariablesWithDefaults(t *testing.T) {
-
 	tests := []struct {
 		name             string
 		persistedGlobals []sql.SystemVariable

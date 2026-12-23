@@ -1217,7 +1217,7 @@ var UpdateErrorTests = []QueryErrorTest{
 	},
 	{
 		Query:       `UPDATE people SET height_inches = IF(SUM(*) % 2 = 0, 42, height_inches)`,
-		ExpectedErr: sql.ErrStarUnsupported,
+		ExpectedErr: sql.ErrSyntaxError,
 	},
 	{
 		Query:       `UPDATE people SET height_inches = IF(ROW_NUMBER() OVER() % 2 = 0, 42, height_inches)`,
@@ -1233,7 +1233,170 @@ var UpdateErrorScripts = []ScriptTest{
 			"insert into bad values ('good')",
 		},
 		Query:       "update bad set s = '1234567890'",
-		ExpectedErr: types.ErrLengthBeyondLimit,
+		ExpectedErr: sql.ErrDataTooLongForColumn,
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4114
+		// https://github.com/dolthub/dolt/issues/2173
+		Name:    "data too long on update",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(2), c CHAR(2), b BINARY(2), vb VARBINARY(2), tt TINYTEXT, tb TINYBLOB)",
+			"INSERT INTO s VALUES (1, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'), (2, 'ok', 'ok', 'ok', 'ok', 'ok', 'ok')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "UPDATE s SET v = 'é日a' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET v = CASE WHEN id = 2 THEN 'long' ELSE 'ok' END ORDER BY id",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'v' at row 2",
+			},
+			{
+				Query:          "UPDATE s SET c = 'long' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'c' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET b = 'long' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'b' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET vb = 'long' WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'vb' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET tt = REPEAT('a', 256) WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tt' at row 1",
+			},
+			{
+				Query:          "UPDATE s SET tb = REPEAT('a', 256) WHERE id = 1",
+				ExpectedErr:    sql.ErrDataTooLongForColumn,
+				ExpectedErrStr: "Data too long for column 'tb' at row 1",
+			},
+		},
+	},
+	{
+		// A derived table, CTE or view is not updatable, even when it selects every column of a base table and is aliased
+		// with that table's name, or with the name of another table in the UPDATE.
+		Name:    "UPDATE and DELETE cannot target a derived table, CTE or view",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE DATABASE o",
+			"CREATE TABLE w (id INT PRIMARY KEY, v VARCHAR(20))",
+			"CREATE TABLE p (id INT PRIMARY KEY, secretish VARCHAR(20))",
+			"CREATE TABLE p2 (id INT PRIMARY KEY, v VARCHAR(20))",
+			"CREATE TABLE o.p (id INT PRIMARY KEY, secretish VARCHAR(20))",
+			"INSERT INTO w VALUES (1, 'w0')",
+			"INSERT INTO p VALUES (1, 'p0')",
+			"INSERT INTO p2 VALUES (1, 'p2_0')",
+			"INSERT INTO o.p VALUES (1, 'op0')",
+			"CREATE VIEW vp AS SELECT * FROM p",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "UPDATE w a JOIN (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'j'",
+				ExpectedErr:    sql.ErrNonUpdatableTable,
+				ExpectedErrStr: "The target table p of the UPDATE is not updatable",
+			},
+			{
+				Query:       "UPDATE w a, (SELECT * FROM p) AS p SET p.secretish = 'c' WHERE p.id = 1",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "WITH w2 AS (SELECT * FROM p) UPDATE w a JOIN w2 AS p ON TRUE SET p.secretish = 't'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "WITH p AS (SELECT * FROM p) UPDATE w a JOIN p ON TRUE SET p.secretish = 't'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "UPDATE w a JOIN LATERAL (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'l'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "UPDATE w a JOIN (SELECT * FROM (SELECT * FROM p) AS p) AS p ON TRUE SET p.secretish = 'n'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "UPDATE w a JOIN (SELECT * FROM o.p) AS p ON TRUE SET p.secretish = 'o'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "UPDATE (SELECT * FROM w) AS w JOIN (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'b'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "UPDATE (SELECT * FROM p) AS p SET p.secretish = 's'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				// The derived table's alias shadows w, which must not be written in its place.
+				Query:          "UPDATE w a JOIN (SELECT * FROM p) AS w ON TRUE SET w.secretish = 'V1'",
+				ExpectedErr:    sql.ErrNonUpdatableTable,
+				ExpectedErrStr: "The target table w of the UPDATE is not updatable",
+			},
+			{
+				Query:       "UPDATE w a, (SELECT * FROM p) AS w SET w.secretish = 'V2' WHERE w.id = 1",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "WITH c AS (SELECT * FROM p) UPDATE w a JOIN c AS w ON TRUE SET w.secretish = 'V3'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "UPDATE w a JOIN (SELECT * FROM p2) AS w ON TRUE SET w.v = 'V5'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "UPDATE w a JOIN (SELECT * FROM p2) AS w ON TRUE SET a.v = 'V6a', w.v = 'V6w'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "UPDATE w a JOIN vp AS p ON TRUE SET p.secretish = 'VW1'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "UPDATE w a JOIN (SELECT * FROM vp) AS p ON TRUE SET p.secretish = 'VW2'",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:          "DELETE p FROM w a JOIN (SELECT * FROM p) AS p ON TRUE",
+				ExpectedErr:    sql.ErrNonUpdatableTable,
+				ExpectedErrStr: "The target table p of the DELETE is not updatable",
+			},
+			{
+				Query:       "WITH c AS (SELECT * FROM p) DELETE c FROM w JOIN c ON TRUE",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:       "DELETE w FROM w a JOIN (SELECT * FROM p) AS w ON TRUE",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				Query:    "SELECT * FROM w",
+				Expected: []sql.Row{{1, "w0"}},
+			},
+			{
+				Query:    "SELECT * FROM p",
+				Expected: []sql.Row{{1, "p0"}},
+			},
+			{
+				Query:    "SELECT * FROM p2",
+				Expected: []sql.Row{{1, "p2_0"}},
+			},
+			{
+				Query:    "SELECT * FROM o.p",
+				Expected: []sql.Row{{1, "op0"}},
+			},
+		},
 	},
 }
 

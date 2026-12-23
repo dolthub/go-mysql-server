@@ -2439,4 +2439,88 @@ FROM t_cs t1 JOIN t_cs t2 ON t1.id = 1 AND t2.id = 2;`,
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/3829
+		Name:    "String functions convert numeric and date/time arguments to connection collation",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+			"CREATE TABLE t (n INT, d DECIMAL(10, 2), y YEAR, dt DATE, b BIT(4), s VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_swedish_ci)",
+			"INSERT INTO t VALUES (1, 2.50, 2024, '2024-01-01', b'1010', 'a')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT CONCAT(1, 2), COLLATION(CONCAT(1, 2)), COERCIBILITY(CONCAT(1, 2))",
+				Expected: []sql.Row{{"12", "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT CONCAT(n, d), COLLATION(CONCAT(n, d)), COERCIBILITY(CONCAT(n, d)), CONCAT(y, 1), COLLATION(CONCAT(y, 1)), COERCIBILITY(CONCAT(y, 1)), CONCAT(y, y), COLLATION(CONCAT(y, y)), COERCIBILITY(CONCAT(y, y)), COLLATION(CONCAT(y, NULL)), COERCIBILITY(CONCAT(y, NULL)), COLLATION(CONCAT(dt, 1)), COERCIBILITY(CONCAT(dt, 1)) FROM t",
+				Expected: []sql.Row{{"12.50", "utf8mb4_0900_ai_ci", uint64(4), "20241", "utf8mb4_0900_ai_ci", uint64(4), "20242024", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT CONCAT_WS(0, 1, 2), COLLATION(CONCAT_WS(0, 1, 2)), COERCIBILITY(CONCAT_WS(0, 1, 2)), COLLATION(CONCAT_WS(1, NULL, 2)), COERCIBILITY(CONCAT_WS(1, NULL, 2)), COLLATION(CONCAT_WS(NULL, NULL)), COERCIBILITY(CONCAT_WS(NULL, NULL))",
+				Expected: []sql.Row{{"102", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "binary", uint64(6)}},
+			},
+			{
+				Query:    "SELECT ELT(1, 2, 3), COLLATION(ELT(1, 2, 3)), COERCIBILITY(ELT(1, 2, 3)), COLLATION(ELT(1, 2, NULL)), COERCIBILITY(ELT(1, 2, NULL)), COLLATION(ELT(1, NULL, NULL)), COERCIBILITY(ELT(1, NULL, NULL)), COLLATION(ELT(s, 1, 2)), COERCIBILITY(ELT(s, 1, 2)) FROM t",
+				Expected: []sql.Row{{"2", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "binary", uint64(6), "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT COLLATION(LPAD(1, 3, 0)), COERCIBILITY(LPAD(1, 3, 0)), COLLATION(RPAD(1, 3, 0)), COERCIBILITY(RPAD(1, 3, 0)), COLLATION(REPLACE(1, 1, 2)), COERCIBILITY(REPLACE(1, 1, 2)), COLLATION(INSERT(1, 1, 1, 2)), COERCIBILITY(INSERT(1, 1, 1, 2))",
+				Expected: []sql.Row{{"utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4_0900_ai_ci", uint64(4)}},
+			},
+			{
+				Query:    "SELECT COLLATION(CONCAT(1, _latin1'a')), COERCIBILITY(CONCAT(1, _latin1'a')), COLLATION(CONCAT(n, _latin1'a')), COERCIBILITY(CONCAT(n, _latin1'a')), COLLATION(CONCAT(b, 1)), COERCIBILITY(CONCAT(b, 1)) FROM t",
+				Expected: []sql.Row{{"latin1_swedish_ci", uint64(4), "latin1_swedish_ci", uint64(4), "binary", uint64(2)}},
+			},
+			{
+				Query:    "SET NAMES latin1",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT COLLATION(CONCAT(1, 2)), COERCIBILITY(CONCAT(1, 2))",
+				Expected: []sql.Row{{"latin1_swedish_ci", uint64(4)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/3829
+		Name:    "FIELD() coercibility with numeric, date/time, string, and NULL arguments",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+			"CREATE TABLE t (y YEAR, dt DATE, b BIT(4), s VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_swedish_ci)",
+			"INSERT INTO t VALUES (2024, '2024-01-01', b'1010', 'a')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COLLATION(FIELD(1, 1, 2)), COERCIBILITY(FIELD(1, 1, 2)), COLLATION(FIELD(y, 2024)), COERCIBILITY(FIELD(y, 2024)), COLLATION(FIELD(y, '2024')), COERCIBILITY(FIELD(y, '2024')), COLLATION(FIELD(b, 'a')), COERCIBILITY(FIELD(b, 'a')), COLLATION(FIELD('a', 1)), COERCIBILITY(FIELD('a', 1)), COLLATION(FIELD(1, NULL)), COERCIBILITY(FIELD(1, NULL)) FROM t",
+				Expected: []sql.Row{{"binary", uint64(5), "binary", uint64(5), "binary", uint64(5), "binary", uint64(5), "binary", uint64(5), "binary", uint64(5)}},
+			},
+			{
+				Query:    "SELECT COLLATION(FIELD(dt, dt)), COERCIBILITY(FIELD(dt, dt)), COLLATION(FIELD(dt, 'a')), COERCIBILITY(FIELD(dt, 'a')), COLLATION(FIELD('a', 'a', 'b')), COERCIBILITY(FIELD('a', 'a', 'b')), COLLATION(FIELD('a', s)), COERCIBILITY(FIELD('a', s)), COLLATION(FIELD(s, 'a', 'b')), COERCIBILITY(FIELD(s, 'a', 'b')), COLLATION(FIELD('a' COLLATE utf8mb4_bin, 'a')), COERCIBILITY(FIELD('a' COLLATE utf8mb4_bin, 'a')), COLLATION(FIELD(NULL, NULL)), COERCIBILITY(FIELD(NULL, NULL)), COLLATION(FIELD(NULL, 'a')), COERCIBILITY(FIELD(NULL, 'a')) FROM t",
+				Expected: []sql.Row{{"binary", uint64(4), "binary", uint64(4), "binary", uint64(4), "binary", uint64(4), "binary", uint64(2), "binary", uint64(0), "binary", uint64(6), "binary", uint64(6)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/3829
+		Name:    "COLLATION(), COERCIBILITY(), and CHARSET() report expression metadata for NULL values",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+			"CREATE TABLE t (s VARCHAR(10) CHARACTER SET latin1 COLLATE latin1_swedish_ci)",
+			"INSERT INTO t VALUES (NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COLLATION(s), COERCIBILITY(s), CHARSET(s) FROM t",
+				Expected: []sql.Row{{"latin1_swedish_ci", uint64(2), "latin1"}},
+			},
+			{
+				Query:    "SELECT COLLATION(CONCAT(1, NULL)), COERCIBILITY(CONCAT(1, NULL)), CHARSET(CONCAT(1, NULL)), COLLATION(CONCAT(NULL, 1)), COERCIBILITY(CONCAT(NULL, 1)), CHARSET(CONCAT(NULL, 1)), COLLATION(CONCAT(NULL, NULL)), COERCIBILITY(CONCAT(NULL, NULL)), CHARSET(CONCAT(NULL, NULL))",
+				Expected: []sql.Row{{"utf8mb4_0900_ai_ci", uint64(4), "utf8mb4", "utf8mb4_0900_ai_ci", uint64(4), "utf8mb4", "binary", uint64(6), "binary"}},
+			},
+		},
+	},
 }

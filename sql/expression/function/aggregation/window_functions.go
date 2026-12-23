@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cockroachdb/apd/v3"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/sorters"
@@ -31,6 +33,7 @@ var _ sql.WindowFunction = (*MinAgg)(nil)
 var _ sql.WindowFunction = (*AvgAgg)(nil)
 var _ sql.WindowFunction = (*LastAgg)(nil)
 var _ sql.WindowFunction = (*FirstAgg)(nil)
+var _ sql.WindowFunction = (*NthValueAgg)(nil)
 var _ sql.WindowFunction = (*CountAgg)(nil)
 var _ sql.WindowFunction = (*GroupConcatAgg)(nil)
 var _ sql.WindowFunction = (*WindowedJSONArrayAgg)(nil)
@@ -38,6 +41,7 @@ var _ sql.WindowFunction = (*WindowedJSONObjectAgg)(nil)
 var _ sql.WindowFunction = (*StdDevPopAgg)(nil)
 var _ sql.WindowFunction = (*VarSampAgg)(nil)
 
+var _ sql.WindowFunction = (*CumeDist)(nil)
 var _ sql.WindowFunction = (*PercentRank)(nil)
 var _ sql.WindowFunction = (*RowNumber)(nil)
 var _ sql.WindowFunction = (*Lag)(nil)
@@ -86,7 +90,10 @@ func (b *baseWindowFunction) DefaultFramer() sql.WindowFramer {
 type SumAgg struct {
 	baseWindowFunction
 	// use prefix sums to quickly calculate arbitrary frame sum within partition
-	prefixSum      []float64
+	prefixSum []float64
+	// decPrefixSum is used instead of prefixSum when the summed expression is a DECIMAL,
+	// so the result is exact like the non-window SUM.
+	decPrefixSum   []*apd.Decimal
 	nullCnt        []int
 	partitionStart int
 	partitionEnd   int
@@ -124,6 +131,12 @@ func (a *SumAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.partitionStart, a.partitionEnd = interval.Start, interval.End
 	a.Dispose(ctx)
 	var err error
+	if types.IsDecimal(a.expr.Type(ctx)) {
+		a.prefixSum = nil
+		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
+		return err
+	}
+	a.decPrefixSum = nil
 	a.prefixSum, a.nullCnt, err = floatPrefixSum(ctx, interval, buf, a.expr)
 	return err
 }
@@ -137,7 +150,58 @@ func (a *SumAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.
 	if computeNonNullCount(interval, a.partitionStart, a.nullCnt) == 0 {
 		return nil, nil
 	}
+	if a.decPrefixSum != nil {
+		return computeDecimalPrefixSum(interval, a.partitionStart, a.decPrefixSum), nil
+	}
 	return computePrefixSum(interval, a.partitionStart, a.prefixSum), nil
+}
+
+// decimalPrefixSum is floatPrefixSum for DECIMAL expressions: summing in float64 turns 109.34 into
+// 109.33999999999999, while the non-window SUM adds apd.Decimal values exactly.
+func decimalPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer, e sql.Expression) ([]*apd.Decimal, []int, error) {
+	intervalLen := interval.End - interval.Start
+	sums := make([]*apd.Decimal, intervalLen)
+	nulls := make([]int, intervalLen)
+	last := apd.New(0, 0)
+	var nullCnt int
+	for i := 0; i < intervalLen; i++ {
+		v, err := e.Eval(ctx, buf[interval.Start+i])
+		if err != nil {
+			sums[i] = last
+			nulls[i] = nullCnt
+			continue
+		}
+		if v == nil {
+			nullCnt += 1
+			sums[i] = last
+			nulls[i] = nullCnt
+			continue
+		}
+		// Decimal values can be evaluated as strings, so convert them like sumBuffer.PerformSum does.
+		val, _, err := types.InternalDecimalType.Convert(ctx, v)
+		if err == nil && val != nil {
+			cur := apd.New(0, 0)
+			_, _ = sql.DecimalCtx.Add(cur, last, val.(*apd.Decimal))
+			last = cur
+		}
+		sums[i] = last
+		nulls[i] = nullCnt
+	}
+	return sums, nulls, nil
+}
+
+func computeDecimalPrefixSum(interval sql.WindowInterval, partitionStart int, prefixSum []*apd.Decimal) *apd.Decimal {
+	startIdx := interval.Start - partitionStart - 1
+	endIdx := interval.End - partitionStart - 1
+
+	sum := apd.New(0, 0)
+	if endIdx >= 0 {
+		_, _ = sql.DecimalCtx.Add(sum, sum, prefixSum[endIdx])
+	}
+	if startIdx >= 0 {
+		_, _ = sql.DecimalCtx.Sub(sum, sum, prefixSum[startIdx])
+	}
+	return sum
 }
 
 func floatPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer, e sql.Expression) ([]float64, []int, error) {
@@ -693,6 +757,65 @@ func (a *FirstAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer
 	return v, nil
 }
 
+type NthValueAgg struct {
+	baseWindowFunction
+	n      int64
+	values map[int]interface{}
+}
+
+func NewNthValueAgg(e sql.Expression, n int64) *NthValueAgg {
+	return &NthValueAgg{
+		baseWindowFunction: newBaseWindowFunction(e),
+		n:                  n,
+	}
+}
+
+func (a *NthValueAgg) WithWindow(ctx *sql.Context, w *sql.WindowDefinition) (sql.WindowFunction, error) {
+	na := *a
+	if w != nil {
+		if err := na.configureWindow(w); err != nil {
+			return nil, err
+		}
+	}
+	return &na, nil
+}
+
+func (a *NthValueAgg) Dispose(ctx *sql.Context) {
+	expression.Dispose(ctx, a.expr)
+}
+
+func (a *NthValueAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) error {
+	a.Dispose(ctx)
+	clear(a.values)
+	return nil
+}
+
+func (a *NthValueAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
+	panic("sliding window interface not implemented yet")
+}
+
+func (a *NthValueAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) (interface{}, error) {
+	if a.n <= 0 || a.n-1 >= int64(interval.End-interval.Start) {
+		return nil, nil
+	}
+	rowIdx, ok := interval.Nth(int(a.n - 1))
+	if !ok {
+		return nil, nil
+	}
+	if v, ok := a.values[rowIdx]; ok {
+		return v, nil
+	}
+	v, err := a.expr.Eval(ctx, buffer[rowIdx])
+	if err != nil {
+		return nil, err
+	}
+	if a.values == nil {
+		a.values = make(map[int]interface{})
+	}
+	a.values[rowIdx] = v
+	return v, nil
+}
+
 type CountAgg struct {
 	baseWindowFunction
 	prefixSum []float64
@@ -1228,6 +1351,38 @@ func (a *PercentRank) Compute(ctx *sql.Context, interval sql.WindowInterval, buf
 		return float64(0), nil
 	}
 	return float64(rank.(uint64)-1) / float64(a.partitionEnd-a.partitionStart-1), nil
+}
+
+type CumeDist struct {
+	*rankBase
+}
+
+func NewCumeDist(orderBy []sql.Expression) *CumeDist {
+	return &CumeDist{
+		&rankBase{
+			partitionStart: -1,
+			partitionEnd:   -1,
+			pos:            -1,
+			orderBy:        orderBy,
+		},
+	}
+}
+
+func (a *CumeDist) WithWindow(ctx *sql.Context, w *sql.WindowDefinition) (sql.WindowFunction, error) {
+	rb := *a.rankBase
+	if w != nil {
+		rb.orderBy = w.OrderBy.ToExpressions()
+	}
+	return &CumeDist{rankBase: &rb}, nil
+}
+
+// Compute returns the fraction of partition rows less than or equal to the current peer group.
+func (a *CumeDist) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
+	if interval.End-interval.Start < 1 || a.partitionEnd-a.partitionStart < 1 {
+		return nil, nil
+	}
+	a.pos++
+	return float64(interval.End-a.partitionStart) / float64(a.partitionEnd-a.partitionStart), nil
 }
 
 type DenseRank struct {

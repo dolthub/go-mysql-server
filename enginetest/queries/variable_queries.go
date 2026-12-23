@@ -404,6 +404,56 @@ var VariableQueries = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/11272
+		Name: "innodb_adaptive_hash_index",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT @@innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "SHOW GLOBAL VARIABLES WHERE Variable_name = 'innodb_adaptive_hash_index';",
+				Expected: []sql.Row{{"innodb_adaptive_hash_index", "OFF"}},
+			},
+			{
+				Query:       "SELECT @@SESSION.innodb_adaptive_hash_index;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET SESSION innodb_adaptive_hash_index = ON;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET innodb_adaptive_hash_index = ON;",
+				ExpectedErr: sql.ErrSystemVariableGlobalOnly,
+			},
+			{
+				Query:       "SET GLOBAL innodb_adaptive_hash_index = 'invalid';",
+				ExpectedErr: sql.ErrInvalidSystemVariableValue,
+			},
+			{
+				Query:    "SET GLOBAL innodb_adaptive_hash_index = ON;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT @@GLOBAL.innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SHOW GLOBAL VARIABLES WHERE Variable_name = 'innodb_adaptive_hash_index';",
+				Expected: []sql.Row{{"innodb_adaptive_hash_index", "ON"}},
+			},
+			{
+				Query:    "SET GLOBAL innodb_adaptive_hash_index = DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT @@GLOBAL.innodb_adaptive_hash_index;",
+				Expected: []sql.Row{{0}},
+			},
+		},
+	},
 	// User variables
 	{
 		Name: "set user var",
@@ -563,20 +613,36 @@ var VariableQueries = []ScriptTest{
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
-				Query:    "select @@transaction_isolation, @@transaction_read_only",
-				Expected: []sql.Row{{"SERIALIZABLE", 1}},
+				Query:    "select @@transaction_isolation, @@tx_isolation, @@transaction_read_only",
+				Expected: []sql.Row{{"SERIALIZABLE", "SERIALIZABLE", 1}},
 			},
 			{
 				Query:    "set global transaction read write, isolation level read uncommitted",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
-				Query:    "select @@transaction_isolation, @@transaction_read_only",
-				Expected: []sql.Row{{"SERIALIZABLE", 1}},
+				Query:    "select @@transaction_isolation, @@tx_isolation, @@transaction_read_only",
+				Expected: []sql.Row{{"SERIALIZABLE", "SERIALIZABLE", 1}},
 			},
 			{
-				Query:    "select @@global.transaction_isolation, @@global.transaction_read_only",
-				Expected: []sql.Row{{"READ-UNCOMMITTED", 0}},
+				Query:    "select @@global.transaction_isolation, @@global.tx_isolation, @@global.transaction_read_only",
+				Expected: []sql.Row{{"READ-UNCOMMITTED", "READ-UNCOMMITTED", 0}},
+			},
+			{
+				Query:    "set @@session.tx_isolation = 'READ-COMMITTED'",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select @@transaction_isolation, @@tx_isolation",
+				Expected: []sql.Row{{"READ-COMMITTED", "READ-COMMITTED"}},
+			},
+			{
+				Query:    "set @@global.tx_isolation = 'REPEATABLE-READ'",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select @@global.transaction_isolation, @@global.tx_isolation",
+				Expected: []sql.Row{{"REPEATABLE-READ", "REPEATABLE-READ"}},
 			},
 		},
 	},
@@ -1145,6 +1211,32 @@ var VariablesScriptTests = []ScriptTest{
 				Query: "select @@sql_mode",
 				Expected: []sql.Row{
 					{"STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE"},
+				},
+			},
+		},
+	},
+	{
+		Dialect:     "mysql",
+		Name:        "MariaDB specific system variables",
+		SetUpScript: []string{},
+		Assertions: []ScriptTestAssertion{
+			// https://github.com/dolthub/dolt/issues/12793
+			{
+				Query: "SELECT @@MAX_STATEMENT_TIME;",
+				Expected: []sql.Row{
+					{float64(0)},
+				},
+			},
+			{
+				Query: "/*M!100100 SET @@MAX_STATEMENT_TIME=1.23456 */",
+				Expected: []sql.Row{
+					{types.NewOkResult(0)},
+				},
+			},
+			{
+				Query: "SELECT @@MAX_STATEMENT_TIME;",
+				Expected: []sql.Row{
+					{1.23456},
 				},
 			},
 		},

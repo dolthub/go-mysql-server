@@ -23,11 +23,13 @@ import (
 	"io"
 	"maps"
 	"math"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"unsafe"
 
 	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/jsonpath"
@@ -122,6 +124,9 @@ type MutableJSON interface {
 	ArrayAppend(ctx context.Context, path string, val sql.JSONWrapper) (MutableJSON, bool, error)
 }
 
+// JSONDocument is a JSON value held as a tree of JsonObject, JsonArray and scalar values. Its MutableJSON methods never
+// write into Val or into the value they are passed: each one applies its update with a new JSONUpdater. To apply
+// several updates to one document, use one JSONUpdater for all of them.
 type JSONDocument struct {
 	Val interface{}
 }
@@ -744,6 +749,15 @@ func CompareJSON(ctx context.Context, a, b interface{}) (int, error) {
 		return -result, err
 	}
 
+	// Unwrap a JSON document on the right, so that the cases below compare the
+	// same values whichever side of the comparison it is on.
+	if jw, ok := b.(sql.JSONWrapper); ok {
+		b, err = jw.ToInterface(ctx)
+		if err != nil {
+			return 0, err
+		}
+	}
+
 	switch a := a.(type) {
 	case bool:
 		return compareJSONBool(a, b)
@@ -759,12 +773,6 @@ func CompareJSON(ctx context.Context, a, b interface{}) (int, error) {
 		af, _ := a.Float64()
 		return compareJSONNumber(af, b)
 	case sql.JSONWrapper:
-		if jw, ok := b.(sql.JSONWrapper); ok {
-			b, err = jw.ToInterface(ctx)
-			if err != nil {
-				return 0, err
-			}
-		}
 		aVal, err := a.ToInterface(ctx)
 		if err != nil {
 			return 0, err
@@ -914,43 +922,27 @@ func compareJSONNumber(a, b interface{}) (int, error) {
 }
 
 func (doc JSONDocument) Insert(ctx context.Context, path string, val sql.JSONWrapper) (MutableJSON, bool, error) {
-	path = strings.TrimSpace(path)
-	return doc.unwrapAndExecute(ctx, path, val, INSERT)
+	return doc.update(ctx, &JSONUpdater{}, path, val, INSERT)
 }
 
 func (doc JSONDocument) Remove(ctx context.Context, path string) (MutableJSON, bool, error) {
-	path = strings.TrimSpace(path)
-	if path == "$" {
-		return nil, false, fmt.Errorf("The path expression '$' is not allowed in this context.")
-	}
-
-	return doc.unwrapAndExecute(ctx, path, nil, REMOVE)
+	return doc.update(ctx, &JSONUpdater{}, path, nil, REMOVE)
 }
 
 func (doc JSONDocument) Set(ctx context.Context, path string, val sql.JSONWrapper) (MutableJSON, bool, error) {
-	path = strings.TrimSpace(path)
-	return doc.unwrapAndExecute(ctx, path, val, SET)
+	return doc.update(ctx, &JSONUpdater{}, path, val, SET)
 }
 
 func (doc JSONDocument) Replace(ctx context.Context, path string, val sql.JSONWrapper) (MutableJSON, bool, error) {
-	path = strings.TrimSpace(path)
-	return doc.unwrapAndExecute(ctx, path, val, REPLACE)
+	return doc.update(ctx, &JSONUpdater{}, path, val, REPLACE)
 }
 
 func (doc JSONDocument) ArrayAppend(ctx context.Context, path string, val sql.JSONWrapper) (MutableJSON, bool, error) {
-	path = strings.TrimSpace(path)
-	return doc.unwrapAndExecute(ctx, path, val, ARRAY_APPEND)
+	return doc.update(ctx, &JSONUpdater{}, path, val, ARRAY_APPEND)
 }
 
 func (doc JSONDocument) ArrayInsert(ctx context.Context, path string, val sql.JSONWrapper) (MutableJSON, bool, error) {
-	path = strings.TrimSpace(path)
-
-	if path == "$" {
-		// json_array_insert is the only function that produces an error for the '$' path no matter what the value is.
-		return nil, false, fmt.Errorf("Path expression is not a path to a cell in an array: $")
-	}
-
-	return doc.unwrapAndExecute(ctx, path, val, ARRAY_INSERT)
+	return doc.update(ctx, &JSONUpdater{}, path, val, ARRAY_INSERT)
 }
 
 const (
@@ -962,9 +954,170 @@ const (
 	ARRAY_INSERT
 )
 
+// JSONUpdater applies updates to JSON documents without modifying any object or array that it didn't allocate. The
+// documents and values passed to the JSON functions can be shared with other rows and expressions, so before it writes
+// into a container it didn't allocate, it makes a shallow copy and writes into the copy instead. A series of updates
+// made with one JSONUpdater copies each container on the paths it writes at most once.
+//
+// Use one JSONUpdater for the updates that one function call makes, and don't use it concurrently. The zero value is
+// ready to use.
+type JSONUpdater struct {
+	// owned holds the objects and arrays this JSONUpdater allocated, keyed by the map pointer or the address of the
+	// array's first element. The keys also keep these allocations alive, so their addresses can't be reused by a
+	// borrowed value while the JSONUpdater is in use.
+	owned map[unsafe.Pointer]struct{}
+}
+
+func (u *JSONUpdater) own(p unsafe.Pointer) {
+	if u.owned == nil {
+		u.owned = make(map[unsafe.Pointer]struct{})
+	}
+	u.owned[p] = struct{}{}
+}
+
+func (u *JSONUpdater) owns(p unsafe.Pointer) bool {
+	_, ok := u.owned[p]
+	return ok
+}
+
+// WritableObject returns |obj| if |u| owns it, and otherwise a shallow copy of |obj| that |u| owns.
+func (u *JSONUpdater) WritableObject(obj JsonObject) JsonObject {
+	if obj != nil && u.owns(reflect.ValueOf(obj).UnsafePointer()) {
+		return obj
+	}
+	copied := maps.Clone(obj)
+	if copied == nil {
+		copied = make(JsonObject)
+	}
+	u.own(reflect.ValueOf(copied).UnsafePointer())
+	return copied
+}
+
+// writableArray returns |arr| if |u| owns it, and otherwise a shallow copy of |arr| that |u| owns, with room for |extra|
+// more elements. An array without capacity is never owned: there is nothing in it to write into.
+func (u *JSONUpdater) writableArray(arr JsonArray, extra int) JsonArray {
+	if cap(arr) > 0 && u.owns(unsafe.Pointer(unsafe.SliceData(arr))) {
+		return arr
+	}
+	copied := make(JsonArray, len(arr), len(arr)+extra)
+	copy(copied, arr)
+	return u.ownArray(copied)
+}
+
+// ownArray records that |u| owns |arr|, which it must have allocated, and returns it.
+func (u *JSONUpdater) ownArray(arr JsonArray) JsonArray {
+	if cap(arr) > 0 {
+		u.own(unsafe.Pointer(unsafe.SliceData(arr)))
+	}
+	return arr
+}
+
+// grownArray records that |u| owns |grown|, the result of growing |arr|, an array it owns, and returns it. If growing
+// |arr| moved it, |u| no longer owns its old storage, which nothing should refer to.
+func (u *JSONUpdater) grownArray(arr, grown JsonArray) JsonArray {
+	if cap(arr) > 0 && unsafe.SliceData(arr) != unsafe.SliceData(grown) {
+		delete(u.owned, unsafe.Pointer(unsafe.SliceData(arr)))
+	}
+	return u.ownArray(grown)
+}
+
+// AppendArray appends |vals| to |arr| and returns the result. It appends in place only if |u| owns |arr|, and
+// otherwise appends to a copy, so it never writes into the spare capacity of a borrowed array.
+func (u *JSONUpdater) AppendArray(arr JsonArray, vals ...interface{}) JsonArray {
+	arr = u.writableArray(arr, len(vals))
+	return u.grownArray(arr, append(arr, vals...))
+}
+
+// insertIntoArray inserts |val| into |arr| at index |i|, copying |arr| first unless |u| owns it.
+func (u *JSONUpdater) insertIntoArray(arr JsonArray, i int, val interface{}) JsonArray {
+	arr = u.writableArray(arr, 1)
+	return u.grownArray(arr, slices.Insert(arr, i, val))
+}
+
+// removeFromArray removes the element at index |i| from |arr|, copying |arr| first unless |u| owns it.
+func (u *JSONUpdater) removeFromArray(arr JsonArray, i int) JsonArray {
+	if cap(arr) > 0 && u.owns(unsafe.Pointer(unsafe.SliceData(arr))) {
+		return slices.Delete(arr, i, i+1)
+	}
+	removed := make(JsonArray, 0, len(arr)-1)
+	removed = append(removed, arr[:i]...)
+	removed = append(removed, arr[i+1:]...)
+	return u.ownArray(removed)
+}
+
+// Insert applies JSONDocument.Insert to |doc|, sharing copies with the other updates made with |u|.
+func (u *JSONUpdater) Insert(ctx context.Context, doc MutableJSON, path string, val sql.JSONWrapper) (MutableJSON, bool, error) {
+	return u.update(ctx, doc, path, val, INSERT)
+}
+
+// Remove applies JSONDocument.Remove to |doc|, sharing copies with the other updates made with |u|.
+func (u *JSONUpdater) Remove(ctx context.Context, doc MutableJSON, path string) (MutableJSON, bool, error) {
+	return u.update(ctx, doc, path, nil, REMOVE)
+}
+
+// Set applies JSONDocument.Set to |doc|, sharing copies with the other updates made with |u|.
+func (u *JSONUpdater) Set(ctx context.Context, doc MutableJSON, path string, val sql.JSONWrapper) (MutableJSON, bool, error) {
+	return u.update(ctx, doc, path, val, SET)
+}
+
+// Replace applies JSONDocument.Replace to |doc|, sharing copies with the other updates made with |u|.
+func (u *JSONUpdater) Replace(ctx context.Context, doc MutableJSON, path string, val sql.JSONWrapper) (MutableJSON, bool, error) {
+	return u.update(ctx, doc, path, val, REPLACE)
+}
+
+// ArrayAppend applies JSONDocument.ArrayAppend to |doc|, sharing copies with the other updates made with |u|.
+func (u *JSONUpdater) ArrayAppend(ctx context.Context, doc MutableJSON, path string, val sql.JSONWrapper) (MutableJSON, bool, error) {
+	return u.update(ctx, doc, path, val, ARRAY_APPEND)
+}
+
+// ArrayInsert applies JSONDocument.ArrayInsert to |doc|, sharing copies with the other updates made with |u|.
+func (u *JSONUpdater) ArrayInsert(ctx context.Context, doc MutableJSON, path string, val sql.JSONWrapper) (MutableJSON, bool, error) {
+	return u.update(ctx, doc, path, val, ARRAY_INSERT)
+}
+
+// update applies an update to |doc|. Other implementations of MutableJSON apply it themselves.
+func (u *JSONUpdater) update(ctx context.Context, doc MutableJSON, path string, val sql.JSONWrapper, mode int) (MutableJSON, bool, error) {
+	switch d := doc.(type) {
+	case JSONDocument:
+		return d.update(ctx, u, path, val, mode)
+	case *JSONDocument:
+		return d.update(ctx, u, path, val, mode)
+	}
+	switch mode {
+	case INSERT:
+		return doc.Insert(ctx, path, val)
+	case REMOVE:
+		return doc.Remove(ctx, path)
+	case SET:
+		return doc.Set(ctx, path, val)
+	case REPLACE:
+		return doc.Replace(ctx, path, val)
+	case ARRAY_APPEND:
+		return doc.ArrayAppend(ctx, path, val)
+	case ARRAY_INSERT:
+		return doc.ArrayInsert(ctx, path, val)
+	default:
+		return nil, false, fmt.Errorf("Invariant violation. unknown JSON update mode %d", mode)
+	}
+}
+
+func (doc JSONDocument) update(ctx context.Context, u *JSONUpdater, path string, val sql.JSONWrapper, mode int) (MutableJSON, bool, error) {
+	path = strings.TrimSpace(path)
+	if path == "$" {
+		switch mode {
+		case REMOVE:
+			return nil, false, fmt.Errorf("The path expression '$' is not allowed in this context.")
+		case ARRAY_INSERT:
+			// json_array_insert is the only function that produces an error for the '$' path no matter what the value is.
+			return nil, false, fmt.Errorf("Path expression is not a path to a cell in an array: $")
+		}
+	}
+	return doc.unwrapAndExecute(ctx, u, path, val, mode)
+}
+
 // unwrapAndExecute unwraps the JSONDocument and executes the given path on the unwrapped value. The path string passed
 // in at this point should be unmodified.
-func (doc JSONDocument) unwrapAndExecute(ctx context.Context, path string, val sql.JSONWrapper, mode int) (MutableJSON, bool, error) {
+func (doc JSONDocument) unwrapAndExecute(ctx context.Context, u *JSONUpdater, path string, val sql.JSONWrapper, mode int) (MutableJSON, bool, error) {
 	if path == "" {
 		return nil, false, fmt.Errorf("Invalid JSON path expression. Empty path")
 	}
@@ -989,7 +1142,7 @@ func (doc JSONDocument) unwrapAndExecute(ctx context.Context, path string, val s
 	// and is passed as a pointer because some function parse a variable number of characters.
 	cursor := 1
 
-	resultRaw, changed, parseErr := walkPathAndUpdate(path, doc.Val, unmarshalled, mode, &cursor)
+	resultRaw, changed, parseErr := u.walkPathAndUpdate(path, doc.Val, unmarshalled, mode, &cursor)
 	if parseErr != nil {
 		err = fmt.Errorf("%s at character %d of $%s", parseErr.msg, parseErr.character, path)
 		return nil, false, err
@@ -1011,7 +1164,10 @@ type parseErr struct {
 //
 // Currently, our implementation focuses specifically on the mutation operations, so '*','**', and range index paths are
 // not supported.
-func walkPathAndUpdate(path string, doc interface{}, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
+//
+// It doesn't modify |doc|: containers on the path that |u| doesn't own are copied before they're changed, so callers
+// must use the returned value.
+func (u *JSONUpdater) walkPathAndUpdate(path string, doc interface{}, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
 	if path == "" {
 		// End of Path is kind of a special snowflake for each type and mode.
 		switch mode {
@@ -1021,12 +1177,10 @@ func walkPathAndUpdate(path string, doc interface{}, val interface{}, mode int, 
 			return doc, false, nil
 		case ARRAY_APPEND:
 			if arr, ok := doc.(JsonArray); ok {
-				doc = append(arr, val)
-				return doc, true, nil
+				return u.AppendArray(arr, val), true, nil
 			} else {
 				// Otherwise, turn it into an array and append to it, and append to it.
-				doc = JsonArray{doc, val}
-				return doc, true, nil
+				return u.ownArray(JsonArray{doc, val}), true, nil
 			}
 		case ARRAY_INSERT, REMOVE:
 			// Some mutations should never reach the end of the path.
@@ -1041,15 +1195,26 @@ func walkPathAndUpdate(path string, doc interface{}, val interface{}, mode int, 
 		*cursor = *cursor + 1
 		strMap, ok := doc.(JsonObject)
 		if !ok {
-			// json_array_insert is the only function that produces an error when the path is to an object which
-			// lookup fails in this way. All other functions return the document unchanged. Go figure.
 			if mode == ARRAY_INSERT {
-				return nil, false, &parseErr{msg: "A path expression is not a path to a cell in an array", character: *cursor}
+				// JSON_ARRAY_INSERT still requires the path to end at an array cell even when an intermediate
+				// document is not an object; if it does, missing/non-object intermediates are a no-op.
+				errCursor := *cursor
+				_, remainingPath, err := parseNameAfterDot(path, cursor)
+				if err != nil {
+					return nil, false, err
+				}
+				if remainingPath == "" {
+					return nil, false, &parseErr{msg: "A path expression is not a path to a cell in an array", character: errCursor}
+				}
+				if _, _, err := u.walkPathAndUpdate(remainingPath, nil, val, mode, cursor); err != nil {
+					return nil, false, err
+				}
+				return doc, false, nil
 			}
 			// not a map, can't do anything. NoOp
 			return doc, false, nil
 		}
-		return updateObject(path, strMap, val, mode, cursor)
+		return u.updateObject(path, strMap, val, mode, cursor)
 	} else if path[0] == '[' {
 		*cursor = *cursor + 1
 		right := strings.Index(path, "]")
@@ -1061,9 +1226,9 @@ func walkPathAndUpdate(path string, doc interface{}, val interface{}, mode int, 
 		indexString := path[1:right]
 
 		if arr, ok := doc.(JsonArray); ok {
-			return updateArray(indexString, remaining, arr, val, mode, cursor)
+			return u.updateArray(indexString, remaining, arr, val, mode, cursor)
 		} else {
-			return updateObjectTreatAsArray(indexString, doc, val, mode, cursor)
+			return u.updateObjectTreatAsArray(indexString, remaining, doc, val, mode, cursor)
 		}
 	} else {
 		return nil, false, &parseErr{msg: "Invalid JSON path expression. Expected '.' or '['", character: *cursor}
@@ -1072,7 +1237,7 @@ func walkPathAndUpdate(path string, doc interface{}, val interface{}, mode int, 
 
 // updateObject Take a JsonObject and update the value at the given path. If we are not at the end of the path,
 // the object is looked up and the walkPathAndUpdate function is called recursively.
-func updateObject(path string, doc JsonObject, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
+func (u *JSONUpdater) updateObject(path string, doc JsonObject, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
 	name, remainingPath, err := parseNameAfterDot(path, cursor)
 	if err != nil {
 		return nil, false, err
@@ -1085,11 +1250,12 @@ func updateObject(path string, doc JsonObject, val interface{}, mode int, cursor
 				// end of the path with a nil value - no-op
 				return doc, false, nil
 			}
-			newObj, changed, err := walkPathAndUpdate(remainingPath, newDoc, val, mode, cursor)
+			newObj, changed, err := u.walkPathAndUpdate(remainingPath, newDoc, val, mode, cursor)
 			if err != nil {
 				return nil, false, err
 			}
 			if changed {
+				doc = u.WritableObject(doc)
 				doc[name] = newObj
 			}
 			return doc, changed, nil
@@ -1106,20 +1272,23 @@ func updateObject(path string, doc JsonObject, val interface{}, mode int, cursor
 		if mode == SET ||
 			(!destructive && mode == INSERT) ||
 			(destructive && mode == REPLACE) {
+			doc = u.WritableObject(doc)
 			doc[name] = val
 			updated = true
 		} else if destructive && mode == REMOVE {
+			doc = u.WritableObject(doc)
 			delete(doc, name)
 			updated = true
 		}
 		return doc, updated, nil
 	} else {
 		// go deeper.
-		newObj, changed, err := walkPathAndUpdate(remainingPath, doc[name], val, mode, cursor)
+		newObj, changed, err := u.walkPathAndUpdate(remainingPath, doc[name], val, mode, cursor)
 		if err != nil {
 			return nil, false, err
 		}
 		if changed {
+			doc = u.WritableObject(doc)
 			doc[name] = newObj
 			return doc, true, nil
 		}
@@ -1182,7 +1351,7 @@ func parseNameAfterDot(path string, cursor *int) (name string, remainingPath str
 // updateArray will update an array element appropriately when the path element is an array. This includes parsing
 // the special indexes. If there are more elements in the path after this element look up, the update will be performed
 // by the walkPathAndUpdate function.
-func updateArray(indexString string, remaining string, arr JsonArray, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
+func (u *JSONUpdater) updateArray(indexString string, remaining string, arr JsonArray, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
 	index, err := parseIndex(indexString, len(arr)-1, cursor)
 	if err != nil {
 		return nil, false, err
@@ -1198,34 +1367,31 @@ func updateArray(indexString string, remaining string, arr JsonArray, val interf
 		if remaining == "" && mode != ARRAY_APPEND {
 			updated := false
 			if mode == SET || mode == REPLACE {
+				arr = u.writableArray(arr, 0)
 				arr[index.index] = val
 				updated = true
 			} else if mode == REMOVE {
-				arr = append(arr[:index.index], arr[index.index+1:]...)
+				arr = u.removeFromArray(arr, index.index)
 				updated = true
 			} else if mode == ARRAY_INSERT {
-				newArr := make(JsonArray, len(arr)+1)
-				copy(newArr, arr[:index.index])
-				newArr[index.index] = val
-				copy(newArr[index.index+1:], arr[index.index:])
-				arr = newArr
+				arr = u.insertIntoArray(arr, index.index, val)
 				updated = true
 			}
 			return arr, updated, nil
 		} else {
-			newVal, changed, err := walkPathAndUpdate(remaining, arr[index.index], val, mode, cursor)
+			newVal, changed, err := u.walkPathAndUpdate(remaining, arr[index.index], val, mode, cursor)
 			if err != nil {
 				return nil, false, err
 			}
 			if changed {
+				arr = u.writableArray(arr, 0)
 				arr[index.index] = newVal
 			}
 			return arr, changed, nil
 		}
 	} else {
 		if mode == SET || mode == INSERT || mode == ARRAY_INSERT {
-			newArr := append(arr, val)
-			return newArr, true, nil
+			return u.AppendArray(arr, val), true, nil
 		}
 		return arr, false, nil
 	}
@@ -1235,36 +1401,35 @@ func updateArray(indexString string, remaining string, arr JsonArray, val interf
 // is a little nutty, but we try to match it as closely as possible. In particular, each mode has a different behavior,
 // and the behavior defies logic. This is  mimicking MySQL because it's not dangerous, and there may be some crazy
 // use case which expects this behavior.
-func updateObjectTreatAsArray(indexString string, doc interface{}, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
+func (u *JSONUpdater) updateObjectTreatAsArray(indexString string, remaining string, doc interface{}, val interface{}, mode int, cursor *int) (interface{}, bool, *parseErr) {
 	parsedIndex, err := parseIndex(indexString, 0, cursor)
 	if err != nil {
 		return nil, false, err
 	}
 
+	if mode == ARRAY_INSERT && remaining != "" {
+		*cursor = *cursor + len(indexString) + 1
+		if _, _, err := u.walkPathAndUpdate(remaining, nil, val, mode, cursor); err != nil {
+			return nil, false, err
+		}
+		return doc, false, nil
+	}
+
 	if parsedIndex.underflow {
 		if mode == SET || mode == INSERT {
 			// SET and INSERT convert {}, to [val, {}]
-			var newArr = make(JsonArray, 0, 2)
-			newArr = append(newArr, val)
-			newArr = append(newArr, doc)
-			return newArr, true, nil
+			return u.ownArray(JsonArray{val, doc}), true, nil
 		}
 	} else if parsedIndex.overflow {
 		if mode == SET || mode == INSERT {
 			// SET and INSERT convert {}, to [{}, val]
-			var newArr = make(JsonArray, 0, 2)
-			newArr = append(newArr, doc)
-			newArr = append(newArr, val)
-			return newArr, true, nil
+			return u.ownArray(JsonArray{doc, val}), true, nil
 		}
 	} else if mode == SET || mode == REPLACE {
 		return val, true, nil
 	} else if mode == ARRAY_APPEND {
 		// ARRAY APPEND converts {}, to [{}, val] - Does nothing in the over/underflow cases.
-		var newArr = make(JsonArray, 0, 2)
-		newArr = append(newArr, doc)
-		newArr = append(newArr, val)
-		return newArr, true, nil
+		return u.ownArray(JsonArray{doc, val}), true, nil
 	}
 	return doc, false, nil
 }
