@@ -401,8 +401,15 @@ func (t datetimeType) ToDecimal(val time.Time) (*apd.Decimal, error) {
 	if err != nil {
 		return nil, err
 	}
+	if t.precision == 0 {
+		return apd.New(whole, 0), nil
+	}
+	div := int64(1)
+	for i := t.precision; i < 9; i++ {
+		div *= 10
+	}
 	res := &apd.Decimal{}
-	_, err = apd.BaseContext.Add(res, apd.New(whole, 0), apd.New(nsec, -9))
+	_, err = apd.BaseContext.Add(res, apd.New(whole, 0), apd.New(nsec/div, -int32(t.precision)))
 	if err != nil {
 		return nil, err
 	}

@@ -54,7 +54,7 @@ type temporalMatrixKey struct {
 // parsing, timezones, sql_mode, text/hash/string functions, conditionals, temporal functions,
 // numeric/boolean/cast contexts, comparisons, IN/BETWEEN, indexed lookups, JSON, DML/DDL,
 // user variables, views/CTAS, stored procedures, prepared statements, aggregates, and UNIONs.
-// All 85 remaining differences from MySQL 8.4.13 are isolated in temporalMatrixKnownDiffs below.
+// All 64 remaining differences from MySQL 8.4.13 are isolated in temporalMatrixKnownDiffs below.
 func TestTemporalLiteralsMatrix(t *testing.T) {
 	if os.Getenv("SERVER_ENGINE_TEST") == "true" {
 		t.Skip("ServerEngine parameterizes SQL literals and truncates TIMESTAMP(N) precision in the client harness")
@@ -171,27 +171,13 @@ var temporalMatrixKnownDiffs = []temporalMatrixKnownDiff{
 	{category: "3_temporal_funcs", query: "SELECT CONCAT(SUBTIME(dt, '01:00:00'), 'z') FROM t_temp WHERE id = 1", mysql: "2020-02-29 11:34:56z", gms: "ERR", skip: true},
 	{category: "8_agg_union_join_extra", query: "SELECT id, JSON_OBJECTAGG(id, d) OVER () FROM t_temp WHERE id IN (1, 2) ORDER BY id", mysql: "1 | {\"1\": \"2020-02-29\", \"2\": \"0001-01-01\"} ; 2 | {\"1\": \"2020-02-29\", \"2\": \"0001-01-01\"}", gms: "ERR", skip: true},
 
-	// Temporal MOD, +0.5 decimal arithmetic, and fractional TIME arithmetic scale (23 queries)
-	{category: "4_numeric_bool_cast", query: "SELECT DATE'2020-02-29' MOD 100", mysql: "29", gms: "0", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT DATE'2020-02-29' + 0.5", mysql: "20200229.5", gms: "0.5", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT DATE'0001-01-01' MOD 100", mysql: "1", gms: "0", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT DATE'0001-01-01' + 0.5", mysql: "10101.5", gms: "0.5", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT TIMESTAMP'2020-02-29 12:34:56' MOD 100", mysql: "56", gms: "0", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT TIMESTAMP'2020-02-29 12:34:56' + 0.5", mysql: "20200229123456.5", gms: "0.5", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT TIMESTAMP'2020-02-29 12:34:56.789' MOD 100", mysql: "56.789", gms: "0", skip: true},
+	// Fractional TIME arithmetic scale (scale 6 instead of 3) (9 queries)
 	{category: "4_numeric_bool_cast", query: "SELECT TIME'12:34:56.789' / 2", mysql: "61728.3945000", gms: "61728.3945000000", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT TIME'12:34:56.789' MOD 100", mysql: "56.789", gms: "56.789000", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT TIME'12:34:56.789' + 0.5", mysql: "123457.289", gms: "123457.289000", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT TIME'-01:02:03.456' / 2", mysql: "-5101.7280000", gms: "-5101.7280000000", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT TIME'-01:02:03.456' MOD 100", mysql: "-3.456", gms: "-3.456000", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT TIME'-01:02:03.456' + 0.5", mysql: "-10202.956", gms: "-10202.956000", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT d MOD 100 FROM t_temp WHERE id = 1", mysql: "29", gms: "0", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT d + 0.5 FROM t_temp WHERE id = 1", mysql: "20200229.5", gms: "0.5", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT dt MOD 100 FROM t_temp WHERE id = 1", mysql: "56", gms: "0", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT dt + 0.5 FROM t_temp WHERE id = 1", mysql: "20200229123456.5", gms: "0.5", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT dt3 MOD 100 FROM t_temp WHERE id = 1", mysql: "56.789", gms: "0", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT ts MOD 100 FROM t_temp WHERE id = 1", mysql: "56", gms: "0", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT ts + 0.5 FROM t_temp WHERE id = 1", mysql: "20200229123456.5", gms: "0.5", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT tm3 / 2 FROM t_temp WHERE id = 1", mysql: "61728.3945000", gms: "61728.3945000000", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT tm3 MOD 100 FROM t_temp WHERE id = 1", mysql: "56.789", gms: "56.789000", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT tm3 + 0.5 FROM t_temp WHERE id = 1", mysql: "123457.289", gms: "123457.289000", skip: true},
@@ -215,19 +201,10 @@ var temporalMatrixKnownDiffs = []temporalMatrixKnownDiff{
 	{category: "4_numeric_bool_cast", query: "SELECT TIMESTAMPDIFF(DAY, CURDATE(), CAST(TIME'-01:02:03.456' AS DATE))", mysql: "-1", gms: "0", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT TIMESTAMPDIFF(DAY, CURDATE(), CAST(tm AS DATE)) FROM t_temp WHERE id = 2", mysql: "-1", gms: "0", skip: true},
 
-	// Integer/float wire formatting on TIME/TIMESTAMP arithmetic (float64 scientific notation vs integer) (7 queries)
+	// Integer/float wire formatting on TIME arithmetic (float64 scientific notation vs integer) (3 queries)
 	{category: "4_numeric_bool_cast", query: "SELECT TIME'100:00:00' + 0", mysql: "1000000", gms: "1e+06", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT TIME'100:00:00' + 1", mysql: "1000001", gms: "1.000001e+06", skip: true},
 	{category: "4_numeric_bool_cast", query: "SELECT TIME'100:00:00' * 2", mysql: "2000000", gms: "2e+06", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT ts + 0 FROM t_temp WHERE id = 1", mysql: "20200229123456", gms: "2.0200229123456e+13", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT ts + 1 FROM t_temp WHERE id = 1", mysql: "20200229123457", gms: "2.0200229123457e+13", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT ts - 1 FROM t_temp WHERE id = 1", mysql: "20200229123455", gms: "2.0200229123455e+13", skip: true},
-	{category: "4_numeric_bool_cast", query: "SELECT ts * 2 FROM t_temp WHERE id = 1", mysql: "40400458246912", gms: "4.0400458246912e+13", skip: true},
-
-	// Zero DATE/TIMESTAMP truthiness (ConvertToBool treats ZeroTime as true instead of false) (3 queries)
-	{category: "4_numeric_zero_date", query: "SELECT IF(DATE'0000-00-00', 1, 0)", mysql: "0", gms: "1", skip: true},
-	{category: "4_numeric_zero_date", query: "SELECT NOT DATE'0000-00-00'", mysql: "1", gms: "0", skip: true},
-	{category: "4_numeric_zero_date", query: "SELECT IF(TIMESTAMP'0000-00-00 00:00:00', 1, 0)", mysql: "0", gms: "1", skip: true},
 
 	// TIME literal compared with datetime string (MySQL does not extract time component from datetime strings here) (4 queries)
 	{category: "5_comparisons", query: "SELECT TIME'12:34:56' = '2020-02-29 00:00:00', TIME'12:34:56' < '2020-02-29 00:00:00', TIME'12:34:56' > '2020-02-29 00:00:00'", mysql: "0 | 1 | 0", gms: "0 | 0 | 1", skip: true},

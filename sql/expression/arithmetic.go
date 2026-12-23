@@ -198,8 +198,8 @@ func (a *Arithmetic) getReturnType(ctx *sql.Context) sql.Type {
 		rTyp = types.Int64
 	}
 
-	// Datetime(0) is treated as Int64, otherwise as Decimal
-	if types.IsDatetimeType(lTyp) {
+	// Datetime(0)/Timestamp(0) is treated as Int64, otherwise as Decimal
+	if types.IsDatetimeType(lTyp) || types.IsTimestampType(lTyp) {
 		if dtType, ok := lTyp.(sql.DatetimeType); ok {
 			scale := uint8(dtType.Precision())
 			if scale == 0 {
@@ -209,7 +209,7 @@ func (a *Arithmetic) getReturnType(ctx *sql.Context) sql.Type {
 			}
 		}
 	}
-	if types.IsDatetimeType(rTyp) {
+	if types.IsDatetimeType(rTyp) || types.IsTimestampType(rTyp) {
 		if dtType, ok := rTyp.(sql.DatetimeType); ok {
 			scale := uint8(dtType.Precision())
 			if scale == 0 {
