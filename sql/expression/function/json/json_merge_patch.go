@@ -123,7 +123,8 @@ func (j *JSONMergePatch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 		return nil, err
 	}
 
-	result := types.DeepCopyJson(val)
+	result := val
+	var updater types.JSONUpdater
 	for i, json := range j.JSONs[1:] {
 		var doc sql.JSONWrapper
 		doc, err = getJSONDocumentFromRow(ctx, row, json)
@@ -137,7 +138,7 @@ func (j *JSONMergePatch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 		if err != nil {
 			return nil, err
 		}
-		result = merge(result, val, true)
+		result = merge(&updater, result, val, true)
 	}
 	return types.JSONDocument{Val: result}, nil
 }

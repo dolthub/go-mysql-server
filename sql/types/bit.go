@@ -240,20 +240,18 @@ func (t BitType_) SQLValue(ctx *sql.Context, v sql.Value, dest []byte) (sqltypes
 		return sqltypes.NULL, nil
 	}
 
-	// Trim/Pad result to the appropriate length
-	numBytes := t.numOfBits / 8
+	numBytes := int(t.numOfBits / 8)
 	if t.numOfBits%8 != 0 {
 		numBytes += 1
 	}
-	for i := uint8(len(v.Val)); i < numBytes; i++ {
-		v.Val = append(v.Val, 0)
-	}
-	v.Val = v.Val[:numBytes]
-
-	// want the results in big endian
-	dest = append(dest, v.Val...)
-	for i, j := 0, len(dest)-1; i < j; i, j = i+1, j-1 {
-		dest[i], dest[j] = dest[j], dest[i]
+	// |v.Val| is little endian and may be shorter or longer than the type. Write it to |dest| big endian, padded or
+	// trimmed to the type's length. |v.Val| may share memory with storage, so it isn't modified.
+	for i := numBytes - 1; i >= 0; i-- {
+		var b byte
+		if i < len(v.Val) {
+			b = v.Val[i]
+		}
+		dest = append(dest, b)
 	}
 	return sqltypes.MakeTrusted(sqltypes.Bit, dest), nil
 }

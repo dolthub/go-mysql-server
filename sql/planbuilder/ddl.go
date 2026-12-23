@@ -30,6 +30,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/procedures"
+	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -412,7 +413,7 @@ func assignColumnIndexesInCheckDefs(ctx *sql.Context, defs []*sql.CheckConstrain
 	newDefs := make([]*sql.CheckConstraint, len(defs))
 	for i, def := range defs {
 		newDefs[i] = def
-		newDefs[i].Expr = assignColumnIndexes(ctx, def.Expr, schema).(sql.Expression)
+		newDefs[i].Expr = transform.AssignColumnIndexes(ctx, def.Expr, schema)
 	}
 	return newDefs
 }
@@ -422,10 +423,10 @@ func assignColumnIndexesInSchema(ctx *sql.Context, schema sql.Schema) sql.Schema
 	for i, col := range schema {
 		newSch[i] = col
 		if col.Default != nil {
-			newSch[i].Default = assignColumnIndexes(ctx, col.Default, schema).(*sql.ColumnDefaultValue)
+			newSch[i].Default = transform.AssignColumnIndexes(ctx, col.Default, schema).(*sql.ColumnDefaultValue)
 		}
 		if col.Generated != nil {
-			newSch[i].Generated = assignColumnIndexes(ctx, col.Generated, schema).(*sql.ColumnDefaultValue)
+			newSch[i].Generated = transform.AssignColumnIndexes(ctx, col.Generated, schema).(*sql.ColumnDefaultValue)
 		}
 	}
 	return newSch

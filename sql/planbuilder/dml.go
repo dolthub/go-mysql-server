@@ -364,7 +364,7 @@ func (b *Builder) buildInsertValues(inScope *scope, v *ast.AliasedValues, column
 				exprs[j] = expression.WrapExpression(columnDefaultValues[j])
 				// explicit DEFAULT values need their column indexes assigned early, since we analyze the insert values in
 				// isolation (no access to the destination schema)
-				exprs[j] = assignColumnIndexes(b.ctx, exprs[j], reorderSchema(columnNames, destSchema))
+				exprs[j] = transform.AssignColumnIndexes(b.ctx, exprs[j], reorderSchema(columnNames, destSchema))
 			case *ast.SQLVal:
 				// In the case of an unknown bindvar, give it a target type of the column it's targeting.
 				// We only do this for simple bindvars in tuples, not expressions that contain bindvars.
@@ -522,7 +522,7 @@ func (b *Builder) addDependentUpdateExprs(inScope *scope, schema sql.Schema, upd
 			}
 			if generated != nil {
 				colExpr := b.buildColumnExpr(inScope, col.Name, col.Source, col.DatabaseSource)
-				updateExprs = append(updateExprs, expression.NewSetField(colExpr, assignColumnIndexes(b.ctx, generated, schema)))
+				updateExprs = append(updateExprs, expression.NewSetField(colExpr, transform.AssignColumnIndexes(b.ctx, generated, schema)))
 			}
 		}
 	}
@@ -552,7 +552,8 @@ func (b *Builder) buildDelete(inScope *scope, d *ast.Delete) (outScope *scope) {
 	sql.IncrementStatusVariable(b.ctx, "Com_delete", 1)
 	b.qFlags.Set(sql.QFlagDelete)
 
-	outScope = b.buildFrom(inScope, d.TableExprs)
+	// A DELETE that names its targets reads every table in its FROM, even when there is only one.
+	outScope = b.buildDMLSources(inScope, d.TableExprs, len(d.Targets) > 0, ast.AuthType_DELETE)
 
 	// Capture the table node for simple DELETEs before buildWhere wraps it
 	var targets []sql.Node
@@ -576,8 +577,12 @@ func (b *Builder) buildDelete(inScope *scope, d *ast.Delete) (outScope *scope) {
 			if id, ok := outScope.tables[strings.ToLower(tabName)]; ok {
 				// Find the target by id, since an alias can reuse the name of another table in the join.
 				target = sources[id]
-				if _, ok := baseTableOfSource(target); !ok {
+				rt, ok := baseTableOfSource(target)
+				if !ok {
 					b.handleErr(sql.ErrNonUpdatableTable.New(tabName, "DELETE"))
+				}
+				if rt != nil {
+					b.checkWritePrivilege(rt, ast.AuthType_DELETE)
 				}
 			} else {
 				tableScope, ok := b.buildResolvedTableForTablename(inScope, tableName, nil)
@@ -613,7 +618,7 @@ func (b *Builder) buildUpdate(inScope *scope, u *ast.Update) (outScope *scope) {
 	sql.IncrementStatusVariable(b.ctx, "Com_update", 1)
 	b.qFlags.Set(sql.QFlagUpdate)
 
-	outScope = b.buildFrom(inScope, u.TableExprs)
+	outScope = b.buildDMLSources(inScope, u.TableExprs, !isSingleTable(u.TableExprs), ast.AuthType_UPDATE)
 
 	_, foundJoin := outScope.node.(*plan.JoinNode)
 
@@ -714,7 +719,7 @@ func (b *Builder) resolveUpdateTargets(update sql.Node, from sql.Node) []updateT
 		if rt == nil {
 			continue
 		}
-		b.checkUpdatePrivilege(rt)
+		b.checkWritePrivilege(rt, ast.AuthType_UPDATE)
 		targets = append(targets, updateTarget{name: name, table: rt})
 	}
 	return targets
@@ -736,9 +741,35 @@ func baseTableOfSource(n sql.Node) (*plan.ResolvedTable, bool) {
 	}
 }
 
-// checkUpdatePrivilege checks the UPDATE privilege on |rt|, a table that an UPDATE writes. The tables named by an
-// UPDATE are already checked, but this checks the table that is written rather than the name that resolved to it.
-func (b *Builder) checkUpdatePrivilege(rt *plan.ResolvedTable) {
+// buildDMLSources builds the FROM of an UPDATE or DELETE whose auth type is |authType|. When the statement is
+// |multiTable|, the tables named are only checked for SELECT, since they may only be read; the caller checks
+// |authType| on each table it writes with checkWritePrivilege.
+func (b *Builder) buildDMLSources(inScope *scope, te ast.TableExprs, multiTable bool, authType string) *scope {
+	_, checksResolvedTables := b.cat.AuthorizationHandler().(sql.ResolvedTableAuthorizationHandler)
+	if multiTable && !checksResolvedTables {
+		prev := b.readSourceAuthType
+		b.readSourceAuthType = authType
+		defer func() { b.readSourceAuthType = prev }()
+	}
+	return b.buildFrom(inScope, te)
+}
+
+// isSingleTable returns whether |te| names exactly one table.
+func isSingleTable(te ast.TableExprs) bool {
+	if len(te) != 1 {
+		return false
+	}
+	at, ok := te[0].(*ast.AliasedTableExpr)
+	if !ok {
+		return false
+	}
+	_, ok = at.Expr.(ast.TableName)
+	return ok
+}
+
+// checkWritePrivilege checks the |authType| privilege, UPDATE or DELETE, on |rt|, a table that an UPDATE or DELETE
+// writes. This checks the table that is written rather than the name that resolved to it.
+func (b *Builder) checkWritePrivilege(rt *plan.ResolvedTable, authType string) {
 	if !b.authEnabled {
 		return
 	}
@@ -748,7 +779,7 @@ func (b *Builder) checkUpdatePrivilege(rt *plan.ResolvedTable) {
 		return
 	}
 	auth := ast.AuthInformation{
-		AuthType:    ast.AuthType_UPDATE,
+		AuthType:    authType,
 		TargetType:  ast.AuthTargetType_SingleTableIdentifier,
 		TargetNames: []string{plan.CheckPrivilegeNameForDatabase(rt.SqlDatabase), rt.Name()},
 	}

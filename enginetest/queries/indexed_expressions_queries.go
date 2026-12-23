@@ -1933,4 +1933,101 @@ var IndexedExpressionsScriptTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// SHOW CREATE TABLE output is MySQL-specific; Doltgres covers the same behavior in its own tests.
+		Dialect: "mysql",
+		Name:    "index DDL preserves column defaults and expression index text",
+		SetUpScript: []string{
+			"CREATE TABLE e (id VARCHAR(20) PRIMARY KEY, a VARCHAR(20) NOT NULL, n VARCHAR(20), w VARCHAR(20) DEFAULT 'filled');",
+			"INSERT INTO e (id, a, n) VALUES ('1', 'A', 'Foo'), ('2', 'B', 'Bar');",
+			"CREATE UNIQUE INDEX e_ln ON e ((lower(n)));",
+			"CREATE TABLE m (id VARCHAR(20) PRIMARY KEY, a VARCHAR(20) NOT NULL, n VARCHAR(20), w VARCHAR(20) DEFAULT 'filled');",
+			"INSERT INTO m (id, a, n) VALUES ('1', 'Alpha', 'Foo'), ('2', 'Beta', 'Bar');",
+			"CREATE UNIQUE INDEX m_an ON m (a, n);",
+			"CREATE UNIQUE INDEX m_ln ON m ((lower(n)));",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SHOW CREATE TABLE e;",
+				Expected: []sql.Row{
+					{
+						"e",
+						"CREATE TABLE `e` (\n" +
+							"  `id` varchar(20) NOT NULL,\n" +
+							"  `a` varchar(20) NOT NULL,\n" +
+							"  `n` varchar(20),\n" +
+							"  `w` varchar(20) DEFAULT 'filled',\n" +
+							"  PRIMARY KEY (`id`),\n" +
+							"  UNIQUE KEY `e_ln` ((lower(n)))\n" +
+							") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin",
+					},
+				},
+			},
+			{
+				Query:    "DROP INDEX e_ln ON e;",
+				Expected: []sql.Row{{gmstypes.NewOkResult(0)}},
+			},
+			{
+				Query:    "CREATE UNIQUE INDEX e_ln ON e ((lower(n)));",
+				Expected: []sql.Row{{gmstypes.NewOkResult(0)}},
+			},
+			{
+				Query: "SHOW CREATE TABLE e;",
+				Expected: []sql.Row{
+					{
+						"e",
+						"CREATE TABLE `e` (\n" +
+							"  `id` varchar(20) NOT NULL,\n" +
+							"  `a` varchar(20) NOT NULL,\n" +
+							"  `n` varchar(20),\n" +
+							"  `w` varchar(20) DEFAULT 'filled',\n" +
+							"  PRIMARY KEY (`id`),\n" +
+							"  UNIQUE KEY `e_ln` ((lower(n)))\n" +
+							") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin",
+					},
+				},
+			},
+			{
+				Query:    "SELECT id, w FROM e WHERE lower(n) = 'foo';",
+				Expected: []sql.Row{{"1", "filled"}},
+			},
+			{
+				Query:    "DROP INDEX m_an ON m;",
+				Expected: []sql.Row{{gmstypes.NewOkResult(0)}},
+			},
+			{
+				Query:    "CREATE UNIQUE INDEX m_an ON m (a, n);",
+				Expected: []sql.Row{{gmstypes.NewOkResult(0)}},
+			},
+			{
+				Query:    "CREATE UNIQUE INDEX m_la ON m ((lower(a)));",
+				Expected: []sql.Row{{gmstypes.NewOkResult(0)}},
+			},
+			{
+				Query:    "DROP INDEX m_la ON m;",
+				Expected: []sql.Row{{gmstypes.NewOkResult(0)}},
+			},
+			{
+				Query: "SHOW CREATE TABLE m;",
+				Expected: []sql.Row{
+					{
+						"m",
+						"CREATE TABLE `m` (\n" +
+							"  `id` varchar(20) NOT NULL,\n" +
+							"  `a` varchar(20) NOT NULL,\n" +
+							"  `n` varchar(20),\n" +
+							"  `w` varchar(20) DEFAULT 'filled',\n" +
+							"  PRIMARY KEY (`id`),\n" +
+							"  UNIQUE KEY `m_an` (`a`,`n`),\n" +
+							"  UNIQUE KEY `m_ln` ((lower(n)))\n" +
+							") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin",
+					},
+				},
+			},
+			{
+				Query:    "SELECT id, w FROM m WHERE lower(n) = 'bar';",
+				Expected: []sql.Row{{"2", "filled"}},
+			},
+		},
+	},
 }

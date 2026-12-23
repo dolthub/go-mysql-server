@@ -90,8 +90,9 @@ func (j JSONArrayInsert) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 	}
 
 	// Apply the path-value pairs to the document.
+	var updater types.JSONUpdater
 	for _, pair := range pairs {
-		doc, _, err = doc.ArrayInsert(ctx, pair.path, pair.val)
+		doc, _, err = updater.ArrayInsert(ctx, doc, pair.path, pair.val)
 		if err != nil {
 			return nil, err
 		}

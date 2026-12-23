@@ -114,7 +114,7 @@ func (r *RandomSample) WithChildren(ctx *sql.Context, children ...sql.Node) (sql
 	if !ok {
 		return nil, fmt.Errorf("expected child to be sql.TableNode, got %T", children[0])
 	}
-	tbl, ok := tn.UnderlyingTable().(sql.IndexAddressableTable)
+	tbl, ok := sql.GetUnderlyingTable(tn.UnderlyingTable()).(sql.IndexAddressableTable)
 	if !ok {
 		return nil, fmt.Errorf("expected underlying table to be sql.IndexAddressableTable, got %T", tn.UnderlyingTable())
 	}

@@ -1812,6 +1812,34 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{{int32(21)}},
 	},
 	{
+		Query:    "SELECT HOUR('-10:11:12.5'), MINUTE('-10:11:12.5'), SECOND('-10:11:12.5'), MICROSECOND('-10:11:12.5');",
+		Expected: []sql.Row{{int32(10), int32(11), int32(12), uint64(500000)}},
+	},
+	{
+		Query:    "SELECT HOUR(TIMEDIFF('10:11:12', '12:13:15')), MINUTE(TIMEDIFF('10:11:12', '12:13:15')), SECOND(TIMEDIFF('10:11:12', '12:13:15'));",
+		Expected: []sql.Row{{int32(2), int32(2), int32(3)}},
+	},
+	{
+		Query:    "SELECT HOUR('20240229123456'), MINUTE('20240229123456'), SECOND('20240229123456'), TIME_TO_SEC('20240229123456');",
+		Expected: []sql.Row{{int32(12), int32(34), int32(56), int64(45296)}},
+	},
+	{
+		Query:    "SELECT MINUTE('2024-02-29'), SECOND(' 10:11:12 '), MINUTE('2024-02-29 12:34:56 abc'), TIME_TO_SEC('2024-02-29 12:34:56');",
+		Expected: []sql.Row{{int32(20), int32(12), int32(34), int64(45296)}},
+	},
+	{
+		Query:    "SELECT HOUR(' '), MINUTE(' '), SECOND(' '), MICROSECOND(' '), TIME_TO_SEC(' ');",
+		Expected: []sql.Row{{nil, nil, nil, nil, nil}},
+	},
+	{
+		Query:    "SELECT HOUR('abc'), MINUTE('abc'), SECOND('abc'), MICROSECOND('abc'), TIME_TO_SEC('abc');",
+		Expected: []sql.Row{{nil, nil, nil, nil, nil}},
+	},
+	{
+		Query:    "SELECT HOUR('1000:00:00'), MINUTE('1000:00:00'), SECOND('1000:00:00'), TIME_TO_SEC('1000:00:00'), TIME_FORMAT('1000:00:00', '%T');",
+		Expected: []sql.Row{{int32(838), int32(59), int32(59), int64(3020399), "838:59:59"}},
+	},
+	{
 		Query:    "SELECT SECOND('2007-12-11 20:21:22');",
 		Expected: []sql.Row{{int32(22)}},
 	},
@@ -3525,6 +3553,14 @@ var FunctionQueryTests = []QueryTest{
 		Expected: []sql.Row{
 			{types.Timespan(45296_123456)},
 		},
+	},
+	{
+		Query: "select cast(' ' as TIME);",
+		Expected: []sql.Row{
+			{nil},
+		},
+		ExpectedWarningsCount: 1,
+		ExpectedWarning:       mysql.ERTruncatedWrongValue,
 	},
 	{
 		Query: "select cast('-' as TIME);",

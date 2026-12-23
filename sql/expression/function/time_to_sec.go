@@ -15,10 +15,6 @@
 package function
 
 import (
-	"time"
-
-	"github.com/dolthub/vitess/go/mysql"
-
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -50,18 +46,7 @@ func (*TimeToSec) CollationCoercibility(ctx *sql.Context) (collation sql.Collati
 
 // Eval implements the sql.Expression interface.
 func (m *TimeToSec) Eval(ctx *sql.Context, row sql.Row) (any, error) {
-	val, err := m.Child.Eval(ctx, row)
-	if err != nil {
-		return nil, err
-	}
-	// The argument keeps its fractional seconds so that they are truncated below instead of being rounded into the
-	// whole seconds, as MySQL does: TIME_TO_SEC(-5.5) is -5 and TIME_TO_SEC(-0.5) is 0.
-	timespan, err := types.TimeMaxPrecision.ConvertToTimespan(val)
-	if err != nil {
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrIncorrectValue.New(val).Error())
-		return nil, nil
-	}
-	return timespan.AsMicroseconds() / int64(time.Second/time.Microsecond), nil
+	return getTimePart(ctx, m.UnaryExpressionStub, row, types.Timespan.AsSeconds)
 }
 
 // WithChildren implements the sql.Expression interface.

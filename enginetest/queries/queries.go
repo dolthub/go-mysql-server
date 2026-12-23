@@ -6246,6 +6246,18 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{"first rowfirst row"}, {"second rowsecond row"}, {"third rowthird row"}},
 	},
 	{
+		Query:    "select i, repeat(s, 1 - i) from mytable order by i",
+		Expected: []sql.Row{{1, ""}, {2, ""}, {3, ""}},
+	},
+	{
+		Query:    "select repeat('ab', -1), repeat('ab', -2147483648)",
+		Expected: []sql.Row{{"", ""}},
+	},
+	{
+		Query:    "select repeat('ab', -9999999999), repeat('ab', '-1'), repeat(null, -1)",
+		Expected: []sql.Row{{"", "", nil}},
+	},
+	{
 		Query:    "select replace(s, 'row', '') from mytable order by i",
 		Expected: []sql.Row{{"first "}, {"second "}, {"third "}},
 	},
@@ -8390,6 +8402,28 @@ SELECT * FROM ladder;`,
 			{1, nil},
 			{1, nil},
 		},
+	},
+	{
+		// Each evaluation of a recursive CTE reads its own working rows, including when the same CTE is evaluated for
+		// both the input and the aggregates of a grouped query.
+		Query: `WITH RECURSIVE
+		r(n, g) AS (SELECT 0, 0 UNION ALL SELECT n + 1, g FROM r WHERE n < 12),
+		t(n, g) AS (SELECT 1, 1 UNION ALL SELECT n + 1, g FROM t WHERE n < 8)
+		SELECT AVG((SELECT COUNT(*) FROM r ci WHERE i.n <= ci.n)), COUNT(*)
+		FROM t i WHERE (SELECT COUNT(*) FROM r cj WHERE i.n <= cj.n) > -1
+		GROUP BY i.g`,
+		Expected: []sql.Row{{float64(8.5), int64(8)}},
+	},
+	{
+		// The recursive term reads the working rows of its own evaluation each time the join rebuilds it, even when
+		// another evaluation of the same CTE, in the subquery, runs in between.
+		Query: `WITH RECURSIVE r(n) AS (
+		SELECT 1
+		UNION ALL
+		SELECT /*+ JOIN_ORDER(d, r) */ r.n + d.x FROM (SELECT 1 x UNION ALL SELECT 10) d JOIN r ON r.n >= d.x - 100 WHERE r.n < 30
+		)
+		SELECT COUNT(*), SUM(n), SUM(c) FROM (SELECT n, (SELECT COUNT(*) FROM r r2 WHERE r2.n <= r1.n) c FROM r r1) t`,
+		Expected: []sql.Row{{int64(769), float64(22745), float64(312047)}},
 	},
 
 	{

@@ -32,10 +32,13 @@ type Call struct {
 	Procedure *Procedure
 	Pref      *expression.ProcedureReference
 
-	Name   string
-	Params []sql.Expression
-	Ops    []procedures.InterpreterOperation
-	resSch sql.Schema
+	Name string
+	// ExternalProcDatabase is the database a CALL of an external procedure is qualified with, if any. An external
+	// procedure runs against the current database, so this must name the current database when the CALL runs.
+	ExternalProcDatabase string
+	Params               []sql.Expression
+	Ops                  []procedures.InterpreterOperation
+	resSch               sql.Schema
 
 	Analyzed bool
 }

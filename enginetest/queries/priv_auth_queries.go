@@ -109,6 +109,136 @@ type ServerAuthenticationTestAssertion struct {
 // account is used with any queries in the SetUpScript.
 var UserPrivTests = []UserPrivilegeTest{
 	{
+		// A multi-table UPDATE or DELETE needs the UPDATE or DELETE privilege only on the tables it writes, and the SELECT
+		// privilege on the tables it only reads.
+		Name: "Multi-table UPDATE and DELETE need only SELECT on tables that are read",
+		SetUpScript: []string{
+			"CREATE TABLE w (id INT PRIMARY KEY, v VARCHAR(20));",
+			"CREATE TABLE p (id INT PRIMARY KEY, secretish VARCHAR(20));",
+			"INSERT INTO w VALUES (1, 'w1'), (2, 'w2'), (3, 'w3');",
+			"INSERT INTO p VALUES (1, 'p1'), (2, 'p2'), (3, 'p3');",
+			"CREATE USER rw@localhost;",
+			"GRANT SELECT ON mydb.* TO rw@localhost;",
+			"GRANT UPDATE, DELETE ON mydb.w TO rw@localhost;",
+			"CREATE USER nosel@localhost;",
+			"GRANT SELECT, UPDATE, DELETE ON mydb.w TO nosel@localhost;",
+			"CREATE USER delonly@localhost;",
+			"GRANT DELETE ON mydb.w TO delonly@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "UPDATE w a JOIN p b ON a.id = b.id SET a.v = b.secretish WHERE a.id = 1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "UPDATE p b JOIN w a ON a.id = b.id SET a.v = 'x2' WHERE b.id = 2;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "UPDATE w AS p JOIN p AS w ON p.id = w.id SET p.v = 'x3' WHERE w.id = 3;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "UPDATE w a, p b SET a.v = 'y1' WHERE a.id = b.id AND b.id = 1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN p b ON a.id = b.id SET b.secretish = 'z';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "UPDATE w AS p JOIN p AS w ON p.id = w.id SET w.secretish = 'z';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN p b ON a.id = b.id SET a.v = 'z', b.secretish = 'z';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "DELETE b FROM w a JOIN p b ON a.id = b.id;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "DELETE w, p FROM w JOIN p ON w.id = p.id;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "DELETE FROM p USING w JOIN p ON w.id = p.id;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "DELETE a FROM w a JOIN p b ON a.id = b.id WHERE b.id = 3;",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "DELETE FROM w USING w JOIN p ON w.id = p.id WHERE p.id = 2;",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				// SELECT is still needed on a table that is only read
+				User:        "nosel",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN p b ON a.id = b.id SET a.v = 'n';",
+				ExpectedErr: sql.ErrTableAccessDeniedForUser,
+			},
+			{
+				User:        "nosel",
+				Host:        "localhost",
+				Query:       "DELETE a FROM w a JOIN p b ON a.id = b.id;",
+				ExpectedErr: sql.ErrTableAccessDeniedForUser,
+			},
+			{
+				// A DELETE that names its targets reads them, even when it names a single table
+				User:        "delonly",
+				Host:        "localhost",
+				Query:       "DELETE w FROM w WHERE id = 1;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "nosel",
+				Host:     "localhost",
+				Query:    "UPDATE w SET v = 'n1' WHERE id = 1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM w;",
+				Expected: []sql.Row{{1, "n1"}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM p;",
+				Expected: []sql.Row{{1, "p1"}, {2, "p2"}, {3, "p3"}},
+			},
+		},
+	},
+	{
 		// A derived table or CTE that selects every column of a table must not let a user write that table without the
 		// UPDATE privilege on it.
 		Name: "UPDATE through a derived table or CTE does not bypass table privileges",
@@ -182,7 +312,7 @@ var UserPrivTests = []UserPrivilegeTest{
 				User:        "r_user",
 				Host:        "localhost",
 				Query:       "UPDATE w a JOIN vp AS p ON TRUE SET p.secretish = 'VW1';",
-				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+				ExpectedErr: sql.ErrNonUpdatableTable,
 			},
 			{
 				User:        "r_user",
@@ -206,7 +336,7 @@ var UserPrivTests = []UserPrivilegeTest{
 				User:        "ro_user",
 				Host:        "localhost",
 				Query:       "UPDATE w a JOIN (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'r';",
-				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+				ExpectedErr: sql.ErrNonUpdatableTable,
 			},
 			{
 				User:        "ro_user",
@@ -1270,6 +1400,36 @@ var UserPrivTests = []UserPrivilegeTest{
 				Host:           "localhost",
 				Query:          "CALL mydb.memory_admin_only(1,2)",
 				ExpectedErrStr: "Access denied for user 'noaccess'@'localhost' to database 'mydb'",
+			},
+		},
+	},
+	{
+		Name: "external procedure qualified with another database does not run on the current database",
+		SetUpScript: []string{
+			"CREATE DATABASE otherdb",
+			"CREATE USER dml@localhost",
+			"GRANT SELECT, INSERT, UPDATE, DELETE ON mydb.* TO dml@localhost",
+			"GRANT ALL ON otherdb.* TO dml@localhost",
+			"GRANT EXECUTE ON PROCEDURE otherdb.memory_admin_only TO dml@localhost",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:           "dml",
+				Host:           "localhost",
+				Query:          "CALL memory_variadic_add(3,2)",
+				ExpectedErrStr: "command denied to user 'dml'@'localhost'",
+			},
+			{
+				User:        "dml",
+				Host:        "localhost",
+				Query:       "CALL otherdb.memory_variadic_add(3,2)", // would run against mydb, the current database
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
+			},
+			{
+				User:        "dml",
+				Host:        "localhost",
+				Query:       "CALL otherdb.memory_admin_only(1,2)",
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
 			},
 		},
 	},
@@ -3910,11 +4070,50 @@ var QuickPrivTests = []QuickPrivilegeTest{
 		ExpectingErr: true,
 	},
 	{
+		// A multi-table DELETE also reads the tables it deletes from
 		Queries: []string{
 			"GRANT DELETE ON mydb.test TO tester@localhost",
 			"GRANT DELETE ON mydb.test2 TO tester@localhost",
 			"DELETE test, test2 FROM mydb.test join mydb.test2 where test.pk=test2.pk",
 		},
+		ExpectingErr: true,
+	},
+	{
+		Queries: []string{
+			"GRANT SELECT, DELETE ON mydb.test TO tester@localhost",
+			"GRANT SELECT, DELETE ON mydb.test2 TO tester@localhost",
+			"DELETE test, test2 FROM mydb.test join mydb.test2 where test.pk=test2.pk",
+		},
+	},
+	{
+		Queries: []string{
+			"GRANT SELECT ON mydb.test TO tester@localhost",
+			"GRANT SELECT, DELETE ON mydb.test2 TO tester@localhost",
+			"DELETE test2 FROM mydb.test join mydb.test2 where test.pk=test2.pk",
+		},
+	},
+	{
+		Queries: []string{
+			"GRANT SELECT ON mydb.test TO tester@localhost",
+			"GRANT SELECT, DELETE ON mydb.test2 TO tester@localhost",
+			"DELETE test, test2 FROM mydb.test join mydb.test2 where test.pk=test2.pk",
+		},
+		ExpectingErr: true,
+	},
+	{
+		Queries: []string{
+			"GRANT SELECT, UPDATE ON mydb.test TO tester@localhost",
+			"GRANT SELECT ON mydb.test2 TO tester@localhost",
+			"UPDATE mydb.test join mydb.test2 on test.pk=test2.pk SET test.pk = test.pk + 10",
+		},
+	},
+	{
+		Queries: []string{
+			"GRANT SELECT, UPDATE ON mydb.test TO tester@localhost",
+			"GRANT SELECT ON mydb.test2 TO tester@localhost",
+			"UPDATE mydb.test join mydb.test2 on test.pk=test2.pk SET test2.pk = test2.pk + 10",
+		},
+		ExpectingErr: true,
 	},
 	{
 		Queries: []string{

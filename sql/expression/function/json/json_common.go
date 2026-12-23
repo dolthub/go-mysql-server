@@ -25,8 +25,8 @@ import (
 var ErrInvalidPath = fmt.Errorf("Invalid JSON path expression")
 var ErrPathWildcard = fmt.Errorf("Path expressions may not contain the * and ** tokens")
 
-// getMutableJSONVal returns a JSONValue from the given row and expression. The underling value is deeply copied so that
-// you are free to use the mutation functions on the returned value.
+// getMutableJSONVal returns a MutableJSON from the given row and expression, to be updated with a types.JSONUpdater.
+// A MutableJSON implementation other than types.JSONDocument is cloned, since its own methods may write into it.
 // nil will be returned only if the inputs are nil. This will not return an error, so callers must check.
 func getMutableJSONVal(ctx *sql.Context, row sql.Row, json sql.Expression) (types.MutableJSON, error) {
 	doc, err := getJSONDocumentFromRow(ctx, row, json)
@@ -34,7 +34,17 @@ func getMutableJSONVal(ctx *sql.Context, row sql.Row, json sql.Expression) (type
 		return nil, err
 	}
 
-	return MutableJsonDoc(ctx, doc)
+	switch doc := doc.(type) {
+	case types.JSONDocument, *types.JSONDocument:
+		return doc.(types.MutableJSON), nil
+	case types.MutableJSON:
+		return MutableJsonDoc(ctx, doc)
+	}
+	val, err := doc.ToInterface(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return types.JSONDocument{Val: val}, nil
 }
 
 // getSearchableJSONVal returns a SearchableJSONValue from the given row and expression. The underlying value is not copied

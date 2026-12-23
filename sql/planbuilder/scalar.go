@@ -1153,7 +1153,9 @@ func (b *Builder) convertInt(value []byte, base int) *expression.Literal {
 
 func (b *Builder) ConvertVal(v *ast.SQLVal) sql.Expression {
 	switch v.Type {
-	case ast.StrVal:
+	case ast.StrVal, ast.DateVal, ast.TimeVal, ast.TimestampVal:
+		// TODO: DATE, TIME and TIMESTAMP literals should produce typed values. They are kept as strings until the
+		//  temporal conversions they would reach match MySQL, so that treating them as typed causes no regressions.
 		return expression.NewLiteral(string(v.Val), types.CreateLongText(b.ctx.GetCollation()))
 	case ast.IntVal:
 		return b.convertInt(v.Val, 10)
