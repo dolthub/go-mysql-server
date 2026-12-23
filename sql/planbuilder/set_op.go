@@ -307,6 +307,10 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 		*hasDiff = true
 
 		if types.IsNullType(colType) {
+			if types.IsTime(conv.target) {
+				// A NULL operand does not widen a temporal set column.
+				continue
+			}
 			if conv.kind == "" {
 				c, err := joinSetOpType(ctx, conv.target, conv.target)
 				if err != nil {
@@ -319,6 +323,10 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 			continue
 		}
 		if types.IsNullType(conv.target) {
+			if types.IsTime(colType) {
+				conv.target = colType
+				continue
+			}
 			c, err := joinSetOpType(ctx, colType, colType)
 			if err != nil {
 				return err
@@ -363,6 +371,9 @@ func convertSetOpOperands(ctx *sql.Context, f *factory, node sql.Node, conversio
 		exprs[i] = expression.NewGetFieldWithTable(int(ids[i]), 0, schema[i].Type, schema[i].DatabaseSource, schema[i].Source, schema[i].Name, schema[i].Nullable)
 		conv := &conversions[i]
 		if conv.kind == "" {
+			if types.IsTime(conv.target) && types.IsNullType(schema[i].Type) {
+				exprs[i] = expression.NewAlias(ctx, schema[i].Name, expression.NewLiteral(nil, conv.target))
+			}
 			continue
 		}
 		converted, err := f.buildConvert(ctx, exprs[i], conv.kind, "", conv.length, conv.scale, false, false)
