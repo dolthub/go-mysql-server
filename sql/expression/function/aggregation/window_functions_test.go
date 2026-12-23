@@ -544,7 +544,7 @@ func TestWindowedAggFuncsWithExclusion(t *testing.T) {
 			Name:      "sum exclude current row",
 			Agg:       NewSumAgg(x),
 			Exclusion: sql.WindowFrameExcludeCurrentRow,
-			Expected:  sql.Row{float64(100), float64(90), float64(70), float64(80), nil, float64(27), float64(25), float64(18), float64(9)},
+			Expected:  sql.Row{"100", "90", "70", "80", nil, "27", "25", "18", "9"},
 		},
 		{
 			Name:      "count exclude current row",
@@ -556,7 +556,7 @@ func TestWindowedAggFuncsWithExclusion(t *testing.T) {
 			Name:      "avg exclude current row",
 			Agg:       NewAvgAgg(x),
 			Exclusion: sql.WindowFrameExcludeCurrentRow,
-			Expected:  sql.Row{float64(33.333333333333336), float64(30), float64(35), float64(40), nil, float64(9), float64(8.333333333333334), float64(9), float64(9)},
+			Expected:  sql.Row{"33.333333333", "30.000000000", "35.000000000", "40.000000000", nil, "9.000000000", "8.333333333", "9.000000000", "9.000000000"},
 		},
 		{
 			Name:      "min exclude current row",
@@ -604,7 +604,7 @@ func TestWindowedAggFuncsWithExclusion(t *testing.T) {
 			Name:      "sum exclude group",
 			Agg:       NewSumAgg(x),
 			Exclusion: sql.WindowFrameExcludeGroup,
-			Expected:  sql.Row{float64(100), float64(60), float64(50), float64(80), nil, float64(11), float64(11), float64(11), float64(9)},
+			Expected:  sql.Row{"100", "60", "50", "80", nil, "11", "11", "11", "9"},
 		},
 		{
 			Name:      "count exclude group",
@@ -616,7 +616,7 @@ func TestWindowedAggFuncsWithExclusion(t *testing.T) {
 			Name:      "avg exclude group",
 			Agg:       NewAvgAgg(x),
 			Exclusion: sql.WindowFrameExcludeGroup,
-			Expected:  sql.Row{float64(33.333333333333336), float64(30), float64(50), float64(40), nil, float64(11), float64(11), float64(11), float64(9)},
+			Expected:  sql.Row{"33.333333333", "30.000000000", "50.000000000", "40.000000000", nil, "11.000000000", "11.000000000", "11.000000000", "9.000000000"},
 		},
 		{
 			Name:      "min exclude group",
@@ -664,7 +664,7 @@ func TestWindowedAggFuncsWithExclusion(t *testing.T) {
 			Name:      "sum exclude ties",
 			Agg:       NewSumAgg(x),
 			Exclusion: sql.WindowFrameExcludeTies,
-			Expected:  sql.Row{float64(110), float64(80), float64(80), float64(80), float64(50), float64(16), float64(18), float64(20), float64(20)},
+			Expected:  sql.Row{"110", "80", "80", "80", "50", "16", "18", "20", "20"},
 		},
 		{
 			Name:      "count exclude ties",
@@ -676,7 +676,7 @@ func TestWindowedAggFuncsWithExclusion(t *testing.T) {
 			Name:      "avg exclude ties",
 			Agg:       NewAvgAgg(x),
 			Exclusion: sql.WindowFrameExcludeTies,
-			Expected:  sql.Row{float64(27.5), float64(26.666666666666668), float64(40), float64(40), float64(50), float64(8), float64(9), float64(10), float64(10)},
+			Expected:  sql.Row{"27.500000000", "26.666666666", "40.000000000", "40.000000000", "50.000000000", "8.000000000", "9.000000000", "10.000000000", "10.000000000"},
 		},
 		{
 			Name:      "min exclude ties",
@@ -770,7 +770,7 @@ func TestWindowedAggFuncsWithExclusion(t *testing.T) {
 				if f, ok := expected.(float64); ok {
 					require.InDelta(t, f, res[i], 1e-9, "row %d", i)
 				} else {
-					require.Equal(t, expected, res[i], "row %d", i)
+					require.Equal(t, expected, decimalsAsStrings(res[i]), "row %d", i)
 				}
 			}
 		})

@@ -302,7 +302,8 @@ type Lockable interface {
 	Unlock(ctx *Context, id uint32) error
 }
 
-// Int64Value converts a numeric value |v| to int64.
+// Int64Value converts a numeric value |v| to int64. It never fails for a numeric type: floats are
+// truncated and uint64 values above math.MaxInt64 wrap. Use IntegerAsInt64 when the result must equal |v|.
 func Int64Value(v any) (int64, error) {
 	switch n := v.(type) {
 	case int64:
@@ -331,6 +332,35 @@ func Int64Value(v any) (int64, error) {
 		return int64(n), nil
 	default:
 		return 0, fmt.Errorf("unexpected numeric type %T", v)
+	}
+}
+
+// IntegerAsInt64 returns |v| as an int64 if |v| is a Go integer whose value fits in one. Unlike Int64Value, it
+// reports false instead of truncating or wrapping.
+func IntegerAsInt64(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int8:
+		return int64(n), true
+	case int16:
+		return int64(n), true
+	case int32:
+		return int64(n), true
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case uint8:
+		return int64(n), true
+	case uint16:
+		return int64(n), true
+	case uint32:
+		return int64(n), true
+	case uint64:
+		return int64(n), n <= math.MaxInt64
+	case uint:
+		return int64(n), uint64(n) <= math.MaxInt64
+	default:
+		return 0, false
 	}
 }
 

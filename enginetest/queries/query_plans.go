@@ -175,7 +175,7 @@ offset 1;`,
 			" │   ├─ cacheable: true\n" +
 			" │   ├─ alias-string: select SUM(x) from cte\n" +
 			" │   └─ Project\n" +
-			" │       ├─ columns: [sum(cte.x):2!null->SUM(x)]\n" +
+			" │       ├─ columns: [sum(cte.x):2->SUM(x)]\n" +
 			" │       └─ GroupBy\n" +
 			" │           ├─ select: SUM(cte.x:2!null)\n" +
 			" │           ├─ group: \n" +
@@ -1668,7 +1668,7 @@ where
 			FROM included_parts
 			GROUP BY sub_part`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [included_parts.sub_part:1!null, sum(included_parts.quantity):0!null->total_quantity:20]\n" +
+			" ├─ columns: [included_parts.sub_part:1!null, sum(included_parts.quantity):0->total_quantity:20]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: SUM(included_parts.quantity:2!null), included_parts.sub_part:0!null\n" +
 			"     ├─ group: included_parts.sub_part:0!null\n" +
@@ -6581,7 +6581,7 @@ inner join pq on true
 	{
 		Query: `SELECT SUM(i) OVER (PARTITION BY s ORDER BY i) AS total FROM mytable`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [sum(mytable.i) over ( partition by mytable.s order by mytable.i asc):0!null->total:4]\n" +
+			" ├─ columns: [sum(mytable.i) over ( partition by mytable.s order by mytable.i asc):0->total:4]\n" +
 			" └─ Window\n" +
 			"     ├─ SUM\n" +
 			"     │   ├─ over ( partition by mytable.s order by mytable.i ASC)\n" +

@@ -38,12 +38,13 @@ type UserPrivilegeTest struct {
 
 // UserPrivilegeTestAssertion is within a UserPrivilegeTest to assert functionality.
 type UserPrivilegeTestAssertion struct {
-	User           string
-	Host           string
-	Query          string
-	Expected       []sql.Row
-	ExpectedErr    *errors.Kind
-	ExpectedErrStr string
+	User            string
+	Host            string
+	Query           string
+	Expected        []sql.Row
+	ExpectedColumns sql.Schema
+	ExpectedErr     *errors.Kind
+	ExpectedErrStr  string
 }
 
 // QuickPrivilegeTest specifically tests privileges on a predefined user (tester@localhost) using predefined tables and
@@ -2973,10 +2974,11 @@ var UserPrivTests = []UserPrivilegeTest{
 				Expected: []sql.Row{},
 			},
 			{
-				User:     "testadmin",
-				Host:     "%",
-				Query:    `SELECT SUM(found) FROM ((SELECT 1 as found FROM information_schema.tables) UNION (SELECT 1 as found FROM information_schema.events)) as all_found;`,
-				Expected: []sql.Row{{1.0}},
+				User:            "testadmin",
+				Host:            "%",
+				Query:           `SELECT SUM(found) FROM ((SELECT 1 as found FROM information_schema.tables) UNION (SELECT 1 as found FROM information_schema.events)) as all_found;`,
+				ExpectedColumns: sql.Schema{{Name: "SUM(found)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"1"}},
 			},
 			{
 				User:     "testadmin",
@@ -2985,10 +2987,11 @@ var UserPrivTests = []UserPrivilegeTest{
 				Expected: []sql.Row{{1}},
 			},
 			{
-				User:     "testadmin",
-				Host:     "%",
-				Query:    `SELECT SUM(found) FROM ((SELECT 1 as found FROM dual) UNION (SELECT 1 as found FROM dual)) as all_found;`,
-				Expected: []sql.Row{{1.0}},
+				User:            "testadmin",
+				Host:            "%",
+				Query:           `SELECT SUM(found) FROM ((SELECT 1 as found FROM dual) UNION (SELECT 1 as found FROM dual)) as all_found;`,
+				ExpectedColumns: sql.Schema{{Name: "SUM(found)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"1"}},
 			},
 			{
 				User: "testadmin",

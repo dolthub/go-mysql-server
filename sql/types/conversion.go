@@ -559,7 +559,11 @@ func generalizeNumberTypes(a, b sql.Type) sql.Type {
 	}
 
 	if IsDecimal(a) || IsDecimal(b) {
-		// TODO: match precision and scale to that of the decimal type, check if defines column
+		// IsNumber admits only GMS number types, whose digit counts ignore the context. The joined type
+		// already passed the same limits, so recreating it as a non-column type cannot panic.
+		if dt, err := JoinDecimal(nil, a, b); err == nil {
+			return MustCreateDecimalType(dt.Precision(), dt.Scale())
+		}
 		return MustCreateDecimalType(DecimalTypeMaxPrecision, DecimalTypeMaxScale)
 	}
 
@@ -738,6 +742,18 @@ func JoinDecimal(ctx *sql.Context, a, b sql.Type) (sql.DecimalType, error) {
 	scale := min(max(aFrac, bFrac), DecimalTypeMaxScale)
 	precision := min(max(aInt, bInt)+scale, DecimalTypeMaxPrecision)
 	return CreateColumnDecimalType(precision, scale)
+}
+
+// WidenDecimalType returns the column [sql.DecimalType] for values of number type |t| with |extraPrecision| and
+// |extraScale| more digits, capped at DecimalTypeMaxPrecision and DecimalTypeMaxScale.
+func WidenDecimalType(ctx *sql.Context, t sql.Type, extraPrecision, extraScale int) (sql.DecimalType, error) {
+	dt, err := JoinDecimal(ctx, t, t)
+	if err != nil {
+		return nil, err
+	}
+	scale := min(int(dt.Scale())+extraScale, DecimalTypeMaxScale)
+	precision := min(max(int(dt.Precision())+extraPrecision, scale), DecimalTypeMaxPrecision)
+	return CreateColumnDecimalType(uint8(precision), uint8(scale))
 }
 
 // decimalDigits returns the integral and fractional digit counts for numeric or

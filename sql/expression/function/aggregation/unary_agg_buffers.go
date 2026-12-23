@@ -17,13 +17,22 @@ type sumBuffer struct {
 	sum   interface{} // sum is either *apd.Decimal or float64
 	expr  sql.Expression
 	isnil bool
+	// isExact is whether expr is an exact number, which is summed as DECIMAL.
+	isExact bool
+	// scale is the scale of SUM(expr) when isExact.
+	scale int32
+	// intSum holds integers not yet added to sum, so that summing integers needs a DECIMAL
+	// addition only when int64 would overflow.
+	intSum int64
 }
 
-func NewSumBuffer(child sql.Expression) *sumBuffer {
+func NewSumBuffer(ctx *sql.Context, child sql.Expression) *sumBuffer {
 	return &sumBuffer{
-		expr:  child,
-		sum:   float64(0),
-		isnil: true,
+		expr:    child,
+		sum:     float64(0),
+		isnil:   true,
+		isExact: types.IsExactNumber(child.Type(ctx)),
+		scale:   sumScale(ctx, child),
 	}
 }
 
@@ -44,13 +53,28 @@ func (m *sumBuffer) Update(ctx *sql.Context, row sql.Row) error {
 }
 
 func (m *sumBuffer) PerformSum(ctx *sql.Context, v any) {
+	if m.isExact {
+		if i, ok := sql.IntegerAsInt64(v); ok {
+			if m.isnil {
+				m.sum = apd.New(0, 0)
+				m.isnil = false
+			}
+			if sum, overflowed := addInt64(m.intSum, i); !overflowed {
+				m.intSum = sum
+				return
+			}
+			m.flushIntSum()
+			m.intSum = i
+			return
+		}
+	}
 	// TODO: To handle datetime conversions properly this needs to use types.TypeAwareConversion
 	//  Additionally, this could be rewritten to be cleaner and more efficient.
 	//  Tracking issue: https://github.com/dolthub/dolt/issues/10278
-	// *apd.Decimal values are evaluated to string value even though the Literal expr type is Decimal type,
-	// so convert it to the appropriate Decimal type
-	if s, isStr := v.(string); isStr && types.IsDecimal(m.expr.Type(ctx)) {
-		val, _, err := m.expr.Type(ctx).Convert(ctx, s)
+	// Exact arguments are summed as DECIMAL. Their values may arrive as integers, or as strings
+	// for DECIMAL literals.
+	if _, isDecimal := v.(*apd.Decimal); !isDecimal && m.isExact {
+		val, _, err := types.InternalDecimalType.Convert(ctx, v)
 		if err == nil {
 			v = val
 		}
@@ -115,12 +139,38 @@ func (m *sumBuffer) PerformSum(ctx *sql.Context, v any) {
 	}
 }
 
+// flushIntSum adds intSum to sum and clears it.
+func (m *sumBuffer) flushIntSum() {
+	if m.intSum == 0 {
+		return
+	}
+	switch sum := m.sum.(type) {
+	case *apd.Decimal:
+		_, _ = sql.DecimalCtx.Add(sum, sum, apd.New(m.intSum, 0))
+	case float64:
+		m.sum = sum + float64(m.intSum)
+	}
+	m.intSum = 0
+}
+
 // Eval implements the AggregationBuffer interface.
 func (m *sumBuffer) Eval(ctx *sql.Context) (interface{}, error) {
 	if m.isnil {
 		return nil, nil
 	}
+	if m.intSum != 0 {
+		m.flushIntSum()
+	}
+	if sum, ok := m.sum.(*apd.Decimal); ok {
+		return types.DecimalPadToScale(sum, m.scale), nil
+	}
 	return m.sum, nil
+}
+
+// addInt64 returns a+b and whether the addition overflowed.
+func addInt64(a, b int64) (int64, bool) {
+	sum := a + b
+	return sum, (a > 0 && b > 0 && sum < 0) || (a < 0 && b < 0 && sum >= 0)
 }
 
 // Dispose implements the Disposable interface.
@@ -174,14 +224,14 @@ type avgBuffer struct {
 	rows int64
 }
 
-func NewAvgBuffer(child sql.Expression) *avgBuffer {
+func NewAvgBuffer(ctx *sql.Context, child sql.Expression) *avgBuffer {
 	const (
 		rows = int64(0)
 	)
 
 	return &avgBuffer{
 		expr: child,
-		sum:  NewSumBuffer(child),
+		sum:  NewSumBuffer(ctx, child),
 		rows: rows,
 	}
 }
@@ -228,8 +278,7 @@ func (a *avgBuffer) Eval(ctx *sql.Context) (interface{}, error) {
 		if a.rows == 0 {
 			return apd.New(0, 0), nil
 		}
-		scale := (s.Exponent * -1) + 4
-		return types.DecimalDiv(s, types.DecimalFromInt64(a.rows), scale, false), nil
+		return decimalAverage(ctx, a.expr, s, a.rows), nil
 	}
 	return nil, nil
 }

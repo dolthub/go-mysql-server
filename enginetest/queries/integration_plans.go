@@ -162,16 +162,16 @@ WHERE
 			"                     │   │   ├─ TTDPM:2\n" +
 			"                     │   │   └─ 0 (bigint)\n" +
 			"                     │   └─ GreaterThan\n" +
-			"                     │       ├─ FBSRS:3!null\n" +
+			"                     │       ├─ FBSRS:3\n" +
 			"                     │       └─ 0 (tinyint)\n" +
 			"                     └─ Project\n" +
-			"                         ├─ columns: [ccefl.ZH72S:3->ZH72S:35, count(ccefl.zh72s):0!null->JTOA7:37, min(ccefl.wgbrl):1->TTDPM:39, sum(ccefl.wgbrl):2!null->FBSRS:41]\n" +
+			"                         ├─ columns: [ccefl.ZH72S:3->ZH72S:35, count(ccefl.zh72s):0!null->JTOA7:37, min(ccefl.wgbrl):1->TTDPM:39, sum(ccefl.wgbrl):2->FBSRS:41]\n" +
 			"                         └─ Having\n" +
 			"                             ├─ GreaterThan\n" +
 			"                             │   ├─ JTOA7:5!null\n" +
 			"                             │   └─ 1 (bigint)\n" +
 			"                             └─ Project\n" +
-			"                                 ├─ columns: [count(ccefl.zh72s):0!null, min(ccefl.wgbrl):1, sum(ccefl.wgbrl):2!null, ccefl.ZH72S:3, ccefl.ZH72S:3->ZH72S:35, count(ccefl.zh72s):0!null->JTOA7:37, min(ccefl.wgbrl):1->TTDPM:39, sum(ccefl.wgbrl):2!null->FBSRS:41]\n" +
+			"                                 ├─ columns: [count(ccefl.zh72s):0!null, min(ccefl.wgbrl):1, sum(ccefl.wgbrl):2, ccefl.ZH72S:3, ccefl.ZH72S:3->ZH72S:35, count(ccefl.zh72s):0!null->JTOA7:37, min(ccefl.wgbrl):1->TTDPM:39, sum(ccefl.wgbrl):2->FBSRS:41]\n" +
 			"                                 └─ GroupBy\n" +
 			"                                     ├─ select: COUNT(ccefl.ZH72S:1), MIN(ccefl.WGBRL:2), SUM(ccefl.WGBRL:2), ccefl.ZH72S:1\n" +
 			"                                     ├─ group: ccefl.ZH72S:1\n" +
@@ -1279,16 +1279,16 @@ WHERE
 			"                     │   │   ├─ BADTB:2\n" +
 			"                     │   │   └─ 0 (bigint)\n" +
 			"                     │   └─ GreaterThan\n" +
-			"                     │       ├─ FLHXH:3!null\n" +
+			"                     │       ├─ FLHXH:3\n" +
 			"                     │       └─ 0 (tinyint)\n" +
 			"                     └─ Project\n" +
-			"                         ├─ columns: [wooj5.ZH72S:3->ZH72S:38, count(wooj5.zh72s):0!null->JTOA7:40, min(wooj5.lea4j):1->BADTB:42, sum(wooj5.lea4j):2!null->FLHXH:44]\n" +
+			"                         ├─ columns: [wooj5.ZH72S:3->ZH72S:38, count(wooj5.zh72s):0!null->JTOA7:40, min(wooj5.lea4j):1->BADTB:42, sum(wooj5.lea4j):2->FLHXH:44]\n" +
 			"                         └─ Having\n" +
 			"                             ├─ GreaterThan\n" +
 			"                             │   ├─ JTOA7:5!null\n" +
 			"                             │   └─ 1 (bigint)\n" +
 			"                             └─ Project\n" +
-			"                                 ├─ columns: [count(wooj5.zh72s):0!null, min(wooj5.lea4j):1, sum(wooj5.lea4j):2!null, wooj5.ZH72S:3, wooj5.ZH72S:3->ZH72S:38, count(wooj5.zh72s):0!null->JTOA7:40, min(wooj5.lea4j):1->BADTB:42, sum(wooj5.lea4j):2!null->FLHXH:44]\n" +
+			"                                 ├─ columns: [count(wooj5.zh72s):0!null, min(wooj5.lea4j):1, sum(wooj5.lea4j):2, wooj5.ZH72S:3, wooj5.ZH72S:3->ZH72S:38, count(wooj5.zh72s):0!null->JTOA7:40, min(wooj5.lea4j):1->BADTB:42, sum(wooj5.lea4j):2->FLHXH:44]\n" +
 			"                                 └─ GroupBy\n" +
 			"                                     ├─ select: COUNT(wooj5.ZH72S:1), MIN(wooj5.LEA4J:2), SUM(wooj5.LEA4J:2), wooj5.ZH72S:1\n" +
 			"                                     ├─ group: wooj5.ZH72S:1\n" +
@@ -3278,16 +3278,16 @@ WHERE
 			"                     │   │   ├─ B4OVH:2\n" +
 			"                     │   │   └─ 0 (bigint)\n" +
 			"                     │   └─ GreaterThan\n" +
-			"                     │       ├─ R5CKX:3!null\n" +
+			"                     │       ├─ R5CKX:3\n" +
 			"                     │       └─ 0 (tinyint)\n" +
 			"                     └─ Project\n" +
-			"                         ├─ columns: [tq57w.ZH72S:3->ZH72S:34, count(tq57w.zh72s):0!null->JTOA7:36, min(tq57w.tj66d):1->B4OVH:38, sum(tq57w.tj66d):2!null->R5CKX:40]\n" +
+			"                         ├─ columns: [tq57w.ZH72S:3->ZH72S:34, count(tq57w.zh72s):0!null->JTOA7:36, min(tq57w.tj66d):1->B4OVH:38, sum(tq57w.tj66d):2->R5CKX:40]\n" +
 			"                         └─ Having\n" +
 			"                             ├─ GreaterThan\n" +
 			"                             │   ├─ JTOA7:5!null\n" +
 			"                             │   └─ 1 (bigint)\n" +
 			"                             └─ Project\n" +
-			"                                 ├─ columns: [count(tq57w.zh72s):0!null, min(tq57w.tj66d):1, sum(tq57w.tj66d):2!null, tq57w.ZH72S:3, tq57w.ZH72S:3->ZH72S:34, count(tq57w.zh72s):0!null->JTOA7:36, min(tq57w.tj66d):1->B4OVH:38, sum(tq57w.tj66d):2!null->R5CKX:40]\n" +
+			"                                 ├─ columns: [count(tq57w.zh72s):0!null, min(tq57w.tj66d):1, sum(tq57w.tj66d):2, tq57w.ZH72S:3, tq57w.ZH72S:3->ZH72S:34, count(tq57w.zh72s):0!null->JTOA7:36, min(tq57w.tj66d):1->B4OVH:38, sum(tq57w.tj66d):2->R5CKX:40]\n" +
 			"                                 └─ GroupBy\n" +
 			"                                     ├─ select: COUNT(tq57w.ZH72S:1), MIN(tq57w.TJ66D:2), SUM(tq57w.TJ66D:2), tq57w.ZH72S:1\n" +
 			"                                     ├─ group: tq57w.ZH72S:1\n" +
@@ -7277,9 +7277,9 @@ WHERE
 	) XPRW6
 	GROUP BY T4IBQ, ECUWU`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [xprw6.T4IBQ:2!null->T4IBQ:226, xprw6.ECUWU:3->ECUWU:227, sum(xprw6.b5ouf):0!null->B5OUF:229, sum(xprw6.sp4si):1!null->SP4SI:231]\n" +
+			" ├─ columns: [xprw6.T4IBQ:2!null->T4IBQ:226, xprw6.ECUWU:3->ECUWU:227, sum(xprw6.b5ouf):0->B5OUF:229, sum(xprw6.sp4si):1->SP4SI:231]\n" +
 			" └─ GroupBy\n" +
-			"     ├─ select: SUM(xprw6.B5OUF:3), SUM(xprw6.SP4SI:4!null), xprw6.T4IBQ:0!null, xprw6.ECUWU:1\n" +
+			"     ├─ select: SUM(xprw6.B5OUF:3), SUM(xprw6.SP4SI:4), xprw6.T4IBQ:0!null, xprw6.ECUWU:1\n" +
 			"     ├─ group: xprw6.T4IBQ:0!null, xprw6.ECUWU:1\n" +
 			"     └─ SubqueryAlias\n" +
 			"         ├─ name: xprw6\n" +
@@ -7289,7 +7289,7 @@ WHERE
 			"         ├─ colSet: (221-225)\n" +
 			"         ├─ tableId: 25\n" +
 			"         └─ Project\n" +
-			"             ├─ columns: [nrfj3.T4IBQ:1!null->T4IBQ:215, nrfj3.ECUWU:2->ECUWU:216, nrfj3.GSTQA:3->GSTQA:217, nrfj3.B5OUF:4->B5OUF:218, sum(case  when ((nrfj3.oztqf < 0.5) or (nrfj3.yhylk = 0)) then 1 else 0 end):0!null->SP4SI:220]\n" +
+			"             ├─ columns: [nrfj3.T4IBQ:1!null->T4IBQ:215, nrfj3.ECUWU:2->ECUWU:216, nrfj3.GSTQA:3->GSTQA:217, nrfj3.B5OUF:4->B5OUF:218, sum(case  when ((nrfj3.oztqf < 0.5) or (nrfj3.yhylk = 0)) then 1 else 0 end):0->SP4SI:220]\n" +
 			"             └─ GroupBy\n" +
 			"                 ├─ select: SUM(CASE  WHEN Or\n" +
 			"                 │   ├─ LessThan\n" +
@@ -8203,9 +8203,9 @@ WHERE
 	) XPRW6
 	GROUP BY T4IBQ, ECUWU`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [xprw6.T4IBQ:2!null->T4IBQ:226, xprw6.ECUWU:3->ECUWU:227, sum(xprw6.b5ouf):0!null->B5OUF:229, sum(xprw6.sp4si):1!null->SP4SI:231]\n" +
+			" ├─ columns: [xprw6.T4IBQ:2!null->T4IBQ:226, xprw6.ECUWU:3->ECUWU:227, sum(xprw6.b5ouf):0->B5OUF:229, sum(xprw6.sp4si):1->SP4SI:231]\n" +
 			" └─ GroupBy\n" +
-			"     ├─ select: SUM(xprw6.B5OUF:3), SUM(xprw6.SP4SI:4!null), xprw6.T4IBQ:0!null, xprw6.ECUWU:1\n" +
+			"     ├─ select: SUM(xprw6.B5OUF:3), SUM(xprw6.SP4SI:4), xprw6.T4IBQ:0!null, xprw6.ECUWU:1\n" +
 			"     ├─ group: xprw6.T4IBQ:0!null, xprw6.ECUWU:1\n" +
 			"     └─ SubqueryAlias\n" +
 			"         ├─ name: xprw6\n" +
@@ -8215,7 +8215,7 @@ WHERE
 			"         ├─ colSet: (221-225)\n" +
 			"         ├─ tableId: 25\n" +
 			"         └─ Project\n" +
-			"             ├─ columns: [nrfj3.T4IBQ:1!null->T4IBQ:215, nrfj3.ECUWU:2->ECUWU:216, nrfj3.GSTQA:3->GSTQA:217, nrfj3.B5OUF:4->B5OUF:218, sum(case  when ((nrfj3.oztqf < 0.5) or (nrfj3.yhylk = 0)) then 1 else 0 end):0!null->SP4SI:220]\n" +
+			"             ├─ columns: [nrfj3.T4IBQ:1!null->T4IBQ:215, nrfj3.ECUWU:2->ECUWU:216, nrfj3.GSTQA:3->GSTQA:217, nrfj3.B5OUF:4->B5OUF:218, sum(case  when ((nrfj3.oztqf < 0.5) or (nrfj3.yhylk = 0)) then 1 else 0 end):0->SP4SI:220]\n" +
 			"             └─ GroupBy\n" +
 			"                 ├─ select: SUM(CASE  WHEN Or\n" +
 			"                 │   ├─ LessThan\n" +

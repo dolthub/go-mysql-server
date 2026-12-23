@@ -42,7 +42,7 @@ func TestJoinStats(t *testing.T, harness Harness) {
 					evalJoinOrder(t, harness, e, tt.q, tt.order)
 				}
 				if tt.exp != nil {
-					evalJoinCorrectness(t, harness, e, tt.q, tt.q, tt.exp, false)
+					evalJoinCorrectness(t, harness, e, tt.q, tt.q, tt.exp, nil, false)
 				}
 			}
 		})

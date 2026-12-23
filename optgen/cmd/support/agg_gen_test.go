@@ -135,3 +135,13 @@ func TestAggGen(t *testing.T) {
 func removeWhitespace(s string) string {
 	return strings.Trim(strings.Replace(strings.Replace(s, " ", "", -1), "\t", "", -1), " \t\r\n")
 }
+
+func TestAggGenBufferTakesCtx(t *testing.T) {
+	defines := AggDefs{[]AggDef{{Name: "Test", RetType: "sql.Float64", BufferTakesCtx: true}}}
+	var gen AggGen
+	var buf bytes.Buffer
+	gen.Generate(defines, &buf)
+	if !strings.Contains(removeWhitespace(buf.String()), removeWhitespace("return NewTestBuffer(ctx, child), nil")) {
+		t.Fatalf("expected the context passed to NewTestBuffer, got:\n%s", buf.String())
+	}
+}

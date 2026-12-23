@@ -179,7 +179,7 @@ func TestHandlerOutput(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Equal(t, 1, len(result.Rows))
-		require.Equal(t, sqltypes.Float64, result.Rows[0][0].Type())
+		require.Equal(t, sqltypes.Decimal, result.Rows[0][0].Type())
 		require.Equal(t, []byte("1010"), result.Rows[0][0].ToBytes())
 	})
 
@@ -192,8 +192,8 @@ func TestHandlerOutput(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Equal(t, 1, len(result.Rows))
-		require.Equal(t, sqltypes.Float64, result.Rows[0][0].Type())
-		require.Equal(t, []byte("1"), result.Rows[0][0].ToBytes())
+		require.Equal(t, sqltypes.Decimal, result.Rows[0][0].Type())
+		require.Equal(t, []byte("1.0000"), result.Rows[0][0].ToBytes())
 	})
 
 	t.Run("if() type is correct", func(t *testing.T) {

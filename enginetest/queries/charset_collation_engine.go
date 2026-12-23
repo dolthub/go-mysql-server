@@ -1417,8 +1417,9 @@ T.TABLE_SCHEMA AS 'database', T.TABLE_CATALOG AS 'catalog',
 				Expected: []sql.Row{{3}},
 			},
 			{
-				Query:    "SELECT SUM(txt LIKE '## %') FROM m;",
-				Expected: []sql.Row{{float64(3)}},
+				Query:           "SELECT SUM(txt LIKE '## %') FROM m;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(txt LIKE '## %')", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"3"}},
 			},
 			{
 				Query:    "SELECT id FROM m WHERE txt LIKE '##%' ORDER BY id;",
@@ -1479,8 +1480,9 @@ T.TABLE_SCHEMA AS 'database', T.TABLE_CATALOG AS 'catalog',
 				Expected: []sql.Row{{1}, {2}, {3}, {4}},
 			},
 			{
-				Query:    "SELECT SUM(txt LIKE '## %') FROM z;",
-				Expected: []sql.Row{{float64(4)}},
+				Query:           "SELECT SUM(txt LIKE '## %') FROM z;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(txt LIKE '## %')", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"4"}},
 			},
 			{
 				Query: "SELECT id FROM n WHERE txt NOT LIKE '## %' ORDER BY id;",

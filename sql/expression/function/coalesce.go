@@ -99,6 +99,13 @@ func (c *Coalesce) Type(ctx *sql.Context) sql.Type {
 		case expression.ConvertToDecimal:
 			if retType == types.Float64 || argType == types.Float64 {
 				retType = types.Float64
+			} else if types.IsNumber(retType) && types.IsNumber(argType) {
+				// Wide enough for the digits of every argument, as in MySQL.
+				dt, err := types.JoinDecimal(ctx, retType, argType)
+				if err != nil {
+					return types.Float64
+				}
+				retType = dt
 			} else if types.IsDecimal(argType) {
 				retType = argType
 			} else if !types.IsDecimal(retType) {

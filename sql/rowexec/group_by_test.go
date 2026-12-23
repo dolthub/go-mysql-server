@@ -247,8 +247,8 @@ func TestGroupByCollations(t *testing.T) {
 			require.NoError(err)
 
 			expected := []sql.Row{
-				{float64(3333)},
-				{float64(8888)},
+				{types.DecimalFromInt64(3333)},
+				{types.DecimalFromInt64(8888)},
 			}
 
 			require.Equal(expected, rows)
