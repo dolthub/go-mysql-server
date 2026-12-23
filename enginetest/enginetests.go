@@ -2180,6 +2180,13 @@ func TestUserAuthentication(t *testing.T, h Harness) {
 						}
 					} else {
 						if assert.NoError(t, err) {
+							if assertion.Expected != nil {
+								_, iter, _, err := convertRowsResult(ctx, r, assertion.Query)
+								require.NoError(t, err)
+								rows, err := sql.RowIterToRows(ctx, iter)
+								require.NoError(t, err)
+								require.Equal(t, assertion.Expected, rows)
+							}
 							require.NoError(t, r.Close())
 						}
 						if assertion.ExpectedAuthPlugin != "" {

@@ -235,8 +235,10 @@ func (s *idxScope) getIdxId(id sql.ColumnId, name string) (int, bool) {
 		// todo: add expr ids for trigger columns and procedure params
 		return s.getIdx(name)
 	}
-	for i, c := range s.ids {
-		if c == id {
+	// Like getIdx, match the column closest to the current scope. Rules that copy an expression into a subquery, such as
+	// inlineSubqueryAliasRefs, can leave a parent scope and a subquery scope with columns that share an id.
+	for i := len(s.ids) - 1; i >= 0; i-- {
+		if s.ids[i] == id {
 			return i, true
 		}
 	}

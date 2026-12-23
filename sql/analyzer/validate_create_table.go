@@ -78,6 +78,11 @@ func validateCreateTable(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.
 		return nil, transform.SameTree, err
 	}
 
+	err = validateGeneratedColumnOrder(ctx, sch)
+	if err != nil {
+		return nil, transform.SameTree, err
+	}
+
 	return n, transform.SameTree, nil
 }
 
@@ -237,9 +242,14 @@ func resolveAlterColumn(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 
 	addedColumn := false
 
+	// The columns as the statement leaves them, in order.
+	columns := sch.Copy()
+
 	// Need a TransformUp here because multiple of these statement types can be nested under a Block node.
 	// It doesn't look it, but this is actually an iterative loop over all the independent clauses in an ALTER statement
 	n, same, err := transform.Node(ctx, n, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
+		columns = applyColumnClause(ctx, columns, n)
+
 		switch nn := n.(type) {
 		case *plan.ModifyColumn:
 			n, err := nn.WithTargetSchema(sch.Copy())
@@ -327,15 +337,29 @@ func resolveAlterColumn(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
+
 			sch, err = ValidateDropDefault(ctx, initialSch, sch, n.(*plan.AlterDefaultDrop))
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
+
+			idx := sch.IndexOf(nn.ColumnName, getTableName(ctx, nn.Table))
+			if idx >= 0 && sch[idx].Generated != nil {
+				if _, ok := getTable(ctx, nn.Table).(sql.AlterableTable); ok {
+					return plan.NoopDDL{}, transform.NewTree, nil
+				}
+			}
+
 			return n, transform.NewTree, nil
 		}
 		return n, transform.SameTree, nil
 	})
 
+	if err != nil {
+		return nil, transform.SameTree, err
+	}
+
+	err = validateGeneratedColumnOrder(ctx, columns)
 	if err != nil {
 		return nil, transform.SameTree, err
 	}
@@ -1054,6 +1078,10 @@ func ValidateAlterDefault(ctx *sql.Context, initialSch, sch sql.Schema, as *plan
 	idx := sch.IndexOf(as.ColumnName, getTableName(ctx, as.Table))
 	if idx == -1 {
 		return nil, sql.ErrTableColumnNotFound.New(as.ColumnName)
+	}
+
+	if sch[idx].Generated != nil {
+		return nil, sql.ErrGeneratedColumnWithDefault.New()
 	}
 
 	copiedDefault, err := as.Default.WithChildren(ctx, as.Default.Children()...)
