@@ -19,6 +19,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dolthub/vitess/go/mysql"
@@ -417,6 +418,10 @@ func convertValue(ctx *sql.Context, val any, castTo string, origType sql.Type, t
 		}
 		return val, nil
 	case ConvertToJSON:
+		switch val.(type) {
+		case time.Time, types.Timespan:
+			return types.JSONDocument{Val: types.FormatTemporalForJSON(val, origType)}, nil
+		}
 		val, _, err = types.TypeAwareConversion(ctx, val, origType, types.JSON)
 		if err != nil {
 			return nil, err

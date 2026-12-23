@@ -431,7 +431,7 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 					return 0, nil, nil, nil, err
 				}
 				if defaultVal != nil {
-					converted, _, err := types.ConvertTemporalForStringTarget(ctx, defaultVal, defaultType, varType)
+					converted, _, err := types.TypeAwareConversion(ctx, defaultVal, defaultType, varType)
 					if err != nil {
 						return 0, nil, nil, nil, err
 					}
@@ -1272,7 +1272,7 @@ func evalReturnOp(ctx *sql.Context, runner sql.StatementRunner, stack *Interpret
 	if len(sch) > 0 {
 		srcType = sch[0].Type
 	}
-	converted, _, err := types.ConvertTemporalForStringTarget(ctx, row[0], srcType, returnType)
+	converted, _, err := types.TypeAwareConversion(ctx, row[0], srcType, returnType)
 	if err != nil {
 		return nil, err
 	}
@@ -1280,8 +1280,8 @@ func evalReturnOp(ctx *sql.Context, runner sql.StatementRunner, stack *Interpret
 }
 
 func convertStoredProcTarget(ctx *sql.Context, stack *InterpreterStack, target string, val any, srcType sql.Type) (any, error) {
-	if !types.IsTemporalValueForType(val, srcType) {
-		return val, nil
+	if val == nil {
+		return nil, nil
 	}
 	var dstType sql.Type
 	if iv := stack.GetVariable(target); iv != nil && iv.Type != nil {
@@ -1292,11 +1292,8 @@ func convertStoredProcTarget(ctx *sql.Context, stack *InterpreterStack, target s
 	if dstType == nil {
 		return val, nil
 	}
-	if types.IsText(dstType) || types.IsEnum(dstType) || types.IsSet(dstType) || types.IsNumber(dstType) {
-		converted, _, err := types.TypeAwareConversion(ctx, val, srcType, dstType)
-		return converted, err
-	}
-	return val, nil
+	converted, _, err := types.TypeAwareConversion(ctx, val, srcType, dstType)
+	return converted, err
 }
 
 func drainRowIter(ctx *sql.Context, iter sql.RowIter) error {

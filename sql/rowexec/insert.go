@@ -328,21 +328,13 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 			ctxWithColumnInfo := ctx.WithContext(ctxWithValues)
 			val := row[idx]
 			// TODO: check mysql strict sql_mode
-			var converted any
-			var inRange sql.ConvertInRange
-			var cErr error
 			srcType := i.sourceTypeAt(ctx, idx)
-			if types.IsText(col.Type) || types.IsEnum(col.Type) || types.IsSet(col.Type) {
-				converted, inRange, cErr = types.ConvertTemporalForStringTarget(ctxWithColumnInfo, val, srcType, col.Type)
-			} else if types.IsNumber(col.Type) && srcType != nil &&
-				!(types.IsDateType(srcType) && types.IsInteger(col.Type) && i.sourceValues == nil) &&
-				types.IsTemporalValueForType(val, srcType) {
-				converted, inRange, cErr = types.TypeAwareConversion(ctxWithColumnInfo, val, srcType, col.Type)
-			} else if typ, ok := col.Type.(sql.RoundingNumberType); ok {
-				converted, inRange, cErr = typ.ConvertRound(ctx, val)
-			} else {
-				converted, inRange, cErr = col.Type.Convert(ctxWithColumnInfo, val)
+			// MySQL converts a DATE column in INSERT ... SELECT to a 14-digit YYYYMMDD000000 integer,
+			// whereas INSERT ... VALUES (DATE'...') converts to an 8-digit YYYYMMDD integer.
+			if types.IsDateType(srcType) && types.IsInteger(col.Type) && i.sourceValues == nil {
+				srcType = types.Datetime
 			}
+			converted, inRange, cErr := types.TypeAwareConversionRound(ctxWithColumnInfo, val, srcType, col.Type)
 			if cErr == nil && inRange != sql.InRange {
 				cErr = sql.ErrValueOutOfRangeForColumn.New(col.Name, i.rowNumber)
 			}

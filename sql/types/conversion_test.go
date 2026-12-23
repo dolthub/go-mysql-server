@@ -323,7 +323,7 @@ func TestFormatTemporalForUserVar(t *testing.T) {
 	}
 }
 
-func TestConvertTemporalForStringTarget(t *testing.T) {
+func TestTypeAwareConversionTemporal(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 	d := time.Date(2020, 2, 29, 0, 0, 0, 0, time.UTC)
 	ts := Timespan(45296_000000)
@@ -331,24 +331,34 @@ func TestConvertTemporalForStringTarget(t *testing.T) {
 	en := MustCreateEnumType([]string{"2020-02-29", "12:34:56"}, sql.Collation_Default)
 	st := MustCreateSetType([]string{"2020-02-29", "12:34:56"}, sql.Collation_Default)
 
-	val, _, err := ConvertTemporalForStringTarget(ctx, d, Date, vc)
+	val, _, err := TypeAwareConversion(ctx, d, Date, vc)
 	require.NoError(t, err)
 	require.Equal(t, "2020-02-29", val)
 
-	val, _, err = ConvertTemporalForStringTarget(ctx, ts, Time, vc)
+	val, _, err = TypeAwareConversion(ctx, ts, Time, vc)
 	require.NoError(t, err)
 	require.Equal(t, "12:34:56", val)
 
-	val, _, err = ConvertTemporalForStringTarget(ctx, d, Date, en)
+	val, _, err = TypeAwareConversion(ctx, d, Date, en)
 	require.NoError(t, err)
 	require.Equal(t, uint16(1), val)
 
-	val, _, err = ConvertTemporalForStringTarget(ctx, ts, Time, st)
+	val, _, err = TypeAwareConversion(ctx, ts, Time, st)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), val)
 
-	// String fallback value with DATE srcType still converts without ErrInvalidType.
-	val, _, err = ConvertTemporalForStringTarget(ctx, "2020-01-00", Date, vc)
+	// String fallback value with DATE origType falls through cleanly to convType.Convert.
+	val, _, err = TypeAwareConversion(ctx, "2020-01-00", Date, vc)
 	require.NoError(t, err)
 	require.Equal(t, "2020-01-00", val)
+
+	// Implicit conversion of a temporal value to JSON is rejected (only explicit CAST handles it).
+	_, _, err = TypeAwareConversion(ctx, d, Date, JSON)
+	require.Error(t, err)
+
+	// TypeAwareConversionRound rounds temporal numeric values via RoundingNumberType.
+	dtFrac := time.Date(2020, 2, 29, 12, 34, 56, 789000000, time.UTC)
+	val, _, err = TypeAwareConversionRound(ctx, dtFrac, Datetime3, Int64)
+	require.NoError(t, err)
+	require.Equal(t, int64(20200229123457), val)
 }

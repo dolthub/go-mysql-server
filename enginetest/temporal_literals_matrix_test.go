@@ -54,7 +54,7 @@ type temporalMatrixKey struct {
 // parsing, timezones, sql_mode, text/hash/string functions, conditionals, temporal functions,
 // numeric/boolean/cast contexts, comparisons, IN/BETWEEN, indexed lookups, JSON, DML/DDL,
 // user variables, views/CTAS, stored procedures, prepared statements, aggregates, and UNIONs.
-// All 97 remaining differences from MySQL 8.4.13 are isolated in temporalMatrixKnownDiffs below.
+// All 96 remaining differences from MySQL 8.4.13 are isolated in temporalMatrixKnownDiffs below.
 func TestTemporalLiteralsMatrix(t *testing.T) {
 	if os.Getenv("SERVER_ENGINE_TEST") == "true" {
 		t.Skip("ServerEngine parameterizes SQL literals and truncates TIMESTAMP(N) precision in the client harness")
@@ -261,9 +261,6 @@ var temporalMatrixKnownDiffs = []temporalMatrixKnownDiff{
 
 	// UPDATE BIGINT from DATE scalar subquery succeeds instead of MySQL data truncation error (1 queries)
 	{category: "7_dml", query: "UPDATE t_dml SET bi = (SELECT d FROM t_temp WHERE id = 1) WHERE id = 7", mysql: "ERR", gms: "OK", skip: true},
-
-	// Stored procedure IN DATE parameter formats as datetime string instead of typed DATE (1 queries)
-	{category: "7_procedures", query: "CALL sp_in_date(DATE'2020-02-29')", mysql: "2020-02-29 | 2020-02-29z | 20200229", gms: "2020-02-29 00:00:00 | 2020-02-29 00:00:00z | 2020", skip: true},
 
 	// Prepared statement temporal + parameter returns integer instead of decimal(6) (1 queries)
 	{category: "7_prepared", query: "EXECUTE ps1 USING @p1, @p2, @p3", mysql: "20200229.000000 | 2020-02-29z | 123456.000000", gms: "20200229 | 2020-02-29z | 123456", skip: true},

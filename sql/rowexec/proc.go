@@ -201,13 +201,14 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 			}
 			paramName := n.Procedure.Params[i].Name
 			paramType := n.Procedure.Params[i].Type
-			if types.IsText(paramType) || types.IsEnum(paramType) || types.IsSet(paramType) {
-				val, _, err = types.ConvertTemporalForStringTarget(ctx, val, paramExpr.Type(ctx), paramType)
-				if err != nil {
-					return nil, err
+			converted, _, err := types.TypeAwareConversion(ctx, val, paramExpr.Type(ctx), paramType)
+			if err != nil {
+				if sql.ErrTruncatedIncorrect.Is(err) {
+					return nil, sql.ErrInvalidValue.New(val, paramType)
 				}
+				return nil, err
 			}
-			err = n.Pref.InitializeVariable(ctx, paramName, paramType, val)
+			err = n.Pref.InitializeVariable(ctx, paramName, paramType, converted)
 			if err != nil {
 				return nil, err
 			}
@@ -233,11 +234,14 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 		if err != nil {
 			return nil, err
 		}
-		paramVal, _, err = types.ConvertTemporalForStringTarget(ctx, paramVal, paramExpr.Type(ctx), param.Type)
+		paramVal, _, err = types.TypeAwareConversion(ctx, paramVal, paramExpr.Type(ctx), param.Type)
 		if err != nil {
 			return nil, err
 		}
 		paramName := strings.ToLower(param.Name)
+		if spp := ctx.Session.GetStoredProcParam(paramName); spp != nil {
+			spp.Type = param.Type
+		}
 		for spp := ctx.Session.GetStoredProcParam(paramName); spp != nil; {
 			spp.Value = paramVal
 			if spp.Reference == spp {

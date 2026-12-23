@@ -761,9 +761,19 @@ func decimalDigits(ctx *sql.Context, t sql.Type) (intDigits, fracDigits uint8) {
 }
 
 // TypeAwareConversion converts a value to a specified type, with awareness of the value's original type. This is
-// necessary because some types, such as EnumType and SetType, are stored as ints and require information from the
-// original type to properly convert to strings.
+// necessary because some types, such as EnumType, SetType, and temporal types, share Go runtime representations
+// and require information from the original type to properly convert.
 func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type) (any, sql.ConvertInRange, error) {
+	return typeAwareConversion(ctx, val, origType, convType, false)
+}
+
+// TypeAwareConversionRound behaves like TypeAwareConversion, using ConvertRound when convType implements
+// sql.RoundingNumberType.
+func TypeAwareConversionRound(ctx *sql.Context, val any, origType, convType sql.Type) (any, sql.ConvertInRange, error) {
+	return typeAwareConversion(ctx, val, origType, convType, true)
+}
+
+func typeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type, round bool) (any, sql.ConvertInRange, error) {
 	if val == nil {
 		return nil, sql.InRange, nil
 	}
@@ -797,53 +807,46 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 			return nil, sql.InRange, err
 		}
 	case IsTime(origType):
-		dtType, ok := origType.(sql.DatetimeType)
-		if !ok {
-			return nil, sql.InRange, sql.ErrInvalidType.New(val)
-		}
-		timeVal, ok := val.(time.Time)
-		if !ok {
-			return nil, sql.InRange, sql.ErrInvalidType.New(val)
-		}
-		switch {
-		case IsInteger(convType) || IsFloat(convType):
-			val, err = dtType.ToFloat64(timeVal)
-		case IsDecimal(convType):
-			val, err = dtType.ToDecimal(timeVal)
-		case IsText(convType), IsEnum(convType), IsSet(convType):
-			val, err = dtType.ToString(timeVal)
-		case IsJSON(convType):
-			return JSONDocument{Val: FormatTemporalForJSON(timeVal, origType)}, sql.InRange, nil
-		}
-		if err != nil {
-			return nil, sql.InRange, err
+		if dtType, ok := origType.(sql.DatetimeType); ok {
+			if timeVal, ok := val.(time.Time); ok {
+				switch {
+				case IsInteger(convType) || IsFloat(convType):
+					val, err = dtType.ToFloat64(timeVal)
+				case IsDecimal(convType):
+					val, err = dtType.ToDecimal(timeVal)
+				case IsText(convType), IsEnum(convType), IsSet(convType):
+					val, err = dtType.ToString(timeVal)
+				}
+				if err != nil {
+					return nil, sql.InRange, err
+				}
+			}
 		}
 	case IsTimespan(origType):
-		timeType, ok := origType.(TimeType)
-		if !ok {
-			return nil, sql.InRange, sql.ErrInvalidType.New(val)
-		}
-		timeVal, ok := val.(Timespan)
-		if !ok {
-			return nil, sql.InRange, sql.ErrInvalidType.New(val)
-		}
-		switch {
-		case IsInteger(convType):
-			val = timeType.(TimespanType_).toInt64(timeVal)
-		case IsFloat(convType):
-			val, err = timeType.ToFloat64(timeVal)
-		case IsDecimal(convType):
-			val, err = timeType.ToDecimal(timeVal)
-		case IsText(convType), IsEnum(convType), IsSet(convType):
-			val, err = timeType.ToString(timeVal)
-		case IsJSON(convType):
-			return JSONDocument{Val: FormatTemporalForJSON(timeVal, origType)}, sql.InRange, nil
-		}
-		if err != nil {
-			return nil, sql.InRange, err
+		if timeType, ok := origType.(TimeType); ok {
+			if timeVal, ok := val.(Timespan); ok {
+				switch {
+				case IsInteger(convType):
+					val = timeType.(TimespanType_).toInt64(timeVal)
+				case IsFloat(convType):
+					val, err = timeType.ToFloat64(timeVal)
+				case IsDecimal(convType):
+					val, err = timeType.ToDecimal(timeVal)
+				case IsText(convType), IsEnum(convType), IsSet(convType):
+					val, err = timeType.ToString(timeVal)
+				}
+				if err != nil {
+					return nil, sql.InRange, err
+				}
+			}
 		}
 	}
 
+	if round {
+		if typ, ok := convType.(sql.RoundingNumberType); ok {
+			return typ.ConvertRound(ctx, val)
+		}
+	}
 	return convType.Convert(ctx, val)
 }
 
@@ -858,30 +861,6 @@ func temporalPrecision(t sql.Type) int {
 		return tt.Precision()
 	}
 	return 0
-}
-
-// IsTemporalValueForType reports whether |val| is a temporal Go value matching |srcType|.
-func IsTemporalValueForType(val any, srcType sql.Type) bool {
-	if val == nil || srcType == nil {
-		return false
-	}
-	switch val.(type) {
-	case time.Time:
-		return IsTime(srcType)
-	case Timespan:
-		return IsTimespan(srcType)
-	default:
-		return false
-	}
-}
-
-// ConvertTemporalForStringTarget converts |val| to |dstType|, formatting temporal
-// values using |srcType| when |dstType| is a text, ENUM, or SET type.
-func ConvertTemporalForStringTarget(ctx *sql.Context, val any, srcType, dstType sql.Type) (any, sql.ConvertInRange, error) {
-	if (IsText(dstType) || IsEnum(dstType) || IsSet(dstType)) && IsTemporalValueForType(val, srcType) {
-		return TypeAwareConversion(ctx, val, srcType, dstType)
-	}
-	return dstType.Convert(ctx, val)
 }
 
 // FormatTemporalForUserVar converts temporal values assigned to user variables
