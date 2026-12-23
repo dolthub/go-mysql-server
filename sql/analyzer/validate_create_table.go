@@ -337,10 +337,19 @@ func resolveAlterColumn(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
+
 			sch, err = ValidateDropDefault(ctx, initialSch, sch, n.(*plan.AlterDefaultDrop))
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
+
+			idx := sch.IndexOf(nn.ColumnName, getTableName(ctx, nn.Table))
+			if idx >= 0 && sch[idx].Generated != nil {
+				if _, ok := getTable(ctx, nn.Table).(sql.AlterableTable); ok {
+					return plan.NoopDDL{}, transform.NewTree, nil
+				}
+			}
+
 			return n, transform.NewTree, nil
 		}
 		return n, transform.SameTree, nil
@@ -1069,6 +1078,10 @@ func ValidateAlterDefault(ctx *sql.Context, initialSch, sch sql.Schema, as *plan
 	idx := sch.IndexOf(as.ColumnName, getTableName(ctx, as.Table))
 	if idx == -1 {
 		return nil, sql.ErrTableColumnNotFound.New(as.ColumnName)
+	}
+
+	if sch[idx].Generated != nil {
+		return nil, sql.ErrGeneratedColumnWithDefault.New()
 	}
 
 	copiedDefault, err := as.Default.WithChildren(ctx, as.Default.Children()...)

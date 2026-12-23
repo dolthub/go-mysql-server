@@ -1138,6 +1138,28 @@ var ColumnDefaultTests = []ScriptTest{
 					{"v1", "bigint", "NO", "", "200", ""},
 				},
 			},
+			{
+				Query:    "ALTER TABLE test ALTER COLUMN V1 SET DEFAULT 300;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query: "DESCRIBE test",
+				Expected: []sql.Row{
+					{"pk", "bigint", "NO", "PRI", nil, ""},
+					{"v1", "bigint", "NO", "", "300", ""},
+				},
+			},
+			{
+				Query:    "ALTER TABLE test ALTER COLUMN V1 DROP DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query: "DESCRIBE test",
+				Expected: []sql.Row{
+					{"pk", "bigint", "NO", "PRI", nil, ""},
+					{"v1", "bigint", "NO", "", nil, ""},
+				},
+			},
 		},
 	},
 	{

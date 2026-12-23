@@ -1114,7 +1114,7 @@ var (
 	ErrVirtualColumnPrimaryKey = errors.NewKind("Defining a virtual generated column as primary key is not supported")
 
 	// ErrGeneratedColumnWithDefault is returned when a column specifies both a default and a generated value
-	ErrGeneratedColumnWithDefault = errors.NewKind("Incorrect usage of DEFAULT and generated column")
+	ErrGeneratedColumnWithDefault = newMySQLKind("Incorrect usage of DEFAULT and generated column", 1221, mysql.SSUnknownSQLState)
 
 	// ErrGeneratedColumnFunctionNotAllowed is returned when a generated column expression contains a disallowed function such as a stored function.
 	ErrGeneratedColumnFunctionNotAllowed = newMySQLKind("Expression of generated column '%s' contains a disallowed function: %s.", 3102, mysql.SSUnknownSQLState)
