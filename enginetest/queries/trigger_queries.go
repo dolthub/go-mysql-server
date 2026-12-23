@@ -23,6 +23,26 @@ import (
 )
 
 var TriggerTests = []ScriptTest{
+	{
+		Name: "before update join trigger recomputes generated columns",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int, c int generated always as (a * 2) stored, index (c))",
+			"insert into t (id, a) values (1, 1)",
+			"create table o (id int primary key, a int)",
+			"insert into o values (1, 99)",
+			"create trigger tr before update on t for each row set new.a = new.a + 1",
+			"update t join o on t.id = o.id set t.a = 30",
+		},
+		Assertions: []ScriptTestAssertion{
+			{Query: "select a, c from t", Expected: []sql.Row{{31, 62}}},
+			{Query: "select id from t where c = 62", Expected: []sql.Row{{1}}},
+			{
+				Query:    "update o join t as target on target.id = o.id set target.a = 40",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{Query: "select a, c from t", Expected: []sql.Row{{41, 82}}},
+		},
+	},
 	// INSERT triggers
 	{
 		// https://github.com/dolthub/dolt/issues/12988

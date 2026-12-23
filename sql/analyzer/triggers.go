@@ -467,7 +467,7 @@ func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger
 		case *plan.Update:
 			qFlags.Set(sql.QFlagTrigger)
 			if trigger.TriggerTime == sqlparser.BeforeStr {
-				generated := updateGeneratedColumnExprs(ctx, n, targetSchema)
+				generated := updateGeneratedColumnExprs(ctx, n, targetSchema, getTableName(ctx, trigger.Table))
 				triggerExecutor := plan.NewTriggerExecutor(withoutGeneratedColumns(n.Child), triggerLogic, plan.UpdateTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
 					Name:            trigger.TriggerName,
 					CreateStatement: trigger.CreateTriggerString,
@@ -549,7 +549,10 @@ func withoutGeneratedColumns(n sql.Node) sql.Node {
 // its generated columns are returned, to be moved to the executor that wraps it. When |targetSchema| is non-nil (for
 // ON DUPLICATE KEY UPDATE), its resolved generated columns are used directly; otherwise they are taken from the
 // UPDATE's derived assignments.
-func updateGeneratedColumnExprs(ctx *sql.Context, n *plan.Update, targetSchema sql.Schema) []sql.Expression {
+func updateGeneratedColumnExprs(ctx *sql.Context, n *plan.Update, targetSchema sql.Schema, triggerTable string) []sql.Expression {
+	if n.IsJoin {
+		return updateJoinGeneratedColumnExprs(ctx, n, triggerTable)
+	}
 	if executor, ok := n.Child.(*plan.TriggerExecutor); ok && executor.TriggerTime == plan.BeforeTrigger {
 		return executor.GeneratedColumns
 	}
@@ -557,7 +560,7 @@ func updateGeneratedColumnExprs(ctx *sql.Context, n *plan.Update, targetSchema s
 		return generatedColumnExprs(ctx, targetSchema)
 	}
 	source, ok := n.Child.(*plan.UpdateSource)
-	if !ok || n.IsJoin || source.UpdateExprs == nil {
+	if !ok || source.UpdateExprs == nil {
 		return nil
 	}
 	table := getResolvedTable(ctx, source)
@@ -594,6 +597,66 @@ func updateGeneratedColumnExprs(ctx *sql.Context, n *plan.Update, targetSchema s
 		return nil
 	}
 	return generatedColumnExprs(ctx, schema)
+}
+
+// updateJoinGeneratedColumnExprs collects the generated columns of the triggered
+// update targets, using positions in the full joined row.
+func updateJoinGeneratedColumnExprs(ctx *sql.Context, n *plan.Update, triggerTable string) []sql.Expression {
+	var exprs []sql.Expression
+	child := n.Child
+	for {
+		executor, ok := child.(*plan.TriggerExecutor)
+		if !ok {
+			break
+		}
+		if exprs == nil && executor.GeneratedColumns != nil {
+			exprs = slices.Clone(executor.GeneratedColumns)
+		}
+		child = executor.Left()
+	}
+	join, ok := child.(*plan.UpdateJoin)
+	if !ok {
+		return exprs
+	}
+	source, ok := join.Child.(*plan.UpdateSource)
+	if !ok || source.UpdateExprs == nil {
+		return exprs
+	}
+	schema := source.Child.Schema(ctx)
+	for _, e := range source.UpdateExprs.DerivedUpdateExprs() {
+		sf, ok := e.(*expression.SetField)
+		if !ok {
+			continue
+		}
+		gf, ok := sf.LeftChild.(*expression.GetField)
+		if !ok {
+			continue
+		}
+		target := join.UpdateTargets[strings.ToLower(gf.Table())]
+		if target == nil || getTableName(ctx, target) != triggerTable {
+			continue
+		}
+		idx := schema.IndexOf(gf.Name(), gf.Table())
+		targetSchema := target.Schema(ctx)
+		targetIdx := targetSchema.IndexOfColName(gf.Name())
+		if idx < 0 || targetIdx < 0 || targetSchema[targetIdx].Generated == nil {
+			continue
+		}
+		generated, ok := sf.RightChild.(*sql.ColumnDefaultValue)
+		if !ok {
+			continue
+		}
+		if exprs == nil {
+			exprs = make([]sql.Expression, len(schema))
+		}
+		exprs[idx], _, _ = transform.Expr(ctx, generated, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+			if field, ok := e.(*expression.GetField); ok {
+				return field.WithIndex(schema.IndexOf(field.Name(), gf.Table())), transform.NewTree, nil
+			}
+			return e, transform.SameTree, nil
+		})
+	}
+	return exprs
 }
 
 // getUpdateJoinSource looks for an UpdateJoin child in an Update node and get the UpdateSource and a map of table
