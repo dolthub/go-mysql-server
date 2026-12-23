@@ -120,6 +120,54 @@ var SubqueriesScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// The rows of a table without a key can repeat, so a join with one must not be treated as having a key, which
+		// would leave out the Distinct that keeps outer rows from repeating.
+		Name: "IN subqueries joining a table without a key",
+		SetUpScript: []string{
+			"CREATE TABLE in_keyless_a (pk INT PRIMARY KEY, v INT);",
+			"CREATE TABLE in_keyless_b (x INT, y INT);",
+			"CREATE TABLE in_keyless_c (x INT);",
+			// in_keyless_a needs enough rows for the planner to look up its rows from the subquery's
+			"INSERT INTO in_keyless_a VALUES (0, 0), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1), (8, 1), (9, 1), (10, 1), (11, 1);",
+			"INSERT INTO in_keyless_b VALUES (1, 1), (1, 1), (2, 1), (NULL, NULL);",
+			"INSERT INTO in_keyless_c VALUES (1), (1), (2), (NULL);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT b1.x FROM in_keyless_b b1 LEFT JOIN in_keyless_b b2 ON b1.x = b2.x) ORDER BY pk;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT b1.x AS x FROM in_keyless_b b1 LEFT JOIN in_keyless_b b2 ON b1.y = b2.y) ORDER BY pk;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT a2.v FROM in_keyless_a a2 LEFT JOIN in_keyless_b b ON a2.v = b.x WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT a2.v AS x FROM in_keyless_a a2 LEFT JOIN in_keyless_b b ON a2.v = b.x WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT a2.v FROM in_keyless_a a2 JOIN in_keyless_c c ON a2.v = c.x WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT a2.pk + 1 AS x FROM in_keyless_a a2 JOIN in_keyless_c c ON a2.pk = c.x WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT c.x FROM in_keyless_a a2 CROSS JOIN in_keyless_c c WHERE a2.pk = 2 AND c.x = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT c.x + 1 AS x FROM in_keyless_a a2 CROSS JOIN in_keyless_c c WHERE a2.pk = 2 AND c.x = 1) ORDER BY pk;",
+				Expected: []sql.Row{{2}},
+			},
+		},
+	},
+	{
 		// Inlining an outer alias into a subquery copies the alias's column id, so the outer query and the subquery can
 		// both have a column with that id. References resolve to the column closest to their scope.
 		Name: "subqueries that reference an outer alias",

@@ -132,6 +132,9 @@ type FuncDepSet struct {
 	// key we have seen so far, where strict > lax and shorter
 	// is better.
 	keys []Key
+	// repeats is set if rows can repeat even though the relation has keys. The columns of a table without a key determine
+	// each other, but its rows can still repeat, as can those of a join with it.
+	repeats bool
 }
 
 // StrictKey returns a set of columns that act as a row identifier.
@@ -198,8 +201,13 @@ func (f *FuncDepSet) CopyKeys() []Key {
 	return ret
 }
 
+// canRepeat returns whether the relation can have identical rows.
+func (f *FuncDepSet) canRepeat() bool {
+	return len(f.keys) == 0 || f.repeats
+}
+
 func (f *FuncDepSet) HasMax1Row() bool {
-	if len(f.keys) == 0 {
+	if f.canRepeat() {
 		return false
 	}
 	key := f.keys[0]
@@ -487,7 +495,7 @@ func NewTablescanFDs(all ColSet, strict []ColSet, lax []ColSet, notNull ColSet) 
 // NewCrossJoinFDs makes functional dependencies for a cross join
 // between two relations.
 func NewCrossJoinFDs(left, right *FuncDepSet) *FuncDepSet {
-	ret := &FuncDepSet{all: left.all.Union(right.all)}
+	ret := &FuncDepSet{all: left.all.Union(right.all), repeats: left.canRepeat() || right.canRepeat()}
 	ret.AddNotNullable(left.notNull)
 	ret.AddNotNullable(right.notNull)
 	ret.AddConstants(left.consts)
@@ -510,7 +518,7 @@ func NewCrossJoinFDs(left, right *FuncDepSet) *FuncDepSet {
 // NewInnerJoinFDs makes functional dependencies for an inner join
 // between two relations.
 func NewInnerJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet {
-	ret := &FuncDepSet{all: left.all.Union(right.all)}
+	ret := &FuncDepSet{all: left.all.Union(right.all), repeats: left.canRepeat() || right.canRepeat()}
 	ret.AddNotNullable(left.notNull)
 	ret.AddNotNullable(right.notNull)
 	if left.HasMax1Row() {
@@ -552,7 +560,7 @@ func NewInnerJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet
 }
 
 func NewFilterFDs(fds *FuncDepSet, notNull ColSet, constant ColSet, equiv [][2]ColumnId) *FuncDepSet {
-	ret := &FuncDepSet{all: fds.All()}
+	ret := &FuncDepSet{all: fds.All(), repeats: fds.repeats}
 	ret.AddNotNullable(fds.notNull.Union(notNull))
 	ret.AddConstants(fds.Constants().Union(constant))
 	ret.AddEquivSets(fds)
@@ -599,7 +607,7 @@ func NewLookupFDs(fds *FuncDepSet, idxCols ColSet, notNull ColSet, constants Col
 // NewProjectFDs returns a new functional dependency set projecting
 // a subset of cols.
 func NewProjectFDs(fds *FuncDepSet, cols ColSet, distinct bool) *FuncDepSet {
-	ret := &FuncDepSet{all: cols}
+	ret := &FuncDepSet{all: cols, repeats: fds.repeats && !distinct}
 	ret.AddNotNullable(fds.notNull.Intersection(cols))
 
 	if keptConst := fds.consts.Intersection(cols); !keptConst.Empty() {
@@ -684,28 +692,16 @@ func NewLeftJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet 
 
 	leftKeys := left.CopyKeys()
 	rightKeys := right.CopyKeys()
-	var lKey, rKey Key
 	if len(leftKeys) > 0 {
-		lKey = leftKeys[0]
 		leftKeys = leftKeys[1:]
 	}
 	if len(rightKeys) > 0 {
-		rKey = rightKeys[0]
 		rightKeys = rightKeys[1:]
 	}
-	var jKey Key
-	if lKey.Empty() && rKey.Empty() {
-		jKey = lKey
-	} else if lKey.Empty() {
-		jKey = rKey
-	} else if rKey.Empty() {
-		jKey = lKey
-	} else {
-		jKey.cols = lKey.cols.Union(rKey.cols)
-		jKey.strict = lKey.strict && rKey.strict
-	}
+	lKey := left.BestKey()
+	rKey := right.BestKey()
 
-	ret := &FuncDepSet{all: left.all.Union(right.all)}
+	ret := &FuncDepSet{all: left.all.Union(right.all), repeats: left.canRepeat() || right.canRepeat()}
 	// left constants and equiv are safe
 	ret.AddNotNullable(left.notNull)
 	ret.AddConstants(left.consts)
@@ -733,9 +729,11 @@ func NewLeftJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet 
 			ret.keys = append(ret.keys, rKey)
 		}
 	} else {
-		// jKey is built from the keys of the two sides, but it is the key of the whole join
-		jKey.allCols = ret.all
-		ret.keys = append(ret.keys, jKey)
+		ret.keys = append(ret.keys, Key{
+			strict:  lKey.strict && rKey.strict,
+			allCols: ret.all,
+			cols:    lKey.cols.Union(rKey.cols),
+		})
 	}
 
 	// no filter equivs are valid

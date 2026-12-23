@@ -136,6 +136,36 @@ func TestFuncDeps_PartialKeys(t *testing.T) {
 	})
 }
 
+// TestFuncDeps_JoinWithoutKey checks that a join with a table that has no key, whose rows can repeat, is not taken to
+// have at most one row, even if all of its columns are constant.
+func TestFuncDeps_JoinWithoutKey(t *testing.T) {
+	oneRow := &FuncDepSet{all: cols(1, 2)}
+	oneRow.AddNotNullable(cols(1))
+	oneRow.AddConstants(cols(1))
+	oneRow.AddStrictKey(cols(1))
+	assert.True(t, oneRow.HasMax1Row())
+	keyless := &FuncDepSet{all: cols(3)}
+	keyless.AddConstants(cols(3))
+
+	filters := [][2]ColumnId{{1, 3}}
+	joins := map[string]*FuncDepSet{
+		"cross":              NewCrossJoinFDs(oneRow, keyless),
+		"inner":              NewInnerJoinFDs(oneRow, keyless, filters),
+		"left":               NewLeftJoinFDs(oneRow, keyless, filters),
+		"left, keyless left": NewLeftJoinFDs(keyless, oneRow, [][2]ColumnId{{3, 1}}),
+	}
+	for name, join := range joins {
+		t.Run(name, func(t *testing.T) {
+			assert.False(t, join.HasMax1Row())
+			assert.False(t, NewProjectFDs(join, cols(3), false).HasMax1Row())
+			assert.False(t, NewFilterFDs(join, ColSet{}, cols(1, 2, 3), nil).HasMax1Row())
+		})
+	}
+
+	// removing the repeated rows leaves one
+	assert.True(t, NewProjectFDs(joins["cross"], cols(1), true).HasMax1Row())
+}
+
 func TestFuncDeps_CrossJoin(t *testing.T) {
 	// create table abcde (a primary key, b int, c int not null, d int not null, e int not null)
 	// create table mnpq (m primary key, n int, p int not null, q int not null)
