@@ -207,7 +207,6 @@ func (t *ProcessTable) notifyFuncsForPartition(p sql.Partition) (NotifyFunc, Not
 }
 
 func GetQueryType(ctx *sql.Context, child sql.Node) queryType {
-	// TODO: behavior of CALL is not specified in the docs. Needs investigation
 	var queryType queryType = QueryTypeSelect
 	transform.InspectWithOpaque(ctx, child, func(ctx *sql.Context, node sql.Node) bool {
 		if IsNoRowNode(node) {
@@ -215,7 +214,12 @@ func GetQueryType(ctx *sql.Context, child sql.Node) queryType {
 			return false
 		}
 
-		switch node.(type) {
+		switch node := node.(type) {
+		case *Call:
+			if node.Procedure == nil || node.Procedure.ExternalProc == nil {
+				queryType = QueryTypeCall
+			}
+			return false
 		case *Signal:
 			queryType = QueryTypeDdl
 			return false
@@ -239,6 +243,7 @@ const (
 	QueryTypeSelect = iota
 	QueryTypeDdl
 	QueryTypeUpdate
+	QueryTypeCall
 )
 
 type TrackedRowIter struct {
@@ -285,7 +290,7 @@ func shouldSetFoundRows(ctx *sql.Context, node sql.Node) bool {
 func AddTrackedRowIter(ctx *sql.Context, node sql.Node, iter sql.RowIter) sql.RowIter {
 	trackedIter := NewTrackedRowIter(node, iter, nil, nil)
 	trackedIter.QueryType = GetQueryType(ctx, node)
-	trackedIter.ShouldSetFoundRows = trackedIter.QueryType == QueryTypeSelect && shouldSetFoundRows(ctx, node)
+	trackedIter.ShouldSetFoundRows = (trackedIter.QueryType == QueryTypeSelect || trackedIter.QueryType == QueryTypeCall) && shouldSetFoundRows(ctx, node)
 	return trackedIter
 }
 
@@ -400,6 +405,8 @@ func (i *TrackedRowIter) updateSessionVars(ctx *sql.Context) {
 		ctx.GetLastQueryInfo().RowCount.Store(0)
 	case QueryTypeUpdate:
 		// This is handled by RowUpdateAccumulator
+	case QueryTypeCall:
+		// The last statement executed by the procedure has already set ROW_COUNT().
 	default:
 		panic(fmt.Sprintf("Unexpected query type %v", i.QueryType))
 	}

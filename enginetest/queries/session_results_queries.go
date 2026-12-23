@@ -699,6 +699,42 @@ var SessionResultsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name:    "row_count() after CALL",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int)",
+			"create procedure p() insert into t values (1), (2), (3)",
+			"create procedure p2() begin call p(); insert into t values (4), (5); end",
+			"create procedure p3() select 1",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "call p()",
+				Expected: []sql.Row{{types.NewOkResult(3)}},
+			},
+			{
+				Query:    "select row_count()",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				Query:    "call p2()",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select row_count()",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "call p3()",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "select row_count()",
+				Expected: []sql.Row{{-1}},
+			},
+		},
+	},
+	{
 		Name:    "found_rows() behavior",
 		Dialect: "mysql",
 		SetUpScript: []string{
