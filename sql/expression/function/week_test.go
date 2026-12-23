@@ -15,9 +15,14 @@
 package function
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 func TestCalcDaynr(t *testing.T) {
@@ -37,4 +42,33 @@ func TestCalcWeek(t *testing.T) {
 
 	_, w = calcWeek(2008, 12, 31, weekMode(1))
 	require.EqualValues(t, w, 53)
+}
+
+func TestWeek(t *testing.T) {
+	// Expected values are the results of WEEK(date, mode) in MySQL for modes 0 to 7.
+	testCases := []struct {
+		date     string
+		expected [8]int32
+	}{
+		{"1998-12-31", [8]int32{52, 53, 52, 53, 52, 52, 52, 52}},
+		{"2000-01-01", [8]int32{0, 0, 52, 52, 0, 0, 52, 52}},
+		{"2000-01-06", [8]int32{1, 1, 1, 1, 1, 1, 1, 1}},
+		{"2000-12-31", [8]int32{53, 52, 53, 52, 53, 52, 1, 52}},
+		{"2001-01-01", [8]int32{0, 1, 53, 1, 1, 1, 1, 1}},
+		{"2023-01-01", [8]int32{1, 0, 1, 52, 1, 0, 1, 52}},
+		{"2024-12-30", [8]int32{52, 53, 52, 1, 53, 53, 1, 53}},
+	}
+
+	ctx := sql.NewEmptyContext()
+	for _, tt := range testCases {
+		for mode, expected := range tt.expected {
+			t.Run(fmt.Sprintf("%s mode %d", tt.date, mode), func(t *testing.T) {
+				f, err := NewWeek(ctx, expression.NewLiteral(tt.date, types.LongText), expression.NewLiteral(int64(mode), types.Int64))
+				require.NoError(t, err)
+				actual, err := f.Eval(ctx, nil)
+				require.NoError(t, err)
+				require.Equal(t, expected, actual)
+			})
+		}
+	}
 }

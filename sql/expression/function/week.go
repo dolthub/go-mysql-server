@@ -125,14 +125,7 @@ func (d *Week) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 		}
 	}
 
-	yr := int32(yyyy)
-	yearForWeek, week := calcWeek(yr, int32(mm), int32(dd), weekMode(mode)|weekBehaviourYear)
-
-	if yearForWeek < yr {
-		week = 0
-	} else if yearForWeek > yr {
-		week = 53
-	}
+	_, week := calcWeek(int32(yyyy), int32(mm), int32(dd), weekMode(mode))
 
 	return week, nil
 }
