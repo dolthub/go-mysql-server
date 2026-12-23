@@ -19,7 +19,7 @@ package queries
 var TpchPlanTests = []QueryPlanTest{
 	{
 		Query: `
---(Q1)
+-- (Q1)
 select
 	l_returnflag,
 	l_linestatus,
@@ -83,7 +83,7 @@ order by
 	},
 	{
 		Query: `
---(Q2)
+-- (Q2)
 select
 	s_acctbal,
 	s_name,
@@ -360,7 +360,7 @@ order by
 	},
 	{
 		Query: `
---Q3
+-- Q3
 select
 	l_orderkey,
 	sum(l_extendedprice * (1 - l_discount)) as revenue,
@@ -496,7 +496,7 @@ order by
 	},
 	{
 		Query: `
---Q4
+-- Q4
 select
 	o_orderpriority,
 	count(*) as order_count
@@ -615,7 +615,7 @@ order by
 	},
 	{
 		Query: `
---Q5
+-- Q5
 select
 	n_name,
 	sum(l_extendedprice * (1 - l_discount)) as revenue
@@ -804,7 +804,7 @@ order by
 	},
 	{
 		Query: `
---Q6
+-- Q6
 select
 	sum(l_extendedprice * l_discount) as revenue
 from
@@ -869,7 +869,7 @@ where
 	},
 	{
 		Query: `
---Q7
+-- Q7
 select
 	supp_nation,
 	cust_nation,
@@ -1114,7 +1114,7 @@ order by
 	},
 	{
 		Query: `
---Q8
+-- Q8
 select
 	o_year,
 	sum(case
@@ -1384,7 +1384,7 @@ order by
 	},
 	{
 		Query: `
---Q9
+-- Q9
 select
 	nation,
 	o_year,
@@ -1621,7 +1621,7 @@ order by
 	},
 	{
 		Query: `
---Q10
+-- Q10
 select
 	c_custkey,
 	c_name,
@@ -1781,7 +1781,7 @@ order by
 	},
 	{
 		Query: `
---Q11
+-- Q11
 select
 	ps_partkey,
 	sum(ps_supplycost * ps_availqty) as value
@@ -1929,7 +1929,7 @@ order by
 	},
 	{
 		Query: `
---Q12
+-- Q12
 select
 	l_shipmode,
 	sum(case
@@ -2062,7 +2062,7 @@ order by
 	},
 	{
 		Query: `
---Q13
+-- Q13
 select
 	c_count,
 	count(*) as custdist
@@ -2182,7 +2182,7 @@ order by
 	},
 	{
 		Query: `
---Q14
+-- Q14
 select
 	100.00 * sum(case
 		when p_type like 'PROMO%'
@@ -2258,7 +2258,7 @@ where
 	},
 	{
 		Query: `
---Q15
+-- Q15
 with revenue0 (supplier_no, total_revenue) as (
 	select
 		l_suppkey,
@@ -2468,7 +2468,7 @@ order by
 	},
 	{
 		Query: `
---Q16
+-- Q16
 select
 	p_brand,
 	p_type,
@@ -2627,7 +2627,7 @@ order by
 	},
 	{
 		Query: `
---Q17
+-- Q17
 select
 	sum(l_extendedprice) / 7.0 as avg_yearly
 from
@@ -2751,7 +2751,7 @@ where
 	},
 	{
 		Query: `
---Q18
+-- Q18
 select
 	c_name,
 	c_custkey,
@@ -2889,7 +2889,7 @@ order by
 	},
 	{
 		Query: `
---Q19
+-- Q19
 select
 	sum(l_extendedprice* (1 - l_discount)) as revenue
 from
@@ -3122,7 +3122,7 @@ where
 	},
 	{
 		Query: `
---Q20
+-- Q20
 select
 	s_name,
 	s_address
@@ -3349,7 +3349,7 @@ order by
 	},
 	{
 		Query: `
---Q21
+-- Q21
 select
 	s_name,
 	count(*) as numwait
@@ -3578,7 +3578,7 @@ order by
 	},
 	{
 		Query: `
---Q22
+-- Q22
 select
 	cntrycode,
 	count(*) as numcust,
