@@ -27,7 +27,7 @@ type AlterUser struct {
 	// User is the account to change, with an omitted host resolved to "%".
 	User     AuthenticatedUser
 	IfExists bool
-	// PasswordOnly is whether no authentication plugin or resource limits are set.
+	// PasswordOnly is true when this ALTER USER statement changes only the password.
 	PasswordOnly bool
 }
 
