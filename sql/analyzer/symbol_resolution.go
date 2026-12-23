@@ -23,7 +23,8 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/transform"
 )
 
-// pruneTables removes unneeded columns from *plan.ResolvedTable nodes
+// pruneTables removes unneeded columns from [*plan.ResolvedTable] and
+// [sql.ProjectedTableFunction] nodes.
 //
 // A preOrder walk constructs a new tree top-down. For every non-base
 // case node encountered:
@@ -35,7 +36,7 @@ import (
 //     and |unqualifiedStar| to values when we entered this node.
 //  5. Return the node with its children to the parent.
 //
-// The base case prunes a *plan.ResolvedTable of parent dependencies.
+// The base cases prune those nodes of parent dependencies.
 //
 // The dependencies considered are:
 //   - outerCols: columns used by filters or other expressions
@@ -90,6 +91,10 @@ func pruneTables(ctx *sql.Context, a *Analyzer, n sql.Node, s *plan.Scope, sel R
 		switch n := n.(type) {
 		case *plan.ResolvedTable:
 			return pruneTableCols(ctx, n, parentCols, parentStars, unqualifiedStar)
+		case *plan.TableAlias:
+			if ptf, ok := n.Child.(sql.ProjectedTableFunction); ok {
+				return pruneTableFuncCols(ctx, n, ptf, parentCols, parentStars, unqualifiedStar)
+			}
 		case *plan.JoinNode:
 			if n.JoinType().IsPhysical() || n.JoinType().IsUsing() || n.JoinType().IsSemi() {
 				return n, transform.SameTree, nil
@@ -105,7 +110,7 @@ func pruneTables(ctx *sql.Context, a *Analyzer, n sql.Node, s *plan.Scope, sel R
 				push(outerCols, outerStars, outerUnq)
 				push(aliasCols, aliasStars, false)
 			}
-		case *plan.Filter, *plan.Having, *plan.Distinct, *plan.GroupBy, *plan.Project, *plan.TableAlias,
+		case *plan.Filter, *plan.Having, *plan.Distinct, *plan.GroupBy, *plan.Project,
 			*plan.Window, *plan.Sort, *plan.Limit, *plan.RecursiveCte,
 			*plan.RecursiveTable, *plan.TopN, *plan.Offset:
 		default:
@@ -131,7 +136,10 @@ func pruneTables(ctx *sql.Context, a *Analyzer, n sql.Node, s *plan.Scope, sel R
 			// TODO don't push filters too low in join?
 			// join tables scoped left -> right, prune right -> left
 			c := children[i]
-			child, same, _ := pruneWalk(ctx, c)
+			child, same, err := pruneWalk(ctx, c)
+			if err != nil {
+				return nil, transform.SameTree, err
+			}
 			if !same {
 				if newChildren == nil {
 					newChildren = make([]sql.Node, len(children))
@@ -263,6 +271,47 @@ func pruneTableCols(
 	}
 	ret = ret.(plan.TableIdNode).WithColumns(newCols)
 
+	return ret, transform.NewTree, nil
+}
+
+// pruneTableFuncCols prunes |ptf| together with its alias |n|, which holds the
+// column IDs and names that parent nodes resolve against.
+func pruneTableFuncCols(
+	ctx *sql.Context,
+	n *plan.TableAlias,
+	ptf sql.ProjectedTableFunction,
+	parentCols map[tableCol]int,
+	parentStars map[string]struct{},
+	unqualifiedStar bool,
+) (sql.Node, transform.TreeIdentity, error) {
+	if _, selectStar := parentStars[strings.ToLower(n.Name())]; selectStar || unqualifiedStar {
+		return n, transform.SameTree, nil
+	}
+
+	sch := ptf.Schema(ctx)
+	ids := n.Columns().Ordered()
+	cols := make([]string, 0, len(sch))
+	aliasCols := make([]string, 0, len(sch))
+	var newCols sql.ColSet
+	for i, col := range n.Schema(ctx) {
+		if parentCols[newTableCol(n.Name(), col.Name)] > 0 {
+			cols = append(cols, sch[i].Name)
+			aliasCols = append(aliasCols, col.Name)
+			newCols.Add(ids[i])
+		}
+	}
+	if len(cols) == len(sch) {
+		return n, transform.SameTree, nil
+	}
+
+	newFunc, err := ptf.WithProjections(ctx, cols)
+	if err != nil {
+		return nil, transform.SameTree, err
+	}
+	ret, err := n.WithColumnNames(aliasCols).WithColumns(newCols).WithChildren(ctx, newFunc)
+	if err != nil {
+		return nil, transform.SameTree, err
+	}
 	return ret, transform.NewTree, nil
 }
 

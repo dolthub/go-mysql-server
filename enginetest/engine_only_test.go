@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +45,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
 	"github.com/dolthub/go-mysql-server/sql/rowexec"
+	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 	"github.com/dolthub/go-mysql-server/sql/variables"
 )
@@ -574,6 +576,98 @@ func TestTableFunctions(t *testing.T) {
 	for _, test := range queries.TableFunctionScriptTests {
 		enginetest.TestScriptWithEngine(t, engine, harness, test)
 	}
+
+	projectionTests := []struct {
+		name     string
+		query    string
+		wantRows []sql.Row
+		wantCols []string
+	}{
+		{
+			name:     "select list",
+			query:    "SELECT two FROM simple_table_function()",
+			wantRows: []sql.Row{{123}},
+			wantCols: []string{"two"},
+		},
+		{
+			name:     "table alias",
+			query:    "SELECT f.two FROM simple_table_function() AS f",
+			wantRows: []sql.Row{{123}},
+			wantCols: []string{"two"},
+		},
+		{
+			name:     "where",
+			query:    "SELECT 1 FROM simple_table_function() WHERE two = 123",
+			wantRows: []sql.Row{{1}},
+			wantCols: []string{"two"},
+		},
+		{
+			name:     "order by",
+			query:    "SELECT 1 FROM simple_table_function() ORDER BY two",
+			wantRows: []sql.Row{{1}},
+			wantCols: []string{"two"},
+		},
+		{
+			name:     "join condition",
+			query:    "SELECT t.i FROM table_func('i', 123) AS t JOIN simple_table_function() AS f ON t.i = f.two",
+			wantRows: []sql.Row{{123}},
+			wantCols: []string{"two"},
+		},
+		{
+			name:     "count star",
+			query:    "SELECT COUNT(*) FROM simple_table_function()",
+			wantRows: []sql.Row{{1}},
+			wantCols: []string{},
+		},
+		{
+			name:     "select star",
+			query:    "SELECT * FROM simple_table_function()",
+			wantRows: []sql.Row{{"foo", 123}},
+			wantCols: []string{"one", "two"},
+		},
+	}
+	for _, tt := range projectionTests {
+		t.Run("projection from "+tt.name, func(t *testing.T) {
+			ctx := enginetest.NewContext(harness)
+			enginetest.TestQueryWithContext(t, ctx, engine, harness, tt.query, tt.wantRows, nil, nil, nil)
+
+			node, err := engine.AnalyzeQuery(ctx, tt.query)
+			require.NoError(t, err)
+			gotCols := []string{}
+			transform.Inspect(node, func(n sql.Node) bool {
+				if f, ok := n.(SimpleTableFunction); ok {
+					for _, col := range f.Schema(ctx) {
+						gotCols = append(gotCols, col.Name)
+					}
+				}
+				return true
+			})
+			require.Equal(t, tt.wantCols, gotCols)
+		})
+	}
+
+	t.Run("projection from column list", func(t *testing.T) {
+		query := "SELECT f.y FROM simple_table_function() AS f"
+		stmt, err := sqlparser.Parse(query)
+		require.NoError(t, err)
+		// Only integrators with their own parser can produce a column list here.
+		tableFunc := stmt.(*sqlparser.Select).From[0].(*sqlparser.TableFuncExpr)
+		tableFunc.Columns = sqlparser.Columns{sqlparser.NewColIdent("x"), sqlparser.NewColIdent("y")}
+
+		ctx := enginetest.NewContext(harness)
+		node, err := engine.PrepareParsedQuery(ctx, query, query, stmt)
+		require.NoError(t, err)
+		node, err = engine.Analyzer.Analyze(ctx, node, nil, nil)
+		require.NoError(t, err)
+		transform.Inspect(node, func(n sql.Node) bool {
+			if alias, ok := n.(*plan.TableAlias); ok {
+				require.Len(t, alias.Schema(ctx), 1)
+				require.Equal(t, "y", alias.Schema(ctx)[0].Name)
+				require.Equal(t, "two", alias.Child.Schema(ctx)[0].Name)
+			}
+			return true
+		})
+	})
 }
 
 func TestExternalProcedures(t *testing.T) {
@@ -852,7 +946,7 @@ func TestRegex(t *testing.T) {
 	runtime.GC()
 }
 
-var _ sql.TableFunction = (*SimpleTableFunction)(nil)
+var _ sql.ProjectedTableFunction = (*SimpleTableFunction)(nil)
 var _ sql.CollationCoercible = (*SimpleTableFunction)(nil)
 var _ sql.ExecSourceRel = (*SimpleTableFunction)(nil)
 
@@ -862,6 +956,8 @@ type SimpleTableFunction struct {
 	returnedResults bool
 	id              sql.TableId
 	cols            sql.ColSet
+	// projections is nil until WithProjections is called.
+	projections []string
 }
 
 func (s SimpleTableFunction) WithId(id sql.TableId) plan.TableIdNode {
@@ -886,12 +982,18 @@ func (s SimpleTableFunction) NewInstance(_ *sql.Context, _ sql.Database, _ []sql
 	return SimpleTableFunction{}, nil
 }
 
+// WithProjections implements [sql.ProjectedTableFunction].
+func (s SimpleTableFunction) WithProjections(_ *sql.Context, colNames []string) (sql.TableFunction, error) {
+	s.projections = colNames
+	return s, nil
+}
+
 func (s SimpleTableFunction) RowIter(ctx *sql.Context, r sql.Row) (sql.RowIter, error) {
 	if s.returnedResults == true {
 		return nil, io.EOF
 	}
 	s.returnedResults = true
-	return &SimpleTableFunctionRowIter{}, nil
+	return &SimpleTableFunctionRowIter{sch: s.Schema(ctx)}, nil
 }
 
 func (s SimpleTableFunction) IsReadOnly() bool {
@@ -917,8 +1019,13 @@ func (s SimpleTableFunction) Schema(ctx *sql.Context) sql.Schema {
 			Type: types.Int64,
 		},
 	}
+	if s.projections == nil {
+		return schema
+	}
 
-	return schema
+	return slices.DeleteFunc(schema, func(col *sql.Column) bool {
+		return !slices.Contains(s.projections, col.Name)
+	})
 }
 
 func (s SimpleTableFunction) Children() []sql.Node {
@@ -961,6 +1068,7 @@ func (s SimpleTableFunction) Description() string {
 var _ sql.RowIter = (*SimpleTableFunctionRowIter)(nil)
 
 type SimpleTableFunctionRowIter struct {
+	sch             sql.Schema
 	returnedResults bool
 }
 
@@ -970,7 +1078,11 @@ func (itr *SimpleTableFunctionRowIter) Next(_ *sql.Context) (sql.Row, error) {
 	}
 
 	itr.returnedResults = true
-	return sql.Row{"foo", 123}, nil
+	row := make(sql.Row, len(itr.sch))
+	for i, col := range itr.sch {
+		row[i] = map[string]any{"one": "foo", "two": 123}[col.Name]
+	}
+	return row, nil
 }
 
 func (itr *SimpleTableFunctionRowIter) Close(_ *sql.Context) error {
