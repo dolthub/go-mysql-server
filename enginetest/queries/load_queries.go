@@ -25,6 +25,20 @@ import (
 
 var LoadDataScripts = []ScriptTest{
 	{
+		Name: "LOAD DATA fires insert triggers",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, val VARCHAR(255))",
+			"CREATE TABLE log (id INT)",
+			"CREATE TRIGGER tr_bi BEFORE INSERT ON t FOR EACH ROW SET NEW.id = NEW.id * 10",
+			"CREATE TRIGGER tr_ai AFTER INSERT ON t FOR EACH ROW INSERT INTO log VALUES (NEW.id)",
+			"LOAD DATA INFILE './testdata/loaddata_extra_fields.dat' INTO TABLE t FIELDS TERMINATED BY ',' (id, val)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{Query: "SELECT id FROM t ORDER BY id", Expected: []sql.Row{{10}, {20}, {30}}},
+			{Query: "SELECT id FROM log ORDER BY id", Expected: []sql.Row{{10}, {20}, {30}}},
+		},
+	},
+	{
 		Name: "LOAD DATA with unterminated enclosed field",
 		SetUpScript: []string{
 			"CREATE TABLE t_unterminated (val VARCHAR(255))",

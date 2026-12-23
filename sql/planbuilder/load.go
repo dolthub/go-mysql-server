@@ -27,6 +27,7 @@ import (
 )
 
 func (b *Builder) buildLoad(inScope *scope, d *ast.Load) (outScope *scope) {
+	b.qFlags.Set(sql.QFlagInsert)
 	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, d.Auth); err != nil && b.authEnabled {
 		b.handleErr(err)
 	}
