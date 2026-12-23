@@ -1760,4 +1760,34 @@ var JsonScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12841
+		Name: "JSON_OVERLAPS and JSON_CONTAINS on documents built from integers",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, n INT, s SMALLINT UNSIGNED, f FLOAT);",
+			"INSERT INTO t VALUES (1, 1, 2, 1.5);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_OVERLAPS(JSON_ARRAY(n), '[1]'), JSON_OVERLAPS('[1]', '[1]') FROM t;`,
+				Expected: []sql.Row{{true, true}},
+			},
+			{
+				Query:    `SELECT JSON_OVERLAPS(JSON_OBJECT('a', n), '{"a": 1}'), JSON_OVERLAPS(JSON_ARRAY(s), '2'), JSON_OVERLAPS(JSON_ARRAY(f), '[1.5]') FROM t;`,
+				Expected: []sql.Row{{true, true, true}},
+			},
+			{
+				Query:    `SELECT JSON_OVERLAPS(JSON_ARRAY(n), '[2]') FROM t;`,
+				Expected: []sql.Row{{false}},
+			},
+			{
+				Query:    `SELECT JSON_CONTAINS(JSON_OBJECT('a', n), '{"a": 1}'), JSON_CONTAINS(JSON_ARRAY(n, s), '[2]'), JSON_CONTAINS(JSON_ARRAY(f), '1.5') FROM t;`,
+				Expected: []sql.Row{{true, true, true}},
+			},
+			{
+				Query:    `SELECT JSON_CONTAINS(JSON_OBJECT('a', n), '{"a": 2}') FROM t;`,
+				Expected: []sql.Row{{false}},
+			},
+		},
+	},
 }
