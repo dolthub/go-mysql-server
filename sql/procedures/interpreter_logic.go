@@ -426,7 +426,7 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 					continue
 				}
 
-				defaultVal, defaultType, err := evalRoutineExprWithType(ctx, runner, stack, vars.VarType.Default, asOf)
+				defaultVal, defaultType, err := evalRoutineExpr(ctx, runner, stack, vars.VarType.Default, asOf)
 				if err != nil {
 					return 0, nil, nil, nil, err
 				}
@@ -634,13 +634,12 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 			return 0, nil, nil, nil, err
 		}
 
-		setVal := row[0]
-		if len(setSchema) > 0 && setVal != nil {
-			var cErr error
-			setVal, cErr = convertStoredProcTarget(ctx, stack, operation.Target, setVal, setSchema[0].Type)
-			if cErr != nil {
-				return 0, nil, nil, nil, cErr
-			}
+		if len(setSchema) == 0 {
+			return 0, nil, nil, nil, fmt.Errorf("expected non-empty schema evaluating SET expression")
+		}
+		setVal, cErr := convertStoredProcTarget(ctx, stack, operation.Target, row[0], setSchema[0].Type)
+		if cErr != nil {
+			return 0, nil, nil, nil, cErr
 		}
 
 		err = stack.SetVariable(operation.Target, setVal)
@@ -1094,7 +1093,7 @@ func CallFunction(
 	})
 }
 
-func evalRoutineExprWithType(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, expr ast.Expr, asOf *ast.AsOf) (any, sql.Type, error) {
+func evalRoutineExpr(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, expr ast.Expr, asOf *ast.AsOf) (any, sql.Type, error) {
 	sel := &ast.Select{
 		SelectExprs: ast.SelectExprs{&ast.AliasedExpr{Expr: expr}},
 	}
@@ -1122,11 +1121,10 @@ func evalRoutineExprWithType(ctx *sql.Context, runner sql.StatementRunner, stack
 		return nil, nil, nil
 	}
 
-	var typ sql.Type
-	if len(sch) > 0 {
-		typ = sch[0].Type
+	if len(sch) == 0 {
+		return nil, nil, fmt.Errorf("expected non-empty schema evaluating routine expression")
 	}
-	return row[0], typ, nil
+	return row[0], sch[0].Type, nil
 }
 
 func isResultSetStatement(stmt ast.Statement) bool {
@@ -1268,11 +1266,10 @@ func evalReturnOp(ctx *sql.Context, runner sql.StatementRunner, stack *Interpret
 		return nil, nil
 	}
 
-	var srcType sql.Type
-	if len(sch) > 0 {
-		srcType = sch[0].Type
+	if len(sch) == 0 {
+		return nil, fmt.Errorf("expected non-empty schema evaluating return expression")
 	}
-	converted, _, err := types.TypeAwareConversion(ctx, row[0], srcType, returnType)
+	converted, _, err := types.TypeAwareConversion(ctx, row[0], sch[0].Type, returnType)
 	if err != nil {
 		return nil, err
 	}

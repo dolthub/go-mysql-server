@@ -90,7 +90,7 @@ func (e *ColumnDefaultValue) Eval(ctx *Context, r Row) (interface{}, error) {
 		return val, nil
 	}
 
-	val = e.formatTemporalForStringTarget(ctx, val)
+	val = e.stringifyTemporalDefault(ctx, val)
 
 	var inRange ConvertInRange
 	switch outType := e.OutType.(type) {
@@ -137,7 +137,9 @@ func (e *ColumnDefaultValue) Eval(ctx *Context, r Row) (interface{}, error) {
 	return val, nil
 }
 
-func (e *ColumnDefaultValue) formatTemporalForStringTarget(ctx *Context, val any) any {
+// stringifyTemporalDefault formats temporal default values for string/ENUM/SET columns
+// before OutType.Convert runs, since package sql cannot import sql/types.TypeAwareConversion.
+func (e *ColumnDefaultValue) stringifyTemporalDefault(ctx *Context, val any) any {
 	if val == nil || e.Expr == nil || e.OutType == nil {
 		return val
 	}
@@ -318,7 +320,7 @@ func (e *ColumnDefaultValue) CheckType(ctx *Context) error {
 		if val == nil && !e.ReturnNil {
 			return ErrIncompatibleDefaultType.New()
 		}
-		val = e.formatTemporalForStringTarget(ctx, val)
+		val = e.stringifyTemporalDefault(ctx, val)
 		var inRange ConvertInRange
 		if roundType, isRoundType := e.OutType.(RoundingNumberType); isRoundType {
 			val, inRange, err = roundType.ConvertRound(ctx, val)
