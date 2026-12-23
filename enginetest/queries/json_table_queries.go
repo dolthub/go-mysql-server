@@ -694,6 +694,26 @@ var JSONTableScriptTests = []ScriptTest{
 				},
 			},
 			{
+				// https://github.com/dolthub/dolt/issues/13080
+				Query: "SELECT * FROM JSON_TABLE('{\"n\": []}', '$' COLUMNS (NESTED PATH '$.n' COLUMNS (c JSON PATH '$.b'))) AS jt;",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT * FROM JSON_TABLE('{\"n\": []}', '$' COLUMNS (NESTED PATH '$.n[*]' COLUMNS (c JSON PATH '$.b'))) AS jt;",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT * FROM JSON_TABLE('[{\"a\": 1, \"n\": []}, {\"a\": 2, \"n\": [5]}]', '$[*]' COLUMNS (a INT PATH '$.a', NESTED PATH '$.n' COLUMNS (c JSON PATH '$.b'))) AS jt;",
+				Expected: []sql.Row{
+					{1, nil},
+					{2, nil},
+				},
+			},
+			{
 				Query: "SELECT * FROM JSON_TABLE('[{\"a\":1, \"b\":[{}]}]', '$[*]' COLUMNS (a INT PATH '$.a', NESTED PATH '$.b[*]' COLUMNS (v VARCHAR(10) PATH '$.x' DEFAULT '\"missing\"' ON EMPTY))) as t;",
 				Expected: []sql.Row{
 					{1, "missing"},
