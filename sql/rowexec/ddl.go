@@ -570,7 +570,7 @@ func (b *BaseBuilder) buildAlterDefaultDrop(ctx *sql.Context, n *plan.AlterDefau
 	}
 
 	if col.Generated != nil {
-		return rowIterWithOkResultWithZeroRowsAffected(), nil
+		return nil, fmt.Errorf("unexpected ALTER COLUMN DROP DEFAULT on generated column %s", col.Name)
 	}
 
 	newCol := col.Copy()

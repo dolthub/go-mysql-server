@@ -3100,6 +3100,18 @@ SELECT n, n FROM seq`,
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
+				Query:    "ALTER TABLE m MODIFY COLUMN b INT AS (a + 1) STORED, ALTER COLUMN b DROP DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "INSERT INTO m (a) VALUES (10);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT * FROM m;",
+				Expected: []sql.Row{{10, 11}},
+			},
+			{
 				Query:    "INSERT INTO t (b0) VALUES (2);",
 				Expected: []sql.Row{{types.NewOkResult(1)}},
 			},
