@@ -135,7 +135,7 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 	case ast.AuthType_ALTER_USER:
 		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{Database: "mysql"}, sql.PrivilegeType_Update)) ||
 			state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{}, sql.PrivilegeType_CreateUser)) ||
-			state.user.User == auth.TargetNames[0]
+			h.changesOwnPassword(ctx, auth)
 	case ast.AuthType_BINLOG:
 		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{}, sql.PrivilegeType_Super)) ||
 			state.db.UserHasPrivileges(ctx, sql.NewDynamicPrivilegedOperation(plan.DynamicPrivilege_BinlogAdmin)) ||
@@ -435,6 +435,23 @@ func (h defaultAuthorizationHandler) call(ctx *sql.Context, state defaultAuthori
 		IsProcedure: true,
 	}
 	return state.db.RoutineAdminCheck(ctx, sql.NewPrivilegedOperation(subject, sql.PrivilegeType_Execute)), nil
+}
+
+// changesOwnPassword reports whether the ALTER USER statement in |auth| only
+// changes the password of the account that the session authenticated as.
+//
+// A nonanonymous account [needs no privileges] for that change. The host is
+// compared exactly, as [mysql_db.UserPrimaryKey] is case-sensitive.
+//
+// [needs no privileges]: https://dev.mysql.com/doc/refman/8.4/en/alter-user.html
+func (h defaultAuthorizationHandler) changesOwnPassword(ctx *sql.Context, auth ast.AuthInformation) bool {
+	alterUser, ok := auth.Extra.(*plan.AlterUser)
+	if !ok || !alterUser.PasswordOnly {
+		return false
+	}
+	account := alterUser.User.UserName
+	client := ctx.Session.Client()
+	return account.Name != "" && account.Name == client.User && account.Host == client.Address
 }
 
 // grantAndRevoke handles the GRANT and REVOKE types.

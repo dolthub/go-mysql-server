@@ -599,6 +599,7 @@ func (b *BaseBuilder) buildDropView(ctx *sql.Context, n *plan.DropView, row sql.
 	return rowIterWithOkResultWithZeroRowsAffected(), nil
 }
 
+// buildAlterUser stores the new credentials of the account that |a| names.
 func (b *BaseBuilder) buildAlterUser(ctx *sql.Context, a *plan.AlterUser, _ sql.Row) (sql.RowIter, error) {
 	mysqlDb, ok := a.MySQLDb.(*mysql_db.MySQLDb)
 	if !ok {
@@ -608,11 +609,6 @@ func (b *BaseBuilder) buildAlterUser(ctx *sql.Context, a *plan.AlterUser, _ sql.
 	defer editor.Close()
 
 	user := a.User
-	// replace empty host with any host
-	if user.UserName.Host == "" {
-		user.UserName.Host = "%"
-	}
-
 	userPk := mysql_db.UserPrimaryKey{
 		Host: user.UserName.Host,
 		User: user.UserName.Name,
@@ -669,11 +665,6 @@ func (b *BaseBuilder) buildCreateUser(ctx *sql.Context, n *plan.CreateUser, _ sq
 	defer editor.Close()
 
 	for _, user := range n.Users {
-		// replace empty host with any host
-		if user.UserName.Host == "" {
-			user.UserName.Host = "%"
-		}
-
 		userPk := mysql_db.UserPrimaryKey{
 			Host: user.UserName.Host,
 			User: user.UserName.Name,

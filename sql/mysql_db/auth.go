@@ -133,18 +133,13 @@ func (n noopCachingStorage) UserEntryWithCacheHash(conn *mysql.Conn, _ []byte, u
 		rd := db.Reader()
 		defer rd.Close()
 
-		userEntry := db.GetUser(rd, user, host, false)
-		if userEntry == nil || userEntry.Locked {
-			return nil, mysql.AuthRejected, newAccessDeniedError(user)
-		}
-
-		// validate any extra connection security requirements, such as SSL or a client cert
-		if err = validateConnectionSecurity(userEntry, conn); err != nil {
+		userEntry, err := db.lookupAccount(rd, conn, user, host)
+		if err != nil {
 			return nil, mysql.AuthRejected, err
 		}
 
 		if userEntry.AuthString == "" {
-			return sql.MysqlConnectionUser{User: user, Host: host}, mysql.AuthAccepted, nil
+			return sql.MysqlConnectionUser{User: userEntry.User, Host: userEntry.Host}, mysql.AuthAccepted, nil
 		} else {
 			return nil, mysql.AuthRejected, nil
 		}
@@ -190,13 +185,8 @@ func (s sha2PlainTextStorage) UserEntryWithPassword(conn *mysql.Conn, user strin
 	rd := db.Reader()
 	defer rd.Close()
 
-	userEntry := db.GetUser(rd, user, host, false)
-	if userEntry == nil || userEntry.Locked {
-		return nil, newAccessDeniedError(user)
-	}
-
-	// validate any extra connection security requirements, such as SSL or a client cert
-	if err = validateConnectionSecurity(userEntry, conn); err != nil {
+	userEntry, err := db.lookupAccount(rd, conn, user, host)
+	if err != nil {
 		return nil, err
 	}
 
@@ -251,18 +241,16 @@ func (f extendedAuthPlainTextStorage) UserEntryWithPassword(conn *mysql.Conn, us
 		return nil, err
 	}
 
-	connUser := sql.MysqlConnectionUser{User: user, Host: host}
 	if !db.Enabled() {
-		return connUser, nil
+		return sql.MysqlConnectionUser{User: user, Host: host}, nil
 	}
 
 	rd := db.Reader()
 	defer rd.Close()
 
-	userEntry := db.GetUser(rd, user, host, false)
-	if userEntry == nil {
-		return nil, mysql.NewSQLError(mysql.ERAccessDeniedError, mysql.SSAccessDeniedError,
-			"Access denied for user '%v': no known user", user)
+	userEntry, err := db.lookupAccount(rd, conn, user, host)
+	if err != nil {
+		return nil, err
 	}
 
 	authPluginName := userEntry.Plugin
@@ -285,7 +273,7 @@ func (f extendedAuthPlainTextStorage) UserEntryWithPassword(conn *mysql.Conn, us
 	if !authed {
 		return nil, newAccessDeniedError(user)
 	}
-	return connUser, nil
+	return sql.MysqlConnectionUser{User: userEntry.User, Host: userEntry.Host}, nil
 }
 
 // extendedAuthUserValidator implements the mysql.UserValidator interface and plugs into the MySQL clear password
@@ -353,13 +341,8 @@ func (nphs *nativePasswordHashStorage) UserEntryWithHash(conn *mysql.Conn, salt 
 		return sql.MysqlConnectionUser{User: user, Host: host}, nil
 	}
 
-	userEntry := db.GetUser(rd, user, host, false)
-	if userEntry == nil || userEntry.Locked {
-		return nil, newAccessDeniedError(user)
-	}
-
-	// validate any extra connection security requirements, such as SSL or a client cert
-	if err = validateConnectionSecurity(userEntry, conn); err != nil {
+	userEntry, err := db.lookupAccount(rd, conn, user, host)
+	if err != nil {
 		return nil, err
 	}
 
@@ -374,6 +357,24 @@ func (nphs *nativePasswordHashStorage) UserEntryWithHash(conn *mysql.Conn, salt 
 	}
 
 	return sql.MysqlConnectionUser{User: userEntry.User, Host: userEntry.Host}, nil
+}
+
+// lookupAccount returns the account that |user| at |host| authenticates as.
+//
+// It returns an access denied error if no account matches, if the account
+// [is locked], or if |conn| does not meet the [REQUIRE] options of the account.
+//
+// [is locked]: https://dev.mysql.com/doc/refman/8.4/en/account-locking.html
+// [REQUIRE]: https://dev.mysql.com/doc/refman/8.4/en/create-user.html
+func (db *MySQLDb) lookupAccount(rd *Reader, conn *mysql.Conn, user string, host string) (*User, error) {
+	account := db.GetUser(rd, user, host, false)
+	if account == nil || account.Locked {
+		return nil, newAccessDeniedError(user)
+	}
+	if err := validateConnectionSecurity(account, conn); err != nil {
+		return nil, err
+	}
+	return account, nil
 }
 
 // validateConnectionSecurity examines the security properties of |conn| (e.g. TLS,
