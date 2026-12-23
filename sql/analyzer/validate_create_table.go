@@ -78,8 +78,9 @@ func validateCreateTable(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.
 		return nil, transform.SameTree, err
 	}
 
-	if len(nonPriorGeneratedColumnRefs(ctx, sch)) > 0 {
-		return nil, transform.SameTree, sql.ErrGeneratedColumnNonPrior.New()
+	err = validateGeneratedColumnOrder(ctx, sch)
+	if err != nil {
+		return nil, transform.SameTree, err
 	}
 
 	return n, transform.SameTree, nil
@@ -241,24 +242,13 @@ func resolveAlterColumn(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 
 	addedColumn := false
 
-	// The columns as the statement leaves them, in order. A table may already hold references that are rejected here,
-	// if it was created before they were checked, so only a statement that adds one is an error.
+	// The columns as the statement leaves them, in order.
 	columns := sch.Copy()
-	oldRefs := nonPriorGeneratedColumnRefs(ctx, columns)
 
 	// Need a TransformUp here because multiple of these statement types can be nested under a Block node.
 	// It doesn't look it, but this is actually an iterative loop over all the independent clauses in an ALTER statement
 	n, same, err := transform.Node(ctx, n, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
 		columns = applyColumnClause(ctx, columns, n)
-		switch nn := n.(type) {
-		case *plan.RenameColumn:
-			// renaming a column adds no references
-			oldRefs = renameGeneratedColumnRefs(oldRefs, nn.ColumnName, nn.NewColumnName)
-		case *plan.DropColumn:
-			dropGeneratedColumnRefs(oldRefs, nn.Column)
-		case *plan.AlterDefaultDrop:
-			dropGeneratedColumnReadRefs(oldRefs, nn.ColumnName)
-		}
 
 		switch nn := n.(type) {
 		case *plan.ModifyColumn:
@@ -360,10 +350,9 @@ func resolveAlterColumn(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 		return nil, transform.SameTree, err
 	}
 
-	for ref := range nonPriorGeneratedColumnRefs(ctx, columns) {
-		if _, ok := oldRefs[ref]; !ok {
-			return nil, transform.SameTree, sql.ErrGeneratedColumnNonPrior.New()
-		}
+	err = validateGeneratedColumnOrder(ctx, columns)
+	if err != nil {
+		return nil, transform.SameTree, err
 	}
 
 	if validator != nil {

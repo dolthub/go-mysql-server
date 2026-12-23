@@ -24,22 +24,16 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/transform"
 )
 
-// generatedColumnRef is a reference from the generated column |reader| to the column |read|, both in lower case.
-type generatedColumnRef struct {
-	reader string
-	read   string
-}
-
-// nonPriorGeneratedColumnRefs returns the references in |sch| that MySQL rejects. A generated column may only read a
-// generated column, or a column with an expression default, that is defined before it.
-func nonPriorGeneratedColumnRefs(ctx *sql.Context, sch sql.Schema) map[generatedColumnRef]struct{} {
-	refs := make(map[generatedColumnRef]struct{})
+// validateGeneratedColumnOrder returns an error if any generated column in |sch| reads itself, or reads a generated
+// column or a column with an expression default that is defined after it.
+func validateGeneratedColumnOrder(ctx *sql.Context, sch sql.Schema) error {
 	for i, col := range sch {
 		// Hidden columns back functional indexes, and users can't order them.
 		if col.Generated == nil || col.Generated.Expr == nil || col.HiddenSystem || sql.IsHiddenSystemColumn(col.Name) {
 			continue
 		}
 
+		var err error
 		sql.Inspect(ctx, col.Generated.Expr, func(ctx *sql.Context, e sql.Expression) bool {
 			var name string
 			switch field := e.(type) {
@@ -53,14 +47,18 @@ func nonPriorGeneratedColumnRefs(ctx *sql.Context, sch sql.Schema) map[generated
 
 			j := sch.IndexOfColName(name)
 			if j >= i && (sch[j].Generated != nil || (sch[j].Default != nil && sch[j].Default.IsParenthesized())) {
-				refs[generatedColumnRef{reader: strings.ToLower(col.Name), read: strings.ToLower(name)}] = struct{}{}
+				err = sql.ErrGeneratedColumnNonPrior.New()
+				return false
 			}
 
 			return true
 		})
+		if err != nil {
+			return err
+		}
 	}
 
-	return refs
+	return nil
 }
 
 // columnRename returns the old and new names of the column that the ALTER TABLE clause |n| renames, if it renames one.
@@ -73,42 +71,6 @@ func columnRename(n sql.Node) (from, to string, ok bool) {
 	}
 
 	return "", "", false
-}
-
-// renameGeneratedColumnRefs returns |refs| as they are named after the column |from| is renamed to |to|.
-func renameGeneratedColumnRefs(refs map[generatedColumnRef]struct{}, from, to string) map[generatedColumnRef]struct{} {
-	rename := func(name string) string {
-		if strings.EqualFold(name, from) {
-			return strings.ToLower(to)
-		}
-
-		return name
-	}
-
-	renamed := make(map[generatedColumnRef]struct{}, len(refs))
-	for ref := range refs {
-		renamed[generatedColumnRef{reader: rename(ref.reader), read: rename(ref.read)}] = struct{}{}
-	}
-
-	return renamed
-}
-
-// dropGeneratedColumnRefs removes any references in |refs| where |colName| is either the reader or the read column.
-func dropGeneratedColumnRefs(refs map[generatedColumnRef]struct{}, colName string) {
-	for ref := range refs {
-		if strings.EqualFold(ref.reader, colName) || strings.EqualFold(ref.read, colName) {
-			delete(refs, ref)
-		}
-	}
-}
-
-// dropGeneratedColumnReadRefs removes any references in |refs| where |colName| is the read column.
-func dropGeneratedColumnReadRefs(refs map[generatedColumnRef]struct{}, colName string) {
-	for ref := range refs {
-		if strings.EqualFold(ref.read, colName) {
-			delete(refs, ref)
-		}
-	}
 }
 
 // applyColumnClause returns the columns of a table after the ALTER TABLE clause |n|, in their new order. It leaves
