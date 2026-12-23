@@ -23,7 +23,8 @@ import (
 // ExpressionsScriptTests contains self-contained expressions script tests.
 var ExpressionsScriptTests = []ScriptTest{
 	{
-		// MySQL starts a comment at "--" only when whitespace or a control character follows it.
+		// MySQL starts a comment at "--" only when whitespace or a control character follows it:
+		// https://dev.mysql.com/doc/refman/8.4/en/ansi-diff-comments.html
 		Name:    "-- starts a comment only before whitespace",
 		Dialect: "mysql",
 		SetUpScript: []string{
