@@ -896,8 +896,9 @@ var QueryTests = []QueryTest{
 		Expected: []sql.Row{{1}},
 	},
 	{
-		Query:    "select coalesce(1, 0.0);",
-		Expected: []sql.Row{{"1"}},
+		Query:           "select coalesce(1, 0.0);",
+		ExpectedColumns: sql.Schema{{Name: "coalesce(1, 0.0)", Type: types.MustCreateColumnDecimalType(4, 1)}},
+		Expected:        []sql.Row{{"1.0"}},
 	},
 	{
 		Query:    "select coalesce(1, '0');",
@@ -8419,7 +8420,7 @@ SELECT * FROM my_cte;`,
 	{
 		Query:           `SELECT SUM(0) * -1`,
 		ExpectedColumns: sql.Schema{{Name: "SUM(0) * -1", Type: types.MustCreateColumnDecimalType(25, 0)}},
-		Expected:        []sql.Row{{"-0"}},
+		Expected:        []sql.Row{{"0"}},
 	},
 
 	{

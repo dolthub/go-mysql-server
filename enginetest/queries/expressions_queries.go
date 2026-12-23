@@ -42,6 +42,12 @@ var ExpressionsScriptTests = []ScriptTest{
 					{"coalesce(NULL, 1)", "int"},
 				},
 			},
+			{
+				// The result type holds the digits of every argument, not just the first and last.
+				Query:           "select coalesce(NULL, 1000000, 1.5), coalesce(NULL, 1.5, 123.456), coalesce(NULL, 18446744073709551615, 1.5)",
+				ExpectedColumns: sql.Schema{{Name: "coalesce(NULL, 1000000, 1.5)", Type: types.MustCreateColumnDecimalType(11, 1)}, {Name: "coalesce(NULL, 1.5, 123.456)", Type: types.MustCreateColumnDecimalType(6, 3)}, {Name: "coalesce(NULL, 18446744073709551615, 1.5)", Type: types.MustCreateColumnDecimalType(21, 1)}},
+				Expected:        []sql.Row{{"1000000.0", "1.500", "18446744073709551615.0"}},
+			},
 		},
 	},
 	{

@@ -135,6 +135,12 @@ func IsNumber(t sql.Type) bool {
 	}
 }
 
+// IsColumnDecimal returns whether |t| is a DECIMAL type whose values are rounded to its scale, as a column's are.
+func IsColumnDecimal(t sql.Type) bool {
+	dt, ok := t.(DecimalType_)
+	return ok && dt.definesColumn
+}
+
 // IsExactNumber returns whether |t| is a number type whose values are stored exactly: an integer, DECIMAL, BIT or
 // YEAR type, but not FLOAT or DOUBLE.
 func IsExactNumber(t sql.Type) bool {

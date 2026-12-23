@@ -94,6 +94,42 @@ var AggregationScriptTests = []ScriptTest{
 					{4, "2", "1.0000", "-0.001", "-0.0010000"},
 				},
 			},
+			{
+				// MySQL has no negative zero.
+				Query:           "SELECT 0 * -SUM(63), -SUM(0), 0 * -1.5",
+				ExpectedColumns: sql.Schema{{Name: "0 * -SUM(63)", Type: types.MustCreateColumnDecimalType(25, 0)}, {Name: "-SUM(0)", Type: types.MustCreateColumnDecimalType(23, 0)}, {Name: "0 * -1.5", Type: types.MustCreateDecimalType(2, 1)}},
+				Expected:        []sql.Row{{"0", "0", "0.0"}},
+			},
+			{
+				// Decimal arithmetic has MySQL's result digits, so that every result fits its type.
+				Query:    "CREATE TABLE ar SELECT d + d AS a, d - i AS s, d * d AS m, b * d AS bm FROM sa WHERE id = 1",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query: "SHOW CREATE TABLE ar",
+				Expected: []sql.Row{
+					{"ar", "CREATE TABLE `ar` (\n" +
+						"  `a` decimal(11,3),\n" +
+						"  `s` decimal(14,3),\n" +
+						"  `m` decimal(20,6),\n" +
+						"  `bm` decimal(29,3)\n" +
+						") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"},
+				},
+			},
+			{
+				Query:    "SELECT * FROM ar",
+				Expected: []sql.Row{{"2.250", "-3.875", "1.265625", "10133099161583617.125"}},
+			},
+			{
+				Query:           "SELECT SUM(i) * 16, COALESCE(16 * AVG(-93), 36) FROM sa WHERE id = 1",
+				ExpectedColumns: sql.Schema{{Name: "SUM(i) * 16", Type: types.MustCreateColumnDecimalType(35, 0)}, {Name: "COALESCE(16 * AVG(-93), 36)", Type: types.MustCreateColumnDecimalType(10, 4)}},
+				Expected:        []sql.Row{{"80", "-1488.0000"}},
+			},
+			{
+				Query:           "SELECT COALESCE(85 * AVG(39), 1000000), COALESCE(NULL, 1000000, AVG(39))",
+				ExpectedColumns: sql.Schema{{Name: "COALESCE(85 * AVG(39), 1000000)", Type: types.MustCreateColumnDecimalType(15, 4)}, {Name: "COALESCE(NULL, 1000000, AVG(39))", Type: types.MustCreateColumnDecimalType(15, 4)}},
+				Expected:        []sql.Row{{"3315.0000", "1000000.0000"}},
+			},
 		},
 	},
 	{
