@@ -370,7 +370,7 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 				rSpp = &sql.StoredProcParam{Type: procParam.Type}
 				rSpp = b.ctx.Session.NewStoredProcParam(procParam.Name, rSpp)
 			}
-			if col, isCol := param.(*ast.ColName); isCol {
+			if col, isCol := param.(*ast.ColName); isCol && col.Qualifier.IsEmpty() {
 				colName := col.Name.String()
 				if spp := b.ctx.Session.GetStoredProcParam(colName); spp != nil {
 					iv := &procedures.InterpreterVariable{

@@ -24,6 +24,22 @@ import (
 
 var TriggerTests = []ScriptTest{
 	{
+		Name: "procedure output parameters assign NEW columns",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int, b int, c int generated always as (a + b) stored)",
+			"create procedure setx(out x int) set x = 99",
+			"create procedure incx(inout x int) set x = x + 1",
+			"create trigger tr before insert on t for each row call setx(new.a)",
+			"create trigger tr2 before update on t for each row begin call incx(new.b); set new.a = new.b; end",
+		},
+		Assertions: []ScriptTestAssertion{
+			{Query: "insert into t (id, a, b) values (1, 5, 10)", Expected: []sql.Row{{types.NewOkResult(1)}}},
+			{Query: "select a, b, c from t", Expected: []sql.Row{{99, 10, 109}}},
+			{Query: "update t set b = 20", Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}}},
+			{Query: "select a, b, c from t", Expected: []sql.Row{{21, 21, 42}}},
+		},
+	},
+	{
 		Name: "before update join trigger recomputes generated columns",
 		SetUpScript: []string{
 			"create table t (id int primary key, a int, c int generated always as (a * 2) stored, index (c))",

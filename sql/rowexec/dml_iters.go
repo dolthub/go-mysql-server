@@ -272,6 +272,12 @@ func (t *triggerIter) Next(ctx *sql.Context) (row sql.Row, returnErr error) {
 		return childRow, nil
 	}
 
+	// A procedure's OUT and INOUT parameters can assign to NEW columns in place.
+	// Give the trigger its own copy of the row before running its body.
+	if t.triggerTime == plan.BeforeTrigger {
+		childRow = childRow.Copy()
+	}
+
 	// Wrap the execution logic with the current child row before executing it.
 	logic, _, err := transform.NodeWithCtx(ctx, t.executionLogic, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, childRow))
 	if err != nil {

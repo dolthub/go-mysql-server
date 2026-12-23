@@ -105,6 +105,9 @@ func validateCreateTrigger(ctx *sql.Context, a *Analyzer, node sql.Node, scope *
 		return true
 	})
 
+	if err == nil {
+		err = validateTriggerCallAssignments(ctx, ct, ct.Body)
+	}
 	if err != nil {
 		return nil, transform.SameTree, err
 	}
@@ -133,6 +136,32 @@ func validateCreateTrigger(ctx *sql.Context, a *Analyzer, node sql.Node, scope *
 		return nil, transform.SameTree, err
 	}
 	return node, transform.NewTree, nil
+}
+
+// validateTriggerCallAssignments enforces the same OLD and NEW assignment
+// restrictions for procedure output arguments as for SET statements.
+func validateTriggerCallAssignments(ctx *sql.Context, trigger *plan.CreateTrigger, body sql.Node) error {
+	var err error
+	transform.InspectWithOpaque(ctx, body, func(ctx *sql.Context, n sql.Node) bool {
+		call, ok := n.(*plan.Call)
+		if !ok || call.Procedure == nil || len(call.Params) != len(call.Procedure.Params) {
+			return true
+		}
+		for i, param := range call.Procedure.Params {
+			if param.Direction == plan.ProcedureParamDirection_In {
+				continue
+			}
+			if col, ok := call.Params[i].(column); ok {
+				if strings.EqualFold(col.Table(), "old") {
+					err = sql.ErrInvalidUpdateOfOldRow.New()
+				} else if trigger.TriggerTime == sqlparser.AfterStr && strings.EqualFold(col.Table(), "new") {
+					err = sql.ErrInvalidUpdateInAfterTrigger.New()
+				}
+			}
+		}
+		return err == nil
+	})
+	return err
 }
 
 func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope, sel RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
@@ -354,6 +383,10 @@ func applyTrigger(ctx *sql.Context, a *Analyzer, originalNode, n sql.Node, scope
 
 	triggerLogic, err := getTriggerLogic(ctx, a, originalNode, scope, trigger, qFlags)
 	if err != nil {
+		return nil, transform.SameTree, err
+	}
+
+	if err := validateTriggerCallAssignments(ctx, trigger, triggerLogic); err != nil {
 		return nil, transform.SameTree, err
 	}
 

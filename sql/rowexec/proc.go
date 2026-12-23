@@ -226,6 +226,9 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 		if err != nil {
 			return nil, err
 		}
+		if field, ok := paramExpr.(*expression.GetField); ok && strings.EqualFold(field.Table(), "new") && param.Direction == plan.ProcedureParamDirection_Out {
+			paramVal = nil
+		}
 		paramVal, _, err = param.Type.Convert(ctx, paramVal)
 		if err != nil {
 			return nil, err
@@ -265,6 +268,14 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 				val = nil
 			}
 			err = ctx.SetUserVariable(ctx, p.Name, val, spp.Type)
+		case *expression.GetField:
+			if strings.EqualFold(p.Table(), "new") {
+				val, _, conversionErr := p.Type(ctx).Convert(ctx, spp.Value)
+				if conversionErr != nil {
+					return nil, conversionErr
+				}
+				row[p.Index()] = val
+			}
 		case *expression.SystemVar:
 			err = fmt.Errorf("unable to set `%s` as it is a system variable", p.Name)
 		}
