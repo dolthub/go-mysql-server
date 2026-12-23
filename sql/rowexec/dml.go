@@ -499,21 +499,27 @@ func (b *BaseBuilder) buildTriggerExecutor(ctx *sql.Context, n *plan.TriggerExec
 		return nil, err
 	}
 
-	var onDupRowSize int
+	var onDupRowSize, replaceRowSize int
 	if n.TriggerEvent == plan.InsertTrigger && n.TriggerTime == plan.AfterTrigger {
+		// The first insert found is the one that fires the trigger. The bodies of other triggers on the same table come
+		// after it and can have inserts of their own.
+		var insert *plan.InsertInto
 		transform.Inspect(n.Left(), func(node sql.Node) bool {
-			if insert, ok := node.(*plan.InsertInto); ok {
-				if insert.OnDup != nil {
-					onDupRowSize = len(insert.Destination.Schema(ctx))
-				}
-				return false
+			if insert == nil {
+				insert, _ = node.(*plan.InsertInto)
 			}
-			return onDupRowSize == 0
+			return insert == nil
 		})
+		if insert != nil && insert.IsReplace {
+			replaceRowSize = len(insert.Destination.Schema(ctx))
+		} else if insert != nil && insert.OnDup != nil {
+			onDupRowSize = len(insert.Destination.Schema(ctx))
+		}
 	}
 	return &triggerIter{
 		child:            childIter,
 		onDupRowSize:     onDupRowSize,
+		replaceRowSize:   replaceRowSize,
 		triggerTime:      n.TriggerTime,
 		triggerEvent:     n.TriggerEvent,
 		executionLogic:   n.Right(),

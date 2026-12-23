@@ -193,6 +193,7 @@ func (i *triggerBlockIter) Close(*sql.Context) error {
 
 type triggerIter struct {
 	onDupRowSize   int
+	replaceRowSize int
 	child          sql.RowIter
 	executionLogic sql.Node
 	b              *BaseBuilder
@@ -272,8 +273,11 @@ func (t *triggerIter) Next(ctx *sql.Context) (row sql.Row, returnErr error) {
 		return childRow, nil
 	}
 
-	// Wrap the execution logic with the current child row before executing it.
-	logic, _, err := transform.NodeWithCtx(ctx, t.executionLogic, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, childRow))
+	// A REPLACE returns OLD+NEW, but an AFTER INSERT trigger only has the inserted row.
+	triggerRow := childRow[t.replaceRowSize:]
+
+	// Wrap the execution logic with the current row before executing it.
+	logic, _, err := transform.NodeWithCtx(ctx, t.executionLogic, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, triggerRow))
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +293,7 @@ func (t *triggerIter) Next(ctx *sql.Context) (row sql.Row, returnErr error) {
 	ctx.SetIgnoreAutoCommit(true)
 	defer ctx.SetIgnoreAutoCommit(ignoreAutoCommit)
 
-	logicIter, err := t.b.buildNodeExec(ctx, logic, childRow)
+	logicIter, err := t.b.buildNodeExec(ctx, logic, triggerRow)
 	if err != nil {
 		return nil, err
 	}

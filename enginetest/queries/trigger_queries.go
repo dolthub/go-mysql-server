@@ -25,6 +25,64 @@ import (
 var TriggerTests = []ScriptTest{
 	// INSERT triggers
 	{
+		// https://github.com/dolthub/dolt/issues/13014
+		Name: "after insert trigger sees the row that replace inserted",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int, j json)",
+			"create table log1 (id int, a int, child varchar(20))",
+			"create table log2 (a int)",
+			"create trigger t1 after insert on t for each row insert into log1 (id, a, child) values (new.id, new.a, new.j->>'$.a')",
+			"create trigger t2 after insert on t for each row insert into log2 (a) select new.a + 1",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `replace into t values (1, 10, '{"a":"old"}')`,
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    `replace into t values (1, 20, '{"a":"new"}'), (2, 30, '{"a":"other"}')`,
+				Expected: []sql.Row{{types.NewOkResult(3)}},
+			},
+			{
+				Query:    "select * from log1 order by a",
+				Expected: []sql.Row{{1, 10, "old"}, {1, 20, "new"}, {2, 30, "other"}},
+			},
+			{
+				Query:    "select * from log2 order by a",
+				Expected: []sql.Row{{11}, {21}, {31}},
+			},
+			{
+				Query:    "select id, a, j->>'$.a' from t order by id",
+				Expected: []sql.Row{{1, 20, "new"}, {2, 30, "other"}},
+			},
+		},
+	},
+	{
+		Name: "after insert trigger fires when the body of an earlier one has on duplicate key update or replace",
+		SetUpScript: []string{
+			"create table t (id int primary key, a int)",
+			"create table total (n int primary key)",
+			"create table log (id int, a int)",
+			"create trigger t1 after insert on t for each row insert into total values (1) on duplicate key update n = n + 1",
+			"create trigger t2 after insert on t for each row replace into total values (100)",
+			"create trigger t3 after insert on t for each row insert into log (id, a) values (new.id, new.a)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into t values (1, 10), (2, 20)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select * from log order by id",
+				Expected: []sql.Row{{1, 10}, {2, 20}},
+			},
+			{
+				Query:    "select * from total order by n",
+				Expected: []sql.Row{{2}, {100}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12988
 		Name: "before insert trigger changing a column recomputes the generated columns that depend on it",
 		SetUpScript: []string{
