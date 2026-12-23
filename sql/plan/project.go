@@ -36,9 +36,8 @@ type Project struct {
 	Projections []sql.Expression
 	// colIds stores each projected expression's output column ID from binding.
 	colIds []sql.ColumnId
-	// CanDefer is true when the projection evaluation can be deferred to row spooling, which allows us to avoid a
-	// separate iterator for the project node.
-	CanDefer bool
+	// deferAllowed is true when the planbuilder allows the projection evaluation to be deferred; see CanDefer.
+	deferAllowed bool
 	// IncludesNestedIters is true when the projection includes nested iterators because of expressions that return
 	// a RowIter.
 	IncludesNestedIters bool
@@ -217,10 +216,34 @@ func (p *Project) WithExpressions(ctx *sql.Context, exprs ...sql.Expression) (sq
 	return &np, nil
 }
 
-// WithCanDefer returns a new Project with the CanDefer field set to the given value.
+// IsColumnProjection returns whether every expression in |projections| is a column of the input row, possibly aliased.
+// Such a projection only selects and reorders the values of each row: it evaluates nothing and doesn't use the
+// session, so it can be deferred to the goroutine that converts result rows to wire format.
+func IsColumnProjection(projections []sql.Expression) bool {
+	for _, e := range projections {
+		if a, ok := e.(*expression.Alias); ok {
+			e = a.Child
+		}
+		if _, ok := e.(*expression.GetField); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// CanDefer returns whether the projection evaluation can be deferred to row spooling, which allows us to avoid a
+// separate iterator for the project node. That requires the planbuilder to have allowed it with WithCanDefer, and
+// the projection to select only columns, since rows are spooled on a different goroutine than the one running the
+// query; see IsColumnProjection.
+func (p *Project) CanDefer() bool {
+	return p.deferAllowed && IsColumnProjection(p.Projections)
+}
+
+// WithCanDefer returns a new Project that allows its evaluation to be deferred to row spooling if |canDefer| is true.
+// CanDefer reports whether it can be.
 func (p *Project) WithCanDefer(canDefer bool) *Project {
 	np := *p
-	np.CanDefer = canDefer
+	np.deferAllowed = canDefer
 	return &np
 }
 
@@ -228,7 +251,7 @@ func (p *Project) WithCanDefer(canDefer bool) *Project {
 func (p *Project) WithIncludesNestedIters(includesNestedIters bool) *Project {
 	np := *p
 	np.IncludesNestedIters = includesNestedIters
-	np.CanDefer = false
+	np.deferAllowed = false
 	return &np
 }
 

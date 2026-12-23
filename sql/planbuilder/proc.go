@@ -307,12 +307,12 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 	}
 
 	var db sql.Database = nil
-	if b.ProcCtx().DbName != "" {
+	if dbName := c.ProcName.Qualifier.String(); dbName != "" {
+		db = b.resolveDb(dbName)
+	} else if b.ProcCtx().DbName != "" {
 		db = b.resolveDb(b.ProcCtx().DbName)
 	} else if b.ViewCtx().DbName != "" {
 		db = b.resolveDb(b.ViewCtx().DbName)
-	} else if dbName := c.ProcName.Qualifier.String(); dbName != "" {
-		db = b.resolveDb(dbName)
 	} else if b.ctx.GetCurrentDatabase() != "" {
 		if esp == nil {
 			db = b.currentDb()
@@ -387,7 +387,11 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 	}
 
 	outScope = inScope.push()
-	outScope.node = plan.NewCall(db, procName, params, proc, asOf, b.cat, nil)
+	call := plan.NewCall(db, procName, params, proc, asOf, b.cat, nil)
+	if esp != nil {
+		call.ExternalProcDatabase = c.ProcName.Qualifier.String()
+	}
+	outScope.node = call
 	return outScope
 }
 

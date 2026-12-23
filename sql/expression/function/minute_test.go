@@ -23,6 +23,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/testutils"
 )
 
 func TestTime_Minute(t *testing.T) {
@@ -35,22 +36,41 @@ func TestTime_Minute(t *testing.T) {
 		row      sql.Row
 		expected any
 		err      bool
+		warn     bool
 	}{
-		{"null date", sql.NewRow(nil), nil, false},
-		{"invalid type", sql.NewRow([]byte{0, 1, 2}), nil, false},
-		{"date as string", sql.NewRow(stringDate), 15, false},
-		{"date as time", sql.NewRow(nowTime), nowTime.Minute(), false},
+		{"null date", sql.NewRow(nil), nil, false, false},
+		{"invalid type", sql.NewRow([]byte{0, 1, 2}), nil, false, true},
+		{"date as string", sql.NewRow(stringDate), 15, false, false},
+		{"date as time", sql.NewRow(nowTime), nowTime.Minute(), false, false},
+		{"time as string", sql.NewRow("13:04:05"), 4, false, false},
+		{"negative time as string", sql.NewRow("-01:02:03"), 2, false, false},
+		{"negative time value", sql.NewRow(types.Timespan(-(time.Hour + 2*time.Minute + 3*time.Second + 500*time.Millisecond) / time.Microsecond)), 2, false, false},
+		{"overflow time string", sql.NewRow("1000:00:00"), 59, false, true},
+		{"date as digits", sql.NewRow("20240229123456"), 34, false, false},
+		{"time with surrounding spaces", sql.NewRow(" 10:11:12 "), 11, false, true},
+		{"truncated zero", sql.NewRow(" 00:00:00"), 0, false, true},
+		{"date without time", sql.NewRow("2024-02-29"), 20, false, true},
+		{"datetime with offset", sql.NewRow("2024-02-29 12:34:56+05:00"), 34, false, true},
+		{"empty string", sql.NewRow(""), nil, false, true},
+		{"space only", sql.NewRow(" "), nil, false, true},
+		{"string wrapper", sql.NewRow(testutils.NewMockStringWrapper("13:04:05")), 4, false, false},
 	}
 
 	for _, tt := range testCases {
 		t.Run(tt.name, func(t *testing.T) {
 			require := require.New(t)
+			ctx := sql.NewEmptyContext()
 			val, err := f.Eval(ctx, tt.row)
 			if tt.err {
 				require.Error(err)
 			} else {
 				require.NoError(err)
 				require.Equal(tt.expected, val)
+				if tt.warn {
+					require.NotEmpty(ctx.Session.Warnings())
+				} else {
+					require.Empty(ctx.Session.Warnings())
+				}
 			}
 		})
 	}

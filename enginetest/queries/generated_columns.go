@@ -2695,6 +2695,27 @@ var GeneratedColumnTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4371
+		Name:    "ORDER BY RAND() LIMIT evaluates virtual generated columns",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT NOT NULL, v INT AS (a * 10) VIRTUAL)",
+			`INSERT INTO t (id, a)
+WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100)
+SELECT n, n FROM seq`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT id, a, v FROM t ORDER BY RAND() LIMIT 3) s WHERE v = a * 10",
+				Expected: []sql.Row{{3, 3}},
+			},
+			{
+				Query:    "SELECT COUNT(DISTINCT v), COUNT(*) FROM (SELECT v FROM t ORDER BY RAND() LIMIT 3) s WHERE v IS NOT NULL AND v % 10 = 0",
+				Expected: []sql.Row{{3, 3}},
+			},
+		},
+	},
 }
 
 var BrokenGeneratedColumnTests = []ScriptTest{

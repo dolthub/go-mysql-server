@@ -175,6 +175,50 @@ var TimeQueryTests = []ScriptTest{
 			},
 		},
 	},
+	{
+		// Typed temporal literals reach conversions that do not yet match MySQL. These cases already match MySQL
+		// with literals evaluated as strings, and must keep matching when the literals become typed.
+		Name: "DATE, TIME and TIMESTAMP literals match MySQL where string literals already do",
+		SetUpScript: []string{
+			"CREATE TABLE lit_t (id INT PRIMARY KEY, n INT, d DATE, dt DATETIME, s VARCHAR(30), KEY (s))",
+			"INSERT INTO lit_t VALUES (1, -5, '2020-02-29', '2020-02-29 12:34:56', '2020-02-29'), (2, 7, '2020-03-01', '2020-03-01 00:00:00', '2020-03-01')",
+			"CREATE TABLE lit_vc (id INT PRIMARY KEY, v VARCHAR(40))",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT CONCAT(DATE'2020-02-29', 'x'), CONCAT(TIME'12:34:56', 'x'), CONCAT(TIMESTAMP'2020-02-29 12:34:56', 'x'), LENGTH(DATE'2020-02-29')",
+				Expected: []sql.Row{{"2020-02-29x", "12:34:56x", "2020-02-29 12:34:56x", 10}},
+			},
+			{
+				Query:    "SELECT IF(1, DATE'2020-02-29', 'x'), COALESCE(NULL, DATE'2020-02-29'), JSON_OBJECT('a', DATE'2020-02-29')",
+				Expected: []sql.Row{{"2020-02-29", "2020-02-29", types.MustJSON(`{"a": "2020-02-29"}`)}},
+			},
+			{
+				Query:    "SELECT IF(TIME'12:34:56', 1, 0), NOT TIME'12:34:56'",
+				Expected: []sql.Row{{1, false}},
+			},
+			{
+				Query:    "SELECT id FROM lit_t WHERE n < DATE'2020-02-29' ORDER BY id",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT id FROM lit_t WHERE s = DATE'2020-02-29'",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT CONCAT(COALESCE(d, dt), 'z'), CONCAT(DATE_ADD(dt, INTERVAL 1 DAY), 'z') FROM lit_t WHERE id = 1",
+				Expected: []sql.Row{{"2020-02-29 00:00:00z", "2020-03-01 12:34:56z"}},
+			},
+			{
+				Query:    "INSERT INTO lit_vc VALUES (1, DATE'2020-02-29'), (2, TIME'12:34:56'), (3, TIMESTAMP'2020-02-29 12:34:56')",
+				Expected: []sql.Row{{types.NewOkResult(3)}},
+			},
+			{
+				Query:    "SELECT id, v FROM lit_vc ORDER BY id",
+				Expected: []sql.Row{{1, "2020-02-29"}, {2, "12:34:56"}, {3, "2020-02-29 12:34:56"}},
+			},
+		},
+	},
 }
 
 // TemporalScriptTests contains self-contained temporal script tests.
@@ -647,6 +691,32 @@ var TemporalScriptTests = []ScriptTest{
 		},
 		Query:    "SELECT HOUR(v) FROM hour_time_values WHERE HOUR(v) >= 13 ORDER BY HOUR(v) DESC",
 		Expected: []sql.Row{{int32(25)}, {int32(13)}},
+	},
+	{
+		Name:    "DATETIME values keep their fractional seconds as TIME",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE datetime_as_time (pk INT PRIMARY KEY, dt DATETIME(6), t6 TIME(6), t3 TIME(3), t0 TIME)",
+			"INSERT INTO datetime_as_time (pk, dt) VALUES (1, '2024-02-29 12:34:56.789012'), (2, '2024-02-29 23:59:59.999999')",
+			"UPDATE datetime_as_time SET t6 = dt, t3 = dt, t0 = dt",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT t6, t3, t0 FROM datetime_as_time ORDER BY pk",
+				Expected: []sql.Row{
+					{types.Timespan(45296_789012), types.Timespan(45296_789000), types.Timespan(45297_000000)},
+					{types.Timespan(86399_999999), types.Timespan(86400_000000), types.Timespan(86400_000000)},
+				},
+			},
+			{
+				Query:    "SELECT CAST(dt AS TIME(6)) FROM datetime_as_time ORDER BY pk",
+				Expected: []sql.Row{{types.Timespan(45296_789012)}, {types.Timespan(86399_999999)}},
+			},
+			{
+				Query:    "SELECT HOUR(dt), TIME_FORMAT(dt, '%T.%f') FROM datetime_as_time ORDER BY pk",
+				Expected: []sql.Row{{int32(12), "12:34:56.789012"}, {int32(23), "23:59:59.999999"}},
+			},
+		},
 	},
 	{
 		Name:    "timestamp timezone conversion",

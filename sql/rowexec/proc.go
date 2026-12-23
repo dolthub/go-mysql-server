@@ -188,6 +188,11 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 		if ep, ok := n.Procedure.ExternalProc.(*plan.ExternalProcedure); ok && ep.NotAllowedInSubStatement && ctx.IsSubStatement() {
 			return nil, sql.ErrCommitNotAllowedInSubStatement.New()
 		}
+		// The qualifier is checked here rather than when the CALL is built, since the current database can change in
+		// between (prepared statements, procedure bodies, triggers).
+		if n.ExternalProcDatabase != "" && !strings.EqualFold(n.ExternalProcDatabase, ctx.GetCurrentDatabase()) {
+			return nil, sql.ErrExternalProcedureNotCurrentDatabase.New(n.ExternalProcDatabase, n.Name, n.Name)
+		}
 		for i, paramExpr := range n.Params {
 			val, err := paramExpr.Eval(ctx, row)
 			if err != nil {

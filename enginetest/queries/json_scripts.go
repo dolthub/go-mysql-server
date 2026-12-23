@@ -442,6 +442,92 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		Name:    "JSON update and merge functions leave their arguments unchanged",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE json_args (pk int primary key, a json)",
+			"INSERT INTO json_args VALUES (1, '[1, 2, 3]'), (2, '[1, 2, 3]')",
+			"SET @j = JSON_ARRAY(1, 2, 3)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2, 3) a) SELECT JSON_SET('[]', '$', a, '$[0]', 42), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[42, 2, 3]"), types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2) a) SELECT JSON_SET('{}', '$.x', a, '$.y', a, '$.x[0]', 7, '$.y[1]', 8), a FROM c",
+				Expected: []sql.Row{{types.MustJSON(`{"x": [7, 2], "y": [1, 8]}`), types.MustJSON("[1, 2]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2, 3) a) SELECT JSON_REPLACE('[]', '$', a, '$[0]', 42), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[42, 2, 3]"), types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2, 3) a) SELECT JSON_INSERT('1', '$[1]', a, '$[1][2][1]', 7), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[1, [1, 2, [3, 7]]]"), types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2, 3) a) SELECT JSON_ARRAY_APPEND('[]', '$', a, '$[0][0]', 7), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[[[1, 7], 2, 3]]"), types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(JSON_ARRAY(1), 2) a) SELECT JSON_ARRAY_INSERT('[42]', '$[0]', a, '$[0][0][0]', 7), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[[[7, 1], 2], 42]"), types.MustJSON("[[1], 2]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2, 3) a) SELECT JSON_SET(a, '$[0]', 42), JSON_REMOVE(a, '$[1]'), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[42, 2, 3]"), types.MustJSON("[1, 3]"), types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query: "SELECT pk, JSON_SET('[]', '$', a, '$[0]', 42), JSON_ARRAY_APPEND(a, '$', pk) FROM json_args ORDER BY pk",
+				Expected: []sql.Row{
+					{1, types.MustJSON("[42, 2, 3]"), types.MustJSON("[1, 2, 3, 1]")},
+					{2, types.MustJSON("[42, 2, 3]"), types.MustJSON("[1, 2, 3, 2]")},
+				},
+			},
+			{
+				Query: "SELECT pk, a FROM json_args ORDER BY pk",
+				Expected: []sql.Row{
+					{1, types.MustJSON("[1, 2, 3]")},
+					{2, types.MustJSON("[1, 2, 3]")},
+				},
+			},
+			{
+				Query:    "SELECT JSON_SET('[]', '$', CAST(@j AS JSON), '$[0]', 42)",
+				Expected: []sql.Row{{types.MustJSON("[42, 2, 3]")}},
+			},
+			{
+				Query:    "SELECT CAST(@j AS JSON)",
+				Expected: []sql.Row{{types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query:    `WITH c AS (SELECT JSON_OBJECT('a', JSON_OBJECT('b', 1)) m) SELECT JSON_MERGE_PATCH('{}', m, '{"a": {"c": 2}}'), m FROM c`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {"b": 1, "c": 2}}`), types.MustJSON(`{"a": {"b": 1}}`)}},
+			},
+			{
+				Query:    `WITH c AS (SELECT JSON_OBJECT('a', JSON_OBJECT('b', 1)) m) SELECT JSON_MERGE_PATCH(m, '{"a": {"b": null}}'), m FROM c`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {}}`), types.MustJSON(`{"a": {"b": 1}}`)}},
+			},
+			{
+				Query:    `WITH c AS (SELECT JSON_OBJECT('a', JSON_OBJECT('b', 1)) m) SELECT JSON_MERGE_PRESERVE('{}', m, '{"a": {"c": 2}}'), m FROM c`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {"b": 1, "c": 2}}`), types.MustJSON(`{"a": {"b": 1}}`)}},
+			},
+			{
+				Query:    `WITH c AS (SELECT JSON_OBJECT('a', JSON_ARRAY(1)) m) SELECT JSON_MERGE_PRESERVE('{}', m, m, '{"a": [2]}'), m FROM c`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": [1, 1, 2]}`), types.MustJSON(`{"a": [1]}`)}},
+			},
+			{
+				Query:    `WITH c AS (SELECT JSON_OBJECT('a', JSON_OBJECT('b', 1)) m) SELECT JSON_MERGE('{}', m, '{"a": {"c": 2}}'), m FROM c`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {"b": 1, "c": 2}}`), types.MustJSON(`{"a": {"b": 1}}`)}},
+			},
+			{
+				// The first document isn't copied, so the values in it keep their types.
+				Query:    `SELECT CAST(JSON_SET(JSON_OBJECT('a', CAST(1.5 AS DECIMAL(2,1))), '$.b', 1) AS CHAR), CAST(JSON_MERGE_PATCH(JSON_OBJECT('a', CAST(1.5 AS DECIMAL(2,1))), '{"b": 1}') AS CHAR), CAST(JSON_MERGE_PRESERVE(JSON_OBJECT('a', CAST(1.5 AS DECIMAL(2,1))), '{"b": 1}') AS CHAR)`,
+				Expected: []sql.Row{{`{"a": 1.5, "b": 1}`, `{"a": 1.5, "b": 1}`, `{"a": 1.5, "b": 1}`}},
+			},
+		},
+	},
+	{
 		Name: "json_object preserves types",
 		Assertions: []ScriptTestAssertion{
 			{

@@ -512,12 +512,13 @@ func (b *BaseBuilder) buildTriggerExecutor(ctx *sql.Context, n *plan.TriggerExec
 		})
 	}
 	return &triggerIter{
-		child:          childIter,
-		onDupRowSize:   onDupRowSize,
-		triggerTime:    n.TriggerTime,
-		triggerEvent:   n.TriggerEvent,
-		executionLogic: n.Right(),
-		b:              b,
+		child:            childIter,
+		onDupRowSize:     onDupRowSize,
+		triggerTime:      n.TriggerTime,
+		triggerEvent:     n.TriggerEvent,
+		executionLogic:   n.Right(),
+		b:                b,
+		generatedColumns: n.GeneratedColumns,
 	}, nil
 }
 
