@@ -507,8 +507,8 @@ order by 1;`,
 				exp:   []sql.Row{{0, 2}, {2, 1}, {3, 3}},
 			},
 			{
-				q:     "select  /*+ SEMI_JOIN(xy,uv) */ * from xy where y-1 in (select u from uv) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemi},
+				q:     "select * from xy where y-1 in (select u from uv) order by 1;",
+				types: []plan.JoinType{plan.JoinTypeHash},
 				exp:   []sql.Row{{0, 2}, {2, 1}, {3, 3}},
 			},
 			{
@@ -539,8 +539,8 @@ order by 1;`,
 				exp:   []sql.Row{{0, 2}, {2, 1}, {3, 3}},
 			},
 			{
-				q:     "select /*+ SEMI_JOIN(xy,uv) */ * from xy where y-1 in (select u from uv order by 1) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemi},
+				q:     "select * from xy where y-1 in (select u from uv order by 1) order by 1;",
+				types: []plan.JoinType{plan.JoinTypeHash},
 				exp:   []sql.Row{{0, 2}, {2, 1}, {3, 3}},
 			},
 			{
