@@ -125,8 +125,15 @@ func renameColumnReads(ctx *sql.Context, sch sql.Schema, from, to string) sql.Sc
 		}
 
 		expr, same, _ := transform.Expr(ctx, col.Generated.Expr, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
-			if field, ok := e.(*expression.GetField); ok && strings.EqualFold(field.Name(), from) {
-				return field.WithName(to), transform.NewTree, nil
+			switch field := e.(type) {
+			case *expression.GetField:
+				if strings.EqualFold(field.Name(), from) {
+					return field.WithName(to), transform.NewTree, nil
+				}
+			case *expression.UnresolvedColumn:
+				if strings.EqualFold(field.Name(), from) {
+					return expression.NewUnresolvedColumn(to), transform.NewTree, nil
+				}
 			}
 
 			return e, transform.SameTree, nil
