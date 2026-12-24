@@ -9951,10 +9951,9 @@ from typestable`,
 		},
 	},
 	{
-		Query:            "explain select 1",
-		SkipServerEngine: true,
+		Query: "explain select 1",
 		Expected: []sql.Row{
-			{1, "SELECT", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL", ""},
+			{uint64(1), "SELECT", nil, nil, nil, nil, nil, nil, nil, nil, nil, ""},
 		},
 	},
 	{
