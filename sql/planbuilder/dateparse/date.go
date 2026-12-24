@@ -15,6 +15,9 @@ var (
 		"Jan", "Feb", "Mar", "Apr", "May", "Jun",
 		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 	}
+	weekdayNames = []string{
+		"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+	}
 	weekdayAbbrevs = []string{
 		"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
 	}
@@ -61,6 +64,31 @@ func ParseDateWithFormat(val, format string) (ParsedDateTime, error) {
 		st.dt.Day = resolved.Day()
 	}
 
+	if st.hasWeek && st.hasWeekday {
+		var year int
+		if st.strictWeekNumber {
+			if !st.hasStrictWeekYear || st.strictWeekYearSunday != st.sundayFirst {
+				return ParsedDateTime{}, fmt.Errorf("week specifier requires matching week-year specifier")
+			}
+			year = st.strictWeekYear
+		} else {
+			if st.hasStrictWeekYear {
+				return ParsedDateTime{}, fmt.Errorf("week specifier cannot be combined with week-year specifier")
+			}
+			year = st.dt.Year
+		}
+		if year == 0 {
+			return ParsedDateTime{}, fmt.Errorf("week date requires non-zero year")
+		}
+		resolved := resolveWeekDate(year, st.weekNumber, st.weekday, st.sundayFirst)
+		if resolved.Year() <= 0 || resolved.Year() > 9999 {
+			return ParsedDateTime{}, fmt.Errorf("week date year %d out of range", resolved.Year())
+		}
+		st.dt.Year = resolved.Year()
+		st.dt.Month = int(resolved.Month())
+		st.dt.Day = resolved.Day()
+	}
+
 	if st.dt.Year > 9999 || st.dt.Month > 12 || st.dt.Hour > 23 || st.dt.Minute > 59 || st.dt.Second > 59 {
 		return ParsedDateTime{}, fmt.Errorf("datetime field out of range")
 	}
@@ -72,10 +100,19 @@ func ParseDateWithFormat(val, format string) (ParsedDateTime, error) {
 }
 
 type parseState struct {
-	dt      ParsedDateTime
-	usaTime bool
-	daypart int
-	yearday int
+	dt                   ParsedDateTime
+	usaTime              bool
+	daypart              int
+	yearday              int
+	hasWeekday           bool
+	weekday              int
+	hasWeek              bool
+	weekNumber           int
+	strictWeekNumber     bool
+	sundayFirst          bool
+	hasStrictWeekYear    bool
+	strictWeekYear       int
+	strictWeekYearSunday bool
 }
 
 func extractDateTime(st *parseState, val, format string) (string, error) {
@@ -229,12 +266,102 @@ func extractDateTime(st *parseState, val, format string) (string, error) {
 				st.dt.Month = idx + 1
 				val = val[consumed:]
 			case 'a':
-				var consumed int
-				_, consumed, err = matchPrefixName(val, weekdayAbbrevs)
+				var idx, consumed int
+				idx, consumed, err = matchPrefixName(val, weekdayAbbrevs)
 				if err != nil {
 					return "", err
 				}
+				st.hasWeekday = true
+				st.weekday = idx
 				val = val[consumed:]
+			case 'W':
+				var idx, consumed int
+				idx, consumed, err = matchPrefixName(val, weekdayNames)
+				if err != nil {
+					return "", err
+				}
+				st.hasWeekday = true
+				st.weekday = idx
+				val = val[consumed:]
+			case 'w':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 1)
+				if err != nil {
+					return "", err
+				}
+				if n > 6 {
+					return "", fmt.Errorf("weekday %d out of range", n)
+				}
+				st.hasWeekday = true
+				st.weekday = n
+				val = val[consumed:]
+			case 'U', 'u':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				if n > 53 {
+					return "", fmt.Errorf("week %d out of range", n)
+				}
+				if st.hasStrictWeekYear {
+					return "", fmt.Errorf("cannot combine %%%c with week-year specifier", spec)
+				}
+				st.hasWeek = true
+				st.weekNumber = n
+				st.strictWeekNumber = false
+				st.sundayFirst = (spec == 'U')
+				val = val[consumed:]
+			case 'V', 'v':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				if n == 0 || n > 53 {
+					return "", fmt.Errorf("week %d out of range", n)
+				}
+				sunday := (spec == 'V')
+				if st.hasStrictWeekYear && st.strictWeekYearSunday != sunday {
+					return "", fmt.Errorf("week specifier %%%c does not match week-year specifier", spec)
+				}
+				st.hasWeek = true
+				st.weekNumber = n
+				st.strictWeekNumber = true
+				st.sundayFirst = sunday
+				val = val[consumed:]
+			case 'X', 'x':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 4)
+				if err != nil {
+					return "", err
+				}
+				sunday := (spec == 'X')
+				if st.hasWeek && (!st.strictWeekNumber || st.sundayFirst != sunday) {
+					return "", fmt.Errorf("week-year specifier %%%c does not match week specifier", spec)
+				}
+				st.hasStrictWeekYear = true
+				st.strictWeekYear = n
+				st.strictWeekYearSunday = sunday
+				val = val[consumed:]
+			case '.':
+				i := 0
+				for i < len(val) && isASCIIPunct(val[i]) {
+					i++
+				}
+				val = val[i:]
+			case '@':
+				i := 0
+				for i < len(val) && isASCIIAlpha(val[i]) {
+					i++
+				}
+				val = val[i:]
+			case '#':
+				i := 0
+				for i < len(val) && val[i] >= '0' && val[i] <= '9' {
+					i++
+				}
+				val = val[i:]
 			case 'j':
 				var n, consumed int
 				n, consumed, err = parseUint(val, 3)
@@ -283,6 +410,28 @@ func isASCIISpace(b byte) bool {
 
 func isASCIIAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isASCIIPunct(b byte) bool {
+	return (b >= '!' && b <= '/') || (b >= ':' && b <= '@') || (b >= '[' && b <= '`') || (b >= '{' && b <= '~')
+}
+
+func resolveWeekDate(year, weekNumber, weekday int, sundayFirst bool) time.Time {
+	jan1 := time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC)
+	var offset int
+	if sundayFirst {
+		firstSunday := (7 - int(jan1.Weekday())) % 7
+		offset = firstSunday + (weekNumber-1)*7 + weekday
+	} else {
+		jan1Mon := (int(jan1.Weekday()) + 6) % 7
+		week1Start := -jan1Mon
+		if jan1Mon >= 4 {
+			week1Start = 7 - jan1Mon
+		}
+		monWday := (weekday + 6) % 7
+		offset = week1Start + (weekNumber-1)*7 + monWday
+	}
+	return jan1.AddDate(0, 0, offset)
 }
 
 // parseUint reads an unsigned decimal integer from at most maxBytes of s,

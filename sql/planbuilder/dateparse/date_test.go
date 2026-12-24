@@ -93,6 +93,27 @@ func TestParseDate(t *testing.T) {
 		{"trailing_junk", "2003-01-02 junk", "%Y-%m-%d", ParsedDateTime{Year: 2003, Month: 1, Day: 2, HasTrailing: true}},
 		{"leap_year_2004", "2004-02-29", "%Y-%m-%d", ParsedDateTime{Year: 2004, Month: 2, Day: 29}},
 		{"leap_year_2000", "2000-02-29", "%Y-%m-%d", ParsedDateTime{Year: 2000, Month: 2, Day: 29}},
+
+		{"weekday_full_name", "Thursday 2 Jan 2003", "%W %d %b %Y", ParsedDateTime{Year: 2003, Month: 1, Day: 2}},
+		{"weekday_full_prefix", "Sund 15 MAY 2001", "%W %d %b %Y", ParsedDateTime{Year: 2001, Month: 5, Day: 15}},
+		{"weekday_numeric", "4 2003-01-02", "%w %Y-%m-%d", ParsedDateTime{Year: 2003, Month: 1, Day: 2}},
+
+		{"week_XVW", "2013 32 Tuesday", "%X %V %W", ParsedDateTime{Year: 2013, Month: 8, Day: 13}},
+		{"week_XVW_roll", "2013 53 Tuesday", "%X %V %W", ParsedDateTime{Year: 2014, Month: 1, Day: 7}},
+		{"week_xvW", "2013 32 Tuesday", "%x %v %W", ParsedDateTime{Year: 2013, Month: 8, Day: 6}},
+		{"week_xvW_w1", "2004 1 Monday", "%x %v %W", ParsedDateTime{Year: 2003, Month: 12, Day: 29}},
+		{"week_YUW_w0", "2013 0 Tuesday", "%Y %U %W", ParsedDateTime{Year: 2013, Month: 1, Day: 1}},
+		{"week_YuW_w0", "2013 0 Tuesday", "%Y %u %W", ParsedDateTime{Year: 2012, Month: 12, Day: 25}},
+		{"week_compact_XV_W", "200442 Monday", "%X%V %W", ParsedDateTime{Year: 2004, Month: 10, Day: 18}},
+		{"week_compact_XV_a", "200442 Tue", "%X%V %a", ParsedDateTime{Year: 2004, Month: 10, Day: 19}},
+		{"week_XVw", "2013 32 2", "%X %V %w", ParsedDateTime{Year: 2013, Month: 8, Day: 13}},
+		{"week_xvw_sun", "2013 32 0", "%x %v %w", ParsedDateTime{Year: 2013, Month: 8, Day: 11}},
+		{"week_without_weekday_keeps_md", "2003 4 01 02", "%Y %U %m %d", ParsedDateTime{Year: 2003, Month: 1, Day: 2}},
+		{"week_two_digit_X_not_expanded", "13 32 Tuesday", "%X %V %W", ParsedDateTime{Year: 13, Month: 8, Day: 13}},
+
+		{"class_specs_all", "2003-....01ABCD-02 10:11:12.0012", "%Y-%.%m%@-%d %H:%i:%S.%f", ParsedDateTime{Year: 2003, Month: 1, Day: 2, Hour: 10, Minute: 11, Second: 12, Microsecond: 1200}},
+		{"class_specs_empty_skip", "2003-01-02", "%Y-%.%m%@-%d%#", ParsedDateTime{Year: 2003, Month: 1, Day: 2}},
+		{"class_spec_digits", "12345-2003-01-02", "%#-%Y-%m-%d", ParsedDateTime{Year: 2003, Month: 1, Day: 2}},
 	}
 
 	for _, tt := range tests {
@@ -191,6 +212,18 @@ func TestParseDateErrors(t *testing.T) {
 		{"bad_weekday", "Ten 1 Jan, 2000", "%a %e %b, %Y"},
 		{"invalid_number_hour", "0021:12:14", "%T"},
 		{"invalid_number_hour_2", "0012:12:14", "%r"},
+
+		{"weekday_numeric_7", "7 2003-01-02", "%w %Y-%m-%d"},
+		{"weekday_full_ambiguous", "S 2 Jan 2003", "%W %d %b %Y"},
+		{"week_V_zero", "2013 0 Tuesday", "%X %V %W"},
+		{"week_v_zero", "2013 0 Tuesday", "%x %v %W"},
+		{"week_54", "2013 54 Tuesday", "%X %V %W"},
+		{"week_U_54", "2013 54 Tuesday", "%Y %U %W"},
+		{"week_Y_with_V", "2013 32 Tue", "%Y %V %a"},
+		{"week_X_with_U", "2013 32 Tue", "%X %U %a"},
+		{"week_X_with_v", "2013 32 Tue", "%X %v %a"},
+		{"week_x_with_V", "2013 32 Tue", "%x %V %a"},
+		{"week_year_zero", "0000 1 Sunday", "%X %V %W"},
 	}
 
 	for _, tt := range tests {

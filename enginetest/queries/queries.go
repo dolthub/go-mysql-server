@@ -10494,11 +10494,6 @@ var BrokenQueries = []QueryTest{
 		Query:    "SELECT X'0a'",
 		Expected: []sql.Row{{"0x0A"}},
 	},
-	// Parsers for u, U, v, V, w, W, x and X are not supported yet.
-	{
-		Query:    "SELECT STR_TO_DATE('2013 32 Tuesday', '%X %V %W')", // Tuesday of 32th week
-		Expected: []sql.Row{{"2013-08-13"}},
-	},
 	{
 		Query: `SELECT STR_TO_DATE('01,5,2013 09:30:17','%d,%m,%Y %h:%i:%s %f') - (STR_TO_DATE('01,5,2013 09:30:17','%d,%m,%Y %h:%i:%s') - INTERVAL 1 SECOND)`,
 		Expected: []sql.Row{
@@ -10854,6 +10849,34 @@ var DateParseQueries = []QueryTest{
 	{
 		Query:    "SELECT STR_TO_DATE('invalid', 'notvalid')",
 		Expected: []sql.Row{{nil}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2013 32 Tuesday', '%X %V %W')",
+		Expected: []sql.Row{{time.Date(2013, time.August, 13, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2013 32 Tuesday', '%x %v %W')",
+		Expected: []sql.Row{{time.Date(2013, time.August, 6, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2013 0 Tuesday', '%Y %U %W')",
+		Expected: []sql.Row{{time.Date(2013, time.January, 1, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2013 0 Tuesday', '%Y %u %W')",
+		Expected: []sql.Row{{time.Date(2012, time.December, 25, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('200442 Monday', '%X%V %W')",
+		Expected: []sql.Row{{time.Date(2004, time.October, 18, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('4 53 1998', '%w %u %Y')",
+		Expected: []sql.Row{{time.Date(1998, time.December, 31, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003-....01ABCD-02 10:11:12.0012', '%Y-%.%m%@-%d %H:%i:%S.%f')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 12, 1200000, time.UTC)}},
 	},
 }
 
