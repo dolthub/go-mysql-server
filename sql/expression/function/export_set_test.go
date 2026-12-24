@@ -15,6 +15,7 @@
 package function
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/sql/variables"
 )
 
 func TestExportSet(t *testing.T) {
@@ -81,7 +83,7 @@ func TestExportSet(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Helper()
 			require := require.New(t)
-			ctx := sql.NewEmptyContext()
+			ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
 
 			// Convert test args to expressions
 			args := make([]sql.Expression, len(tt.args))
@@ -146,5 +148,70 @@ func TestExportSetArguments(t *testing.T) {
 	for _, args := range validArgs {
 		_, err := NewExportSet(ctx, args...)
 		require.NoError(err)
+	}
+}
+
+func TestExportSetMaxAllowedPacket(t *testing.T) {
+	const maxPacket = 1024
+	emptyCtx := sql.NewEmptyContext()
+	nonNullExpr, err := NewExportSet(
+		emptyCtx,
+		expression.NewGetField(0, types.Int64, "bits", false),
+		expression.NewGetField(1, types.LongText, "on", false),
+		expression.NewGetField(2, types.LongText, "off", false),
+	)
+	require.NoError(t, err)
+	require.True(t, nonNullExpr.IsNullable(emptyCtx))
+
+	testCases := []struct {
+		name      string
+		bits      int64
+		on        string
+		off       string
+		sep       string
+		numBits   int64
+		expectLen int
+		warn      bool
+	}{
+		{"zero bits does not warn", 1, strings.Repeat("a", 1024), strings.Repeat("b", 1024), ",", 0, 0, false},
+		{"at limit with empty separator", 3, strings.Repeat("a", 512), "b", "", 2, 1024, false},
+		{"at limit with separator", 1, strings.Repeat("a", 511), strings.Repeat("b", 511), ",,", 2, 1024, false},
+		{"over limit by separator", 1, strings.Repeat("a", 511), strings.Repeat("b", 511), ",,,", 2, -1, true},
+		{"over limit via unused longer string", 0, strings.Repeat("a", 1024), "b", "", 2, -1, true},
+		{"64 bits at limit", 0, "a", strings.Repeat("b", 16), "", 64, 1024, false},
+		{"64 bits over limit with separator", 0, "a", strings.Repeat("b", 16), ",", 64, -1, true},
+	}
+
+	for _, tt := range testCases {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
+			require.NoError(ctx.SetSessionVariable(ctx, sql.MaxAllowedPacketSessionVar, int64(maxPacket)))
+
+			f, err := NewExportSet(
+				ctx,
+				expression.NewLiteral(tt.bits, types.Int64),
+				expression.NewLiteral(tt.on, types.LongText),
+				expression.NewLiteral(tt.off, types.LongText),
+				expression.NewLiteral(tt.sep, types.LongText),
+				expression.NewLiteral(tt.numBits, types.Int64),
+			)
+			require.NoError(err)
+
+			v, err := f.Eval(ctx, nil)
+			require.NoError(err)
+
+			if tt.warn {
+				require.Nil(v)
+				require.Len(ctx.Warnings(), 1)
+				require.Equal(1301, ctx.Warnings()[0].Code)
+				require.Equal("Result of export_set() was larger than max_allowed_packet (1024) - truncated", ctx.Warnings()[0].Message)
+			} else {
+				require.Empty(ctx.Warnings())
+				str, ok := v.(string)
+				require.True(ok)
+				require.Len(str, tt.expectLen)
+			}
+		})
 	}
 }

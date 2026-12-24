@@ -196,7 +196,7 @@ func (r *RegexpSubstr) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) 
 	if text == nil {
 		return nil, nil
 	}
-	text, _, err = types.LongText.Convert(ctx, text)
+	text, _, err = types.TypeAwareConversion(ctx, text, r.Text.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -227,11 +227,11 @@ func (r *RegexpSubstr) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) 
 
 	err = r.re.SetMatchString(ctx, text.(string))
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 	substring, ok, err := r.re.Substring(ctx, int(pos.(int32)), int(occurrence.(int32)))
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 	if !ok {
 		return nil, nil

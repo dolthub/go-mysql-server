@@ -108,6 +108,7 @@ func (c *rowsCache) GetValueRow() []ValueRow {
 func (c *rowsCache) Dispose(ctx *Context) {
 	c.memory = nil
 	c.rows = nil
+	c.valueRows = nil
 }
 
 // mapCache is a simple in-memory implementation of a cache

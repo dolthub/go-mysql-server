@@ -16,7 +16,6 @@ package json
 
 import (
 	"fmt"
-	"reflect"
 
 	"github.com/dolthub/go-mysql-server/internal/strings"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -91,16 +90,9 @@ func (js *JSONQuote) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return val, err
 	}
 
-	ex, _, err := types.LongText.Convert(ctx, val)
+	str, _, err := types.ConvertToString(ctx, val, types.LongText, nil)
 	if err != nil {
 		return nil, err
-	}
-	if ex == nil {
-		return nil, nil
-	}
-	str, ok := ex.(string)
-	if !ok {
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(ex).String())
 	}
 
 	return strings.Quote(str), nil

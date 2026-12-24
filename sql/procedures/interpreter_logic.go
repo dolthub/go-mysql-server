@@ -15,19 +15,28 @@
 package procedures
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 
 	"github.com/dolthub/vitess/go/mysql"
 	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 )
+
+// TableRef identifies a normalized (lowercase) database and table name referenced by a statement.
+type TableRef struct {
+	Db    string
+	Table string
+}
 
 // InterpreterExpr is an interface that implements an interpreter. These are typically used for functions (which may be
 // implemented as a set of operations that are interpreted during runtime).
@@ -40,317 +49,103 @@ type InterpreterExpr interface {
 type InterpreterNode interface {
 	GetAsOf() sql.Expression
 	GetRunner() sql.StatementRunner
+	GetCatalog() sql.Catalog
 	GetStatements() []*InterpreterOperation
+	GetParamNames() []string
 	SetStatementRunner(ctx *sql.Context, runner sql.StatementRunner) sql.Node
 	SetSchema(sch sql.Schema)
 }
 
-// replaceVariablesInExpr will search for every ast.Node and handle each one on a case by case basis.
-// If a new ast.Node is added to the vitess parser we may need to add a case for it here.
+// replaceVariablesInExpr walks an AST node and returns a copy with local routine variables and parameters
+// substituted into matching ColName references, without mutating the original AST.
 func replaceVariablesInExpr(ctx *sql.Context, stack *InterpreterStack, expr ast.SQLNode, asOf *ast.AsOf) (ast.SQLNode, error) {
-	switch e := expr.(type) {
-	case *ast.ColName:
-		varName := strings.ToLower(e.Name.String())
-		iv := stack.GetVariable(varName)
-		if iv == nil {
-			spp := ctx.Session.GetStoredProcParam(varName)
-			if spp == nil {
-				return expr, nil
-			}
-			iv = &InterpreterVariable{
-				Value:      spp.Value,
-				Type:       spp.Type,
-				HasBeenSet: spp.HasBeenSet,
-			}
+	newExpr, _, err := transform.ASTWithSelector(expr, func(c transform.ASTContext) bool {
+		switch c.Node.(type) {
+		case *ast.Into, *ast.ValuesFuncExpr:
+			return false
 		}
-		newExpr := iv.ToAST()
-		return &ast.ColName{
-			Name:          e.Name,
-			Qualifier:     e.Qualifier,
-			StoredProcVal: newExpr,
-		}, nil
-	case *ast.ParenExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Expr = newExpr.(ast.Expr)
-	case *ast.AliasedTableExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Expr = newExpr.(ast.SimpleTableExpr)
-		if e.AsOf == nil && asOf != nil {
-			e.AsOf = asOf
-		}
-	case *ast.AliasedExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Expr = newExpr.(ast.Expr)
-	case *ast.BinaryExpr:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Left = newLeftExpr.(ast.Expr)
-		e.Right = newRightExpr.(ast.Expr)
-	case *ast.ComparisonExpr:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Left = newLeftExpr.(ast.Expr)
-		e.Right = newRightExpr.(ast.Expr)
-	case *ast.AndExpr:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Left = newLeftExpr.(ast.Expr)
-		e.Right = newRightExpr.(ast.Expr)
-	case *ast.OrExpr:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Left = newLeftExpr.(ast.Expr)
-		e.Right = newRightExpr.(ast.Expr)
-	case *ast.NotExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Expr = newExpr.(ast.Expr)
-	case *ast.IsExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Expr = newExpr.(ast.Expr)
-	case *ast.ExistsExpr:
-		newSubquery, err := replaceVariablesInExpr(ctx, stack, e.Subquery, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Subquery = newSubquery.(*ast.Subquery)
-	case *ast.TimestampFuncExpr:
-		newExpr1, err := replaceVariablesInExpr(ctx, stack, e.Expr1, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newExpr2, err := replaceVariablesInExpr(ctx, stack, e.Expr2, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Expr1 = newExpr1.(ast.Expr)
-		e.Expr2 = newExpr2.(ast.Expr)
-	case *ast.FuncExpr:
-		for i := range e.Exprs {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Exprs[i], asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.Exprs[i] = newExpr.(ast.SelectExpr)
-		}
-	case *ast.TableFuncExpr:
-		for i := range e.Exprs {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Exprs[i], asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.Exprs[i] = newExpr.(ast.SelectExpr)
-		}
-	case *ast.Set:
-		for _, setExpr := range e.Exprs {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, setExpr.Expr, asOf)
-			if err != nil {
-				return nil, err
-			}
-			setExpr.Expr = newExpr.(ast.Expr)
-			if setExpr.Scope == ast.SetScope_User {
-				continue
-			}
-			err = stack.SetVariable(setExpr.Name.String(), newExpr)
-			if err != nil {
-				return nil, err
-			}
-		}
-	case *ast.Call:
-		for i := range e.Params {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Params[i], asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.Params[i] = newExpr.(ast.Expr)
-		}
-		if e.AsOf == nil && asOf != nil {
-			e.AsOf = asOf.Time
-		}
-		if len(e.ProcName.Qualifier.String()) == 0 {
-			e.ProcName.Qualifier = ast.NewTableIdent(stack.GetDatabase())
-		}
-	case *ast.Limit:
-		newOffset, err := replaceVariablesInExpr(ctx, stack, e.Offset, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRowCount, err := replaceVariablesInExpr(ctx, stack, e.Rowcount, asOf)
-		if err != nil {
-			return nil, err
-		}
-		if newOffset != nil {
-			e.Offset = newOffset.(ast.Expr)
-		}
-		if newRowCount != nil {
-			e.Rowcount = newRowCount.(ast.Expr)
-		}
-	case *ast.Into:
-		for i := range e.Variables {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Variables[i], asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.Variables[i] = newExpr.(ast.ColIdent)
-		}
-	case *ast.Select:
-		for i := range e.SelectExprs {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.SelectExprs[i], asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.SelectExprs[i] = newExpr.(ast.SelectExpr)
-		}
-		if e.With != nil {
-			for i := range e.With.Ctes {
-				newExpr, err := replaceVariablesInExpr(ctx, stack, e.With.Ctes[i].AliasedTableExpr, asOf)
-				if err != nil {
-					return nil, err
-				}
-				e.With.Ctes[i].AliasedTableExpr = newExpr.(*ast.AliasedTableExpr)
-			}
-		}
-		if e.Into != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Into, asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.Into = newExpr.(*ast.Into)
-		}
-		if e.Where != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Where.Expr, asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.Where.Expr = newExpr.(ast.Expr)
-		}
-		if e.Limit != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Limit, asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.Limit = newExpr.(*ast.Limit)
-		}
-		if e.From != nil {
-			for i := range e.From {
-				newExpr, err := replaceVariablesInExpr(ctx, stack, e.From[i], asOf)
-				if err != nil {
-					return nil, err
-				}
-				e.From[i] = newExpr.(ast.TableExpr)
-			}
-		}
-	case *ast.Subquery:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Select, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Select = newExpr.(ast.SelectStatement)
-	case *ast.SetOp:
-		newLeftExpr, err := replaceVariablesInExpr(ctx, stack, e.Left, asOf)
-		if err != nil {
-			return nil, err
-		}
-		newRightExpr, err := replaceVariablesInExpr(ctx, stack, e.Right, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Left = newLeftExpr.(ast.SelectStatement)
-		e.Right = newRightExpr.(ast.SelectStatement)
-	case ast.ValTuple:
-		for i := range e {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e[i], asOf)
-			if err != nil {
-				return nil, err
-			}
-			e[i] = newExpr.(ast.Expr)
-		}
-	case *ast.AliasedValues:
-		for i := range e.Values {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Values[i], asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.Values[i] = newExpr.(ast.ValTuple)
-		}
-	case *ast.Insert:
-		if asOf != nil {
-			return nil, sql.ErrProcedureCallAsOfReadOnly.New()
-		}
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Rows, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Rows = newExpr.(ast.InsertRows)
-	case *ast.Delete:
-		if asOf != nil {
-			return nil, sql.ErrProcedureCallAsOfReadOnly.New()
-		}
-		if e.Where != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Where.Expr, asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.Where.Expr = newExpr.(ast.Expr)
-		}
-	case *ast.Update:
-		if asOf != nil {
-			return nil, sql.ErrProcedureCallAsOfReadOnly.New()
-		}
-		if e.Where != nil {
-			newExpr, err := replaceVariablesInExpr(ctx, stack, e.Where.Expr, asOf)
-			if err != nil {
-				return nil, err
-			}
-			e.Where.Expr = newExpr.(ast.Expr)
-		}
-	case *ast.ConvertExpr:
-		newExpr, err := replaceVariablesInExpr(ctx, stack, e.Expr, asOf)
-		if err != nil {
-			return nil, err
-		}
-		e.Expr = newExpr.(ast.Expr)
-	}
 
-	return expr, nil
+		switch c.Parent.(type) {
+		case *ast.AssignmentExpr, *ast.SetVarExpr:
+			// Child 0 is the target column/variable Name; only transform Child 1 (the RHS Expr).
+			return c.ChildNum != 0
+		}
+
+		return true
+	}, func(n ast.SQLNode) (ast.SQLNode, transform.TreeIdentity, error) {
+		switch e := n.(type) {
+		case *ast.ColName:
+			if !e.Qualifier.IsEmpty() {
+				return e, transform.SameTree, nil
+			}
+
+			varName := strings.ToLower(e.Name.String())
+			iv := stack.GetVariable(varName)
+			if iv == nil {
+				if !stack.HasSessionParam(varName) {
+					return e, transform.SameTree, nil
+				}
+
+				spp := ctx.Session.GetStoredProcParam(varName)
+				if spp == nil {
+					return e, transform.SameTree, nil
+				}
+
+				iv = &InterpreterVariable{
+					Value:      spp.Value,
+					Type:       spp.Type,
+					HasBeenSet: spp.HasBeenSet,
+				}
+			}
+
+			return &ast.ColName{
+				Name:          e.Name,
+				Qualifier:     e.Qualifier,
+				StoredProcVal: iv.ToAST(),
+			}, transform.NewTree, nil
+		case *ast.AliasedTableExpr:
+			if e.AsOf == nil && asOf != nil {
+				cp := *e
+				cp.AsOf = asOf
+				return &cp, transform.NewTree, nil
+			}
+
+			return e, transform.SameTree, nil
+		case *ast.SetVarExpr:
+			if e.Scope != ast.SetScope_User {
+				if err := stack.SetVariable(e.Name.String(), e.Expr); err != nil {
+					return nil, transform.SameTree, err
+				}
+			}
+
+			return e, transform.SameTree, nil
+		case *ast.Call:
+			needsAsOf := e.AsOf == nil && asOf != nil
+			needsQualifier := len(e.ProcName.Qualifier.String()) == 0
+			if !needsAsOf && !needsQualifier {
+				return e, transform.SameTree, nil
+			}
+
+			cp := *e
+			if needsAsOf {
+				cp.AsOf = asOf.Time
+			}
+			if needsQualifier {
+				cp.ProcName.Qualifier = ast.NewTableIdent(stack.GetDatabase())
+			}
+
+			return &cp, transform.NewTree, nil
+		case *ast.Insert, *ast.Delete, *ast.Update:
+			if asOf != nil {
+				return nil, transform.SameTree, sql.ErrProcedureCallAsOfReadOnly.New()
+			}
+
+			return e, transform.SameTree, nil
+		default:
+			return n, transform.SameTree, nil
+		}
+	})
+	return newExpr, err
 }
 
 func query(ctx *sql.Context, runner sql.StatementRunner, stmt ast.Statement) (sql.Schema, sql.RowIter, error) {
@@ -378,8 +173,14 @@ func query(ctx *sql.Context, runner sql.StatementRunner, stmt ast.Statement) (sq
 	return sch, sql.RowsToRowIter(rows...), nil
 }
 
-// handleError handles errors that occur during the execution of a procedure according to the defined handlers.
-func handleError(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, statements []*InterpreterOperation, counter int, err error) (int, error) {
+type funcReturnState struct {
+	returnType sql.Type
+	returned   bool
+	value      any
+}
+
+// handleError handles errors that occur during the execution of a routine according to the defined handlers.
+func handleError(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, statements []*InterpreterOperation, counter int, err error, fnState *funcReturnState) (int, error) {
 	if err == nil {
 		return counter, nil
 	}
@@ -418,22 +219,22 @@ func handleError(ctx *sql.Context, runner sql.StatementRunner, stack *Interprete
 	//  returning one result schema. However, the effects of the queries should still apply, meaning
 	//  SET/INSERT/UPDATE/etc queries still have an effect.
 	// Tracking Issue: https://github.com/dolthub/dolt/issues/12199
-	for _, op := range handlerOps {
-		_, _, _, rowIter, hErr := execOp(ctx, runner, stack, op, handlerOps, nil, -1)
+	// Control flow operations (IF, CASE, loops) jump by returning a new counter, so the handler body must be
+	// driven by a counter rather than a linear walk.
+	for handlerCounter := 0; handlerCounter < len(handlerOps); handlerCounter++ {
+		newHandlerCounter, _, _, rowIter, hErr := execOp(ctx, runner, stack, handlerOps[handlerCounter], handlerOps, nil, handlerCounter, fnState)
+		if rowIter != nil {
+			if drainErr := drainRowIter(ctx, rowIter); drainErr != nil && hErr == nil {
+				hErr = drainErr
+			}
+		}
 		if hErr != nil {
 			return -1, hErr
 		}
-		if rowIter != nil {
-			for {
-				_, err = rowIter.Next(ctx)
-				if err == io.EOF {
-					break
-				}
-				if err != nil {
-					return -1, err
-				}
-			}
+		if fnState != nil && fnState.returned {
+			return counter, nil
 		}
+		handlerCounter = newHandlerCounter
 	}
 
 	switch matchingHandler.Action {
@@ -461,13 +262,16 @@ func handleError(ctx *sql.Context, runner sql.StatementRunner, stack *Interprete
 	return counter, nil
 }
 
-func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, operation *InterpreterOperation, statements []*InterpreterOperation, asOf *ast.AsOf, counter int) (int, sql.Schema, sql.RowIter, sql.RowIter, error) {
+func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, operation *InterpreterOperation, statements []*InterpreterOperation, asOf *ast.AsOf, counter int, fnState *funcReturnState) (int, sql.Schema, sql.RowIter, sql.RowIter, error) {
 	switch operation.OpCode {
 	case OpCode_Select:
 		if counter == 2 {
 			print()
 		}
 		selectStmt := operation.PrimaryData.(*ast.Select)
+		if fnState != nil && selectStmt.Into == nil {
+			return 0, nil, nil, nil, sql.ErrFunctionResultSetNotAllowed.New()
+		}
 		if newSelectStmt, err := replaceVariablesInExpr(ctx, stack, selectStmt, asOf); err == nil {
 			selectStmt = newSelectStmt.(*ast.Select)
 		} else {
@@ -483,18 +287,41 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 		}
 
 		selectInto := selectStmt.Into
-		selectStmt.Into = nil
-		schema, rowIter, _, err := runner.QueryWithBindings(ctx, "", selectStmt, nil, nil)
+		selectCopy := *selectStmt
+		selectCopy.Into = nil
+		schema, rowIter, _, err := runner.QueryWithBindings(ctx, "", &selectCopy, nil, nil)
 		if err != nil {
 			return 0, nil, nil, nil, err
 		}
 		row, err := rowIter.Next(ctx)
+		if err == io.EOF {
+			if closeErr := rowIter.Close(ctx); closeErr != nil {
+				return 0, nil, nil, nil, closeErr
+			}
+			if ctx.Session != nil {
+				ctx.Session.Warn(&sql.Warning{
+					Level:   "Warning",
+					Code:    1329,
+					Message: "No data - zero rows fetched, selected, or processed",
+				})
+			}
+			for _, handler := range stack.ListHandlers() {
+				if handler.Condition == ast.DeclareHandlerCondition_NotFound {
+					return 0, nil, nil, nil, expression.FetchEOF
+				}
+			}
+			return counter, nil, nil, nil, nil
+		}
 		if err != nil {
+			_ = rowIter.Close(ctx)
 			return 0, nil, nil, nil, err
 		}
 		if _, err = rowIter.Next(ctx); err != io.EOF {
 			if rErr := rowIter.Close(ctx); rErr != nil {
 				return 0, nil, nil, nil, rErr
+			}
+			if err == nil {
+				return 0, nil, nil, nil, sql.ErrExpectedSingleRow.New()
 			}
 			return 0, nil, nil, nil, err
 		}
@@ -507,14 +334,26 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 		for i := range selectInto.Variables {
 			intoVar := strings.ToLower(selectInto.Variables[i].String())
 			if strings.HasPrefix(intoVar, "@") {
-				err = ctx.SetUserVariable(ctx, intoVar, row[i], schema[i].Type)
+				val, varType, normErr := types.ConvertToUserVar(ctx, row[i], schema[i].Type, schema[i].Type)
+				if normErr != nil {
+					return 0, nil, nil, nil, normErr
+				}
+				err = ctx.SetUserVariable(ctx, intoVar, val, varType)
 				if err != nil {
 					return 0, nil, nil, nil, err
 				}
+				continue
 			}
-			err = stack.SetVariable(intoVar, row[i])
+			intoVal, cErr := convertStoredProcTarget(ctx, stack, intoVar, row[i], schema[i].Type)
+			if cErr != nil {
+				return 0, nil, nil, nil, cErr
+			}
+			err = stack.SetVariable(intoVar, intoVal)
 			if err != nil {
-				err = ctx.Session.SetStoredProcParam(intoVar, row[i])
+				if !stack.HasSessionParam(intoVar) {
+					return 0, nil, nil, nil, err
+				}
+				err = ctx.Session.SetStoredProcParam(intoVar, intoVal)
 				if err != nil {
 					return 0, nil, nil, nil, err
 				}
@@ -583,10 +422,22 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 				}
 				varName := strings.ToLower(decl.String())
 				if vars.VarType.Default == nil {
-					stack.NewVariable(varName, varType)
+					stack.NewVariableWithValue(varName, varType, nil)
 					continue
 				}
-				stack.NewVariableWithValue(varName, varType, vars.VarType.Default)
+
+				defaultVal, defaultType, err := evalRoutineExpr(ctx, runner, stack, vars.VarType.Default, asOf)
+				if err != nil {
+					return 0, nil, nil, nil, err
+				}
+				if defaultVal != nil {
+					converted, _, err := types.TypeAwareConversion(ctx, defaultVal, defaultType, varType)
+					if err != nil {
+						return 0, nil, nil, nil, err
+					}
+					defaultVal = converted
+				}
+				stack.NewVariableWithValue(varName, varType, defaultVal)
 			}
 		}
 
@@ -721,13 +572,21 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 		for i := range fetchCur.Variables {
 			varName := strings.ToLower(fetchCur.Variables[i])
 			if strings.HasPrefix(varName, "@") {
-				err = ctx.SetUserVariable(ctx, varName, row[i], cursor.Schema[i].Type)
+				val, varType, normErr := types.ConvertToUserVar(ctx, row[i], cursor.Schema[i].Type, cursor.Schema[i].Type)
+				if normErr != nil {
+					return 0, nil, nil, nil, normErr
+				}
+				err = ctx.SetUserVariable(ctx, varName, val, varType)
 				if err != nil {
 					return 0, nil, nil, nil, err
 				}
 				continue
 			}
-			err = stack.SetVariable(varName, row[i])
+			fetchVal, cErr := convertStoredProcTarget(ctx, stack, varName, row[i], cursor.Schema[i].Type)
+			if cErr != nil {
+				return 0, nil, nil, nil, cErr
+			}
+			err = stack.SetVariable(varName, fetchVal)
 			if err != nil {
 				return 0, nil, nil, nil, err
 			}
@@ -748,18 +607,16 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 		cursor.RowIter = nil
 
 	case OpCode_Set:
-		selectStmt := operation.PrimaryData.(*ast.Select)
-		if selectStmt.SelectExprs == nil {
+		origSelectStmt := operation.PrimaryData.(*ast.Select)
+		if origSelectStmt.SelectExprs == nil {
 			panic("select stmt with no select exprs")
 		}
-		for i := range selectStmt.SelectExprs {
-			newNode, err := replaceVariablesInExpr(ctx, stack, selectStmt.SelectExprs[i], asOf)
-			if err != nil {
-				return 0, nil, nil, nil, err
-			}
-			selectStmt.SelectExprs[i] = newNode.(ast.SelectExpr)
+		newStmt, err := replaceVariablesInExpr(ctx, stack, origSelectStmt, asOf)
+		if err != nil {
+			return 0, nil, nil, nil, err
 		}
-		_, rowIter, _, err := runner.QueryWithBindings(ctx, "", selectStmt, nil, nil)
+		selectStmt := newStmt.(*ast.Select)
+		setSchema, rowIter, _, err := runner.QueryWithBindings(ctx, "", selectStmt, nil, nil)
 		if err != nil {
 			return 0, nil, nil, nil, err
 		}
@@ -777,9 +634,20 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 			return 0, nil, nil, nil, err
 		}
 
-		err = stack.SetVariable(operation.Target, row[0])
+		if len(setSchema) == 0 {
+			return 0, nil, nil, nil, fmt.Errorf("expected non-empty schema evaluating SET expression")
+		}
+		setVal, cErr := convertStoredProcTarget(ctx, stack, operation.Target, row[0], setSchema[0].Type)
+		if cErr != nil {
+			return 0, nil, nil, nil, cErr
+		}
+
+		err = stack.SetVariable(operation.Target, setVal)
 		if err != nil {
-			err = ctx.Session.SetStoredProcParam(operation.Target, row[0])
+			if !stack.HasSessionParam(operation.Target) {
+				return 0, nil, nil, nil, err
+			}
+			err = ctx.Session.SetStoredProcParam(operation.Target, setVal)
 			if err != nil {
 				return 0, nil, nil, nil, err
 			}
@@ -822,17 +690,15 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 		return counter, sch, nil, rowIter, err
 
 	case OpCode_If:
-		selectStmt := operation.PrimaryData.(*ast.Select)
-		if selectStmt.SelectExprs == nil {
+		origSelectStmt := operation.PrimaryData.(*ast.Select)
+		if origSelectStmt.SelectExprs == nil {
 			panic("select stmt with no select exprs")
 		}
-		for i := range selectStmt.SelectExprs {
-			newNode, err := replaceVariablesInExpr(ctx, stack, selectStmt.SelectExprs[i], asOf)
-			if err != nil {
-				return 0, nil, nil, nil, err
-			}
-			selectStmt.SelectExprs[i] = newNode.(ast.SelectExpr)
+		newStmt, err := replaceVariablesInExpr(ctx, stack, origSelectStmt, asOf)
+		if err != nil {
+			return 0, nil, nil, nil, err
 		}
+		selectStmt := newStmt.(*ast.Select)
 		_, rowIter, _, err := runner.QueryWithBindings(ctx, "", selectStmt, nil, nil)
 		if err != nil {
 			return 0, nil, nil, nil, err
@@ -891,11 +757,39 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 		if err != nil {
 			return 0, nil, nil, nil, err
 		}
-		sch, rowIter, err := query(ctx, runner, stmt.(ast.Statement))
+
+		execStmt := stmt.(ast.Statement)
+		if fnState != nil && isResultSetStatement(execStmt) {
+			return 0, nil, nil, nil, sql.ErrFunctionResultSetNotAllowed.New()
+		}
+
+		defaultDb := stack.GetDatabase()
+		if defaultDb == "" {
+			defaultDb = ctx.GetCurrentDatabase()
+		}
+		if err := checkDMLAgainstActiveTables(ctx, defaultDb, execStmt); err != nil {
+			return 0, nil, nil, nil, err
+		}
+
+		sch, rowIter, err := query(ctx, runner, execStmt)
 		if err != nil {
 			return 0, nil, nil, nil, err
 		}
 		return counter, sch, nil, rowIter, err
+
+	case OpCode_Return:
+		if fnState == nil {
+			return 0, nil, nil, nil, sql.ErrReturnOnlyAllowedInFunction.New()
+		}
+
+		val, err := evalReturnOp(ctx, runner, stack, operation, fnState.returnType)
+		if err != nil {
+			return 0, nil, nil, nil, err
+		}
+
+		fnState.returned = true
+		fnState.value = val
+		return counter, nil, nil, nil, nil
 
 	case OpCode_Exception:
 		return 0, nil, nil, nil, operation.Error
@@ -915,20 +809,28 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 
 // Call runs the contained operations on the given runner.
 func Call(ctx *sql.Context, iNode InterpreterNode) (sql.RowIter, *InterpreterStack, error) {
-	// Preserve existing transaction before initial Call, but nested calls reuse Transactions
+	// A procedure called as part of another statement can't end that statement's transaction. As in MySQL, the CALL
+	// fails before the procedure runs if any of its statements could.
+	if ctx.IsSubStatement() {
+		if err := subStatementOpsError(ctx, iNode.GetCatalog(), iNode.GetStatements()); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// Track the outermost call without replacing the caller's transaction.
 	if !ctx.Session.IsInCall() {
 		ctx.Session.SetInCall(true)
-		oldTx := ctx.GetTransaction()
-		ctx.SetTransaction(nil)
 		defer func() {
 			ctx.Session.SetInCall(false)
-			ctx.SetTransaction(oldTx)
 		}()
 	}
 
 	// Set up the initial state of the function
 	counter := -1 // We increment before accessing, so start at -1
 	stack := NewInterpreterStack()
+	for _, paramName := range iNode.GetParamNames() {
+		stack.RegisterSessionParam(paramName)
+	}
 
 	var asOf *ast.AsOf
 	if asOfExpr := iNode.GetAsOf(); asOfExpr != nil {
@@ -967,19 +869,45 @@ func Call(ctx *sql.Context, iNode InterpreterNode) (sql.RowIter, *InterpreterSta
 		}
 
 		subCtx := sql.NewContext(ctx.Context, sql.WithSession(ctx.Session))
+		if ctx.IsSubStatement() {
+			subCtx = subCtx.WithSubStatement()
+		}
 
 		operation := statements[counter]
-		newCounter, sch, newSelIter, rowIter, err := execOp(subCtx, runner, stack, operation, statements, asOf, counter)
+		runOp := func(opCtx *sql.Context) (int, sql.Schema, sql.RowIter, sql.RowIter, error) {
+			newCounter, sch, newSelIter, rowIter, err := execOp(opCtx, runner, stack, operation, statements, asOf, counter, nil)
+			if err != nil {
+				hCounter, hErr := handleError(opCtx, runner, stack, statements, counter, err, nil)
+				if hErr != nil && hErr != io.EOF {
+					return 0, nil, nil, nil, hErr
+				}
+				if hErr == io.EOF {
+					newCounter = hCounter
+				} else {
+					newCounter = counter
+				}
+			}
+			return newCounter, sch, newSelIter, rowIter, nil
+		}
+
+		var (
+			newCounter int
+			sch        sql.Schema
+			newSelIter sql.RowIter
+			rowIter    sql.RowIter
+			err        error
+		)
+		if ctx.IsInterpreted() {
+			_, err = sql.RunInterpreted(subCtx, func(interpCtx *sql.Context) (struct{}, error) {
+				var opErr error
+				newCounter, sch, newSelIter, rowIter, opErr = runOp(interpCtx)
+				return struct{}{}, opErr
+			})
+		} else {
+			newCounter, sch, newSelIter, rowIter, err = runOp(subCtx)
+		}
 		if err != nil {
-			hCounter, hErr := handleError(subCtx, runner, stack, statements, counter, err)
-			if hErr != nil && hErr != io.EOF {
-				return nil, nil, hErr
-			}
-			if hErr == io.EOF {
-				newCounter = hCounter
-			} else {
-				newCounter = counter
-			}
+			return nil, nil, err
 		}
 		if rowIter != nil {
 			rowIters = append(rowIters, rowIter)
@@ -1010,4 +938,370 @@ func Call(ctx *sql.Context, iNode InterpreterNode) (sql.RowIter, *InterpreterSta
 
 	// TODO: return all rowIters
 	return rowIters[len(rowIters)-1], stack, nil
+}
+
+type activeFunctionKey struct{}
+type activeTablesKey struct{}
+
+var sfSavepointCounter atomic.Uint64
+
+// FunctionParamValue holds a bound parameter name, type, and evaluated argument value for a stored function call.
+type FunctionParamValue struct {
+	Name  string
+	Type  sql.Type
+	Value any
+}
+
+// CallFunction executes the compiled operations of a stored function and returns the converted scalar return value.
+func CallFunction(
+	ctx *sql.Context,
+	runner sql.StatementRunner,
+	dbName string,
+	fnName string,
+	params []FunctionParamValue,
+	returnType sql.Type,
+	statements []*InterpreterOperation,
+	procs sql.ExternalStoredProcedureProvider,
+	usedTables []TableRef,
+) (retVal any, retErr error) {
+	if runner == nil {
+		return nil, fmt.Errorf("stored function %s cannot execute without statement runner", fnName)
+	}
+
+	// MySQL forbids direct or mutual recursion in stored functions.
+	callKey := strings.ToLower(dbName) + "." + strings.ToLower(fnName)
+	var active map[string]struct{}
+	if existing, ok := ctx.Context.Value(activeFunctionKey{}).(map[string]struct{}); ok {
+		if _, isRecursive := existing[callKey]; isRecursive {
+			return nil, sql.ErrStoredFunctionRecursion.New()
+		}
+		active = make(map[string]struct{}, len(existing)+1)
+		for k := range existing {
+			active[k] = struct{}{}
+		}
+	} else {
+		active = make(map[string]struct{}, 1)
+	}
+	active[callKey] = struct{}{}
+	activeCtx := context.WithValue(ctx.Context, activeFunctionKey{}, active)
+
+	// Merge tables used by the invoking statement with any outer statement tables so DML writes
+	// targeting an already-in-use table are rejected with MySQL error 1442.
+	existingTables, _ := ctx.Context.Value(activeTablesKey{}).(map[TableRef]struct{})
+	if len(existingTables) > 0 || len(usedTables) > 0 {
+		merged := make(map[TableRef]struct{}, len(existingTables)+len(usedTables))
+		for t := range existingTables {
+			merged[t] = struct{}{}
+		}
+		for _, t := range usedTables {
+			merged[t] = struct{}{}
+		}
+		activeCtx = context.WithValue(activeCtx, activeTablesKey{}, merged)
+	}
+
+	// A stored function always executes as a sub-statement and cannot commit or run DDL.
+	if err := subStatementOpsError(ctx, procs, statements); err != nil {
+		return nil, err
+	}
+
+	// Create a per-invocation savepoint when supported by the session so that writes made by a failing
+	// function call are rolled back without discarding earlier work in an explicit transaction.
+	var (
+		savepointName    string
+		savepointCreated bool
+		transSess        sql.TransactionSession
+	)
+	if ctx.GetTransaction() != nil {
+		if ts, ok := ctx.Session.(sql.TransactionSession); ok {
+			spName := fmt.Sprintf("__gms_sf_sp_%d__", sfSavepointCounter.Add(1))
+			if err := ts.CreateSavepoint(ctx, ctx.GetTransaction(), spName); err == nil {
+				savepointName = spName
+				savepointCreated = true
+				transSess = ts
+			}
+		}
+	}
+	if savepointCreated {
+		defer func() {
+			if retErr != nil {
+				_ = transSess.RollbackToSavepoint(ctx, ctx.GetTransaction(), savepointName)
+			}
+			_ = transSess.ReleaseSavepoint(ctx, ctx.GetTransaction(), savepointName)
+		}()
+	}
+
+	return sql.RunInterpreted(ctx, func(ctx *sql.Context) (any, error) {
+		// Unqualified table and routine references inside the function resolve against its defining database.
+		prevDb := ctx.GetCurrentDatabase()
+		if dbName != "" && !strings.EqualFold(prevDb, dbName) {
+			ctx.SetCurrentDatabase(dbName)
+			defer ctx.SetCurrentDatabase(prevDb)
+		}
+
+		stack := NewInterpreterStack()
+		defer func() {
+			for !stack.Empty() {
+				stack.PopScope(ctx)
+			}
+		}()
+
+		if dbName != "" {
+			stack.SetDatabase(dbName)
+		}
+		for _, p := range params {
+			stack.NewVariableWithValue(p.Name, p.Type, p.Value)
+		}
+
+		fnState := &funcReturnState{returnType: returnType}
+		counter := -1
+		for {
+			counter++
+			if counter < 0 {
+				panic("negative function counter")
+			}
+			if counter >= len(statements) {
+				break
+			}
+
+			subCtx := ctx.WithContext(activeCtx).WithSubStatement()
+			operation := statements[counter]
+
+			newCounter, _, _, rowIter, err := execOp(subCtx, runner, stack, operation, statements, nil, counter, fnState)
+			if rowIter != nil {
+				if drainErr := drainRowIter(subCtx, rowIter); drainErr != nil && err == nil {
+					err = drainErr
+				}
+			}
+			if err != nil {
+				hCounter, hErr := handleError(subCtx, runner, stack, statements, counter, err, fnState)
+				if hErr != nil && hErr != io.EOF {
+					return nil, hErr
+				}
+				if hErr == io.EOF {
+					newCounter = hCounter
+				} else {
+					newCounter = counter
+				}
+			}
+			if fnState.returned {
+				return fnState.value, nil
+			}
+			counter = newCounter
+		}
+
+		return nil, sql.ErrStoredFunctionEndedWithoutReturn.New(fnName)
+	})
+}
+
+func evalRoutineExpr(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, expr ast.Expr, asOf *ast.AsOf) (any, sql.Type, error) {
+	sel := &ast.Select{
+		SelectExprs: ast.SelectExprs{&ast.AliasedExpr{Expr: expr}},
+	}
+	stmt, err := replaceVariablesInExpr(ctx, stack, sel, asOf)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	sch, rowIter, err := query(ctx, runner, stmt.(ast.Statement))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	row, err := rowIter.Next(ctx)
+	if closeErr := rowIter.Close(ctx); closeErr != nil && err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		if err == io.EOF {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+	if len(row) == 0 {
+		return nil, nil, nil
+	}
+
+	if len(sch) == 0 {
+		return nil, nil, fmt.Errorf("expected non-empty schema evaluating routine expression")
+	}
+	return row[0], sch[0].Type, nil
+}
+
+func isResultSetStatement(stmt ast.Statement) bool {
+	switch s := stmt.(type) {
+	case *ast.Select:
+		return s.Into == nil
+	case *ast.SetOp:
+		return s.Into == nil
+	case *ast.ParenSelect:
+		return s.GetInto() == nil
+	case *ast.Show, *ast.Explain, *ast.Analyze:
+		return true
+	default:
+		return false
+	}
+}
+
+func checkDMLAgainstActiveTables(ctx *sql.Context, defaultDb string, stmt ast.Statement) error {
+	activeTables, ok := ctx.Context.Value(activeTablesKey{}).(map[TableRef]struct{})
+	if !ok || len(activeTables) == 0 {
+		return nil
+	}
+
+	for _, target := range extractDMLTargetTables(defaultDb, stmt) {
+		if _, inUse := activeTables[target]; inUse {
+			return sql.ErrTriggerTableInUse.New(target.Table)
+		}
+	}
+
+	return nil
+}
+
+func makeTableRef(defaultDb string, tbl ast.TableName) TableRef {
+	db := tbl.DbQualifier.String()
+	if db == "" {
+		db = defaultDb
+	}
+	return TableRef{
+		Db:    strings.ToLower(db),
+		Table: strings.ToLower(tbl.Name.String()),
+	}
+}
+
+func collectTableExprRefs(defaultDb string, exprs ast.TableExprs, aliasMap map[string]TableRef, all *[]TableRef) {
+	for _, te := range exprs {
+		switch t := te.(type) {
+		case *ast.AliasedTableExpr:
+			if tblName, ok := t.Expr.(ast.TableName); ok && !tblName.Name.IsEmpty() {
+				ref := makeTableRef(defaultDb, tblName)
+				*all = append(*all, ref)
+				aliasMap[ref.Table] = ref
+				if !t.As.IsEmpty() {
+					aliasMap[strings.ToLower(t.As.String())] = ref
+				}
+			}
+		case *ast.JoinTableExpr:
+			collectTableExprRefs(defaultDb, ast.TableExprs{t.LeftExpr, t.RightExpr}, aliasMap, all)
+		case *ast.ParenTableExpr:
+			collectTableExprRefs(defaultDb, t.Exprs, aliasMap, all)
+		}
+	}
+}
+
+func extractDMLTargetTables(defaultDb string, stmt ast.Statement) []TableRef {
+	switch s := stmt.(type) {
+	case *ast.Insert:
+		if !s.Table.Name.IsEmpty() {
+			return []TableRef{makeTableRef(defaultDb, s.Table)}
+		}
+	case *ast.Update:
+		aliasMap := make(map[string]TableRef)
+		var all []TableRef
+		collectTableExprRefs(defaultDb, s.TableExprs, aliasMap, &all)
+		if len(all) <= 1 {
+			return all
+		}
+
+		var targets []TableRef
+		for _, ue := range s.Exprs {
+			if ue.Name == nil || ue.Name.Qualifier.IsEmpty() {
+				return all
+			}
+			qual := strings.ToLower(ue.Name.Qualifier.Name.String())
+			if ref, ok := aliasMap[qual]; ok {
+				targets = append(targets, ref)
+			} else {
+				targets = append(targets, makeTableRef(defaultDb, ue.Name.Qualifier))
+			}
+		}
+		return targets
+	case *ast.Delete:
+		aliasMap := make(map[string]TableRef)
+		var all []TableRef
+		collectTableExprRefs(defaultDb, s.TableExprs, aliasMap, &all)
+		if len(s.Targets) == 0 {
+			return all
+		}
+
+		targets := make([]TableRef, 0, len(s.Targets))
+		for _, tgt := range s.Targets {
+			if ref, ok := aliasMap[strings.ToLower(tgt.Name.String())]; ok && tgt.DbQualifier.IsEmpty() {
+				targets = append(targets, ref)
+			} else {
+				targets = append(targets, makeTableRef(defaultDb, tgt))
+			}
+		}
+		return targets
+	case *ast.DDL:
+		if s.Action == ast.TruncateStr && !s.Table.Name.IsEmpty() {
+			return []TableRef{makeTableRef(defaultDb, s.Table)}
+		}
+	}
+
+	return nil
+}
+
+func evalReturnOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, operation *InterpreterOperation, returnType sql.Type) (any, error) {
+	stmt, err := replaceVariablesInExpr(ctx, stack, operation.PrimaryData, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	sch, rowIter, err := query(ctx, runner, stmt.(ast.Statement))
+	if err != nil {
+		return nil, err
+	}
+
+	row, err := rowIter.Next(ctx)
+	if closeErr := rowIter.Close(ctx); closeErr != nil && err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		if err == io.EOF {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if len(row) == 0 || row[0] == nil {
+		return nil, nil
+	}
+
+	if len(sch) == 0 {
+		return nil, fmt.Errorf("expected non-empty schema evaluating return expression")
+	}
+	converted, _, err := types.TypeAwareConversion(ctx, row[0], sch[0].Type, returnType)
+	if err != nil {
+		return nil, err
+	}
+	return converted, nil
+}
+
+func convertStoredProcTarget(ctx *sql.Context, stack *InterpreterStack, target string, val any, srcType sql.Type) (any, error) {
+	if val == nil {
+		return nil, nil
+	}
+	var dstType sql.Type
+	if iv := stack.GetVariable(target); iv != nil && iv.Type != nil {
+		dstType = iv.Type
+	} else if spp := ctx.Session.GetStoredProcParam(target); spp != nil && spp.Type != nil {
+		dstType = spp.Type
+	}
+	if dstType == nil {
+		return val, nil
+	}
+	converted, _, err := types.TypeAwareConversion(ctx, val, srcType, dstType)
+	return converted, err
+}
+
+func drainRowIter(ctx *sql.Context, iter sql.RowIter) error {
+	for {
+		_, err := iter.Next(ctx)
+		if err == io.EOF {
+			return iter.Close(ctx)
+		}
+		if err != nil {
+			_ = iter.Close(ctx)
+			return err
+		}
+	}
 }

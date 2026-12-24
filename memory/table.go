@@ -339,6 +339,16 @@ type spatialRangePartitionIter struct {
 	minX, minY, maxX, maxY float64
 }
 
+type ordinalPartition struct {
+	ordinal uint64
+}
+
+var _ sql.Partition = ordinalPartition{}
+
+func (o ordinalPartition) Key() []byte {
+	return []byte("ordinalPartition")
+}
+
 // vectorPartitionIter is the sql.PartitionIter for vector indexes.
 // Because it only ever has one partition, it also implements sql.Partition
 // and returns itself in calls to Next.
@@ -540,6 +550,21 @@ func (t *Table) PartitionRows(ctx *sql.Context, partition sql.Partition) (sql.Ro
 		filters = append(t.filters, r.rang)
 	}
 
+	if p, ok := partition.(ordinalPartition); ok {
+		numColumns := len(data.schema.Schema)
+		virtualCols := data.virtualColIndexes()
+		rem := p.ordinal
+		for _, key := range data.partitionKeys {
+			partRows := data.partitions[string(key)]
+			if rem < uint64(len(partRows)) {
+				row := normalizeRowForRead(partRows[rem], numColumns, virtualCols)
+				return sql.RowsToRowIter(projectRow(t.columns, row)), nil
+			}
+			rem -= uint64(len(partRows))
+		}
+		return sql.RowsToRowIter(), nil
+	}
+
 	if vectorPartition, ok := partition.(*vectorPartitionIter); ok {
 		// The lookup expression refers to the analyzer's row layout. Sort full table rows
 		// before applying projections, so resolve its fields against the table schema.
@@ -726,12 +751,11 @@ func (i *tableIter) Next(ctx *sql.Context) (sql.Row, error) {
 	row = normalizeRowForRead(row, i.numColumns, i.virtualCols)
 
 	for _, f := range i.filters {
-		result, err := f.Eval(ctx, row)
+		result, err := sql.EvaluateCondition(ctx, f, row)
 		if err != nil {
 			return nil, err
 		}
-		result, _ = sql.ConvertToBool(ctx, result)
-		if result != true {
+		if !sql.IsTrue(result) {
 			return i.Next(ctx)
 		}
 	}
@@ -1049,13 +1073,16 @@ func (t *Table) newTableEditor(ctx *sql.Context) (sql.TableEditor, error) {
 	tableUnderEdit.data = data
 
 	uniqIdxCols, prefixLengths, uniqIdxNames := data.indexColsForTableEditor()
-	var editor sql.TableEditor = &tableEditor{
+	editor := &tableEditor{
 		editedTable:    tableUnderEdit,
 		initialTable:   t.copy(),
 		ea:             ea,
 		uniqueIdxCols:  uniqIdxCols,
 		prefixLengths:  prefixLengths,
 		uniqueIdxNames: uniqIdxNames,
+	}
+	if !t.ignoreSessionData {
+		SessionFromContext(ctx).editorOpened(editor)
 	}
 	return editor, nil
 }
@@ -1072,13 +1099,16 @@ func (t *Table) tableEditorForRewrite(ctx *sql.Context, oldSchema, newSchema sql
 
 	// TODO: |editedTableAnd| and |ea| should have the same tableData reference
 	uniqIdxCols, prefixLengths, uniqIdxNames := tableData.indexColsForTableEditor()
-	var editor sql.TableEditor = &tableEditor{
+	editor := &tableEditor{
 		editedTable:    tableUnderEdit,
 		initialTable:   t.copy(),
 		ea:             newTableEditAccumulator(tableData),
 		uniqueIdxCols:  uniqIdxCols,
 		prefixLengths:  prefixLengths,
 		uniqueIdxNames: uniqIdxNames,
+	}
+	if !t.ignoreSessionData {
+		SessionFromContext(ctx).editorOpened(editor)
 	}
 	return editor, nil
 }
@@ -1677,6 +1707,10 @@ var _ sql.StatisticsTable = (*IndexedTable)(nil)
 func (t *IndexedTable) LookupPartitions(ctx *sql.Context, lookup sql.IndexLookup) (sql.PartitionIter, error) {
 	memIdx := lookup.Index.(*Index)
 
+	if lookup.IsOrdinalLookup {
+		return sql.PartitionsToPartitionIter(ordinalPartition{ordinal: lookup.Ordinal}), nil
+	}
+
 	if lookup.VectorOrderAndLimit.OrderBy != nil {
 		return &vectorPartitionIter{
 			OrderAndLimit: lookup.VectorOrderAndLimit,
@@ -1779,6 +1813,10 @@ func (t *IndexedTable) PartitionRows(ctx *sql.Context, partition sql.Partition) 
 	}
 
 	if _, ok := partition.(*vectorPartitionIter); ok {
+		return iter, nil
+	}
+
+	if _, ok := partition.(ordinalPartition); ok {
 		return iter, nil
 	}
 

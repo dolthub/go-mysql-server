@@ -70,6 +70,12 @@ func IsBinaryType(t sql.Type) bool {
 	}
 }
 
+// IsComparableValueType returns whether we support comparing two sql.Value
+// values of this type. This will evolve as we support more types.
+func IsComparableValueType(t sql.Type) bool {
+	return IsNumber(t)
+}
+
 // IsDecimal checks if t is a DECIMAL type.
 func IsDecimal(t sql.Type) bool {
 	// TODO: We can likely get rid of this function and replace calls to it with sql.IsDecimalType. But we need to make
@@ -127,6 +133,18 @@ func IsNumber(t sql.Type) bool {
 	default:
 		return false
 	}
+}
+
+// IsColumnDecimal returns whether |t| is a DECIMAL type whose values are rounded to its scale, as a column's are.
+func IsColumnDecimal(t sql.Type) bool {
+	dt, ok := t.(DecimalType_)
+	return ok && dt.definesColumn
+}
+
+// IsExactNumber returns whether |t| is a number type whose values are stored exactly: an integer, DECIMAL, BIT or
+// YEAR type, but not FLOAT or DOUBLE.
+func IsExactNumber(t sql.Type) bool {
+	return IsNumber(t) && !IsFloat(t)
 }
 
 func IsNullType(t sql.Type) bool {

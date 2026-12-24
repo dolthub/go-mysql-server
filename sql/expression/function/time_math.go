@@ -17,6 +17,7 @@ package function
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -469,7 +470,27 @@ func (td *TimeDiff) Description() string {
 }
 
 // Type implements the Expression interface.
-func (td *TimeDiff) Type(ctx *sql.Context) sql.Type { return types.TimeMaxPrecision }
+func (td *TimeDiff) Type(ctx *sql.Context) sql.Type {
+	return types.MustCreateTimespanType(max(timeExprPrecision(ctx, td.LeftChild), timeExprPrecision(ctx, td.RightChild)))
+}
+
+func timeExprPrecision(ctx *sql.Context, expr sql.Expression) int {
+	if expr == nil {
+		return 0
+	}
+	if prec, ok := timeFuncPrecFromType(expr.Type(ctx)); ok {
+		return min(prec, types.MaxDatetimePrecision)
+	}
+	if lit, isLit := expr.(*expression.Literal); isLit {
+		switch val := lit.Val.(type) {
+		case string:
+			return min(inferTimePrecisionFromString(val), types.MaxDatetimePrecision)
+		case []byte:
+			return min(inferTimePrecisionFromString(string(val)), types.MaxDatetimePrecision)
+		}
+	}
+	return types.MaxDatetimePrecision
+}
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (*TimeDiff) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
@@ -590,6 +611,17 @@ func (t *TimestampDiff) String() string {
 	return fmt.Sprintf("TIMESTAMPDIFF(%s, %s, %s)", t.unit, t.expr1, t.expr2)
 }
 
+// quotedTimestampDiffUnit matches a TIMESTAMPDIFF unit written as a string.
+var quotedTimestampDiffUnit = regexp.MustCompile(`(?i)(\bTIMESTAMPDIFF\(\s*)'([A-Za-z_]+)'`)
+
+// init registers the stored default rewrite for TIMESTAMPDIFF, which removes
+// the quotes from the unit so a stored default with a quoted unit parses again.
+func init() {
+	sql.RegisterStoredDefaultRewrite("timestampdiff", func(text string) string {
+		return quotedTimestampDiffUnit.ReplaceAllString(text, "${1}${2}")
+	})
+}
+
 // Children implements the sql.Expression interface.
 func (t *TimestampDiff) Children() []sql.Expression {
 	return []sql.Expression{t.unit, t.expr1, t.expr2}
@@ -621,6 +653,21 @@ func (t *TimestampDiff) WithChildren(ctx *sql.Context, children ...sql.Expressio
 	return NewTimestampDiff(ctx, children[0], children[1], children[2]), nil
 }
 
+// convertTimestampDiffArg converts |val| to a datetime. If |val| is not a valid datetime, it adds an incorrect datetime
+// value warning and returns false.
+func convertTimestampDiffArg(ctx *sql.Context, val interface{}) (time.Time, bool) {
+	res, _, err := types.DatetimeMaxPrecision.Convert(ctx, val)
+	t, ok := res.(time.Time)
+	if !ok || (err != nil && !sql.IsConvertWarning(err)) {
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrIncorrectValue.New("datetime", val).Error())
+		return time.Time{}, false
+	}
+	if err != nil {
+		sql.HandleConvertWarning(ctx, err)
+	}
+	return t, true
+}
+
 // Eval implements the sql.Expression interface.
 func (t *TimestampDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if t.unit == nil {
@@ -646,15 +693,12 @@ func (t *TimestampDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error)
 		return nil, nil
 	}
 
-	expr1, _, err = types.DatetimeMaxPrecision.Convert(ctx, expr1)
-	if err != nil && !sql.HandleConvertWarning(ctx, err) {
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+	time1, ok := convertTimestampDiffArg(ctx, expr1)
+	if !ok {
 		return nil, nil
 	}
-
-	expr2, _, err = types.DatetimeMaxPrecision.Convert(ctx, expr2)
-	if err != nil && !sql.HandleConvertWarning(ctx, err) {
-		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+	time2, ok := convertTimestampDiffArg(ctx, expr2)
+	if !ok {
 		return nil, nil
 	}
 
@@ -667,9 +711,6 @@ func (t *TimestampDiff) Eval(ctx *sql.Context, row sql.Row) (interface{}, error)
 	}
 
 	unit = strings.TrimPrefix(strings.ToLower(unit.(string)), "sql_tsi_")
-
-	time1 := expr1.(time.Time)
-	time2 := expr2.(time.Time)
 
 	var res int64
 	switch unit {

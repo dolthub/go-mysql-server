@@ -38,7 +38,7 @@ func resolveDropConstraint(ctx *sql.Context, a *Analyzer, n sql.Node, scope *pla
 		}
 
 		//TODO: handle if a foreign key and check constraint have the same name, it should error saying to use the specific drop
-		table := rt.Table
+		table := sql.GetUnderlyingTable(rt.Table)
 		fkt, ok := table.(sql.ForeignKeyTable)
 		if ok {
 			decFks, err := fkt.GetDeclaredForeignKeys(ctx)
@@ -51,8 +51,11 @@ func resolveDropConstraint(ctx *sql.Context, a *Analyzer, n sql.Node, scope *pla
 			}
 			for _, fk := range append(decFks, refFks...) {
 				if strings.ToLower(fk.Name) == strings.ToLower(dropConstraint.Name) {
-					n, err = plan.NewAlterDropForeignKey(rt.SqlDatabase.Name(), rt.Table.Name(), dropConstraint.Name).
-						WithDatabaseProvider(a.Catalog.DbProvider)
+					dropFk := plan.NewAlterDropForeignKey(rt.SqlDatabase.Name(), rt.Table.Name(), dropConstraint.Name)
+					if ds, ok := rt.SqlDatabase.(sql.DatabaseSchema); ok {
+						dropFk.SchemaName = ds.SchemaName()
+					}
+					n, err = dropFk.WithDatabaseProvider(a.Catalog.DbProvider)
 					return n, transform.NewTree, err
 				}
 			}
@@ -92,6 +95,9 @@ func resolveDropConstraint(ctx *sql.Context, a *Analyzer, n sql.Node, scope *pla
 						newDropIndex := plan.NewDropIndex(dropConstraint.Name, rt)
 						newDropIndex.Catalog = a.Catalog
 						newDropIndex.CurrentDatabase = rt.Database().Name()
+						if ds, ok := rt.SqlDatabase.(sql.DatabaseSchema); ok {
+							newDropIndex.SchemaName = ds.SchemaName()
+						}
 						return newDropIndex, transform.NewTree, nil
 					}
 				}
@@ -113,7 +119,7 @@ func validateDropConstraint(ctx *sql.Context, a *Analyzer, n sql.Node, scope *pl
 
 		rt := n.Table
 
-		ct, ok := rt.Table.(sql.CheckTable)
+		ct, ok := sql.GetUnderlyingTable(rt.Table).(sql.CheckTable)
 		if ok {
 			checks, err := ct.GetChecks(ctx)
 			if err != nil {

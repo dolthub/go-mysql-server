@@ -18,12 +18,18 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/dolthub/vitess/go/mysql"
 	"github.com/dolthub/vitess/go/vt/sqlparser"
 	"github.com/sirupsen/logrus"
 )
+
+type preparedQuery struct {
+	stmt  sqlparser.Statement
+	query string
+}
 
 // BaseSession is the basic session implementation. Integrators should typically embed this type into their custom
 // session implementations to get base functionality.
@@ -39,7 +45,7 @@ type BaseSession struct {
 	statusVars       map[string]StatusVarValue
 	engineVariables  *EngineVariables
 	localSysVars     map[string]SystemVarValue
-	preparedQueries  map[string]sqlparser.Statement
+	preparedQueries  map[string]preparedQuery
 	cachedQueries    map[string]sqlparser.Statement // TODO: limit size
 	lastQueryInfo    *LastQueryInfo
 	idxReg           *IndexRegistry
@@ -49,6 +55,11 @@ type BaseSession struct {
 	currentDB        string
 	addr             string
 	client           Client
+	// locksMu guards locks, which lock functions can update from any goroutine evaluating a statement.
+	locksMu sync.Mutex
+	// warningMu guards warnings, warningCount and warningLock, which the row iterator and deferred projections
+	// can update concurrently while a result is spooled.
+	warningMu        sync.Mutex
 	warnings         []*Warning
 	privSetCounter   uint64
 	id               uint32
@@ -86,15 +97,17 @@ func (s *BaseSession) GetIgnoreAutoCommit() bool {
 
 var _ Session = (*BaseSession)(nil)
 
-// EngineVariables returns the bundle used when this session was constructed.
-// Legacy sessions return nil.
+// EngineVariables returns the bundle used when this session was constructed,
+// or nil for a session created without one, such as by NewBaseSession.
 func (s *BaseSession) EngineVariables() *EngineVariables { return s.engineVariables }
 
-func (s *BaseSession) systemRegistry() SystemVariableRegistry {
-	if s.engineVariables != nil {
-		return s.engineVariables.System
+// lookupSystemVariable returns the definition and global value of a system
+// variable. A session without engine variables has no system variables.
+func (s *BaseSession) lookupSystemVariable(name string) (SystemVariable, interface{}, bool) {
+	if s.engineVariables == nil {
+		return nil, nil, false
 	}
-	return SystemVariables
+	return s.engineVariables.System.GetGlobal(name)
 }
 
 func (s *BaseSession) SetTransactionDatabase(dbName string) {
@@ -134,7 +147,8 @@ func (s *BaseSession) GetAllSessionVariables() map[string]interface{} {
 	for k, v := range s.systemVars {
 		addVar(k, v)
 	}
-	if registry := s.systemRegistry(); registry != nil {
+	if s.engineVariables != nil {
+		registry := s.engineVariables.System
 		for name := range registry.GetAllGlobalVariables() {
 			if _, snapshotted := s.systemVars[name]; snapshotted {
 				continue
@@ -162,11 +176,7 @@ func (s *BaseSession) SetSessionVariable(ctx *Context, sysVarName string, value 
 	// TODO: fix this with proper session lifecycle management
 	sv := sysVar.Var
 	if !ok {
-		registry := s.systemRegistry()
-		if registry == nil {
-			return ErrUnknownSystemVariable.New(sysVarName)
-		}
-		sv, _, ok = registry.GetGlobal(sysVarName)
+		sv, _, ok = s.lookupSystemVariable(sysVarName)
 		if !ok {
 			return ErrUnknownSystemVariable.New(sysVarName)
 		}
@@ -182,7 +192,7 @@ func (s *BaseSession) SetSessionVariable(ctx *Context, sysVarName string, value 
 
 // InitSessionVariable implements the Session interface and is used to initialize variables (Including read-only variables)
 func (s *BaseSession) InitSessionVariable(ctx *Context, sysVarName string, value interface{}) error {
-	sysVar, _, ok := s.systemRegistry().GetGlobal(sysVarName)
+	sysVar, _, ok := s.lookupSystemVariable(sysVarName)
 	if !ok {
 		return ErrUnknownSystemVariable.New(sysVarName)
 	}
@@ -205,7 +215,7 @@ func (s *BaseSession) InitSessionVariable(ctx *Context, sysVarName string, value
 
 // InitSessionVariableDefault implements the Session interface and is used to initialize variables (Including read-only variables)
 func (s *BaseSession) InitSessionVariableDefault(ctx *Context, sysVarName string, value interface{}) error {
-	sysVar, _, ok := s.systemRegistry().GetGlobal(sysVarName)
+	sysVar, _, ok := s.lookupSystemVariable(sysVarName)
 	if !ok {
 		return ErrUnknownSystemVariable.New(sysVarName)
 	}
@@ -266,15 +276,13 @@ func (s *BaseSession) GetSessionVariable(ctx *Context, sysVarName string) (inter
 		sysVar, ok = s.systemVars[sysVarName]
 	}
 	if !ok {
-		if registry := s.systemRegistry(); registry != nil {
-			definition, value, exists := registry.GetGlobal(sysVarName)
-			if exists && definition != nil && definition.IsGlobalOnly() {
-				return value, nil
-			}
+		definition, value, exists := s.lookupSystemVariable(sysVarName)
+		if exists && definition != nil && definition.IsGlobalOnly() {
+			return value, nil
 		}
 		return nil, ErrUnknownSystemVariable.New(sysVarName)
 	}
-	// TODO: this is duplicated from within variables.globalSystemVariables, suggesting the need for an interface
+	// TODO: this is duplicated from within variables.systemVariableRegistry, suggesting the need for an interface
 	if sysType, ok := sysVar.Var.GetType().(SetType); ok {
 		if sv, ok := sysVar.Val.(uint64); ok {
 			return sysType.BitsToString(sv)
@@ -292,10 +300,7 @@ func (s *BaseSession) SetTransactionLocalVariable(ctx *Context, sysVarName strin
 		sv = sysVar.Var
 	} else {
 		// See the comment in SetSessionVariable: variables added after session start must be looked up dynamically
-		if s.systemRegistry() == nil {
-			return ErrUnknownSystemVariable.New(sysVarName)
-		}
-		sv, _, ok = s.systemRegistry().GetGlobal(sysVarName)
+		sv, _, ok = s.lookupSystemVariable(sysVarName)
 		if !ok {
 			return ErrUnknownSystemVariable.New(sysVarName)
 		}
@@ -328,15 +333,13 @@ func (s *BaseSession) GetSessionVariableDefault(ctx *Context, sysVarName string)
 	sysVarName = strings.ToLower(sysVarName)
 	sysVar, ok := s.systemVars[sysVarName]
 	if !ok {
-		if registry := s.systemRegistry(); registry != nil {
-			definition, _, exists := registry.GetGlobal(sysVarName)
-			if exists && definition != nil && definition.IsGlobalOnly() {
-				return nil, ErrSystemVariableGlobalOnly.New(sysVarName)
-			}
+		definition, _, exists := s.lookupSystemVariable(sysVarName)
+		if exists && definition != nil && definition.IsGlobalOnly() {
+			return nil, ErrSystemVariableGlobalOnly.New(sysVarName)
 		}
 		return nil, ErrUnknownSystemVariable.New(sysVarName)
 	}
-	// TODO: this is duplicated from within variables.globalSystemVariables, suggesting the need for an interface
+	// TODO: this is duplicated from within variables.systemVariableRegistry, suggesting the need for an interface
 	defaultValue, ok := s.sessionDefaults[sysVarName]
 	if !ok {
 		defaultValue = sysVar.Var.GetDefault()
@@ -396,17 +399,14 @@ func (s *BaseSession) IncrementStatusVariable(ctx *Context, statVarName string, 
 	return
 }
 
-// NewStoredProcParam creates a new Stored Procedure Parameter in the Session
+// NewStoredProcParam creates a new Stored Procedure Parameter in the Session, overriding any with the same name
 func (s *BaseSession) NewStoredProcParam(name string, param *StoredProcParam) *StoredProcParam {
 	name = strings.ToLower(name)
-	if spp, ok := s.storedProcParams[name]; ok {
-		return spp
-	}
 	s.storedProcParams[name] = param
 	return param
 }
 
-// GetStoredProcParam retrieves the named stored procedure parameter, from the Session, returning nil if not found.
+// GetStoredProcParam retrieves the named stored procedure parameter from the Session, returning nil if not found.
 func (s *BaseSession) GetStoredProcParam(name string) *StoredProcParam {
 	name = strings.ToLower(name)
 	if param, ok := s.storedProcParams[name]; ok {
@@ -521,6 +521,8 @@ func (s *BaseSession) SetConnectionId(id uint32) {
 
 // Warn stores the warning in the session.
 func (s *BaseSession) Warn(warn *Warning) {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warnings = append(s.warnings, warn)
 	s.warningCount = uint16(len(s.warnings))
 }
@@ -528,6 +530,8 @@ func (s *BaseSession) Warn(warn *Warning) {
 // Warnings returns a copy of session warnings (from the most recent - the last one)
 // The function implements sql.Session interface
 func (s *BaseSession) Warnings() []*Warning {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	n := len(s.warnings)
 	warns := make([]*Warning, n)
 	for i := 0; i < n; i++ {
@@ -538,57 +542,76 @@ func (s *BaseSession) Warnings() []*Warning {
 
 // LockWarnings locks the session warnings so that they can't be cleared
 func (s *BaseSession) LockWarnings() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warningLock = true
 }
 
 // UnlockWarnings locks the session warnings so that they can be cleared
 func (s *BaseSession) UnlockWarnings() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warningLock = false
 }
 
 // ClearWarningCount cleans up session warnings
 func (s *BaseSession) ClearWarningCount() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warningCount = 0
 }
 
 // ClearWarnings cleans up session warnings
 func (s *BaseSession) ClearWarnings() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	if s.warningLock {
 		return
 	}
 	if s.warnings != nil {
 		s.warnings = s.warnings[:0]
 	}
-	s.ClearWarningCount()
+	s.warningCount = 0
 }
 
 // WarningCount returns a number of session warnings
 func (s *BaseSession) WarningCount() uint16 {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	return s.warningCount
 }
 
 // AddLock adds a lock to the set of locks owned by this user which will need to be released if this session terminates
 func (s *BaseSession) AddLock(lockName string) error {
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
 	s.locks[lockName] = true
 	return nil
 }
 
 // DelLock removes a lock from the set of locks owned by this user
 func (s *BaseSession) DelLock(lockName string) error {
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
 	delete(s.locks, lockName)
 	return nil
 }
 
 // IterLocks iterates through all locks owned by this user
 func (s *BaseSession) IterLocks(cb func(name string) error) error {
+	// Call |cb| without holding locksMu, so that it can add or delete locks.
+	s.locksMu.Lock()
+	names := make([]string, 0, len(s.locks))
 	for name := range s.locks {
-		err := cb(name)
+		names = append(names, name)
+	}
+	s.locksMu.Unlock()
 
-		if err != nil {
+	for _, name := range names {
+		if err := cb(name); err != nil {
 			return err
 		}
 	}
-
 	return nil
 }
 
@@ -639,17 +662,17 @@ func (s *BaseSession) SetPrivilegeSet(newPs PrivilegeSet, counter uint64) {
 	s.privilegeSet = newPs
 }
 
-func (s *BaseSession) PrepareQuery(query string, stmt sqlparser.Statement) {
-	s.preparedQueries[query] = stmt
+func (s *BaseSession) PrepareQuery(name, query string, stmt sqlparser.Statement) {
+	s.preparedQueries[name] = preparedQuery{stmt: stmt, query: query}
 }
 
-func (s *BaseSession) UnprepareQuery(query string) {
-	delete(s.preparedQueries, query)
+func (s *BaseSession) UnprepareQuery(name string) {
+	delete(s.preparedQueries, name)
 }
 
-func (s *BaseSession) GetPreparedQuery(query string) (sqlparser.Statement, bool) {
-	stmt, ok := s.preparedQueries[query]
-	return stmt, ok
+func (s *BaseSession) GetPreparedQuery(name string) (sqlparser.Statement, string, bool) {
+	pq, ok := s.preparedQueries[name]
+	return pq.stmt, pq.query, ok
 }
 
 func (s *BaseSession) CacheQuery(query string, stmt sqlparser.Statement) {
@@ -661,14 +684,12 @@ func (s *BaseSession) GetCachedQuery(query string) (sqlparser.Statement, bool) {
 	return stmt, ok
 }
 
-// BaseSessionFromConnection is a SessionBuilder that returns a base session for the given connection and remote address
-func BaseSessionFromConnection(ctx context.Context, c *mysql.Conn, addr string) (*BaseSession, error) {
-	return BaseSessionFromConnectionWithVariables(ctx, c, addr, nil)
-}
-
 // BaseSessionFromConnectionWithVariables constructs a connection session from
 // the supplied engine bundle before any session initialization takes place.
 func BaseSessionFromConnectionWithVariables(ctx context.Context, c *mysql.Conn, addr string, vars *EngineVariables) (*BaseSession, error) {
+	if err := ValidateEngineVariables(vars); err != nil {
+		return nil, err
+	}
 	host := ""
 	user := ""
 	mysqlConnectionUser, ok := c.UserData.(MysqlConnectionUser)
@@ -680,18 +701,27 @@ func BaseSessionFromConnectionWithVariables(ctx context.Context, c *mysql.Conn, 
 	return NewBaseSessionWithClientServerWithVariables(addr, client, c.ConnectionID, vars), nil
 }
 
-// NewBaseSessionWithClientServer creates a new session with data.
+// NewBaseSessionWithClientServer creates a session with the given client data
+// that, like NewBaseSession, is not attached to an engine and has no system or
+// status variables. Use NewBaseSessionWithClientServerWithVariables for a
+// session that runs queries.
 func NewBaseSessionWithClientServer(server string, client Client, id uint32) *BaseSession {
-	return NewBaseSessionWithClientServerWithVariables(server, client, id, nil)
+	return newBaseSession(server, client, id, nil)
 }
 
-// NewBaseSessionWithClientServerWithVariables snapshots the supplied bundle's
-// session-scoped system variables.
+// NewBaseSessionWithClientServerWithVariables binds a complete bundle and
+// snapshots its session-scoped system variables.
+// A nil or incomplete bundle causes a panic.
 func NewBaseSessionWithClientServerWithVariables(server string, client Client, id uint32, vars *EngineVariables) *BaseSession {
+	requireEngineVariables(vars)
+	return newBaseSession(server, client, id, vars)
+}
+
+func newBaseSession(server string, client Client, id uint32, vars *EngineVariables) *BaseSession {
 	// TODO: if system variable "activate_all_roles_on_login" if set, activate all roles
 	var systemVars map[string]SystemVarValue
-	registry := SystemVariables
-	statusRegistry := StatusVariables
+	var registry SystemVariableRegistry
+	var statusRegistry StatusVariableRegistry
 	if vars != nil {
 		registry = vars.System
 		statusRegistry = vars.Status
@@ -718,7 +748,7 @@ func NewBaseSessionWithClientServerWithVariables(server string, client Client, i
 		userVars:         NewUserVars(),
 		inCall:           false,
 		storedProcParams: make(map[string]*StoredProcParam),
-		preparedQueries:  make(map[string]sqlparser.Statement),
+		preparedQueries:  make(map[string]preparedQuery),
 		cachedQueries:    make(map[string]sqlparser.Statement),
 		idxReg:           NewIndexRegistry(),
 		viewReg:          NewViewRegistry(),
@@ -728,14 +758,23 @@ func NewBaseSessionWithClientServerWithVariables(server string, client Client, i
 	}
 }
 
-// NewBaseSession creates a new empty session.
+// NewBaseSession creates a session that is not attached to an engine. Its
+// EngineVariables() is nil, so it has no system or status variables: getting
+// or setting one returns ErrUnknownSystemVariable, and Context.SystemVariables()
+// and Context.StatusVariables() panic on a context that uses this session and
+// has no WithEngineVariables override. It is meant for evaluating expressions
+// and for tests that never touch variables. Sessions that run queries must be
+// created with NewBaseSessionWithVariables.
 func NewBaseSession() *BaseSession {
-	return NewBaseSessionWithVariables(nil)
+	return NewBaseSessionWithClientServer("", Client{}, atomic.AddUint32(&autoSessionIDs, 1))
 }
 
-// NewBaseSessionWithVariables creates a session using the supplied engine bundle.
+// NewBaseSessionWithVariables binds a complete engine bundle and snapshots
+// its session-scoped system variables.
+// A nil or incomplete bundle causes a panic.
 func NewBaseSessionWithVariables(vars *EngineVariables) *BaseSession {
-	return NewBaseSessionWithClientServerWithVariables("", Client{}, atomic.AddUint32(&autoSessionIDs, 1), vars)
+	requireEngineVariables(vars)
+	return newBaseSession("", Client{}, atomic.AddUint32(&autoSessionIDs, 1), vars)
 }
 
 func sessionVariableDefaults(values map[string]SystemVarValue) map[string]interface{} {

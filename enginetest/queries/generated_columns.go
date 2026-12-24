@@ -1261,6 +1261,23 @@ var GeneratedColumnTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "virtual column with check constraint",
+		SetUpScript: []string{
+			"create table t1 (a int primary key, b int, c int generated always as (b + 1) virtual, check (b > 0))",
+			"insert into t1 (a, b) values (1, 1)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "insert into t1 (a, b) values (2, -1)",
+				ExpectedErr: sql.ErrCheckConstraintViolated,
+			},
+			{
+				Query:       "update t1 set b = -1",
+				ExpectedErr: sql.ErrCheckConstraintViolated,
+			},
+		},
+	},
+	{
 		Name: "virtual column selects",
 		SetUpScript: []string{
 			"create table t1 (a int primary key, b int generated always as (a + 1) virtual)",
@@ -1292,12 +1309,14 @@ var GeneratedColumnTests = []ScriptTest{
 				Expected: []sql.Row{{3, 2}},
 			},
 			{
-				Query:    "select sum(b) from t1 where b > 2",
-				Expected: []sql.Row{{7.0}},
+				Query:           "select sum(b) from t1 where b > 2",
+				ExpectedColumns: sql.Schema{{Name: "sum(b)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}},
 			},
 			{
-				Query:    "select sum(d) from t2 where d >= 1",
-				Expected: []sql.Row{{3.0}},
+				Query:           "select sum(d) from t2 where d >= 1",
+				ExpectedColumns: sql.Schema{{Name: "sum(d)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"3"}},
 			},
 			{
 				Query:    "select a, (select b from t1 t1a where t1a.a = t1.a+1) from t1 order by a",
@@ -1930,6 +1949,39 @@ var GeneratedColumnTests = []ScriptTest{
 		},
 	},
 	{
+		// The indexed virtual column precedes a stored column, so the stored column's output ordinal is greater than
+		// the number of stored columns. The duplicate row exercises keyless row cardinality.
+		Name: "virtual column index on a keyless table, virtual column precedes a stored column",
+		SetUpScript: []string{
+			"create table t (a int, g int as (a + 0), n int, key (g))",
+			"insert into t (a, n) values (1, 1), (1, 1), (2, 20)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:           "select * from t where g = 1",
+				Expected:        []sql.Row{{1, 1, 1}, {1, 1, 1}},
+				ExpectedIndexes: []string{"g"},
+			},
+			{
+				Query:           "select n from t where g = 2",
+				Expected:        []sql.Row{{20}},
+				ExpectedIndexes: []string{"g"},
+			},
+			{
+				Query:    "update t set n = 10 where g = 2",
+				Expected: []sql.Row{{NewUpdateResult(1, 1)}},
+			},
+			{
+				Query:    "delete from t where g = 1",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select * from t",
+				Expected: []sql.Row{{2, 2, 10}},
+			},
+		},
+	},
+	{
 		Name: "creating index on virtual generated column with type conversion",
 		SetUpScript: []string{
 			"create table t1 (a int primary key, b float generated always as (a + 1))",
@@ -2199,6 +2251,99 @@ var GeneratedColumnTests = []ScriptTest{
 		},
 	},
 	{
+		// See https://github.com/dolthub/doltgresql/issues/3789
+		Name: "INSERT ON DUPLICATE KEY UPDATE reads the existing row's virtual columns",
+		SetUpScript: []string{
+			"CREATE TABLE odku_vt (id int PRIMARY KEY, x int, v int AS (x * 10) VIRTUAL, w int AS (v + 1) VIRTUAL);",
+			"INSERT INTO odku_vt (id, x) VALUES (1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "INSERT INTO odku_vt (id, x) VALUES (1, 5) AS n ON DUPLICATE KEY UPDATE x = n.x + odku_vt.w;",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM odku_vt;",
+				Expected: []sql.Row{{1, 16, 160, 161}},
+			},
+			{
+				Query:    "INSERT INTO odku_vt (id, x) VALUES (1, 2) ON DUPLICATE KEY UPDATE x = VALUES(x) + v;",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM odku_vt;",
+				Expected: []sql.Row{{1, 162, 1620, 1621}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/doltgresql/issues/3789
+		// Not in IndexedExpressionsScriptTests, which doltgres also runs: ON DUPLICATE KEY UPDATE is MySQL-only syntax.
+		Name: "DML: INSERT ON DUPLICATE KEY UPDATE alongside a functional index",
+		SetUpScript: []string{
+			"CREATE TABLE test (pk INT PRIMARY KEY, c1 VARCHAR(20), c2 VARCHAR(20));",
+			"CREATE INDEX idx1 ON test ((LENGTH(c2)));",
+			"CREATE TABLE test2 (pk INT PRIMARY KEY, c1 VARCHAR(20));",
+			"CREATE INDEX idx2 ON test2 ((LENGTH(c1)));",
+			"CREATE INDEX idx3 ON test2 ((UPPER(c1)));",
+			"CREATE TABLE test3 (pk INT PRIMARY KEY, c1 VARCHAR(20), c2 VARCHAR(20));",
+			"CREATE INDEX idx4 ON test3 ((LENGTH(c2)));",
+			"CREATE TABLE log (msg VARCHAR(100));",
+			"CREATE TRIGGER trig BEFORE UPDATE ON test3 FOR EACH ROW INSERT INTO log VALUES (CONCAT(old.c1, '>', new.c1, ':', old.c2, '>', new.c2));",
+			"INSERT INTO test VALUES (1, 'a', 'x');",
+			"INSERT INTO test2 VALUES (1, 'a');",
+			"INSERT INTO test3 VALUES (1, 'a', 'x');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "INSERT INTO test (pk, c1, c2) VALUES (1, 'ZZZ', 'Y') AS n ON DUPLICATE KEY UPDATE c1 = n.c1;",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM test;",
+				Expected: []sql.Row{{1, "ZZZ", "x"}},
+			},
+			{
+				Query:    "INSERT INTO test (c2, c1, pk) VALUES ('Y', 'QQ', 1) ON DUPLICATE KEY UPDATE c1 = VALUES(c1);",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM test;",
+				Expected: []sql.Row{{1, "QQ", "x"}},
+			},
+			{
+				Query:    "INSERT INTO test VALUES (1, 'RR', 'yy') AS n ON DUPLICATE KEY UPDATE c2 = n.c2, c1 = CONCAT(test.c1, n.c1);",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:           "SELECT pk, c1, c2 FROM test WHERE LENGTH(c2) = 2;",
+				Expected:        []sql.Row{{1, "QQRR", "yy"}},
+				ExpectedIndexes: []string{"idx1"},
+			},
+			{
+				Query:    "INSERT INTO test2 VALUES (1, 'bbb') AS n ON DUPLICATE KEY UPDATE c1 = n.c1;",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:           "SELECT pk, c1 FROM test2 WHERE UPPER(c1) = 'BBB';",
+				Expected:        []sql.Row{{1, "bbb"}},
+				ExpectedIndexes: []string{"idx3"},
+			},
+			{
+				Query:    "INSERT INTO test3 VALUES (1, 'ZZZ', 'Y') AS n ON DUPLICATE KEY UPDATE c1 = n.c1;",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM test3;",
+				Expected: []sql.Row{{1, "ZZZ", "x"}},
+			},
+			{
+				Query:    "SELECT * FROM log;",
+				Expected: []sql.Row{{"a>ZZZ:x>x"}},
+			},
+		},
+	},
+	{
 		// See https://github.com/dolthub/dolt/issues/8881
 		Name: "REPLACE INTO with an index over a virtual generated column",
 		SetUpScript: []string{
@@ -2266,6 +2411,715 @@ var GeneratedColumnTests = []ScriptTest{
 					{"d", nil, "STORED GENERATED", "0"},
 					{"e", "(`a` + 1)", "DEFAULT_GENERATED", ""},
 				},
+			},
+		},
+	},
+	{
+		Name: "dropping a column read by a generated column is rejected",
+		SetUpScript: []string{
+			"create table t1 (pk int primary key, a int, b int, s int as (a + b) stored)",
+			"create table t2 (pk int primary key, a int, b int, v int as (a + b) virtual)",
+			"insert into t1 (pk, a, b) values (1, 1, 2)",
+			"insert into t2 (pk, a, b) values (1, 1, 2)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "alter table t1 drop column b",
+				ExpectedErr: sql.ErrColumnGeneratedColumnDependency,
+			},
+			{
+				Query:       "alter table t2 drop column b",
+				ExpectedErr: sql.ErrColumnGeneratedColumnDependency,
+			},
+			{
+				Query:    "insert into t1 (pk, a) values (2, 3)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "alter table t1 drop column s",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "alter table t1 drop column b",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12238
+		Name: "multi-table update and insert assigning generated columns",
+		SetUpScript: []string{
+			"create table t0 (a int, g int as (a + 1) stored)",
+			"create table t1 (x int)",
+			"create table t2 (a int, g int as (a + 1) virtual)",
+			"create table t3 (id int primary key, a int, g int as (a + 1) stored)",
+			"insert into t0 (a) values (1)",
+			"insert into t1 values (1)",
+			"insert into t2 (a) values (1)",
+			"insert into t3 (id, a) values (1, 1)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "update t0 set g = 0",
+				ExpectedErr: sql.ErrGeneratedColumnValue,
+			},
+			{
+				Query:       "update t0, t1 set t0.g = 0",
+				ExpectedErr: sql.ErrGeneratedColumnValue,
+			},
+			{
+				Query:          "update t0, t1 set t0.g = 0",
+				ExpectedErrStr: `The value specified for generated column "g" in table "t0" is not allowed.`,
+			},
+			{
+				Query:    "select a, g from t0",
+				Expected: []sql.Row{{1, 2}},
+			},
+			{
+				Query:       "update t2, t1 set t2.g = 0",
+				ExpectedErr: sql.ErrGeneratedColumnValue,
+			},
+			{
+				Query:          "update t2, t1 set t2.g = 0",
+				ExpectedErrStr: `The value specified for generated column "g" in table "t2" is not allowed.`,
+			},
+			{
+				Query:       "update t0, (select 1 as one) d set t0.g = 0",
+				ExpectedErr: sql.ErrGeneratedColumnValue,
+			},
+			{
+				Query:          "update t0, (select 1 as one) d set t0.g = 0",
+				ExpectedErrStr: `The value specified for generated column "g" in table "t0" is not allowed.`,
+			},
+			{
+				Query:       "insert into t3 (id, a) values (1, 2) on duplicate key update g = 0",
+				ExpectedErr: sql.ErrGeneratedColumnValue,
+			},
+			{
+				Query:          "insert into t3 (id, a) values (1, 2) on duplicate key update g = 0",
+				ExpectedErrStr: `The value specified for generated column "g" in table "t3" is not allowed.`,
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12238
+		Name: "generated column error names the base table for an alias",
+		SetUpScript: []string{
+			"create table t0 (a int, g int as (a + 1) stored)",
+			"create table t1 (x int)",
+			"insert into t0 (a) values (1)",
+			"insert into t1 values (1)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          "update t0 as x set x.g = 0",
+				ExpectedErrStr: `The value specified for generated column "g" in table "t0" is not allowed.`,
+			},
+			{
+				Query:       "update t0 as x, t1 set x.g = 0",
+				ExpectedErr: sql.ErrGeneratedColumnValue,
+			},
+			{
+				Query:          "update t0 as x, t1 set x.g = 0",
+				ExpectedErrStr: `The value specified for generated column "g" in table "t0" is not allowed.`,
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12238
+		Name: "update assigning a column that shares a generated column's name in another table",
+		SetUpScript: []string{
+			"create table t1 (x int primary key, g int as (x + 1) stored)",
+			"create table t2 (b int primary key, g int)",
+			"insert into t1 (x) values (1)",
+			"insert into t2 values (1, 5)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "update t1, t2 set t2.g = 9",
+				Expected: []sql.Row{{NewUpdateResult(2, 1)}},
+			},
+			{
+				Query:    "select b, g from t2",
+				Expected: []sql.Row{{1, 9}},
+			},
+			{
+				Query:       "update t2, t1 set t1.g = 0",
+				ExpectedErr: sql.ErrGeneratedColumnValue,
+			},
+			{
+				Query:          "update t2, t1 set t1.g = 0",
+				ExpectedErrStr: `The value specified for generated column "g" in table "t1" is not allowed.`,
+			},
+			{
+				Query:    "select x, g from t1",
+				Expected: []sql.Row{{1, 2}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12238
+		Name: "same-named generated column through aliases",
+		SetUpScript: []string{
+			"create table t1 (x int primary key, g int as (x + 1) stored)",
+			"create table t2 (b int primary key, g int)",
+			"insert into t1 (x) values (1)",
+			"insert into t2 values (1, 5)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "update t1 as q, t2 as p set p.g = 9",
+				Expected: []sql.Row{{NewUpdateResult(2, 1)}},
+			},
+			{
+				Query:    "select b, g from t2",
+				Expected: []sql.Row{{1, 9}},
+			},
+			{
+				Query:       "update t2 as p, t1 as q set q.g = 0",
+				ExpectedErr: sql.ErrGeneratedColumnValue,
+			},
+			{
+				Query:          "update t2 as p, t1 as q set q.g = 0",
+				ExpectedErrStr: `The value specified for generated column "g" in table "t1" is not allowed.`,
+			},
+			{
+				Query:    "select x, g from t1",
+				Expected: []sql.Row{{1, 2}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12340
+		Name: "show columns with timestampdiff microsecond stored generated column",
+		SetUpScript: []string{
+			"create table t (id int primary key, start_at datetime(6), end_at datetime(6), elapsed bigint generated always as (TIMESTAMPDIFF(MICROSECOND, start_at, end_at)) stored)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "show columns from t",
+				Expected: []sql.Row{{"id", "int", "NO", "PRI", nil, ""}, {"start_at", "datetime(6)", "YES", "", nil, ""}, {"end_at", "datetime(6)", "YES", "", nil, ""}, {"elapsed", "bigint", "YES", "", nil, "STORED GENERATED"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12340
+		Name: "insert with timestampdiff microsecond stored generated column",
+		SetUpScript: []string{
+			"create table t (id int primary key, start_at datetime(6), end_at datetime(6), elapsed bigint generated always as (TIMESTAMPDIFF(MICROSECOND, start_at, end_at)) stored)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into t (id, start_at, end_at) values (1, '2026-01-01 00:00:00.000001', '2026-01-01 00:00:00.000003')",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select id, elapsed from t",
+				Expected: []sql.Row{{1, 2}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12340
+		Name: "information schema columns with timestampdiff microsecond stored generated column in another database",
+		SetUpScript: []string{
+			"create database bad_gen",
+			"create database good_meta",
+			"create table good_meta.ok (id int primary key)",
+			"create table bad_gen.t (id int primary key, start_at datetime(6), end_at datetime(6), elapsed bigint generated always as (TIMESTAMPDIFF(MICROSECOND, start_at, end_at)) stored)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select column_name from information_schema.columns where table_schema = 'good_meta' and table_name = 'ok'",
+				Expected: []sql.Row{{"id"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12268
+		Name: "modify column cannot change whether a column is virtual",
+		SetUpScript: []string{
+			"create table v (pk int primary key, a int, g int as (a * 2) virtual, x varchar(10))",
+			"insert into v (pk, a, x) values (1, 1, 'one'), (2, 5, 'two')",
+			"create table s (pk int primary key, a int, g int as (a * 2) stored, x varchar(10))",
+			"insert into s (pk, a, x) values (1, 1, 'one'), (2, 5, 'two')",
+			"create table p (pk int primary key, a int, g int, x varchar(10))",
+			"insert into p values (1, 1, 100, 'one'), (2, 5, 200, 'two')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "alter table v modify column g int as (a * 2) stored",
+				ExpectedErr: sql.ErrUnsupportedOnGeneratedColumn,
+			},
+			{
+				Query:       "alter table v change column g g int as (a * 2) stored",
+				ExpectedErr: sql.ErrUnsupportedOnGeneratedColumn,
+			},
+			{
+				Query:       "alter table v modify column g int",
+				ExpectedErr: sql.ErrUnsupportedOnGeneratedColumn,
+			},
+			{
+				Query:       "alter table v add column y int, modify column g int as (a * 2) stored",
+				ExpectedErr: sql.ErrUnsupportedOnGeneratedColumn,
+			},
+			{
+				Query:    "select pk, g, x from v order by pk",
+				Expected: []sql.Row{{1, 2, "one"}, {2, 10, "two"}},
+			},
+			{
+				Query:       "alter table s modify column g int as (a * 2) virtual",
+				ExpectedErr: sql.ErrUnsupportedOnGeneratedColumn,
+			},
+			{
+				Query:    "select pk, g, x from s order by pk",
+				Expected: []sql.Row{{1, 2, "one"}, {2, 10, "two"}},
+			},
+			{
+				Query:       "alter table p modify column g int as (a * 3) virtual",
+				ExpectedErr: sql.ErrUnsupportedOnGeneratedColumn,
+			},
+			{
+				Query:    "alter table p modify column g int as (a * 3) stored",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select pk, g, x from p order by pk",
+				Expected: []sql.Row{{1, 3, "one"}, {2, 15, "two"}},
+			},
+			{
+				Query:    "alter table s modify column g int",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select pk, g, x from s order by pk",
+				Expected: []sql.Row{{1, 2, "one"}, {2, 10, "two"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/pull/4371
+		Name:    "ORDER BY RAND() LIMIT evaluates virtual generated columns",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT NOT NULL, v INT AS (a * 10) VIRTUAL)",
+			`INSERT INTO t (id, a)
+WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100)
+SELECT n, n FROM seq`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COUNT(DISTINCT id), COUNT(*) FROM (SELECT id, a, v FROM t ORDER BY RAND() LIMIT 3) s WHERE v = a * 10",
+				Expected: []sql.Row{{3, 3}},
+			},
+			{
+				Query:    "SELECT COUNT(DISTINCT v), COUNT(*) FROM (SELECT v FROM t ORDER BY RAND() LIMIT 3) s WHERE v IS NOT NULL AND v % 10 = 0",
+				Expected: []sql.Row{{3, 3}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11338
+		Name: "generated columns cannot read themselves or later generated columns",
+		// The error is MySQL's, and PostgreSQL has its own rules for generated columns.
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (a int, b int as (a + 1), c int as (b + 1))",
+			"create table u (a int, b int as (c + 1), c int)",
+			"create table w (a int, b int as (a + 1), c int as (b + 1))",
+			"create table dd (a int, z int as (a + 1), y int as (z + 1), c int)",
+			"create table g (a int, c int default (a + 1))",
+			"create table f (a int default (1), pk int primary key)",
+			"create index i on f ((a + 1))",
+			"alter table f add column z int",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "create table c1 (a int, b int as (a + c) virtual, c int as (a + 1) virtual)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create table c1 (a int, b int as (c + 1) stored, c int as (a + 1) stored)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create table c1 (a int, b int as (b + 1))",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create table c1 (a int, b int as (coalesce(a, abs(`C`))), c int as (a + 1))",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create table c1 (b int as (c + 1), c int default (5))",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create table c1 (b datetime as (c), c datetime default (now()))",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "create temporary table c1 (b int as (c + 1), c int as (a + 1), a int)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:    "create table c2 (b int as (c + 1), c int)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "create table c3 (b int as (c + 1), c int default 5)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "create table c4 (b datetime as (c), c timestamp default current_timestamp)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "create table c5 (c int default (5), b int as (c + 1))",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "create table c6 (a int, b int as (a + 1), c int as (b + 1))",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "alter table t modify column b int as (a + 1) after c",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t modify column c int as (b + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t modify column b int as (c + 1)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t modify column b int as (b + 1)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t add column z int as (b + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t add column z int as (b + 1) after a",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table u modify column c int as (a + 1) stored",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table u modify column c int default (a + 1)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table u alter column c set default (a + 1)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// rejected statements leave the tables unchanged
+				Query:    "insert into t (a) values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select * from t",
+				Expected: []sql.Row{{1, 2, 3}},
+			},
+			{
+				Query:    "alter table t add column y int as (b + 1) after b",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "alter table t add column x int as (c + 1)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select a, b, y, c, x from t",
+				Expected: []sql.Row{{1, 2, 3, 3, 4}},
+			},
+			{
+				// only the order that the whole statement leaves behind matters
+				Query:    "alter table w modify column b int as (a + 1) after c, modify column c int as (a + 2)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "insert into w (a) values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select * from w",
+				Expected: []sql.Row{{1, 3, 2}},
+			},
+			{
+				Query:       "alter table w modify column b int as (a + 1) first, modify column c int as (b + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// a dropped column's references go with it
+				Query:    "alter table dd drop column y, modify column z int as (a + 1) after c",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "alter table g alter column c drop default, add column b int as (c + 1) first",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				// the hidden column behind a functional index doesn't count
+				Query:    "alter table f modify column a int default (1) after z",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				// adding a generated column before an already-stored expression default column is rejected
+				Query:       "alter table f add column bad int as (a + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// moving a generated column before an existing generated column that reads it is allowed
+				Query:    "alter table u modify column c int as (a + 1) stored first",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11338
+		Name:    "generated column ordering with renamed columns",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (a int, b int as (a + 1), c int as (b + 1))",
+			"create table ts (a int, b int as (a + 1) stored, c int as (b + 1) stored)",
+			"create table w (a int, b int as (a + 1), c int as (b + 1))",
+			"create table r (a int, k int, c int as (a + 1))",
+			"create table d (a int default (5), b int as (a + 1))",
+			"create table base (a int, b int as (a + 1))",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// moving a renamed generated column before a generated column it reads is rejected
+				Query:       "alter table t change column c c2 int as (b + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// self-reference under a new column name is rejected
+				Query:       "alter table t change column c c2 int as (c2 + 1)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// c goes on to read b2; moving b2 after c is rejected (MySQL rejects renaming any referenced column with 3108)
+				Query:       "alter table t change column b b2 int as (a + 1) after c",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// case-insensitive match on renamed generated column
+				Query:       "alter table t change column B b2 int as (a + 1) after c",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// stored generated columns follow the same rule
+				Query:       "alter table ts change column b b2 int as (a + 1) stored after c",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// renaming the reader column and moving the referenced generated column after its new name
+				Query:       "alter table t rename column c to c2, modify column b int as (a + 1) after c2",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// adding a generated column before a generated column that is then renamed in the same statement
+				Query:       "alter table t add column z int as (b + 1) first, rename column b to b2",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// renaming a generated column in place preserves downstream reads
+				Query:    "alter table t rename column b to b2",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				// after renaming b to b2, moving c before b2 or b2 after c is still rejected
+				Query:       "alter table t modify column c int as (b2 + 1) first",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table t modify column b2 int as (a + 1) after c",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:    "insert into t (a) values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select a, b2, c from t",
+				Expected: []sql.Row{{1, 2, 3}},
+			},
+			{
+				// renaming a generated column via CHANGE COLUMN in place works
+				Query:    "alter table t change column c c2 int as (b2 + 1)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select a, b2, c2 from t",
+				Expected: []sql.Row{{1, 2, 3}},
+			},
+			{
+				// renaming a stored generated column in place preserves downstream reads and ordering enforcement
+				Query:    "alter table ts rename column b to b2",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:       "alter table ts modify column b2 int as (a + 1) stored after c",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:    "insert into ts (a) values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select a, b2, c from ts",
+				Expected: []sql.Row{{1, 2, 3}},
+			},
+			{
+				// simultaneous rename and reorder is allowed when the reader no longer reads the moved column
+				Query:    "alter table w change column b b2 int as (a + 1) after c, modify column c int as (a + 2)",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "insert into w (a) values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select a, c, b2 from w",
+				Expected: []sql.Row{{1, 3, 2}},
+			},
+			{
+				// renaming an anchor column used in AFTER
+				Query:       "alter table r rename column k to k2, add column z int as (c + 1) after k2",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:    "alter table r rename column k to k2, add column z int as (c + 1) after c",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "insert into r (a, k2) values (5, 10)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select a, k2, c, z from r",
+				Expected: []sql.Row{{5, 10, 6, 7}},
+			},
+			{
+				// moving a renamed expression-default column after a generated column that reads it is rejected
+				Query:       "alter table d change column a a2 int default (5) after b",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// renaming an expression-default column in place is allowed
+				Query:    "alter table d rename column a to a2",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "insert into d () values ()",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select a2, b from d",
+				Expected: []sql.Row{{5, 6}},
+			},
+			{
+				// renaming a regular column read by a generated column and moving it after the generated column is allowed
+				Query:    "alter table base rename column a to a2",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "alter table base change column a2 a3 int after b",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "insert into base (a3) values (10)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select b, a3 from base",
+				Expected: []sql.Row{{11, 10}},
+			},
+			{
+				// renaming a later regular column and giving it an expression default or making it generated is rejected
+				Query:       "alter table base change column a3 a4 int default (5)",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				Query:       "alter table base change column a3 a4 int as (1) stored",
+				ExpectedErr: sql.ErrGeneratedColumnNonPrior,
+			},
+			{
+				// moving it before the generated column while converting it to a generated column is allowed
+				Query:    "alter table base change column a3 a4 int as (1) stored first",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12237
+		Name: "ALTER COLUMN SET DEFAULT is rejected on generated columns",
+		SetUpScript: []string{
+			"CREATE TABLE t (b0 INT, v INT GENERATED ALWAYS AS (b0 + 1) VIRTUAL, s INT GENERATED ALWAYS AS (b0 + 1) STORED);",
+			"CREATE TABLE m (a INT, b INT);",
+			"INSERT INTO t (b0) VALUES (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "ALTER TABLE t ALTER COLUMN v SET DEFAULT 5;",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				Query:       "ALTER TABLE t ALTER COLUMN s SET DEFAULT 5;",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				Query:       "ALTER TABLE t ALTER COLUMN V SET DEFAULT 5;",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				Query:       "ALTER TABLE t ALTER COLUMN v SET DEFAULT (b0 + 2);",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				Query:       "ALTER TABLE t ALTER COLUMN s SET DEFAULT (5);",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				Query:       "ALTER TABLE m MODIFY COLUMN b INT AS (a + 1) STORED, ALTER COLUMN b SET DEFAULT 5;",
+				ExpectedErr: sql.ErrGeneratedColumnWithDefault,
+			},
+			{
+				// DROP DEFAULT on generated columns is a no-op in MySQL and preserves the generation expression.
+				Query:    "ALTER TABLE t ALTER COLUMN v DROP DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "ALTER TABLE t ALTER COLUMN S DROP DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "ALTER TABLE m MODIFY COLUMN b INT AS (a + 1) STORED, ALTER COLUMN b DROP DEFAULT;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "INSERT INTO m (a) VALUES (10);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT * FROM m;",
+				Expected: []sql.Row{{10, 11}},
+			},
+			{
+				Query:    "INSERT INTO t (b0) VALUES (2);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT * FROM t ORDER BY b0;",
+				Expected: []sql.Row{{1, 2, 2}, {2, 3, 3}},
 			},
 		},
 	},

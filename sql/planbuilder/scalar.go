@@ -16,10 +16,13 @@ package planbuilder
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
+	"github.com/dolthub/vitess/go/sqltypes"
 	"github.com/dolthub/vitess/go/vt/proto/query"
 	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 
@@ -30,6 +33,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression/function/json"
 	"github.com/dolthub/go-mysql-server/sql/fulltext"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/procedures"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -45,6 +49,7 @@ func (b *Builder) buildWhere(inScope *scope, where *ast.Where) {
 	inScope.node = filterNode
 }
 
+// buildScalar returns the [sql.Expression] for |e|, resolved in |inScope|.
 func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 	defer func() {
 		if !(b.bindCtx == nil || b.bindCtx.resolveOnly) {
@@ -235,10 +240,8 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 		}
 
 		name := v.Name.Lowered()
+		// An unqualified name is resolved by the function provider, which may search more than one schema
 		schemaName := v.Qualifier.String()
-		if schemaName == "" {
-			schemaName = inScope.schemaName
-		}
 		var args []sql.Expression
 		buildArgs := func() []sql.Expression {
 			if args == nil {
@@ -246,24 +249,34 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			}
 			return args
 		}
-		if name == "name_const" {
+		// Built-in MySQL functions (including special forms, aggregates, and window functions) cannot be
+		// schema-qualified. A non-empty schemaName indicates a schema-qualified stored function call (unless
+		// overridden by a custom FunctionProvider such as Doltgres, which supports schema-qualified built-ins
+		// like pg_catalog.sum).
+		isMySqlFunc := schemaName == ""
+		if isMySqlFunc && name == "name_const" {
 			return b.buildNameConst(inScope, v)
-		} else if name == "icu_version" {
+		} else if isMySqlFunc && name == "icu_version" {
 			return expression.NewLiteral(icuVersion, types.MustCreateString(query.Type_VARCHAR, int64(len(icuVersion)), sql.Collation_Default))
-		} else if isAggregate, err := IsAggregateFunc(b.ctx, name); err != nil {
-			b.handleErr(err)
-		} else if v.Over == nil && isAggregate && b.callsAggregate(schemaName, name, buildArgs) {
-			// TODO this assumes aggregate is in the same scope
-			// also need to avoid nested aggregates
-			return b.buildAggregateFunc(inScope, name, v)
-		} else if isWindow, err := IsWindowFunc(b.ctx, name); err != nil {
-			b.handleErr(err)
-		} else if isWindow && (v.Over != nil || !isAggregate) {
-			return b.buildWindowFunc(inScope, name, v, (*ast.WindowDef)(v.Over))
+		} else if isMySqlFunc || b.overrides.FunctionProvider != nil {
+			if isAggregate, err := IsAggregateFunc(b.ctx, name); err != nil {
+				b.handleErr(err)
+			} else if v.Over == nil && isAggregate && b.callsAggregate(schemaName, name, buildArgs) {
+				// TODO this assumes aggregate is in the same scope
+				// also need to avoid nested aggregates
+				return b.buildAggregateFunc(inScope, name, v)
+			} else if isWindow, err := IsWindowFunc(b.ctx, name); err != nil {
+				b.handleErr(err)
+			} else if isWindow && (v.Over != nil || !isAggregate) {
+				return b.buildWindowFunc(inScope, name, v, (*ast.WindowDef)(v.Over))
+			}
 		}
 
-		f, ok := b.cat.Function(b.ctx, schemaName, name)
+		f, ok := b.resolveFunction(schemaName, name)
 		if !ok {
+			if !isMySqlFunc && b.overrides.FunctionProvider == nil {
+				b.handleErr(sql.ErrStoredFunctionDoesNotExist.New(fmt.Sprintf("%s.%s", schemaName, name)))
+			}
 			// check if this a table function accidentally used in a scalar context
 			_, ok := b.cat.TableFunction(b.ctx, name)
 			if ok {
@@ -274,6 +287,10 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 				err := sql.ErrFunctionNotFound.New(name)
 				b.handleErr(err)
 			}
+		}
+
+		if v.Filter != nil {
+			b.handleErr(sql.ErrFilterOnNonAggregate.New(name))
 		}
 
 		buildArgs()
@@ -288,13 +305,40 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 		if err != nil {
 			b.handleErr(err)
 		}
+		if sfc, ok := rf.(*procedures.StoredFunctionCall); ok {
+			b.qFlags.Set(sql.QFlagStoredFunction)
+			if b.authEnabled {
+				auth := ast.AuthInformation{
+					AuthType:    authTypeExecuteFunction,
+					TargetType:  ast.AuthTargetType_Ignore,
+					TargetNames: []string{sfc.DatabaseName(), sfc.FunctionName()},
+				}
+				if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil {
+					b.handleErr(err)
+				}
+			}
+			if schemaName != "" {
+				rf = sfc.WithQualifiedName()
+			}
+		}
 		if v.Over != nil && v.Distinct {
 			b.validateDistinctWindow(v, name, rf)
 		}
 
-		switch rf.(type) {
-		case *function.Sleep, sql.NonDeterministicExpression:
+		isNonDeterministic := false
+		if nd, ok := rf.(sql.NonDeterministicExpression); ok {
+			if _, isStoredFunc := rf.(*procedures.StoredFunctionCall); isStoredFunc {
+				isNonDeterministic = nd.IsNonDeterministic()
+			} else {
+				isNonDeterministic = true
+			}
+		}
+
+		if isNonDeterministic {
 			b.qFlags.Set(sql.QFlagUndeferrableExprs)
+		}
+		if _, ok := rf.(*function.LoadFile); ok {
+			b.checkFilePrivilege()
 		}
 
 		// NOTE: Not all aggregate functions support DISTINCT. Fortunately, the vitess parser will throw
@@ -306,7 +350,7 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			args[0] = expression.NewDistinctExpression(args[0])
 		}
 
-		if _, ok := rf.(sql.NonDeterministicExpression); ok && inScope.nearestSubquery() != nil {
+		if isNonDeterministic && inScope.nearestSubquery() != nil {
 			inScope.nearestSubquery().markVolatile()
 		}
 
@@ -356,6 +400,12 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 
 		charFunc := f.(*function.Char)
 		charFunc.Collation = collId
+		// The result type panics for a character set or collation that is not implemented yet.
+		if collId != sql.Collation_Unspecified {
+			if _, err := types.CreateString(sqltypes.VarChar, 1, collId); err != nil {
+				b.handleErr(err)
+			}
+		}
 		return charFunc
 	case *ast.ConvertExpr:
 		var err error
@@ -364,6 +414,10 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			// TODO move to vitess
 			typeLength, err = strconv.Atoi(v.Type.Length.String())
 			if err != nil {
+				if errors.Is(err, strconv.ErrRange) && isStringCastType(v.Type.Type) {
+					b.handleErr(sql.ErrTooBigDisplayWidth.New("cast as char", math.MaxUint32))
+				}
+
 				b.handleErr(err)
 			}
 		}
@@ -377,7 +431,7 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			}
 		}
 		expr := b.buildScalar(inScope, v.Expr)
-		ret, err := b.f.buildConvert(b.ctx, expr, v.Type.Type, typeLength, typeScale, true)
+		ret, err := b.f.buildConvert(b.ctx, expr, v.Type.Type, v.Type.Charset, typeLength, typeScale, v.Type.Length != nil, true)
 		if err != nil {
 			b.handleErr(err)
 		}
@@ -486,7 +540,7 @@ func (b *Builder) buildScalar(inScope *scope, e ast.Expr) (ex sql.Expression) {
 			expr2 sql.Expression
 		)
 
-		unit = expression.NewLiteral(v.Unit, types.LongText)
+		unit = expression.NewKeyword(v.Unit)
 		expr1 = b.buildScalar(inScope, v.Expr1)
 		expr2 = b.buildScalar(inScope, v.Expr2)
 
@@ -593,8 +647,13 @@ func (b *Builder) getJsonValueTypeLiteral(e sql.Expression) sql.Expression {
 		err := fmt.Errorf("invalid json_value coercion type: %s; %s", typLit.Value(), err.Error())
 		b.handleErr(err)
 	}
+	typStr, ok := convStr.(string)
+	if !ok {
+		err := fmt.Errorf("invalid type for json_value: %s", typLit)
+		b.handleErr(err)
+	}
 	var typ sql.Type
-	switch strings.ToLower(convStr.(string)) {
+	switch strings.ToLower(typStr) {
 	case "float":
 		typ = types.Float32
 	case "double", "decimal":
@@ -616,17 +675,40 @@ func (b *Builder) getJsonValueTypeLiteral(e sql.Expression) sql.Expression {
 	case "year":
 		typ = types.Year
 	default:
-		err := fmt.Errorf("invalid type for json_value: %s", convStr)
+		err := fmt.Errorf("invalid type for json_value: %s", typStr)
 		b.handleErr(err)
 	}
 	return expression.NewLiteral(typ.Zero(), typ)
+}
+
+// isHexLiteral returns whether |expr|, ignoring parentheses, is a hex literal. MySQL evaluates hex literals as
+// numbers in numeric contexts, unlike binary string expressions with the same bytes.
+func isHexLiteral(expr ast.Expr) bool {
+	for {
+		paren, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		expr = paren.Expr
+	}
+	literal, ok := expr.(*ast.SQLVal)
+	return ok && (literal.Type == ast.HexVal || literal.Type == ast.HexNum)
 }
 
 func (b *Builder) buildUnaryScalar(inScope *scope, e *ast.UnaryExpr) sql.Expression {
 	switch strings.ToLower(e.Operator) {
 	case ast.MinusStr:
 		expr := b.buildScalar(inScope, e.Expr)
+		if isHexLiteral(e.Expr) {
+			return expression.NewUnaryMinusHexLiteral(expr)
+		}
 		return expression.NewUnaryMinus(expr)
+	case ast.TildaStr:
+		expr := b.buildScalar(inScope, e.Expr)
+		if isHexLiteral(e.Expr) {
+			return expression.NewBitNotNumeric(expr)
+		}
+		return expression.NewBitNot(expr)
 	case ast.PlusStr:
 		// Unary plus expressions do nothing (do not turn the expression positive). Just return the underlying expressio return b.buildScalar(inScope, e.Expr)
 		return b.buildScalar(inScope, e.Expr)
@@ -1148,6 +1230,30 @@ func (b *Builder) ConvertVal(v *ast.SQLVal) sql.Expression {
 		}
 
 		return expression.NewLiteral(res, types.Uint64)
+	case ast.DateVal:
+		tm, err := types.ParseDateLiteral(b.ctx, string(v.Val))
+		if errors.Is(err, types.ErrUnrepresentableDateLiteral) {
+			return expression.NewLiteral(string(v.Val), types.CreateLongText(b.ctx.GetCollation()))
+		}
+		if err != nil {
+			b.handleErr(err)
+		}
+		return expression.NewLiteral(tm, types.Date)
+	case ast.TimeVal:
+		ts, timeType, err := types.ParseTimeLiteral(string(v.Val))
+		if err != nil {
+			b.handleErr(err)
+		}
+		return expression.NewLiteral(ts, timeType)
+	case ast.TimestampVal:
+		tm, dtType, err := types.ParseTimestampLiteral(b.ctx, string(v.Val))
+		if errors.Is(err, types.ErrUnrepresentableDateLiteral) {
+			return expression.NewLiteral(string(v.Val), types.CreateLongText(b.ctx.GetCollation()))
+		}
+		if err != nil {
+			b.handleErr(err)
+		}
+		return expression.NewLiteral(tm, dtType)
 	}
 
 	b.handleErr(sql.ErrInvalidSQLValType.New(v.Type))
@@ -1363,7 +1469,7 @@ func (b *Builder) buildFunctionArgs(inScope *scope, v *ast.FuncExpr) []sql.Expre
 				}
 				args[i] = tableExpr
 			} else {
-				err := sql.ErrStarUnsupported.New(v)
+				err := sql.ErrStarUnsupported.New()
 				b.handleErr(err)
 			}
 		} else {

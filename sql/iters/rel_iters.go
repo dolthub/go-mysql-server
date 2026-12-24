@@ -22,8 +22,11 @@ import (
 	"github.com/dolthub/jsonpath"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/hash"
 	"github.com/dolthub/go-mysql-server/sql/sorters"
+	"github.com/dolthub/go-mysql-server/sql/transform"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 // GetInt64Value returns the int64 literal value in the expression given, or an error with the errStr given if it
@@ -115,9 +118,10 @@ func (c *JsonTableCol) NextSibling() bool {
 func (c *JsonTableCol) LoadData(obj interface{}) {
 	var data interface{}
 	data, c.err = jsonpath.JsonPathLookup(obj, c.Path)
-	if d, ok := data.([]interface{}); ok {
+	if d, ok := data.([]interface{}); ok && len(d) > 0 {
 		c.data = d
 	} else {
+		// An empty array is still one matched value, so it gets one row like any other value.
 		c.data = []interface{}{data}
 	}
 	c.pos = 0
@@ -147,10 +151,13 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			innerObj = c.data[c.pos]
 		}
 
+		// If the lookup failed, return NULL for all child columns.
+		noMatch := c.err != nil
+
 		var row sql.Row
 		for i, col := range c.Cols {
 			innerPass := len(col.Cols) != 0 && i != c.currSib
-			rowPart, err := col.Next(ctx, innerObj, pass || innerPass, c.pos+1)
+			rowPart, err := col.Next(ctx, innerObj, pass || innerPass || noMatch, c.pos+1)
 			if err != nil {
 				return nil, err
 			}
@@ -161,7 +168,7 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			return row, nil
 		}
 
-		if c.NextSibling() {
+		if noMatch || c.NextSibling() {
 			for _, col := range c.Cols {
 				col.Reset()
 			}
@@ -200,7 +207,8 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 		if c.Opts.ErrOnEmp {
 			return nil, fmt.Errorf("missing value for JSON_TABLE column '%s'", c.Opts.Name)
 		}
-		val = c.Opts.DefEmpVal
+		c.finished = true
+		return sql.Row{c.Opts.DefEmpVal}, nil
 	}
 
 	val, _, err = c.Opts.Typ.Convert(ctx, val)
@@ -211,13 +219,7 @@ func (c *JsonTableCol) Next(ctx *sql.Context, obj interface{}, pass bool, ord in
 			}
 			return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", err.Error())
 		}
-		val, _, err = c.Opts.Typ.Convert(ctx, c.Opts.DefErrVal)
-		if err != nil {
-			if sql.ErrTruncatedIncorrect.Is(err) {
-				return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", "Invalid value.")
-			}
-			return nil, sql.ErrInvalidJSONText.New(c.pos+1, "JSON_TABLE", err.Error())
-		}
+		val = c.Opts.DefErrVal
 	}
 
 	// Base columns are always finished
@@ -352,6 +354,45 @@ type LimitIter struct {
 	CalcFoundRows bool
 }
 
+var _ sql.ValueRowWriter = (*LimitIter)(nil)
+
+// WriteNextValueRow implements the sql.ValueRowWriter interface.
+func (li *LimitIter) WriteNextValueRow(ctx *sql.Context, row sql.ValueRow) error {
+	childWriter := li.ChildIter.(sql.ValueRowWriter)
+	if li.currentPos >= li.Limit {
+		// If we were asked to calc all found rows, then when we are past the limit we iterate over the rest of the
+		// result set to count it
+		if li.CalcFoundRows {
+			for {
+				err := childWriter.WriteNextValueRow(ctx, row)
+				if err != nil {
+					return err
+				}
+				li.currentPos++
+			}
+		}
+		return io.EOF
+	}
+
+	err := childWriter.WriteNextValueRow(ctx, row)
+	if err != nil {
+		return err
+	}
+	li.currentPos++
+	return nil
+}
+
+// IsValueRowWriter implements the sql.ValueRowWriter interface.
+func (li *LimitIter) IsValueRowWriter(ctx *sql.Context) bool {
+	childWriter, ok := li.ChildIter.(sql.ValueRowWriter)
+	return ok && childWriter.IsValueRowWriter(ctx)
+}
+
+// Columns implements the sql.ValueRowWriter interface.
+func (li *LimitIter) Columns() sql.ColSet {
+	return li.ChildIter.(sql.ValueRowWriter).Columns()
+}
+
 func (li *LimitIter) Next(ctx *sql.Context) (sql.Row, error) {
 	if li.currentPos >= li.Limit {
 		// If we were asked to calc all found rows, then when we are past the limit we iterate over the rest of the
@@ -390,13 +431,15 @@ func (li *LimitIter) Close(ctx *sql.Context) error {
 }
 
 type sortIter struct {
-	sortConditions sql.SortConditions
-	childIter      sql.RowIter
-	sortedRows     []sql.Row
-	idx            int
+	sortConditions  sql.SortConditions
+	childIter       sql.RowIter
+	sortedRows      []sql.Row
+	sortedValueRows []sql.ValueRow
+	idx             int
 }
 
 var _ sql.RowIter = (*sortIter)(nil)
+var _ sql.ValueRowWriter = (*sortIter)(nil)
 
 func NewSortIter(s sql.SortConditions, child sql.RowIter) *sortIter {
 	return &sortIter{
@@ -419,13 +462,114 @@ func (i *sortIter) Next(ctx *sql.Context) (sql.Row, error) {
 		return nil, io.EOF
 	}
 	row := i.sortedRows[i.idx]
+	// Drop the reference to each row once it's returned. Otherwise every sorted row, and every large value in them,
+	// stays reachable until Close, so a large sorted result is held in memory twice while it streams to the client.
+	i.sortedRows[i.idx] = nil
 	i.idx++
 	return row, nil
 }
 
 func (i *sortIter) Close(ctx *sql.Context) error {
 	i.sortedRows = nil
+	i.sortedValueRows = nil
 	return i.childIter.Close(ctx)
+}
+
+// WriteNextValueRow implements the sql.ValueRowIter interface.
+func (i *sortIter) WriteNextValueRow(ctx *sql.Context, row sql.ValueRow) error {
+	if i.idx == -1 {
+		err := i.computeSortedValueRows(ctx)
+		if err != nil {
+			return err
+		}
+		i.idx = 0
+	}
+
+	if i.idx >= len(i.sortedValueRows) {
+		return io.EOF
+	}
+	src := i.sortedValueRows[i.idx]
+	// As in Next, drop the reference to each row once it's written to |row|.
+	i.sortedValueRows[i.idx] = nil
+	// sortedValueRows only stores the columns from the child, so
+	// we must write them into the destination row.
+	sql.UnprojectValueRow(i.Columns(), src, row)
+	i.idx++
+	return nil
+}
+
+// IsValueRowWriter implements the sql.ValueRowWriter interface. Sorting on sql.Values requires a value-capable child
+// and sort conditions that can be compared without deserializing.
+func (i *sortIter) IsValueRowWriter(ctx *sql.Context) bool {
+	childWriter, ok := i.childIter.(sql.ValueRowWriter)
+	if !ok || !childWriter.IsValueRowWriter(ctx) {
+		return false
+	}
+	for _, sc := range i.sortConditions {
+		valueExpr, ok := sc.Expr.(sql.ValueExpression)
+		if !ok || !valueExpr.IsValueExpression(ctx) {
+			return false
+		}
+		if !types.IsComparableValueType(sc.Expr.Type(ctx)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Columns implements the sql.ValueRowWriter interface.
+func (i *sortIter) Columns() sql.ColSet {
+	return i.childIter.(sql.ValueRowWriter).Columns()
+}
+
+// computeSortedValueRows buffers all child rows, deep-copying each one because the child may reuse the ValueRow and
+// its byte buffers, then sorts them.
+func (i *sortIter) computeSortedValueRows(ctx *sql.Context) error {
+	// TODO: generic function that accepts an Iter or a Writer and
+	// returns an Iter
+	childWriter := i.childIter.(sql.ValueRowWriter)
+	childIter := sql.ProjectValueRowWriter(childWriter)
+	cache, dispose := ctx.Memory.NewRows2Cache(ctx)
+	defer dispose()
+
+	for {
+		row, err := childIter.NextValueRow(ctx)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+
+		if err := cache.AddValueRow(row); err != nil {
+			return err
+		}
+	}
+
+	// Rewrite the sort conditions to use the offset
+	columnIds := i.Columns().OrdinalMapping()
+
+	newSortExpressions, _, _ := transform.Exprs(ctx, i.sortConditions.ToExpressions(), func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+		switch expr := e.(type) {
+		case *expression.GetField:
+			return expr.WithId(sql.ColumnId(columnIds[expr.Id()])), transform.NewTree, nil
+		default:
+			return e, transform.SameTree, nil
+		}
+	})
+	newSortConditions := i.sortConditions.FromExpressions(ctx, newSortExpressions...)
+
+	rows := cache.GetValueRow()
+	sorter, err := sorters.NewValueRowSorterWithRows(ctx, newSortConditions, rows, i.Columns())
+	if err != nil {
+		return err
+	}
+	sort.Stable(sorter)
+	if err := sorter.GetError(); err != nil {
+		return err
+	}
+	i.sortedValueRows = rows
+	return nil
 }
 
 func (i *sortIter) computeSortedRows(ctx *sql.Context) error {

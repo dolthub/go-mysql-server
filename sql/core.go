@@ -80,6 +80,15 @@ type NonDeterministicExpression interface {
 	IsNonDeterministic() bool
 }
 
+// VolatileExpression is a NonDeterministicExpression whose result may vary
+// between evaluations within a single statement. Statement-stable expressions
+// are nondeterministic across statements but not volatile.
+type VolatileExpression interface {
+	NonDeterministicExpression
+	// IsVolatile reports whether this expression is volatile.
+	IsVolatile() bool
+}
+
 // IsNullExpression indicates that this expression tests for IS NULL.
 type IsNullExpression interface {
 	Expression
@@ -293,6 +302,70 @@ type Lockable interface {
 	Unlock(ctx *Context, id uint32) error
 }
 
+// Int64Value converts a numeric value |v| to int64. It never fails for a numeric type: floats are
+// truncated and uint64 values above math.MaxInt64 wrap. Use IntegerAsInt64 when the result must equal |v|.
+func Int64Value(v any) (int64, error) {
+	switch n := v.(type) {
+	case int64:
+		return n, nil
+	case uint64:
+		return int64(n), nil
+	case int:
+		return int64(n), nil
+	case uint:
+		return int64(n), nil
+	case int8:
+		return int64(n), nil
+	case uint8:
+		return int64(n), nil
+	case int16:
+		return int64(n), nil
+	case uint16:
+		return int64(n), nil
+	case int32:
+		return int64(n), nil
+	case uint32:
+		return int64(n), nil
+	case float32:
+		return int64(n), nil
+	case float64:
+		return int64(n), nil
+	default:
+		return 0, fmt.Errorf("unexpected numeric type %T", v)
+	}
+}
+
+// IntegerAsInt64 returns |v| as an int64 if |v| is a Go integer whose value fits in one. Unlike Int64Value, it
+// reports false instead of truncating or wrapping.
+func IntegerAsInt64(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int8:
+		return int64(n), true
+	case int16:
+		return int64(n), true
+	case int32:
+		return int64(n), true
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case uint8:
+		return int64(n), true
+	case uint16:
+		return int64(n), true
+	case uint32:
+		return int64(n), true
+	case uint64:
+		return int64(n), n <= math.MaxInt64
+	case uint:
+		return int64(n), uint64(n) <= math.MaxInt64
+	default:
+		return 0, false
+	}
+}
+
+var zeroDateTime = time.Date(0, 0, 0, 0, 0, 0, 0, time.UTC)
+
 // ConvertToBool converts a value to a boolean. nil is considered false.
 // TODO: the logic here should be merged with types.Boolean.Convert()
 func ConvertToBool(ctx *Context, v interface{}) (bool, error) {
@@ -323,8 +396,10 @@ func ConvertToBool(ctx *Context, v interface{}) (bool, error) {
 		return b != 0, nil
 	case time.Duration:
 		return b != 0, nil
+	case interface{ AsMicroseconds() int64 }:
+		return b.AsMicroseconds() != 0, nil
 	case time.Time:
-		return b.UnixNano() != 0, nil
+		return !zeroDateTime.Equal(b), nil
 	case float32:
 		return b != 0, nil
 	case float64:

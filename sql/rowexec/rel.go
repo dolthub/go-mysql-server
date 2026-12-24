@@ -28,6 +28,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	jsonStrings "github.com/dolthub/go-mysql-server/internal/strings"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/aggregation"
@@ -152,6 +153,54 @@ func (b *BaseBuilder) buildOffset(ctx *sql.Context, n *plan.Offset, row sql.Row)
 	}), nil
 }
 
+func parseJSONTableDefault(ctx *sql.Context, val interface{}, colType sql.Type, colName string) (interface{}, error) {
+	if val == nil {
+		return nil, nil
+	}
+
+	if sw, ok := val.(sql.StringWrapper); ok {
+		var err error
+		val, err = sw.Unwrap(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if s, ok := val.(string); ok {
+		var parsed interface{}
+		if err := types.JsonUnmarshal([]byte(s), &parsed); err != nil {
+			return nil, sql.ErrInvalidJSONText.New(1, "JSON_TABLE", "Invalid value.")
+		}
+		if types.IsJSON(colType) {
+			return types.JSONDocument{Val: parsed}, nil
+		}
+		switch parsed.(type) {
+		case []interface{}, map[string]interface{}:
+			return nil, sql.ErrInvalidColumnDefaultValue.New(colName)
+		}
+		val = parsed
+	}
+
+	var doc types.JSONDocument
+	if val == nil {
+		doc = types.JSONDocument{Val: nil}
+	} else {
+		doc = types.JSONDocument{Val: val}
+	}
+
+	converted, _, err := colType.Convert(ctx, doc)
+	if err != nil {
+		if sql.ErrTruncatedIncorrect.Is(err) {
+			return nil, sql.ErrInvalidJSONText.New(1, "JSON_TABLE", "Invalid value.")
+		}
+		return nil, sql.ErrInvalidJSONText.New(1, "JSON_TABLE", err.Error())
+	}
+	if types.IsText(colType) {
+		return jsonStrings.Unquote(converted.(string))
+	}
+	return converted, nil
+}
+
 func (b *BaseBuilder) buildJSONTableCols(ctx *sql.Context, jtCols []plan.JSONTableCol, row sql.Row) ([]*iters.JsonTableCol, error) {
 	var cols []*iters.JsonTableCol
 	for _, col := range jtCols {
@@ -171,10 +220,20 @@ func (b *BaseBuilder) buildJSONTableCols(ctx *sql.Context, jtCols []plan.JSONTab
 		if err != nil {
 			return nil, err
 		}
+		defErrVal, err = parseJSONTableDefault(ctx, defErrVal, col.Opts.Type, col.Opts.Name)
+		if err != nil {
+			return nil, err
+		}
+
 		defEmpVal, err := col.Opts.DefEmptyVal.Eval(ctx, row)
 		if err != nil {
 			return nil, err
 		}
+		defEmpVal, err = parseJSONTableDefault(ctx, defEmpVal, col.Opts.Type, col.Opts.Name)
+		if err != nil {
+			return nil, err
+		}
+
 		cols = append(cols, &iters.JsonTableCol{
 			Path: col.Path,
 			Opts: &iters.JsonTableColOpts{
@@ -199,6 +258,11 @@ func (b *BaseBuilder) buildJSONTable(ctx *sql.Context, n *plan.JSONTable, row sq
 		return nil, err
 	}
 
+	cols, err := b.buildJSONTableCols(ctx, n.Cols, row)
+	if err != nil {
+		return nil, err
+	}
+
 	if data == nil {
 		return &iters.JsonTableRowIter{}, nil
 	}
@@ -215,8 +279,6 @@ func (b *BaseBuilder) buildJSONTable(ctx *sql.Context, n *plan.JSONTable, row sq
 	if _, ok := jsonPathData.([]interface{}); !ok {
 		jsonPathData = []interface{}{jsonPathData}
 	}
-
-	cols, err := b.buildJSONTableCols(ctx, n.Cols, row)
 
 	rowIter := &iters.JsonTableRowIter{
 		Data: jsonPathData.([]interface{}),
@@ -285,8 +347,6 @@ func (b *BaseBuilder) buildJoinNode(ctx *sql.Context, n *plan.JoinNode, row sql.
 		return newFullJoinIter(ctx, b, n, row)
 	case n.Op.IsPartial():
 		return newExistsIter(ctx, b, n, row)
-	case n.Op.IsCross():
-		return newCrossJoinIter(ctx, b, n, row)
 	case n.Op.IsPlaceholder():
 		panic(fmt.Sprintf("%s is a placeholder, RowIter called", n.Op))
 	case n.Op.IsMerge():
@@ -323,12 +383,7 @@ func (b *BaseBuilder) buildProject(ctx *sql.Context, n *plan.Project, row sql.Ro
 		return nil, err
 	}
 
-	return sql.NewSpanIter(span, &ProjectIter{
-		projs:          n.Projections,
-		canDefer:       n.CanDefer,
-		hasNestedIters: n.IncludesNestedIters,
-		childIter:      i,
-	}), nil
+	return sql.NewSpanIter(span, NewProjectIter(ctx, n.Projections, i, n.CanDefer(), n.IncludesNestedIters)), nil
 }
 
 func (b *BaseBuilder) buildVirtualColumnTable(ctx *sql.Context, n *plan.VirtualColumnTable, tableIter sql.RowIter, row sql.Row) (sql.RowIter, error) {
@@ -336,10 +391,7 @@ func (b *BaseBuilder) buildVirtualColumnTable(ctx *sql.Context, n *plan.VirtualC
 		attribute.Int("projections", len(n.Projections)),
 	))
 
-	return sql.NewSpanIter(span, &ProjectIter{
-		projs:     n.Projections,
-		childIter: tableIter,
-	}), nil
+	return sql.NewSpanIter(span, NewProjectIter(ctx, n.Projections, tableIter, false, false)), nil
 }
 
 func (b *BaseBuilder) buildProcedure(ctx *sql.Context, n *plan.Procedure, row sql.Row) (sql.RowIter, error) {
@@ -350,9 +402,14 @@ func (b *BaseBuilder) buildProcedure(ctx *sql.Context, n *plan.Procedure, row sq
 }
 
 func (b *BaseBuilder) buildRecursiveTable(ctx *sql.Context, n *plan.RecursiveTable, row sql.Row) (sql.RowIter, error) {
-	return &iters.RecursiveTableIter{Buf: n.Buf}, nil
+	cte, ok := ctx.Value(recursiveTableKey{n}).(*recursiveCteIter)
+	if !ok {
+		return nil, fmt.Errorf("recursive table %s is not bound to an evaluation of its recursive CTE", n.Name())
+	}
+	return &iters.RecursiveTableIter{Buf: cte.workingRows}, nil
 }
 
+// buildSet builds a row iterator for a [plan.Set] statement.
 func (b *BaseBuilder) buildSet(ctx *sql.Context, n *plan.Set, row sql.Row) (sql.RowIter, error) {
 	span, ctx := ctx.Span("plan.Set")
 	defer span.End()
@@ -395,7 +452,9 @@ func (b *BaseBuilder) buildSet(ctx *sql.Context, n *plan.Set, row sql.Row) (sql.
 	if len(updateExprs) > 0 {
 		newRow, err := applyUpdateExpressions(ctx, updateExprs, row)
 		if err != nil {
-			return nil, err
+			// A trigger SET statement evaluates a single row, so unwrap after
+			// attaching row 1 so an enclosing DML statement does not rewrite it.
+			return nil, sql.UnwrapError(withRowNumber(err, 1))
 		}
 		copy(resultRow, row)
 		resultRow = row.Append(newRow)
@@ -421,6 +480,8 @@ func (b *BaseBuilder) buildGroupBy(ctx *sql.Context, n *plan.GroupBy, row sql.Ro
 	var iter sql.RowIter
 	if len(n.GroupByExprs) == 0 {
 		iter = newGroupByIter(n.SelectDeps, i)
+	} else if n.Rollup {
+		iter = newGroupByRollupIter(ctx, n.SelectDeps, n.GroupByExprs, i)
 	} else {
 		iter = newGroupByGroupingIter(ctx, n.SelectDeps, n.GroupByExprs, i)
 	}
@@ -569,7 +630,8 @@ func isUnderSecureFileDir(secureFileDir interface{}, fileStr string) error {
 		return filePathErr
 	}
 	secureFileDirAbsPath, _ := filepath.Abs(secureFileDir.(string))
-	if strings.HasPrefix(fileAbsPath, secureFileDirAbsPath) {
+	rel, err := filepath.Rel(secureFileDirAbsPath, fileAbsPath)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil
 	}
 	return sql.ErrSecureFilePriv.New()
@@ -686,11 +748,19 @@ func (b *BaseBuilder) buildInto(ctx *sql.Context, n *plan.Into, row sql.Row) (sq
 	var rowValues = make([]interface{}, len(rows[0]))
 	copy(rowValues, rows[0])
 
+	srcSchema := n.Child.Schema(ctx)
 	for j, v := range n.IntoVars {
 		switch variable := v.(type) {
 		case *expression.UserVar:
-			varType := types.ApproximateTypeFromValue(rowValues[j])
-			err = ctx.SetUserVariable(ctx, variable.Name, rowValues[j], varType)
+			var srcType sql.Type
+			if j < len(srcSchema) {
+				srcType = srcSchema[j].Type
+			}
+			val, varType, err := types.ConvertToUserVar(ctx, rowValues[j], srcType, types.ApproximateTypeFromValue(rowValues[j]))
+			if err != nil {
+				return nil, err
+			}
+			err = ctx.SetUserVariable(ctx, variable.Name, val, varType)
 			if err != nil {
 				return nil, err
 			}
@@ -783,7 +853,7 @@ func (b *BaseBuilder) buildDistinct(ctx *sql.Context, n *plan.Distinct, row sql.
 		return nil, err
 	}
 
-	return sql.NewSpanIter(span, iters.NewDistinctIter(ctx, it, n.Hasher())), nil
+	return sql.NewSpanIter(span, iters.NewDistinctIter(ctx, it, n.Hasher(ctx))), nil
 }
 
 func (b *BaseBuilder) buildIndexedTableAccess(ctx *sql.Context, n *plan.IndexedTableAccess, row sql.Row) (sql.RowIter, error) {
@@ -804,7 +874,7 @@ func (b *BaseBuilder) buildIndexedTableAccess(ctx *sql.Context, n *plan.IndexedT
 	}
 
 	var tableIter sql.RowIter
-	tableIter = sql.NewTableRowIter(ctx, n.Table, partIter)
+	tableIter = sql.NewTableValueRowIter(ctx, n.Table, n.Columns(), partIter)
 
 	if vct, ok := plan.FindVirtualColumnTable(n.Table); ok {
 		tableIter, err = b.buildVirtualColumnTable(ctx, vct, tableIter, row)
@@ -852,11 +922,12 @@ func (b *BaseBuilder) buildSetOp(ctx *sql.Context, s *plan.SetOp, row sql.Row) (
 			return nil, err
 		}
 		if s.Distinct {
-			dIter := iters.NewDistinctIter(ctx, iter, plan.DistinctHasher{})
+			hasher := plan.NewDistinctHasher(nil, s.Schema(ctx))
+			dIter := iters.NewDistinctIter(ctx, iter, hasher)
 			s.AddDispose(dIter.DisposeFunc)
 			iter = dIter
 
-			dIter2 := iters.NewDistinctIter(ctx, iter2, plan.DistinctHasher{})
+			dIter2 := iters.NewDistinctIter(ctx, iter2, hasher)
 			s.AddDispose(dIter2.DisposeFunc)
 			iter2 = dIter2
 		}
@@ -867,7 +938,8 @@ func (b *BaseBuilder) buildSetOp(ctx *sql.Context, s *plan.SetOp, row sql.Row) (
 	}
 
 	if s.Distinct && s.SetOpType != plan.ExceptType {
-		dIter := iters.NewDistinctIter(ctx, iter, plan.DistinctHasher{})
+		hasher := plan.NewDistinctHasher(nil, s.Schema(ctx))
+		dIter := iters.NewDistinctIter(ctx, iter, hasher)
 		s.AddDispose(dIter.DisposeFunc)
 		iter = dIter
 	}
@@ -910,7 +982,15 @@ func (b *BaseBuilder) buildSubqueryAlias(ctx *sql.Context, n *plan.SubqueryAlias
 		return nil, err
 	}
 
-	return sql.NewSpanIter(span, iter), nil
+	iter = sql.NewSpanIter(span, iter)
+
+	if valueRowWriter, ok := iter.(sql.ValueRowWriter); ok && valueRowWriter.IsValueRowWriter(ctx) {
+		return plan.NewSubqueryAliasIter(n.Columns(), valueRowWriter)
+	} else if valueRowIter, ok := iter.(sql.ValueRowIter); ok && valueRowIter.IsValueRowIter(ctx) {
+		return sql.NewValueRowWriter(n.Columns(), valueRowIter), nil
+	}
+
+	return iter, nil
 }
 
 func (b *BaseBuilder) buildSort(ctx *sql.Context, n *plan.Sort, row sql.Row) (sql.RowIter, error) {
@@ -937,7 +1017,7 @@ func (b *BaseBuilder) buildResolvedTable(ctx *sql.Context, n *plan.ResolvedTable
 	}
 
 	var iter sql.RowIter
-	iter = sql.NewTableRowIter(ctx, n.Table, partitions)
+	iter = sql.NewTableValueRowIter(ctx, n.Table, n.Columns(), partitions)
 
 	if vct, ok := plan.FindVirtualColumnTable(n.Table); ok {
 		iter, err = b.buildVirtualColumnTable(ctx, vct, iter, row)

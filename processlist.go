@@ -34,38 +34,26 @@ type ProcessList struct {
 	variables  *sql.EngineVariables
 }
 
-// NewProcessList creates a new process list.
-func NewProcessList() *ProcessList {
+// NewProcessListWithVariables retains the registries used by an engine.
+func NewProcessListWithVariables(vars *sql.EngineVariables) *ProcessList {
+	if err := sql.ValidateEngineVariables(vars); err != nil {
+		panic(err)
+	}
 	return &ProcessList{
 		procs:      make(map[uint32]*sql.Process),
 		byQueryPid: make(map[uint64]uint32),
+		variables:  vars,
 	}
-}
-
-// NewProcessListWithVariables retains the registries used by an engine.
-func NewProcessListWithVariables(vars *sql.EngineVariables) *ProcessList {
-	if vars == nil {
-		panic("NewProcessListWithVariables requires engine variables")
-	}
-	pl := NewProcessList()
-	pl.variables = vars
-	return pl
 }
 
 func (pl *ProcessList) EngineVariables() *sql.EngineVariables { return pl.variables }
 
 func (pl *ProcessList) statusVariables() sql.StatusVariableRegistry {
-	if pl.variables != nil {
-		return pl.variables.Status
-	}
-	return sql.StatusVariables
+	return pl.variables.Status
 }
 
 func (pl *ProcessList) systemVariables() sql.SystemVariableRegistry {
-	if pl.variables != nil {
-		return pl.variables.System
-	}
-	return sql.SystemVariables
+	return pl.variables.System
 }
 
 // Processes returns the list of current running processes.
@@ -145,8 +133,6 @@ func (pl *ProcessList) BeginQuery(
 	pl.mu.Lock()
 	defer pl.mu.Unlock()
 
-	pl.statusVariables().IncrementGlobal("Threads_running", 1)
-
 	id := ctx.Session.ID()
 	pid := ctx.Pid()
 	p := pl.procs[id]
@@ -156,6 +142,12 @@ func (pl *ProcessList) BeginQuery(
 	if _, ok := pl.byQueryPid[pid]; ok {
 		return nil, sql.ErrPidAlreadyUsed.New(pid)
 	}
+	// A session runs one statement at a time.
+	if p.QueryPid != 0 {
+		return nil, errors.New("internal error: attempt to begin query on connection which was already running one")
+	}
+
+	pl.statusVariables().IncrementGlobal("Threads_running", 1)
 
 	newCtx, cancel := context.WithCancel(ctx)
 	ctx = ctx.WithContext(newCtx)
@@ -403,12 +395,7 @@ func (pl *ProcessList) Kill(connID uint32) {
 	}
 }
 
-// getLongQueryTime returns the value of the long_query_time system variable. If any errors are encountered loading
-// the value, then an error is logged and 0 is returned.
-func getLongQueryTime() float64 {
-	return getLongQueryTimeFrom(sql.SystemVariables)
-}
-
+// getLongQueryTimeFrom returns the value of long_query_time in the supplied registry.
 func getLongQueryTimeFrom(registry sql.SystemVariableRegistry) float64 {
 	_, longQueryTimeValue, ok := registry.GetGlobal("long_query_time")
 	if !ok {

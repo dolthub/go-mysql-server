@@ -238,16 +238,12 @@ func (h *Hex) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 		return "0", nil
 
-	case time.Time:
-		s, err := formatDate("%Y-%m-%d %H:%i:%s", val)
-
+	case time.Time, types.Timespan:
+		s, _, err := types.TypeAwareConversion(ctx, val, h.Child.Type(ctx), types.LongText)
 		if err != nil {
 			return nil, err
 		}
-
-		s += fractionOfSecString(val)
-
-		return hexForString(s), nil
+		return hexForString(s.(string)), nil
 
 	case []byte, sql.BytesWrapper:
 		b, _, err := sql.Unwrap[[]byte](ctx, val)
@@ -354,7 +350,7 @@ func (h *Unhex) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	val, _, err := types.LongText.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, h.Child.Type(ctx), types.LongText)
 
 	if err != nil {
 		return nil, err
@@ -617,22 +613,44 @@ func NewQuote(ctx *sql.Context, arg sql.Expression) sql.Expression {
 	return &Quote{UnaryFunc: NewUnaryFunc(arg, "QUOTE", types.Text)}
 }
 
+// IsNullable implements [sql.Expression]. Results larger than
+// @@max_allowed_packet are NULL even when the argument is not.
+func (q *Quote) IsNullable(ctx *sql.Context) bool {
+	return true
+}
+
+// Eval implements [sql.Expression].
 func (q *Quote) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	arg, err := q.EvalChild(ctx, row)
 	if err != nil {
 		return nil, err
 	}
 
-	val, _, err := types.Blob.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, q.Child.Type(ctx), types.Blob)
 	if err != nil {
 		return nil, err
 	}
 	if val == nil {
 		return nil, nil
 	}
-	valBytes := val.([]byte)
+	valBytes, err := unwrapBytes(ctx, val)
+	if err != nil {
+		return nil, err
+	}
+
+	size := int64(len(valBytes)) + 2
+	for _, c := range valBytes {
+		switch c {
+		case '\\', '\'', '\032', '\000':
+			size++
+		}
+	}
+	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, q.FunctionName(), size, 0, 1); err != nil || exceeded {
+		return nil, err
+	}
 
 	ret := new(bytes.Buffer)
+	ret.Grow(int(size))
 	ret.WriteByte('\'')
 	for _, c := range valBytes {
 		switch c {

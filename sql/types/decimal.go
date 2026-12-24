@@ -247,7 +247,7 @@ func (t DecimalType_) ConvertToDecimal(v interface{}) (*apd.Decimal, error) {
 		return t.ConvertToDecimal(new(big.Float).SetRat(value))
 	case *apd.Decimal:
 		newVal := new(*value)
-		if t.definesColumn && value.Exponent != int32(t.scale) {
+		if t.definesColumn && value.Exponent != -int32(t.scale) {
 			var err error
 			newVal, err = sql.DecimalRound(value, int32(t.scale))
 			if err != nil {
@@ -258,7 +258,16 @@ func (t DecimalType_) ConvertToDecimal(v interface{}) (*apd.Decimal, error) {
 	case []uint8:
 		return t.ConvertToDecimal(string(value))
 	case time.Time:
+		if ZeroTime.Equal(value) {
+			return t.ConvertToDecimal(apd.New(0, 0))
+		}
 		return t.ConvertToDecimal(DateTimeToNumber(value))
+	case Timespan:
+		dec, err := TimeMaxPrecision.ToDecimal(value)
+		if err != nil {
+			return nil, err
+		}
+		return t.ConvertToDecimal(dec)
 	case JSONDocument:
 		return t.ConvertToDecimal(value.Val)
 	}
@@ -331,9 +340,9 @@ func (t DecimalType_) SQLValue(ctx *sql.Context, v sql.Value, dest []byte) (sqlt
 	if v.IsNull() {
 		return sqltypes.NULL, nil
 	}
-	d := values.ReadDecimal(v.Val)
-	// TODO: reslice?
-	dest = t.AppendStringFixedDecimal(dest, d)
+	var buf apd.Decimal
+	values.ReadDecimalInto(v.Val, &buf)
+	dest = t.AppendStringFixedDecimal(dest, &buf)
 	return sqltypes.MakeTrusted(sqltypes.Decimal, dest), nil
 }
 
@@ -386,7 +395,7 @@ func (t DecimalType_) Scale() uint8 {
 // Otherwise, the result value should use its own precision and scale.
 func (t DecimalType_) DecimalValueStringFixed(v *apd.Decimal) string {
 	if t.definesColumn {
-		if int32(t.scale) != v.Exponent {
+		if -int32(t.scale) != v.Exponent {
 			v, _ = sql.DecimalRound(v, int32(t.scale))
 		}
 	}
@@ -398,7 +407,7 @@ func (t DecimalType_) DecimalValueStringFixed(v *apd.Decimal) string {
 // Otherwise, the result value should use its own precision and scale.
 func (t DecimalType_) AppendStringFixedDecimal(dest []byte, v *apd.Decimal) []byte {
 	if t.definesColumn {
-		if int32(t.scale) != v.Exponent {
+		if -int32(t.scale) != v.Exponent {
 			v, _ = sql.DecimalRound(v, int32(t.scale))
 		}
 	}
@@ -605,6 +614,20 @@ func DecimalMod(a, b *apd.Decimal) (*apd.Decimal, error) {
 	return res, err
 }
 
+// DecimalPadToScale returns |val| with at least |scale| digits after the decimal point, adding trailing zeros. It
+// returns |val| itself when it already has that many.
+func DecimalPadToScale(val *apd.Decimal, scale int32) *apd.Decimal {
+	if val.Exponent <= -scale {
+		return val
+	}
+	padded := new(apd.Decimal)
+	ctx := apd.BaseContext.WithPrecision(uint32(val.NumDigits()) + uint32(scale) + 1)
+	if _, err := ctx.Quantize(padded, val, -scale); err != nil {
+		return val
+	}
+	return padded
+}
+
 // DecimalTruncate truncates the decimal to given scale. It rounds down.
 // 5.45 truncated with scale of 1 = 5.40
 // 545 truncated with scale of -1 = 540
@@ -630,6 +653,14 @@ func DecimalTruncate(val *apd.Decimal, scale int32) *apd.Decimal {
 	return val
 }
 
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (DecimalType_) FormatColumnDefault(val interface{}) (string, bool) {
+	if d, ok := val.(*apd.Decimal); ok {
+		return d.Text('f'), true
+	}
+	return "", false
+}
+
 func DateToNumber(t time.Time) (res int) {
 	if t.Equal(ZeroTime) {
 		return 0
@@ -651,6 +682,9 @@ func TimeToNumber(t time.Time) (res float64) {
 }
 
 func DateTimeToNumber(t time.Time) (res float64) {
+	if ZeroTime.Equal(t) {
+		return 0
+	}
 	date := DateToNumber(t)
 	time := TimeToNumber(t)
 

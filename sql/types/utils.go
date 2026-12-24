@@ -28,8 +28,23 @@ func GetCompareType(left, right sql.Type) sql.Type {
 	if IsTuple(left) && IsTuple(right) {
 		return left
 	}
+	leftIsTemporal := IsTime(left) || IsTimespan(left)
+	rightIsTemporal := IsTime(right) || IsTimespan(right)
+	if (leftIsTemporal && IsNumber(right)) || (rightIsTemporal && IsNumber(left)) {
+		if IsFloat(left) || IsFloat(right) {
+			return Float64
+		}
+		if IsDecimal(left) || IsDecimal(right) || IsUnsigned(left) || IsUnsigned(right) ||
+			temporalHasPrecision(left) || temporalHasPrecision(right) {
+			return InternalDecimalType
+		}
+		return Int64
+	}
 	if IsTime(left) || IsTime(right) {
 		return DatetimeMaxPrecision
+	}
+	if IsTimespan(left) || IsTimespan(right) {
+		return TimeMaxPrecision
 	}
 	if IsJSON(left) || IsJSON(right) {
 		return JSON
@@ -50,7 +65,23 @@ func GetCompareType(left, right sql.Type) sql.Type {
 		if IsUnsigned(left) && IsUnsigned(right) {
 			return Uint64
 		}
+		// Mixed signed and unsigned integers can't necessarily be represented as float64,
+		// but can be represented as decimals.
+		if IsInteger(left) && IsInteger(right) {
+			return InternalDecimalType
+		}
 		return Float64
 	}
 	return LongText
+}
+
+func temporalHasPrecision(t sql.Type) bool {
+	switch tt := t.(type) {
+	case sql.DatetimeType:
+		return tt.Precision() > 0
+	case TimeType:
+		return tt.Precision() > 0
+	default:
+		return false
+	}
 }

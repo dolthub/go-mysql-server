@@ -72,16 +72,16 @@ func (s *SetField) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 	if val != nil {
-		convertedVal, _, err := getField.fieldType.Convert(ctx, val)
+		convertedVal, _, err := types.TypeAwareConversion(ctx, val, s.RightChild.Type(ctx), getField.fieldType)
 		if err != nil {
-			// Fill in error with information
-			if types.ErrLengthBeyondLimit.Is(err) {
-				return nil, sql.NewWrappedTypeConversionError(val, getField.fieldIndex, types.ErrLengthBeyondLimit.New(val, getField.Name()))
+			invalidVal := val
+			if convertedVal != nil {
+				invalidVal = convertedVal
 			}
 			if sql.ErrTruncatedIncorrect.Is(err) {
 				err = sql.ErrInvalidValue.New(val, getField.fieldType)
 			}
-			return nil, sql.NewWrappedTypeConversionError(val, getField.fieldIndex, err)
+			return nil, sql.NewWrappedTypeConversionError(invalidVal, getField.fieldIndex, getField.Name(), err)
 		}
 		val = convertedVal
 	}

@@ -104,13 +104,17 @@ func (ls *LockSubsystem) tryLock(ctx *Context, nl **ownedLock, name string) (boo
 }
 
 // Lock attempts to acquire a lock with a given name for the Id associated with the given ctx.Session within the given
-// timeout
+// timeout. A negative timeout waits until the lock is acquired or |ctx| is done.
 func (ls *LockSubsystem) Lock(ctx *Context, name string, timeout time.Duration) error {
 	nl := ls.getOrCreateLock(name)
 
 	for i, start := 0, time.Now(); i == 0 || timeout < 0 || time.Since(start) < timeout; i++ {
 		acquired, err := ls.tryLock(ctx, nl, name)
 		if acquired || err != nil {
+			return err
+		}
+		// A killed query or a closed connection must not keep waiting.
+		if err = ctx.Err(); err != nil {
 			return err
 		}
 

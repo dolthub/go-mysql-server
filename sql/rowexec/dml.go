@@ -23,11 +23,14 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/fulltext"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/sets"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
-func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row sql.Row) (sql.RowIter, error) {
+// buildInsertInto constructs the row iterator for |ii|, opening the
+// destination editors.
+func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row sql.Row) (_ sql.RowIter, err error) {
 	insertable, err := plan.GetInsertable(ii.Destination)
 	if err != nil {
 		return nil, err
@@ -37,6 +40,19 @@ func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row
 
 	var replacer sql.RowReplacer
 	var updater sql.RowUpdater
+	var rowIter sql.RowIter
+	// Until the insert iterator owns them, the editors and row source must be closed here on error.
+	iterOwnsEditors := false
+	defer func() {
+		if err == nil || iterOwnsEditors {
+			return
+		}
+		for _, c := range []sql.Closer{rowIter, inserter, replacer, updater} {
+			if c != nil {
+				_ = c.Close(ctx)
+			}
+		}
+	}()
 	// These type casts have already been asserted in the analyzer
 	if ii.IsReplace {
 		replacer = insertable.(sql.ReplaceableTable).Replacer(ctx)
@@ -47,8 +63,12 @@ func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row
 		}
 	}
 
-	rowIter, err := b.buildNodeExec(ctx, ii.Source, row)
+	prevWarningCount := ctx.Session.WarningCount()
+	rowIter, err = b.buildNodeExec(ctx, ii.Source, row)
 	if err != nil {
+		return nil, err
+	}
+	if err = packetOverflowError(ctx, prevWarningCount, ii.Ignore); err != nil {
 		return nil, err
 	}
 
@@ -67,13 +87,18 @@ func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row
 				return nil, errors.New("auto increment expression on non-AutoIncrement table. This should not be possible")
 			}
 
-			unlocker, err = autoIncrementable.AutoIncrementSetter(ctx).AcquireAutoIncrementLock(ctx)
+			setter := autoIncrementable.AutoIncrementSetter(ctx)
+			unlocker, err = setter.AcquireAutoIncrementLock(ctx)
+			// The setter is only needed to take the lock, which outlives it.
+			_ = setter.Close(ctx)
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
 
+	// newInsertIter closes everything it's given if it fails.
+	iterOwnsEditors = true
 	insertIter, err := b.newInsertIter(ctx, ii, rowIter, inserter, replacer, updater, unlocker)
 	if err != nil {
 		return nil, err
@@ -100,22 +125,33 @@ func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row
 	}
 }
 
-func (b *BaseBuilder) buildDeleteFrom(ctx *sql.Context, n *plan.DeleteFrom, row sql.Row) (sql.RowIter, error) {
+func (b *BaseBuilder) buildDeleteFrom(ctx *sql.Context, n *plan.DeleteFrom, row sql.Row) (_ sql.RowIter, err error) {
 	iter, err := b.buildNodeExec(ctx, n.Child, row)
 	if err != nil {
 		return nil, err
 	}
 
 	targets := n.GetDeleteTargets()
-	schemaPositionDeleters := make([]schemaPositionDeleter, len(targets))
+	schemaPositionDeleters := make([]schemaPositionDeleter, 0, len(targets))
 	schema := n.Child.Schema(ctx)
+	// Until the delete iterator owns them, the deleters and source must be closed here on error.
+	defer func() {
+		if err != nil {
+			_ = iter.Close(ctx)
+			for _, d := range schemaPositionDeleters {
+				_ = d.deleter.Close(ctx)
+			}
+		}
+	}()
 
-	for i, target := range targets {
+	for _, target := range targets {
 		deletable, err := plan.GetDeletable(target)
 		if err != nil {
 			return nil, err
 		}
 		deleter := deletable.Deleter(ctx)
+		schemaPositionDeleters = append(schemaPositionDeleters, schemaPositionDeleter{deleter: deleter})
+		spd := &schemaPositionDeleters[len(schemaPositionDeleters)-1]
 
 		// By default the sourceName in the schema is the table name, but if there is a
 		// table alias applied, then use that instead.
@@ -132,7 +168,7 @@ func (b *BaseBuilder) buildDeleteFrom(ctx *sql.Context, n *plan.DeleteFrom, row 
 		if err != nil {
 			return nil, err
 		}
-		schemaPositionDeleters[i] = schemaPositionDeleter{deleter, int(start), int(end)}
+		spd.schemaStart, spd.schemaEnd = int(start), int(end)
 	}
 	return newDeleteIter(iter, schema, schemaPositionDeleters, n.Returning, n.Schema(ctx)), nil
 }
@@ -150,6 +186,7 @@ func (b *BaseBuilder) buildUpdate(ctx *sql.Context, n *plan.Update, row sql.Row)
 
 	iter, err := b.buildNodeExec(ctx, n.Child, row)
 	if err != nil {
+		_ = updater.Close(ctx)
 		return nil, err
 	}
 
@@ -161,6 +198,24 @@ func (b *BaseBuilder) buildDropForeignKey(ctx *sql.Context, n *plan.DropForeignK
 	if err != nil {
 		return nil, err
 	}
+
+	if n.SchemaName != "" {
+		sdb, ok := db.(sql.SchemaDatabase)
+		if !ok {
+			return nil, sql.ErrDatabaseSchemasNotSupported.New(n.Database())
+		}
+
+		sch, schemaExists, err := sdb.GetSchema(ctx, n.SchemaName)
+		if err != nil {
+			return nil, err
+		}
+		if !schemaExists {
+			return nil, sql.ErrDatabaseSchemaNotFound.New(n.SchemaName)
+		}
+
+		db = sch
+	}
+
 	tbl, ok, err := db.GetTableInsensitive(ctx, n.Table)
 	if err != nil {
 		return nil, err
@@ -168,12 +223,20 @@ func (b *BaseBuilder) buildDropForeignKey(ctx *sql.Context, n *plan.DropForeignK
 	if !ok {
 		return nil, sql.ErrTableNotFound.New(n.Table)
 	}
+
 	fkTbl, ok := tbl.(sql.ForeignKeyTable)
 	if !ok {
 		return nil, sql.ErrNoForeignKeySupport.New(n.Name)
 	}
-	// TODO: provide schema name
-	err = fkTbl.DropForeignKey(ctx, n.Name, fkTbl.Name(), "")
+
+	schemaName := n.SchemaName
+	if schemaName == "" {
+		if dst, ok := tbl.(sql.DatabaseSchemaTable); ok {
+			schemaName = dst.DatabaseSchema().SchemaName()
+		}
+	}
+
+	err = fkTbl.DropForeignKey(ctx, n.Name, fkTbl.Name(), schemaName)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +278,7 @@ func (b *BaseBuilder) buildDropTable(ctx *sql.Context, n *plan.DropTable, _ sql.
 				}
 				for i, fk := range parentFks {
 					// ignore self referential foreign keys
-					if fk.Table != fk.ParentTable {
+					if !fk.IsSelfReferential() {
 						return nil, sql.ErrForeignKeyDropTable.New(fkTable.Name(), parentFks[i].Name)
 					}
 				}
@@ -225,8 +288,7 @@ func (b *BaseBuilder) buildDropTable(ctx *sql.Context, n *plan.DropTable, _ sql.
 				return nil, err
 			}
 			for _, fk := range fks {
-				// TODO: provide schema name
-				if err = fkTable.DropForeignKey(ctx, fk.Name, fk.Table, ""); err != nil {
+				if err = fkTable.DropForeignKey(ctx, fk.Name, fk.Table, fk.SchemaName); err != nil {
 					return nil, err
 				}
 			}
@@ -268,48 +330,146 @@ func (b *BaseBuilder) buildDropTable(ctx *sql.Context, n *plan.DropTable, _ sql.
 	return rowIterWithOkResultWithZeroRowsAffected(), nil
 }
 
+type fkTableKey struct {
+	db     string
+	schema string
+	table  string
+}
+
+// tableKeyForFK returns a normalized (db, schema, table) key for matching tables against FK parent references.
+func tableKeyForFK(table sql.Table) fkTableKey {
+	key := fkTableKey{
+		table: strings.ToLower(table.Name()),
+	}
+	unwrappedTable := table
+	if rt, ok := table.(*plan.ResolvedTable); ok {
+		if db := rt.UnwrappedDatabase(); db != nil {
+			key.db = strings.ToLower(db.Name())
+			if ds, ok := db.(sql.DatabaseSchema); ok {
+				key.schema = strings.ToLower(ds.SchemaName())
+			}
+		}
+		if rt.Table != nil {
+			unwrappedTable = rt.UnderlyingTable()
+		}
+	}
+	if key.schema == "" {
+		key.schema = strings.ToLower(sql.TableSchemaName(unwrappedTable))
+	}
+	return key
+}
+
+// getParentMap returns the set of parent table keys referenced by |table|'s declared foreign keys,
+// excluding self-references.
+func getParentMap(ctx *sql.Context, table sql.Table, tableKey fkTableKey) (map[fkTableKey]struct{}, error) {
+	fkTable, err := getForeignKeyTable(table)
+	if err != nil {
+		return nil, nil
+	}
+	foreignKeys, err := fkTable.GetDeclaredForeignKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(foreignKeys) == 0 {
+		return nil, nil
+	}
+
+	parents := make(map[fkTableKey]struct{}, len(foreignKeys))
+	for _, fk := range foreignKeys {
+		parentKey := fkTableKey{
+			db:     strings.ToLower(fk.ParentDatabase),
+			schema: strings.ToLower(fk.ParentSchema),
+			table:  strings.ToLower(fk.ParentTable),
+		}
+		if parentKey.db == "" {
+			parentKey.db = tableKey.db
+		}
+		if parentKey.schema == "" && parentKey.db == tableKey.db {
+			parentKey.schema = tableKey.schema
+		}
+		// Ignore self-referential foreign keys so a table doesn't block itself.
+		if parentKey != tableKey {
+			parents[parentKey] = struct{}{}
+		}
+	}
+	return parents, nil
+}
+
 // sortTablesByFKDependencies examines the specified |tableNodes| and returns a slice of sql.Table instances, sorted
 // by their foreign key dependencies. Tables that have a foreign key reference to another table in the list will be
 // sorted first in the list, so that foreign key constraints can be dropped in the correct order.
-func sortTablesByFKDependencies(ctx *sql.Context, tableNodes []sql.Node) (sortedTables []sql.Table, err error) {
-	for _, tableNode := range tableNodes {
+func sortTablesByFKDependencies(ctx *sql.Context, tableNodes []sql.Node) ([]sql.Table, error) {
+	if len(tableNodes) <= 1 {
+		if len(tableNodes) == 0 {
+			return nil, nil
+		}
+		table, ok := tableNodes[0].(sql.Table)
+		if !ok {
+			return nil, fmt.Errorf("encountered unexpected table type `%T` during DROP TABLE", tableNodes[0])
+		}
+		return []sql.Table{table}, nil
+	}
+
+	tables := make([]sql.Table, len(tableNodes))
+	keys := make([]fkTableKey, len(tableNodes))
+	parentsOf := make([]map[fkTableKey]struct{}, len(tableNodes))
+	hasFKs := false
+
+	for i, tableNode := range tableNodes {
 		table, ok := tableNode.(sql.Table)
 		if !ok {
-			return nil, fmt.Errorf("encountered unexpected table type `%T` during DROP TABLE", table)
+			return nil, fmt.Errorf("encountered unexpected table type `%T` during DROP TABLE", tableNode)
+		}
+		tables[i] = table
+		keys[i] = tableKeyForFK(table)
+
+		parents, err := getParentMap(ctx, table, keys[i])
+		if err != nil {
+			return nil, err
+		}
+		if len(parents) > 0 {
+			parentsOf[i] = parents
+			hasFKs = true
+		}
+	}
+
+	if !hasFKs {
+		return tables, nil
+	}
+
+	remaining := make([]int, len(tables))
+	for i := range remaining {
+		remaining[i] = i
+	}
+
+	sortedTables := make([]sql.Table, 0, len(tables))
+	referenced := make(map[fkTableKey]struct{})
+	// Repeatedly emit tables that no remaining table references so children are dropped before parents.
+	for len(remaining) > 0 {
+		clear(referenced)
+		for _, idx := range remaining {
+			for parentKey := range parentsOf[idx] {
+				referenced[parentKey] = struct{}{}
+			}
 		}
 
-		if fkTable, err := getForeignKeyTable(table); err == nil {
-			foreignKeys, err := fkTable.GetDeclaredForeignKeys(ctx)
-			if err != nil {
-				return nil, err
+		var nextRemaining []int
+		for _, idx := range remaining {
+			if _, isParent := referenced[keys[idx]]; !isParent {
+				sortedTables = append(sortedTables, tables[idx])
+			} else {
+				nextRemaining = append(nextRemaining, idx)
 			}
-
-			parentTables := make(map[string]struct{})
-			for _, foreignKey := range foreignKeys {
-				qualifiedTableName := foreignKey.ParentTable
-				parentTables[qualifiedTableName] = struct{}{}
-			}
-
-			inserted := false
-			for i, sortedTable := range sortedTables {
-				qualifiedTableName := sortedTable.Name()
-				if _, ok := parentTables[qualifiedTableName]; ok {
-					if i == 0 {
-						sortedTables = append([]sql.Table{table}, sortedTables[i:]...)
-					} else {
-						sortedTables = append(sortedTables[:i-1], append([]sql.Table{table}, sortedTables[i:]...)...)
-					}
-					inserted = true
-					break
-				}
-			}
-
-			if !inserted {
-				sortedTables = append(sortedTables, table)
-			}
-		} else {
-			sortedTables = append(sortedTables, table)
 		}
+
+		// If no table could be emitted, the remaining tables form an FK cycle (e.g. with foreign_key_checks=0).
+		if len(nextRemaining) == len(remaining) {
+			for _, idx := range remaining {
+				sortedTables = append(sortedTables, tables[idx])
+			}
+			break
+		}
+		remaining = nextRemaining
 	}
 
 	return sortedTables, nil
@@ -352,12 +512,13 @@ func (b *BaseBuilder) buildTriggerExecutor(ctx *sql.Context, n *plan.TriggerExec
 		})
 	}
 	return &triggerIter{
-		child:          childIter,
-		onDupRowSize:   onDupRowSize,
-		triggerTime:    n.TriggerTime,
-		triggerEvent:   n.TriggerEvent,
-		executionLogic: n.Right(),
-		b:              b,
+		child:            childIter,
+		onDupRowSize:     onDupRowSize,
+		triggerTime:      n.TriggerTime,
+		triggerEvent:     n.TriggerEvent,
+		executionLogic:   n.Right(),
+		b:                b,
+		generatedColumns: n.GeneratedColumns,
 	}, nil
 }
 
@@ -384,6 +545,7 @@ func (b *BaseBuilder) buildTruncate(ctx *sql.Context, n *plan.Truncate, row sql.
 				setter := aiTable.AutoIncrementSetter(ctx)
 				err = setter.SetAutoIncrementValue(ctx, uint64(1))
 				if err != nil {
+					_ = setter.Close(ctx)
 					return nil, err
 				}
 				err = setter.Close(ctx)
@@ -433,14 +595,24 @@ func (b *BaseBuilder) buildUpdateJoin(ctx *sql.Context, n *plan.UpdateJoin, row 
 		return nil, err
 	}
 
-	updaters, err := n.GetUpdaters(ctx)
-	if err != nil {
-		return nil, err
+	// The parent Update node's updater does the writes, so only the target names are needed here.
+	keylessTargets := make(map[string]bool)
+	for tableName, target := range n.UpdateTargets {
+		updatable, err := plan.GetUpdatable(target)
+		if err != nil {
+			_ = ji.Close(ctx)
+			return nil, err
+		}
+
+		if sql.IsKeyless(updatable.Schema(ctx)) {
+			keylessTargets[strings.ToLower(tableName)] = true
+		}
 	}
 	return &updateJoinIter{
 		updateSourceIter: ji,
 		joinSchema:       n.Child.(*plan.UpdateSource).Child.Schema(ctx),
-		updaters:         updaters,
+		updateTargets:    n.UpdateTargets,
+		keylessTargets:   keylessTargets,
 		caches:           make(map[string]sql.KeyValueCache),
 		disposals:        make(map[string]sql.DisposeFunc),
 		joinNode:         n.Child.(*plan.UpdateSource).Child,
@@ -452,6 +624,24 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 	if err != nil {
 		return nil, err
 	}
+
+	if n.SchemaName != "" {
+		sdb, ok := db.(sql.SchemaDatabase)
+		if !ok {
+			return nil, sql.ErrDatabaseSchemasNotSupported.New(n.Database())
+		}
+
+		sch, schemaExists, err := sdb.GetSchema(ctx, n.SchemaName)
+		if err != nil {
+			return nil, err
+		}
+		if !schemaExists {
+			return nil, sql.ErrDatabaseSchemaNotFound.New(n.SchemaName)
+		}
+
+		db = sch
+	}
+
 	tbl, ok, err := db.GetTableInsensitive(ctx, n.Table)
 	if err != nil {
 		return nil, err
@@ -459,6 +649,7 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 	if !ok {
 		return nil, sql.ErrTableNotFound.New(n.Table)
 	}
+
 	fkTbl, ok := tbl.(sql.ForeignKeyTable)
 	if !ok {
 		return nil, sql.ErrNoForeignKeySupport.New(n.OldName)
@@ -476,8 +667,13 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 			break
 		}
 	}
-	// TODO: provide schema name
-	err = fkTbl.DropForeignKey(ctx, n.OldName, fkTbl.Name(), "")
+
+	schemaName := existingFk.SchemaName
+	if schemaName == "" {
+		schemaName = n.SchemaName
+	}
+
+	err = fkTbl.DropForeignKey(ctx, n.OldName, fkTbl.Name(), schemaName)
 	if err != nil {
 		return nil, err
 	}
@@ -487,9 +683,68 @@ func (b *BaseBuilder) buildRenameForeignKey(ctx *sql.Context, n *plan.RenameFore
 	if err != nil {
 		return nil, err
 	}
+
 	return rowIterWithOkResultWithZeroRowsAffected(), nil
 }
 
 func (b *BaseBuilder) buildOnDupUpdateSource(ctx *sql.Context, n *plan.OnDuplicateKeyUpdateSource, row sql.Row) (sql.RowIter, error) {
 	return &duplicateKeyUpdateIter{schema: n.Child.Schema(ctx), updateExprs: n.UpdateExprs, ignore: n.Ignore, row: row}, nil
+}
+
+// packetOverflowError promotes any warning 1301 recorded on |ctx| since
+// |prevWarningCount| to [sql.ErrAllowedPacketOverflowed] when |ignore| is
+// false and strict SQL mode is active.
+//
+// [sql.Expression.Eval] has no DML or IGNORE context and must return NULL with
+// warning 1301 so SELECT and outer expressions continue evaluating, leaving
+// DML iterators to promote the warning under strict mode.
+func packetOverflowError(ctx *sql.Context, prevWarningCount uint16, ignore bool) error {
+	if ignore || ctx.Session.WarningCount() <= prevWarningCount {
+		return nil
+	}
+	if !sql.LoadSqlMode(ctx).Strict() {
+		return nil
+	}
+	warns := ctx.Session.Warnings()
+	newCount := int(ctx.Session.WarningCount() - prevWarningCount)
+	if newCount > len(warns) {
+		newCount = len(warns)
+	}
+	for i := newCount - 1; i >= 0; i-- {
+		if warns[i].Code == 1301 {
+			return sql.ErrAllowedPacketOverflowed.New(warns[i].Message)
+		}
+	}
+	return nil
+}
+
+// validateNullability returns an error if |row| has a NULL in a non-nullable column of |schema|. With |ignore|, the NULL
+// is instead replaced in |row| by the column type's zero value, with a warning. |deferredDefaults| marks the columns an
+// INSERT omitted that have no default, which get the same replacement in non-strict SQL mode.
+func validateNullability(ctx *sql.Context, schema sql.Schema, row sql.Row, ignore bool, deferredDefaults sets.FastIntSet) error {
+	for idx := range row {
+		col := schema[idx]
+		if col.Nullable || row[idx] != nil {
+			continue
+		}
+
+		if ignore {
+			zero := col.Type.Zero()
+			if zero == nil {
+				return sql.ErrNullNotIgnorable.New(col.Name)
+			}
+			row[idx] = zero
+			_ = warnOnIgnorableError(ctx, row, sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)) // will always return nil
+			continue
+		}
+
+		if !deferredDefaults.Contains(idx) {
+			return sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)
+		}
+		if err := sql.StrictError(ctx, sql.ErrFieldNoDefaultValue.New(col.Name)); err != nil {
+			return err
+		}
+		row[idx] = col.Type.Zero()
+	}
+	return nil
 }

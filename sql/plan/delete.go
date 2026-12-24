@@ -15,8 +15,6 @@
 package plan
 
 import (
-	"fmt"
-
 	"gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -184,7 +182,7 @@ func GetDeletable(node sql.Node) (sql.DeletableTable, error) {
 	case sql.TableWrapper:
 		return getDeletableTable(node.Underlying())
 	case *JSONTable:
-		return nil, fmt.Errorf("target table %s of the DELETE is not updatable", node.Name())
+		return nil, sql.ErrNonUpdatableTable.New(node.Name(), "DELETE")
 	}
 	if len(node.Children()) > 1 {
 		return nil, ErrDeleteFromNotSupported.New()

@@ -144,6 +144,10 @@ func TestSetCreateTooLarge(t *testing.T) {
 }
 
 func TestSetConvert(t *testing.T) {
+
+	t.Run("boolean inputs match integers", func(t *testing.T) {
+		assertBooleanConversion(t, MustCreateSetType([]string{"x", "y"}, sql.Collation_Default))
+	})
 	ctx := sql.NewEmptyContext()
 	tests := []struct {
 		vals        []string
@@ -247,6 +251,7 @@ func TestSetString(t *testing.T) {
 		{[]string{"one"}, sql.Collation_Default, "set('one')"},
 		{[]string{"مرحبا", "こんにちは"}, sql.Collation_Default, "set('مرحبا','こんにちは')"},
 		{[]string{" hi ", "  lo  "}, sql.Collation_Default, "set(' hi','  lo')"},
+		{[]string{`a\b`, "c"}, sql.Collation_Default, "set('a\\\\b','c')"},
 		{[]string{" hi ", "  lo  "}, sql.Collation_binary, "set(' hi ','  lo  ') CHARACTER SET binary COLLATE binary"},
 		{[]string{"a"}, sql.Collation_Default.CharacterSet().BinaryCollation(),
 			fmt.Sprintf("set('a') COLLATE %v", sql.Collation_Default.CharacterSet().BinaryCollation())},

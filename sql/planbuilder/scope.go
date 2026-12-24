@@ -95,8 +95,6 @@ type scope struct {
 	selectAliasScope bool
 
 	refsSubquery bool
-
-	schemaName string
 }
 
 // resolveColumn matches a variable use to a column definition with a unique
@@ -473,7 +471,6 @@ func (s *scope) push() *scope {
 		b:          s.b,
 		parent:     s,
 		queryBlock: s.queryBlock,
-		schemaName: s.schemaName,
 	}
 	if s.procActive() {
 		new.initProc()
@@ -727,6 +724,22 @@ func (s *scope) appendColumnsFromScope(src *scope) {
 	// these become pass-through columns in the new scope.
 	for i := len(src.cols); i < len(s.cols); i++ {
 		s.cols[i].scalar = nil
+	}
+}
+
+// markColumnsNullableFrom marks columns and redirected columns originating from
+// |src| as nullable to reflect NULL-complemented outer-join rows.
+func (s *scope) markColumnsNullableFrom(src *scope) {
+	for i := range s.cols {
+		if src.colset.Contains(sql.ColumnId(s.cols[i].id)) {
+			s.cols[i].nullable = true
+		}
+	}
+	for k, v := range s.redirectCol {
+		if src.colset.Contains(sql.ColumnId(v.id)) {
+			v.nullable = true
+			s.redirectCol[k] = v
+		}
 	}
 }
 

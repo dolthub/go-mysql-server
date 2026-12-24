@@ -31,14 +31,17 @@ import (
 )
 
 func (b *Builder) buildShow(inScope *scope, s *ast.Show) (outScope *scope) {
+	showType := strings.ToLower(s.Type)
+	if showType == "processlist" {
+		// Without PROCESS, a user sees only their own threads, so this is a filter rather than a gate.
+		outScope = inScope.push()
+		outScope.node = plan.NewShowProcessList(b.hasGlobalAuth(s.Auth))
+		return outScope
+	}
 	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, s.Auth); err != nil && b.authEnabled {
 		b.handleErr(err)
 	}
-	showType := strings.ToLower(s.Type)
 	switch showType {
-	case "processlist":
-		outScope = inScope.push()
-		outScope.node = plan.NewShowProcessList()
 	case ast.CreateTableStr:
 		return b.buildShowTable(inScope, s)
 	case ast.CreateViewStr:
@@ -49,6 +52,8 @@ func (b *Builder) buildShow(inScope *scope, s *ast.Show) (outScope *scope) {
 		return b.buildShowTrigger(inScope, s)
 	case ast.CreateProcedureStr:
 		return b.buildShowProcedure(inScope, s)
+	case ast.CreateFunctionStr:
+		return b.buildShowFunction(inScope, s)
 	case ast.CreateEventStr:
 		return b.buildShowEvent(inScope, s)
 	case "triggers":
@@ -138,6 +143,7 @@ func (b *Builder) showTargetInfo(inScope *scope, s *ast.Show) (db, tableName str
 }
 
 func (b *Builder) buildShowTable(inScope *scope, s *ast.Show) (outScope *scope) {
+	defer b.disableVirtualColumnScans()()
 	outScope = inScope.push()
 	_, tableName, asOf, asOfExpr := b.showTargetInfo(inScope, s)
 
@@ -162,15 +168,6 @@ func (b *Builder) buildShowTable(inScope *scope, s *ast.Show) (outScope *scope) 
 
 	if rt != nil {
 		checks := b.loadChecksFromTable(outScope, rt.Table)
-		// To match MySQL output format, transform the column names and wrap with backticks
-		for i, check := range checks {
-			checks[i].Expr, _, _ = transform.Expr(b.ctx, check.Expr, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
-				if t, ok := e.(*expression.GetField); ok {
-					return expression.NewUnresolvedColumn(fmt.Sprintf("`%s`", t.Name())), transform.NewTree, nil
-				}
-				return e, transform.SameTree, nil
-			})
-		}
 		showCreate = showCreate.WithChecks(checks).(*plan.ShowCreateTable)
 
 		showCreate.Indexes = b.getInfoSchemaIndexes(rt)
@@ -411,6 +408,19 @@ func (b *Builder) buildShowProcedure(inScope *scope, s *ast.Show) (outScope *sco
 	return
 }
 
+func (b *Builder) buildShowFunction(inScope *scope, s *ast.Show) (outScope *scope) {
+	outScope = inScope.push()
+	var db sql.Database
+	dbName := s.Table.DbQualifier.String()
+	if dbName != "" {
+		db = b.resolveDb(dbName)
+	} else {
+		db = b.currentDb()
+	}
+	outScope.node = plan.NewShowCreateFunction(db, s.Table.Name.String())
+	return
+}
+
 func (b *Builder) buildShowProcedureStatus(inScope *scope, s *ast.Show) (outScope *scope) {
 	var filter sql.Expression
 
@@ -533,6 +543,9 @@ func (b *Builder) buildShowTableStatus(inScope *scope, s *ast.Show) (outScope *s
 }
 
 func (b *Builder) buildShowIndex(inScope *scope, s *ast.Show) (outScope *scope) {
+	// The WHERE filter below may read tables, so only the target table skips virtual column scans.
+	restoreVirtualColumnScans := b.disableVirtualColumnScans()
+	defer restoreVirtualColumnScans()
 	outScope = inScope.push()
 
 	db := b.ctx.GetCurrentDatabase()
@@ -558,7 +571,25 @@ func (b *Builder) buildShowIndex(inScope *scope, s *ast.Show) (outScope *scope) 
 		err := sql.ErrTableNotFound.New(s.Table.Name.String())
 		b.handleErr(err)
 	}
-	outScope.node = showIdx
+
+	for _, c := range showIdx.Schema(b.ctx) {
+		outScope.newColumn(scopeColumn{
+			db:       strings.ToLower(c.DatabaseSource),
+			table:    strings.ToLower(c.Source),
+			col:      strings.ToLower(c.Name),
+			typ:      c.Type,
+			nullable: c.Nullable,
+		})
+	}
+	restoreVirtualColumnScans()
+
+	var node sql.Node = showIdx
+	if s.ShowIndexFilterOpt != nil {
+		filter := b.buildScalar(outScope, s.ShowIndexFilterOpt)
+		node = plan.NewFilter(b.ctx, filter, node)
+	}
+
+	outScope.node = node
 	return
 }
 
@@ -824,6 +855,10 @@ func (b *Builder) buildShowAllColumns(inScope *scope, s *ast.Show) (outScope *sc
 		schemaName = s.ShowTablesOpt.SchemaName
 	}
 
+	// The filter below may read tables, so only the target table and its column definitions skip virtual column scans.
+	restoreVirtualColumnScans := b.disableVirtualColumnScans()
+	defer restoreVirtualColumnScans()
+
 	tableScope, ok := b.buildResolvedTable(inScope, dbName, schemaName, s.Table.Name.String(), asOf)
 	if !ok {
 		err := sql.ErrTableNotFound.New(s.Table.Name.String())
@@ -855,6 +890,7 @@ func (b *Builder) buildShowAllColumns(inScope *scope, s *ast.Show) (outScope *sc
 		node = b.modifySchemaTarget(tableScope, show, t.Schema(b.ctx))
 	default:
 	}
+	restoreVirtualColumnScans()
 
 	if s.ShowTablesOpt != nil && s.ShowTablesOpt.Filter != nil {
 		if s.ShowTablesOpt.Filter.Like != "" {

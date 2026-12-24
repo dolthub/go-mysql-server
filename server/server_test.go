@@ -43,9 +43,9 @@ func TestServerCustomListener(t *testing.T) {
 			user = mysqlConnectionUser.User
 		}
 		client := gsql.Client{Address: host, User: user, Capabilities: c.Capabilities}
-		return memory.NewSession(gsql.NewBaseSessionWithClientServer(addr, client, c.ConnectionID), pro), nil
+		return memory.NewSession(gsql.NewBaseSessionWithClientServerWithVariables(addr, client, c.ConnectionID, engine.Variables()), pro), nil
 	}
-	s, err := server.NewServer(cfg, engine, gsql.NewContext, sessionBuilder, nil)
+	s, err := server.NewServer(cfg, engine, gsql.ContextFactoryWithVariables(engine.Variables()), sessionBuilder, nil)
 	require.NoError(t, err)
 
 	networkName := "testNetwork"
@@ -93,6 +93,53 @@ func TestServerCustomListener(t *testing.T) {
 	}
 }
 
+func TestServer_RecursiveCTE(t *testing.T) {
+	// https://github.com/dolthub/dolt/issues/12504
+	t.Parallel()
+
+	t.Run("recursion limit error preserves session", func(t *testing.T) {
+		_, host, port := startWatcherTestServer(t, server.Config{})
+
+		conn, err := vsql.Connect(context.Background(), &vsql.ConnParams{
+			Host:   host,
+			Port:   port,
+			Uname:  "root",
+			DbName: "mydb",
+		})
+		require.NoError(t, err)
+		defer conn.Close()
+
+		// Stream past rowsBatch (128) rows to trigger a mid-stream ERR_Packet.
+		err = conn.ExecuteStreamFetch(
+			"WITH RECURSIVE cte(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM cte) SELECT * FROM cte",
+		)
+		require.NoError(t, err)
+
+		var rows int
+		for {
+			row, fetchErr := conn.FetchNext()
+			if fetchErr != nil || row == nil {
+				err = fetchErr
+				break
+			}
+			rows++
+			require.Len(t, row, 1)
+			require.Equal(t, fmt.Sprintf("%d", rows), row[0].ToString())
+		}
+		require.Greater(t, rows, 128)
+		var sqlErr *vsql.SQLError
+		require.ErrorAs(t, err, &sqlErr)
+		require.Equal(t, vsql.ERCTEMaxRecursionDepth, sqlErr.Number())
+		require.Equal(t, vsql.SSUnknownSQLState, sqlErr.SQLState())
+		require.Equal(t, "Recursive query aborted after 10002 iterations", sqlErr.Message)
+
+		res, err := conn.ExecuteFetch("SELECT 42", 10, true)
+		require.NoError(t, err)
+		require.Len(t, res.Rows, 1)
+		require.Equal(t, "42", res.Rows[0][0].ToString())
+	})
+}
+
 // startWatcherTestServer boots a go-mysql-server over a real TCP listener and
 // returns the underlying engine (so tests can inspect server-side state) and the
 // address to connect to. A real socket is used (rather than an in-memory
@@ -108,9 +155,9 @@ func startWatcherTestServer(t *testing.T, cfg server.Config) (engine *sqle.Engin
 	cfg.Listener = listener
 	sessionBuilder := func(ctx context.Context, c *vsql.Conn, addr string) (gsql.Session, error) {
 		client := gsql.Client{User: "root", Capabilities: c.Capabilities}
-		return memory.NewSession(gsql.NewBaseSessionWithClientServer(addr, client, c.ConnectionID), pro), nil
+		return memory.NewSession(gsql.NewBaseSessionWithClientServerWithVariables(addr, client, c.ConnectionID, engine.Variables()), pro), nil
 	}
-	s, err := server.NewServer(cfg, engine, gsql.NewContext, sessionBuilder, nil)
+	s, err := server.NewServer(cfg, engine, gsql.ContextFactoryWithVariables(engine.Variables()), sessionBuilder, nil)
 	require.NoError(t, err)
 
 	go func() {

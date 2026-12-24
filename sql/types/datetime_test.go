@@ -15,6 +15,7 @@
 package types
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"reflect"
@@ -590,4 +591,150 @@ func TestMySQLPunct(t *testing.T) {
 			require.False(t, res)
 		})
 	}
+}
+
+// TestDatetimePrecisionFromString checks parsed fractions rather than datetime delimiters.
+func TestDatetimePrecisionFromString(t *testing.T) {
+	for _, tc := range []struct {
+		input     string
+		precision int
+	}{
+		{"2026-01-02", 0},
+		{"2026-01-02 12:34:56", 0},
+		{"2026-01-02 12:34:56.1", 1},
+		{"2026-01-02 12:34:56.1200", 4},
+		{"2026-01-02T12:34:56.1200", 4},
+		{"20260102123456.1200", 4},
+		{"2026.01.02", 0},
+		{"2026.01.02.12.34.56", 0},
+		{"2026.01.02.12.34.56.1200", 4},
+		{"2026-01-02 12:34:56.9999999", 6},
+		{"2026-01-02 12:34:56.1200junk", 4},
+		{"2026-01-02T12:34:56,1200", 0},
+		{"2026-00-03", 0},
+		{"2026-01-00", 0},
+		{"2026-00-03 12:34:56.1200", 4},
+		{"2026-00-32", 6},
+		{"2026-13-00", 6},
+		{"2025-02-30", 6},
+		{"2026-01-02 25:00:00", 6},
+		{"invalid datetime", 6},
+		{"", 6},
+	} {
+		t.Run(tc.input, func(t *testing.T) { require.Equal(t, tc.precision, DatetimePrecisionFromString(tc.input)) })
+	}
+}
+
+// nilAnyWrapper is a wrapper whose value is nil.
+type nilAnyWrapper struct{}
+
+var _ sql.AnyWrapper = nilAnyWrapper{}
+
+func (nilAnyWrapper) UnwrapAny(context.Context) (interface{}, error) {
+	return nil, nil
+}
+
+func (nilAnyWrapper) IsExactLength() bool {
+	return false
+}
+
+func (nilAnyWrapper) MaxByteLength() int64 {
+	return 0
+}
+
+func (nilAnyWrapper) Compare(context.Context, interface{}) (int, bool, error) {
+	return 0, false, nil
+}
+
+func (nilAnyWrapper) Hash() interface{} {
+	return nil
+}
+
+// TestDatetimeSQLPartialConversions checks what SQL writes for values that Convert truncates, or converts to nil.
+func TestDatetimeSQLPartialConversions(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	for _, test := range []struct {
+		typ      sql.DatetimeType
+		val      any
+		expected string
+		err      bool
+	}{
+		// A value that unwraps to nil is written as the zero time.
+		{Datetime, nilAnyWrapper{}, "0000-00-00 00:00:00", false},
+		{Date, nilAnyWrapper{}, "0000-00-00", false},
+		{Timestamp, nilAnyWrapper{}, "0000-00-00 00:00:00", false},
+		// A string with trailing characters is written as the datetime it starts with.
+		{Datetime, "2020-01-02 10:11:12abc", "2020-01-02 10:11:12", false},
+		{Datetime, "2020-01-02 10:11:12.5xyz", "2020-01-02 10:11:13", false},
+		{Date, "2020-01-02abc", "2020-01-02", false},
+		{Timestamp, "2020-01-02abc", "2020-01-02 00:00:00", false},
+		// A value that Convert can't convert, with only a warning, is written as the zero time.
+		{Datetime, int64(1), "0000-00-00 00:00:00", false},
+		{Datetime, false, "0000-00-00 00:00:00", false},
+		{Datetime, time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), "0000-00-00 00:00:00", false},
+		{Timestamp, time.Date(1960, 1, 1, 0, 0, 0, 0, time.UTC), "0000-00-00 00:00:00", false},
+		{Datetime, time.Date(2020, 1, 2, 10, 11, 12, 600_000_000, time.UTC), "2020-01-02 10:11:13", false},
+		{Date, time.Date(2020, 1, 2, 10, 11, 12, 0, time.UTC), "2020-01-02", false},
+		// Other errors are returned.
+		{Datetime, "abc", "", true},
+		{Datetime, " 2020-01-02", "", true},
+		{Datetime, true, "", true},
+		{Datetime, struct{}{}, "", true},
+	} {
+		t.Run(fmt.Sprintf("%s %v", test.typ, test.val), func(t *testing.T) {
+			res, err := test.typ.SQL(ctx, nil, test.val)
+			if test.err {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.expected, res.ToString())
+		})
+	}
+}
+
+// TestDatetimeComparePartialConversions checks Compare for values that Convert converts to nil or with a warning.
+func TestDatetimeComparePartialConversions(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	tm := time.Date(2020, 1, 2, 10, 11, 12, 0, time.UTC)
+
+	cmp, err := Datetime.Compare(ctx, nilAnyWrapper{}, tm)
+	require.NoError(t, err)
+	require.Equal(t, 1, cmp)
+	cmp, err = Datetime.Compare(ctx, tm, nilAnyWrapper{})
+	require.NoError(t, err)
+	require.Equal(t, 1, cmp)
+
+	_, err = Datetime.Compare(ctx, "2020-01-02 10:11:12abc", tm)
+	require.True(t, sql.ErrTruncatedIncorrect.Is(err), "%v", err)
+	_, err = Datetime.Compare(ctx, tm, time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC))
+	require.True(t, sql.ErrTruncatedIncorrect.Is(err), "%v", err)
+
+	cmp, err = Datetime.Compare(ctx, time.Date(2020, 1, 2, 10, 11, 12, 400_000_000, time.UTC), "2020-01-02 10:11:12")
+	require.NoError(t, err)
+	require.Equal(t, 0, cmp)
+	cmp, err = Date.Compare(ctx, tm, time.Date(2020, 1, 2, 23, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Equal(t, 0, cmp)
+}
+
+func TestDatetimeCompareAndSQLNoAllocs(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	var a any = time.Date(2026, 1, 10, 10, 0, 0, 0, time.UTC)
+	var b any = time.Date(2026, 2, 10, 10, 0, 0, 0, time.UTC)
+
+	cmp, err := Datetime.Compare(ctx, a, b)
+	require.NoError(t, err)
+	require.Equal(t, -1, cmp)
+	require.Equal(t, float64(0), testing.AllocsPerRun(100, func() {
+		_, _ = Datetime.Compare(ctx, a, b)
+	}))
+
+	dest := make([]byte, 0, 64)
+	res, err := Datetime.SQL(ctx, dest, a)
+	require.NoError(t, err)
+	require.Equal(t, "2026-01-10 10:00:00", res.ToString())
+	require.Equal(t, float64(0), testing.AllocsPerRun(100, func() {
+		_, _ = Datetime.SQL(ctx, dest, a)
+	}))
 }

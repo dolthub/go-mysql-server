@@ -67,13 +67,17 @@ func (f *MD5) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	val, _, err := types.LongBlob.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, f.Child.Type(ctx), types.LongBlob)
+	if err != nil {
+		return nil, err
+	}
+	valBytes, err := unwrapBytes(ctx, val)
 	if err != nil {
 		return nil, err
 	}
 
 	h := md5.New()
-	_, err = h.Write(val.([]byte))
+	_, err = h.Write(valBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +126,7 @@ func (f *SHA1) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	val, _, err := types.LongBlob.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, f.Child.Type(ctx), types.LongBlob)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +192,7 @@ func (f *SHA2) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	val, _, err := types.LongBlob.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, f.LeftChild.Type(ctx), types.LongBlob)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +215,11 @@ func (f *SHA2) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	_, err = h.Write(val.([]byte))
+	valBytes, err := unwrapBytes(ctx, val)
+	if err != nil {
+		return nil, err
+	}
+	_, err = h.Write(valBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -284,11 +292,14 @@ func (f *Compress) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	val, _, err := types.LongBlob.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, f.Child.Type(ctx), types.LongBlob)
 	if err != nil {
 		return nil, err
 	}
-	valBytes := val.([]byte)
+	valBytes, err := unwrapBytes(ctx, val)
+	if err != nil {
+		return nil, err
+	}
 	if len(valBytes) == 0 {
 		return []byte{}, nil
 	}
@@ -373,7 +384,10 @@ func (f *Uncompress) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		ctx.Warn(1258, "%s", err.Error())
 		return nil, nil
 	}
-	valBytes := val.([]byte)
+	valBytes, err := unwrapBytes(ctx, val)
+	if err != nil {
+		return nil, err
+	}
 	if len(valBytes) == 0 {
 		return []byte{}, nil
 	}
@@ -466,7 +480,10 @@ func (f *UncompressedLength) Eval(ctx *sql.Context, row sql.Row) (interface{}, e
 		ctx.Warn(1258, "%s", err.Error())
 		return nil, nil
 	}
-	valBytes := val.([]byte)
+	valBytes, err := unwrapBytes(ctx, val)
+	if err != nil {
+		return nil, err
+	}
 	if len(valBytes) == 0 {
 		return uint32(0), nil
 	}
@@ -532,7 +549,7 @@ func (f *ValidatePasswordStrength) Eval(ctx *sql.Context, row sql.Row) (interfac
 		return nil, nil
 	}
 
-	val, _, err := types.LongText.Convert(ctx, arg)
+	val, _, err := types.TypeAwareConversion(ctx, arg, f.Child.Type(ctx), types.LongText)
 	if err != nil {
 		return 0, nil
 	}

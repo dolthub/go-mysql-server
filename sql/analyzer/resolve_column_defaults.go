@@ -15,6 +15,8 @@
 package analyzer
 
 import (
+	"strings"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/information_schema"
@@ -94,6 +96,12 @@ func validateColumnDefaults(ctx *sql.Context, _ *Analyzer, n sql.Node, _ *plan.S
 					return nil, transform.SameTree, err
 				}
 
+				// A dropped column's default and generated expressions are going away, so don't reject the drop
+				// because they are invalid. Dropping the column is how a table with such an expression is repaired.
+				if dc, ok := node.(*plan.DropColumn); ok && strings.EqualFold(dc.Column, col.Name) {
+					return e, transform.SameTree, nil
+				}
+
 				err = validateColumnDefault(ctx, col, colDefault)
 				if err != nil {
 					return nil, transform.SameTree, err
@@ -140,20 +148,33 @@ func stripTableNamesFromColumnDefaults(ctx *sql.Context, _ *Analyzer, n sql.Node
 			}
 			return newNode, transform.NewTree, nil
 		case *plan.AlterIndex:
-			// AlterIndex.Expressions() only exposes per-column defaults from TargetSchema, not
-			// AlterIndex.Expression (the functional index expression). Strip table qualifiers from
-			// it explicitly so the expression is stored without a table name (e.g. "lower(email)"
-			// instead of "lower(users.email)"), matching what stripTableNamesFromDefault does for
-			// regular generated column defaults.
-			np := *node
-			allSame := transform.SameTree
-			for i, idxCol := range node.Columns {
+			// AlterIndex is a SchemaTarget whose Expressions() expose per-column defaults and generated
+			// expressions from TargetSchema, while AlterIndex.Columns holds functional index expressions.
+			// Strip table qualifiers from both so neither existing generated columns nor new functional
+			// index expressions are stored with table-qualified column names (e.g. "lower(users.email)").
+			strippedNode, targetSame, err := transform.NodeExprs(ctx, node, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
+				eWrapper, ok := e.(*expression.Wrapper)
+				if !ok {
+					return e, transform.SameTree, nil
+				}
+
+				return stripTableNamesFromDefault(ctx, eWrapper)
+			})
+			if err != nil {
+				return node, transform.SameTree, err
+			}
+
+			altIdx := strippedNode.(*plan.AlterIndex)
+			np := *altIdx
+			var newCols []sql.IndexColumn
+			allSame := targetSame
+			for i, idxCol := range altIdx.Columns {
 				if idxCol.Expression == nil {
 					continue
 				}
 
 				newExpr, same, err := transform.Expr(ctx, idxCol.Expression, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
-					if gf, ok := e.(*expression.GetField); ok {
+					if gf, ok := e.(*expression.GetField); ok && gf.Table() != "" {
 						return gf.WithTable(""), transform.NewTree, nil
 					}
 					return e, transform.SameTree, nil
@@ -162,14 +183,21 @@ func stripTableNamesFromColumnDefaults(ctx *sql.Context, _ *Analyzer, n sql.Node
 					return node, transform.SameTree, err
 				}
 
-				allSame = allSame && same
 				if !same {
-					np.Columns[i].Expression = newExpr
+					if newCols == nil {
+						newCols = make([]sql.IndexColumn, len(altIdx.Columns))
+						copy(newCols, altIdx.Columns)
+					}
+					newCols[i].Expression = newExpr
+					allSame = transform.NewTree
 				}
 			}
 
 			if allSame {
 				return node, transform.SameTree, nil
+			}
+			if newCols != nil {
+				np.Columns = newCols
 			}
 			return &np, transform.NewTree, nil
 		case sql.SchemaTarget:

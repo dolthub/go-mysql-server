@@ -16,6 +16,7 @@ package types
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -36,9 +37,9 @@ import (
 const (
 	timespanMinimum int64 = -3020399000000
 	timespanMaximum int64 = 3020399000000
-	microsPerSec    int64 = 1_000_000
-	microsPerMin    int64 = 60 * microsPerSec
-	microsPerHour   int64 = 60 * microsPerMin
+	MicrosPerSec    int64 = 1_000_000
+	MicrosPerMin    int64 = 60 * MicrosPerSec
+	MicrosPerHour   int64 = 60 * MicrosPerMin
 	nanosPerMicro   int64 = 1000
 
 	// MaxTimespan represents the largest valid TIME value -838:59:59 during string conversion
@@ -69,9 +70,9 @@ var (
 // The type of the returned value is Timespan.
 type TimeType interface {
 	sql.Type
-	// ConvertToTimespan returns a Timespan from the given interface. Follows the same conversion rules as
-	// Convert(), in that this will process the value based on its base-10 visual representation (for example, Convert()
-	// will interpret the value `1234` as 12 minutes and 34 seconds). Returns an error for nil values.
+	// ConvertToTimespan returns a Timespan from the given interface using the same conversion rules as Convert,
+	// without unwrapping sql.Wrapper values (callers with a context should use Convert).
+	// Returns an error for nil values. On truncation or clamping, returns the converted Timespan alongside the error.
 	ConvertToTimespan(v interface{}) (Timespan, error)
 	// ConvertToTimeDuration returns a time.Duration from the given interface. Follows the same conversion rules as
 	// Convert(), in that this will process the value based on its base-10 visual representation (for example, Convert()
@@ -84,6 +85,10 @@ type TimeType interface {
 
 	// Precision returns the specified precision for this TimeType instance
 	Precision() int
+	// ToFloat64 converts the given Timespan to its numeric float64 representation ([-]HHMMSS.ffffff)
+	ToFloat64(Timespan) (float64, error)
+	// ToDecimal converts the given Timespan to its numeric *apd.Decimal representation ([-]HHMMSS.ffffff)
+	ToDecimal(Timespan) (*apd.Decimal, error)
 	// ToString converts the given valid Timespan to its string representation
 	ToString(Timespan) (string, error)
 }
@@ -160,19 +165,33 @@ func (t TimespanType_) Convert(ctx context.Context, v any) (any, sql.ConvertInRa
 	if err != nil {
 		return nil, sql.InRange, err
 	}
+	if v == nil {
+		return nil, sql.InRange, nil
+	}
+	return t.convert(v)
+}
+
+func (t TimespanType_) convert(v any) (any, sql.ConvertInRange, error) {
 	var res any
 	var ok bool = true
+	var err error
 	switch value := v.(type) {
 	case Timespan:
-		// We only create a Timespan if it's valid, so we can skip this check if we receive a Timespan.
-		// Timespan values are not intended to be modified by an integrator, therefore it is on the integrator if they
-		// corrupt a Timespan.
+		if t.precision < MaxDatetimePrecision {
+			isNeg, hours, mins, secs, micros := value.timespanToUnits()
+			rounded := t.makeTime(isNeg, int64(hours), int64(mins), int64(secs), int64(micros)*nanosPerMicro)
+			clipped, didClip := clipTimespan(rounded)
+			if didClip {
+				return clipped, sql.Overflow, sql.ErrTruncatedIncorrect.New(t.String(), value)
+			}
+			return clipped, sql.InRange, nil
+		}
 		return value, sql.InRange, nil
 	case bool:
 		if !value {
 			return Timespan(0), sql.InRange, nil
 		}
-		return Timespan(microsPerSec), sql.InRange, nil
+		return Timespan(MicrosPerSec), sql.InRange, nil
 	case int:
 		res, ok = t.convertNumber(int64(value), 0)
 	case int8:
@@ -219,10 +238,9 @@ func (t TimespanType_) Convert(ctx context.Context, v any) (any, sql.ConvertInRa
 		return t.MicrosecondsToTimespan(micros), sql.InRange, nil
 	case time.Time:
 		hours, mins, secs := value.Clock()
-		micros := int64(value.Nanosecond()) / nanosPerMicro
-		res = t.makeTime(false, int64(hours), int64(mins), int64(secs), micros)
+		res = t.makeTime(false, int64(hours), int64(mins), int64(secs), int64(value.Nanosecond()))
 	case []byte:
-		return t.Convert(ctx, string(value))
+		return t.convert(string(value))
 	case string:
 		res, err = t.parseTime(value)
 		if err != nil {
@@ -238,101 +256,18 @@ func (t TimespanType_) Convert(ctx context.Context, v any) (any, sql.ConvertInRa
 	return res, sql.InRange, err
 }
 
-// ConvertToTimespan converts the given interface value to a Timespan. This follows the conversion rules of MySQL, which
-// are based on the base-10 visual representation of numbers (for example, Time.Convert() will interpret the value
-// `1234` as 12 minutes and 34 seconds). Returns an error on a nil value.
+// ConvertToTimespan converts the given value to a Timespan using the same conversion rules as Convert,
+// without unwrapping sql.Wrapper values (callers with a context should use Convert).
+// Returns an error for nil values. On truncation or clamping, returns the converted Timespan alongside the error.
 func (t TimespanType_) ConvertToTimespan(v any) (Timespan, error) {
-	var res any
-	var ok bool = true
-	switch value := v.(type) {
-	case Timespan:
-		// We only create a Timespan if it's valid, so we can skip this check if we receive a Timespan.
-		// Timespan values are not intended to be modified by an integrator, therefore it is on the integrator if they
-		// corrupt a Timespan.
-		return value, nil
-	case bool:
-		if !value {
-			return Timespan(0), nil
-		}
-		return Timespan(microsPerSec), nil
-	case int:
-		res, ok = t.convertNumber(int64(value), 0)
-	case int8:
-		res, ok = t.convertNumber(int64(value), 0)
-	case int16:
-		res, ok = t.convertNumber(int64(value), 0)
-	case int32:
-		res, ok = t.convertNumber(int64(value), 0)
-	case int64:
-		res, ok = t.convertNumber(value, 0)
-	case uint:
-		if value > math.MaxInt64 {
-			return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), value)
-		}
-		res, ok = t.convertNumber(int64(value), 0)
-	case uint8:
-		res, ok = t.convertNumber(int64(value), 0)
-	case uint16:
-		res, ok = t.convertNumber(int64(value), 0)
-	case uint32:
-		res, ok = t.convertNumber(int64(value), 0)
-	case uint64:
-		if value > math.MaxInt64 {
-			return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), value)
-		}
-		res, ok = t.convertNumber(int64(value), 0)
-	case float32:
-		var clock, nanos int64
-		if clock, nanos, ok = splitFloat(float64(value)); ok {
-			res, ok = t.convertNumber(clock, nanos)
-		}
-	case float64:
-		var clock, nanos int64
-		if clock, nanos, ok = splitFloat(value); ok {
-			res, ok = t.convertNumber(clock, nanos)
-		}
-	case *apd.Decimal:
-		var clock, nanos int64
-		if clock, nanos, ok = splitDecimal(value); ok {
-			res, ok = t.convertNumber(clock, nanos)
-		}
-	case time.Duration:
-		micros := value.Nanoseconds() / nanosPerMicro
-		return t.MicrosecondsToTimespan(micros), nil
-	case time.Time:
-		hours, mins, secs := value.Clock()
-		micros := int64(value.Nanosecond()) / nanosPerMicro
-		res = t.makeTime(false, int64(hours), int64(mins), int64(secs), micros)
-	case []byte:
-		return t.ConvertToTimespan(string(value))
-	case string:
-		impl, err := t.stringToTimespan(value)
-		if err == nil {
-			return impl, nil
-		}
-		if strings.Contains(value, ".") {
-			strAsDouble, err := strconv.ParseFloat(value, 64)
-			if err != nil {
-				return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), value)
-			}
-			return t.ConvertToTimespan(strAsDouble)
-		} else {
-			strAsInt, err := strconv.ParseInt(value, 10, 64)
-			if err != nil {
-				return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), value)
-			}
-			return t.ConvertToTimespan(strAsInt)
-		}
-	default:
-		return Timespan(0), sql.ErrConvertToSQL.New(value, t)
+	if v == nil {
+		return Timespan(0), sql.ErrConvertToSQL.New(v, t)
 	}
-	if !ok {
-		return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), v)
+	res, _, err := t.convert(v)
+	if ts, ok := res.(Timespan); ok {
+		return ts, err
 	}
-	if v, ok := res.(Timespan); ok {
-		return v, nil
-	}
-	return Timespan(0), nil
+	return Timespan(0), err
 }
 
 const (
@@ -401,9 +336,9 @@ func (t TimespanType_) makeTime(isNeg bool, hours, mins, secs, nanos int64) Time
 	microsFrac := float64(nanos) / float64(precConv*nanosPerMicro)
 	microsFrac = math.Round(microsFrac)
 	micros := int64(microsFrac * float64(precConv))
-	res := Timespan(neg * (microsPerSec*secs +
-		microsPerMin*mins +
-		microsPerHour*hours +
+	res := Timespan(neg * (MicrosPerSec*secs +
+		MicrosPerMin*mins +
+		MicrosPerHour*hours +
 		micros))
 
 	return res
@@ -420,8 +355,10 @@ func (t TimespanType_) ConvertToTimeDuration(v any) (time.Duration, error) {
 
 // Equals implements the Type interface.
 func (t TimespanType_) Equals(otherType sql.Type) bool {
-	_, ok := otherType.(TimespanType_)
-	return ok
+	if ot, ok := otherType.(TimespanType_); ok {
+		return t.precision == ot.precision
+	}
+	return false
 }
 
 // Promote implements the Type interface.
@@ -430,14 +367,21 @@ func (t TimespanType_) Promote() sql.Type {
 }
 
 // SQL implements Type interface.
-func (t TimespanType_) SQL(_ *sql.Context, dest []byte, v any) (sqltypes.Value, error) {
+func (t TimespanType_) SQL(ctx *sql.Context, dest []byte, v any) (sqltypes.Value, error) {
 	if v == nil {
 		return sqltypes.NULL, nil
 	}
 
-	ti, err := t.ConvertToTimespan(v)
+	res, _, err := t.Convert(ctx, v)
 	if err != nil {
 		return sqltypes.Value{}, err
+	}
+	if res == nil {
+		return sqltypes.NULL, nil
+	}
+	ti, ok := res.(Timespan)
+	if !ok {
+		return sqltypes.Value{}, sql.ErrConvertToSQL.New(v, t)
 	}
 	isNeg, hours, mins, secs, micros := ti.timespanToUnits()
 	if isNeg {
@@ -507,7 +451,7 @@ func isMySQLDatetimeWhitespace(char rune) bool {
 }
 
 // parseTimeNoDelim converts the string, but with no delimiters
-func (t TimespanType_) parseTimeNoDelim(isNeg bool, str string) (any, bool) {
+func (t TimespanType_) parseTimeNoDelim(isNeg bool, str string, allowDatetime bool) (any, bool) {
 	var clockStr string
 	var dtStr = str
 	idx := strings.IndexFunc(str, func(r rune) bool {
@@ -523,7 +467,7 @@ func (t TimespanType_) parseTimeNoDelim(isNeg bool, str string) (any, bool) {
 	if len(clockStr) == 0 {
 		return nil, false
 	}
-	if len(clockStr) >= MinTimeDatetimeStringLength {
+	if allowDatetime && len(clockStr) >= MinTimeDatetimeStringLength {
 		res, err := t.parseTimeDatetime(dtStr)
 		return res, err == nil
 	}
@@ -577,7 +521,7 @@ func trimMySQLDatetimeWhitespaces(str string) (string, bool) {
 			return str[idx:], idx > 0
 		}
 	}
-	return "", true
+	return "", len(str) > 0
 }
 
 func clipTimespan(val Timespan) (Timespan, bool) {
@@ -605,7 +549,41 @@ func (t TimespanType_) parseTimeDatetime(str string) (any, error) {
 	return t.makeTime(false, int64(hours), int64(mins), int64(secs), nanos), err
 }
 
+// ParseTimeLiteral parses a SQL TIME '...' literal according to MySQL rules,
+// returning the parsed Timespan and a TimeType with the literal's fractional precision (0-6).
+func ParseTimeLiteral(origStr string) (Timespan, TimeType, error) {
+	str := strings.TrimFunc(origStr, isMySQLDatetimeWhitespace)
+	if len(str) == 0 {
+		return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+	}
+
+	precision := 0
+	if dotIdx := strings.LastIndexByte(str, '.'); dotIdx >= 0 {
+		fracDigits := 0
+		for i := dotIdx + 1; i < len(str) && unicode.IsDigit(rune(str[i])); i++ {
+			fracDigits++
+		}
+		precision = min(fracDigits, MaxDatetimePrecision)
+	}
+	timeType := MustCreateTimespanType(precision)
+	tt := timeType.(TimespanType_)
+
+	res, err := tt.parseTimeInternal(str, true)
+	if err != nil {
+		return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+	}
+	ts, ok := res.(Timespan)
+	if !ok {
+		return 0, nil, sql.ErrIncorrectValue.New("TIME", origStr)
+	}
+	return ts, timeType, nil
+}
+
 func (t TimespanType_) parseTime(origStr string) (any, error) {
+	return t.parseTimeInternal(origStr, false)
+}
+
+func (t TimespanType_) parseTimeInternal(origStr string, literalMode bool) (any, error) {
 	if len(origStr) == 0 {
 		return nil, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 	}
@@ -613,8 +591,11 @@ func (t TimespanType_) parseTime(origStr string) (any, error) {
 	var err error
 	var str = origStr
 	str, didTrim := trimMySQLDatetimeWhitespaces(str)
-	if didTrim {
+	if didTrim && !literalMode {
 		err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+		if len(str) == 0 {
+			return nil, err
+		}
 	}
 
 	var isNeg bool
@@ -627,19 +608,23 @@ func (t TimespanType_) parseTime(origStr string) (any, error) {
 	}
 
 	var dtStr = str
-	str, didTrim = trimMySQLDatetimeWhitespaces(str)
-	if didTrim {
-		err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+	str, hadSpaceAfterSign := trimMySQLDatetimeWhitespaces(str)
+	if hadSpaceAfterSign {
+		if !literalMode {
+			err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+		}
 		if len(str) == 0 {
-			if isNeg {
+			if isNeg && !literalMode {
 				return Timespan(0), err
 			}
+			return nil, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 		}
 	}
 
-	// read the hours part
+	// read the hours part (or days part if followed by whitespace + digits: "D HH[:MM[:SS[.f]]]")
 	var trimStr = str
-	var hourStr, minStr, secStr, microStr string
+	var daysStr, hourStr, minStr, secStr, microStr string
+	var hasDays bool
 	idx := strings.IndexFunc(str, func(r rune) bool {
 		return !unicode.IsDigit(r)
 	})
@@ -648,15 +633,34 @@ func (t TimespanType_) parseTime(origStr string) (any, error) {
 	}
 	hourStr = str[:idx]
 	str = str[idx:]
+	if !hadSpaceAfterSign && len(hourStr) > 0 && len(str) > 0 && isMySQLDatetimeWhitespace(rune(str[0])) {
+		afterWS, _ := trimMySQLDatetimeWhitespaces(str)
+		if len(afterWS) > 0 && unicode.IsDigit(rune(afterWS[0])) {
+			if !literalMode && len(str)-len(afterWS) > 1 {
+				err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+			}
+			daysStr = hourStr
+			hasDays = true
+			str = afterWS
+			idx = strings.IndexFunc(str, func(r rune) bool {
+				return !unicode.IsDigit(r)
+			})
+			if idx == -1 {
+				idx = len(str)
+			}
+			hourStr = str[:idx]
+			str = str[idx:]
+		}
+	}
 	minStr, str = parseTimePart(str)
 	secStr, str = parseTimePart(str)
 	microStr, str = readMicros(str)
-	if len(minStr) == 0 && len(secStr) == 0 {
-		if len(microStr) == 0 && len(dtStr) >= MinTimeDatetimeStringLength {
+	if !hasDays && len(minStr) == 0 && len(secStr) == 0 {
+		if !literalMode && len(microStr) == 0 && len(dtStr) >= MinTimeDatetimeStringLength {
 			var res any
 			res, err = t.parseTimeDatetime(dtStr)
 			if err == nil || sql.IsConvertWarning(err) {
-				if didTrim {
+				if hadSpaceAfterSign {
 					err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 				}
 				return res, err
@@ -664,12 +668,12 @@ func (t TimespanType_) parseTime(origStr string) (any, error) {
 			err = nil
 		}
 
-		res, ok := t.parseTimeNoDelim(isNeg, trimStr)
+		res, ok := t.parseTimeNoDelim(isNeg, trimStr, !literalMode)
 		if !ok {
 			err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 		}
 		// mysql special case
-		if res == nil && didTrim {
+		if res == nil && hadSpaceAfterSign && !literalMode {
 			res = Timespan(0)
 		}
 		return res, err
@@ -678,7 +682,7 @@ func (t TimespanType_) parseTime(origStr string) (any, error) {
 	// MySQL Special Case
 	// If everything so far is a valid delimited TIME without microseconds followed by a MySQL Whitespace AND the
 	// trimmed string is greater than or equal to 12 in length, parse as a datetime string.
-	if len(str) > 0 && isMySQLDatetimeWhitespace(rune(str[0])) &&
+	if !literalMode && !hasDays && len(str) > 0 && isMySQLDatetimeWhitespace(rune(str[0])) &&
 		len(hourStr) > 0 &&
 		len(minStr) > 0 &&
 		len(secStr) > 0 &&
@@ -689,7 +693,7 @@ func (t TimespanType_) parseTime(origStr string) (any, error) {
 		if err != nil {
 			return res, err
 		}
-		if didTrim {
+		if hadSpaceAfterSign {
 			err = sql.ErrTruncatedIncorrect.New(t.String(), origStr)
 		}
 		return res, err
@@ -698,6 +702,20 @@ func (t TimespanType_) parseTime(origStr string) (any, error) {
 	hours, mins, secs, micros, ok := t.parseTimeParts(hourStr, minStr, secStr, microStr)
 	if !ok || mins > MaxMinute || secs > MaxSecond {
 		return nil, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+	}
+	if hasDays {
+		days, dErr := strconv.ParseInt(daysStr, 10, 64)
+		if dErr != nil {
+			if errors.Is(dErr, strconv.ErrRange) {
+				hours = MaxTimeHour + 1
+			} else {
+				return nil, sql.ErrTruncatedIncorrect.New(t.String(), origStr)
+			}
+		} else if days > MaxTimeHour/24+1 {
+			hours = MaxTimeHour + 1
+		} else {
+			hours += days * 24
+		}
 	}
 	if hours > MaxTimeHour {
 		if isNeg {
@@ -738,12 +756,12 @@ func (t TimespanType_) parseTimeParts(hourStr, minStr, secStr, microStr string) 
 		}
 	}
 	if len(microStr) > 1 { // the first character is expected to be '.'
-		// MySQL's weird special case for strings with microseconds
-		if t.precision < MaxDatetimePrecision ||
-			t.precision == MaxDatetimePrecision &&
-				len(microStr) > MaxDatetimePrecision+1 &&
-				microStr[len(microStr)-1] < '5' {
-			microStr = microStr[:min(len(microStr), MaxDatetimePrecision+1)]
+		roundUp := false
+		if len(microStr) > MaxDatetimePrecision+1 {
+			if t.precision == MaxDatetimePrecision && microStr[len(microStr)-1] >= '5' {
+				roundUp = true
+			}
+			microStr = microStr[:MaxDatetimePrecision+1]
 		}
 
 		var microsf64 float64
@@ -751,121 +769,12 @@ func (t TimespanType_) parseTimeParts(hourStr, minStr, secStr, microStr string) 
 		if err != nil {
 			return 0, 0, 0, 0, false
 		}
-		micros = int64(math.Round(microsf64 * float64(microsPerSec)))
+		micros = int64(math.Round(microsf64 * float64(MicrosPerSec)))
+		if roundUp {
+			micros++
+		}
 	}
 	return hours, mins, secs, micros, true
-}
-
-func (t TimespanType_) stringToTimespan(s string) (Timespan, error) {
-	var isNeg bool
-	var hours, mins, secs, nanos int64
-
-	if len(s) > 0 && s[0] == '-' {
-		isNeg = true
-		s = s[1:]
-	}
-
-	comps := strings.SplitN(s, ".", 2)
-
-	// Parse microseconds
-	if len(comps) == 2 {
-		microStr := comps[1]
-		if len(microStr) < t.precision {
-			microStr += strings.Repeat("0", t.precision-len(microStr))
-		}
-		microStr, remainStr := microStr[0:t.precision], microStr[t.precision:]
-		var convertedMicroseconds int
-		if len(microStr) > 0 {
-			var err error
-			convertedMicroseconds, err = strconv.Atoi(microStr)
-			if err != nil {
-				return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), s)
-			}
-		}
-
-		if len(remainStr) > 0 {
-			var roundChar byte
-			// MySQL has a weird special case where MaxPrecision causes it to use the last digit to round.
-			if t.precision == MaxDatetimePrecision {
-				roundChar = remainStr[len(remainStr)-1]
-			} else {
-				roundChar = remainStr[0]
-			}
-			if roundChar >= '5' {
-				convertedMicroseconds++
-			}
-		}
-		nanos = int64(convertedMicroseconds)
-		for i := 0; i < MaxDatetimePrecision-t.precision; i++ {
-			nanos *= 10
-		}
-		nanos *= nanosPerMicro
-	}
-
-	// Parse H-M-S time
-	hmsComps := strings.SplitN(comps[0], ":", 3)
-	hms := make([]string, 3)
-	if len(hmsComps) >= 2 {
-		if len(hmsComps[0]) > 3 {
-			return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), s)
-		}
-		hms[0] = hmsComps[0]
-		if len(hmsComps[1]) > 2 {
-			return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), s)
-		}
-		hms[1] = hmsComps[1]
-		if len(hmsComps) == 3 {
-			if len(hmsComps[2]) > 2 {
-				return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), s)
-			}
-			hms[2] = hmsComps[2]
-		}
-	} else {
-		l := len(hmsComps[0])
-		hms[2] = safeSubstr(hmsComps[0], l-2, l)
-		hms[1] = safeSubstr(hmsComps[0], l-4, l-2)
-		hms[0] = safeSubstr(hmsComps[0], l-7, l-4)
-	}
-
-	hmsHours, err := strconv.Atoi(hms[0])
-	if len(hms[0]) > 0 && err != nil {
-		return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), s)
-	}
-	hours = int64(hmsHours)
-
-	hmsMinutes, err := strconv.Atoi(hms[1])
-	if len(hms[1]) > 0 && err != nil {
-		return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), s)
-	} else if hmsMinutes >= 60 {
-		return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), s)
-	}
-	mins = int64(hmsMinutes)
-
-	hmsSeconds, err := strconv.Atoi(hms[2])
-	if len(hms[2]) > 0 && err != nil {
-		return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), s)
-	} else if hmsSeconds >= 60 {
-		return Timespan(0), sql.ErrTruncatedIncorrect.New(t.String(), s)
-	}
-	secs = int64(hmsSeconds)
-
-	// special case for time strings overflowing hours results in max time
-	if hours > MaxTimeHour {
-		if isNeg {
-			return MinTimespan, nil
-		}
-		return MaxTimespan, nil
-	}
-	// another special case for strings that are max time
-	if hours == MaxTimeHour && mins == MaxMinute && secs == MaxSecond {
-		if isNeg {
-			return MinTimespan, nil
-		}
-		return MaxTimespan, nil
-	}
-
-	res := t.makeTime(isNeg, hours, mins, secs, nanos)
-	return res, nil
 }
 
 func safeSubstr(s string, start int, end int) string {
@@ -891,6 +800,50 @@ func (t TimespanType_) Precision() int {
 	return t.precision
 }
 
+func (t TimespanType_) getNumericParts(val Timespan) (int64, int64) {
+	isNeg, hours, mins, secs, micros := val.timespanToUnits()
+	whole := int64(hours)*100_00 + int64(mins)*100 + int64(secs)
+	m := int64(micros)
+	if isNeg {
+		whole = -whole
+		m = -m
+	}
+	return whole, m
+}
+
+func (t TimespanType_) toInt64(val Timespan) int64 {
+	micros := val.AsMicroseconds()
+	var secs int64
+	if micros >= 0 {
+		secs = (micros + MicrosPerSec/2) / MicrosPerSec
+	} else {
+		secs = -((-micros + MicrosPerSec/2) / MicrosPerSec)
+	}
+	whole, _ := t.getNumericParts(Timespan(secs * MicrosPerSec))
+	return whole
+}
+
+// ToFloat64 implements the TimeType interface.
+func (t TimespanType_) ToFloat64(val Timespan) (float64, error) {
+	whole, micros := t.getNumericParts(val)
+	return float64(whole) + float64(micros)/1e6, nil
+}
+
+// ToDecimal implements the TimeType interface.
+func (t TimespanType_) ToDecimal(val Timespan) (*apd.Decimal, error) {
+	whole, micros := t.getNumericParts(val)
+	prec := t.precision
+	if prec == 0 && micros == 0 {
+		return apd.New(whole, 0), nil
+	}
+	if prec == 0 {
+		prec = MaxDatetimePrecision
+	}
+	scaleFactor := precisionConversion[prec]
+	subSec := micros / precisionConversion[MaxDatetimePrecision-prec]
+	return apd.New(whole*scaleFactor+subSec, -int32(prec)), nil
+}
+
 // ToString implements the sql.TimeType interface.
 // It converts a value Timespan into a string rounding the microseconds accord to the Type's precision.
 func (t TimespanType_) ToString(val Timespan) (string, error) {
@@ -910,9 +863,9 @@ func unitsToTimespan(isNegative bool, hours int16, minutes int8, seconds int8, m
 	}
 	return Timespan(negative *
 		(int64(microseconds) +
-			(int64(seconds) * microsPerSec) +
-			(int64(minutes) * microsPerMin) +
-			(int64(hours) * microsPerHour)))
+			(int64(seconds) * MicrosPerSec) +
+			(int64(minutes) * MicrosPerMin) +
+			(int64(hours) * MicrosPerHour)))
 }
 
 // Timespan is the value type returned by TimeType.Convert().
@@ -921,11 +874,40 @@ type Timespan int64
 func (t Timespan) timespanToUnits() (isNegative bool, hours int16, minutes int8, seconds int8, microseconds int32) {
 	isNegative = t < 0
 	absV := int64Abs(int64(t))
-	hours = int16(absV / microsPerHour)
-	minutes = int8((absV / microsPerMin) % 60)
-	seconds = int8((absV / microsPerSec) % 60)
-	microseconds = int32(absV % microsPerSec)
+	hours = int16(absV / MicrosPerHour)
+	minutes = int8((absV / MicrosPerMin) % 60)
+	seconds = int8((absV / MicrosPerSec) % 60)
+	microseconds = int32(absV % MicrosPerSec)
 	return
+}
+
+// Hours returns the absolute whole hours component of the Timespan (0..838).
+func (t Timespan) Hours() int {
+	_, hours, _, _, _ := t.timespanToUnits()
+	return int(hours)
+}
+
+// Minutes returns the absolute minutes component of the Timespan (0..59).
+func (t Timespan) Minutes() int {
+	_, _, minutes, _, _ := t.timespanToUnits()
+	return int(minutes)
+}
+
+// Seconds returns the absolute seconds component of the Timespan (0..59).
+func (t Timespan) Seconds() int {
+	_, _, _, seconds, _ := t.timespanToUnits()
+	return int(seconds)
+}
+
+// Microseconds returns the absolute fractional microseconds component of the Timespan (0..999999).
+func (t Timespan) Microseconds() int {
+	_, _, _, _, micros := t.timespanToUnits()
+	return int(micros)
+}
+
+// AsSeconds returns the signed Timespan in whole seconds, truncated toward zero.
+func (t Timespan) AsSeconds() int64 {
+	return int64(t) / MicrosPerSec
 }
 
 // String returns the Timespan formatted as a string (such as for display purposes).

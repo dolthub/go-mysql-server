@@ -28,6 +28,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/analyzer"
 	"github.com/dolthub/go-mysql-server/sql/binlogreplication"
+	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/variables"
 )
 
@@ -38,8 +39,6 @@ func (l variableTestListener) Accept()        {}
 func (l variableTestListener) Close()         {}
 
 type variableNetListener struct{ addr net.Addr }
-
-type legacyOnlyVariableRegistry struct{ sql.SystemVariableRegistry }
 
 func (l variableNetListener) Accept() (net.Conn, error) { return nil, net.ErrClosed }
 func (l variableNetListener) Close() error              { return nil }
@@ -117,14 +116,6 @@ func TestIndependentServerLifecycleVariables(t *testing.T) {
 	}, time.Second, time.Millisecond)
 }
 
-func TestServerVariableInitializationRejectsLegacyOnlyRegistry(t *testing.T) {
-	vars := variables.NewEngineVariables()
-	vars.System = legacyOnlyVariableRegistry{vars.System}
-	cfg := mysql.ListenerConfig{Listener: variableNetListener{addr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 33061}}}
-	err := updateSystemVariables(cfg, vars)
-	require.ErrorContains(t, err, "does not support context-aware assignment")
-}
-
 func TestReplicationCallbacksUseEngineContext(t *testing.T) {
 	a, b := variables.NewEngineVariables(), variables.NewEngineVariables()
 	sa, _ := newVariableTestServer(t, a, 33064)
@@ -143,7 +134,7 @@ func TestReplicationCallbacksUseEngineContext(t *testing.T) {
 	require.Same(t, b, rb.dumped.EngineVariables())
 }
 
-func TestIsolatedServerRejectsWrongSessionAndOptionPairing(t *testing.T) {
+func TestServerRejectsWrongSessionAndOptionPairing(t *testing.T) {
 	a, b := variables.NewEngineVariables(), variables.NewEngineVariables()
 	provider := memory.NewDBProvider()
 	e := sqle.New(analyzer.NewDefault(provider), &sqle.Config{EngineVariables: a})
@@ -176,4 +167,59 @@ func TestIsolatedServerRejectsWrongSessionAndOptionPairing(t *testing.T) {
 	}}
 	_, err = NewServer(cfg, e, sql.NewContext, memory.NewSessionBuilderWithVariables(provider, a), nil)
 	require.ErrorContains(t, err, "process list and session manager do not match")
+}
+
+// TestReplicationCallbacksRequirePrivilege checks that registering as a replica and dumping the binary log require
+// REPLICATION SLAVE.
+func TestReplicationCallbacksRequirePrivilege(t *testing.T) {
+	e, pro := setupMemDB(require.New(t))
+	db := e.Analyzer.Catalog.MySQLDb
+	db.SetEnabled(true)
+	db.SetPersister(&mysql_db.NoopPersister{})
+	ed := db.Editor()
+	db.AddSuperUser(ed, "root", "%", "")
+	ed.Close()
+	handler := &Handler{
+		e: e,
+		sm: newTestSessionManager(e,
+			sql.NewContext,
+			testSessionBuilder(e, pro),
+			sql.NoopTracer,
+			pro.Database,
+			sql.NewMemoryManager(nil),
+			"foo",
+		),
+		readTimeout: time.Second,
+	}
+	recorder := &replicationContextRecorder{}
+	e.Analyzer.Catalog.BinlogPrimaryController = recorder
+
+	connect := func(id uint32, user string) *mysql.Conn {
+		c := newConn(id)
+		c.User = user
+		handler.NewConnection(c)
+		return c
+	}
+	root := connect(1, "root")
+	for _, q := range []string{
+		"CREATE USER 'plain'@'%'",
+		"CREATE USER 'replicator'@'%'",
+		"GRANT REPLICATION SLAVE ON *.* TO 'replicator'@'%'",
+	} {
+		require.NoError(t, handler.ComQuery(context.Background(), root, q, dummyCb))
+	}
+
+	plain := connect(2, "plain")
+	err := handler.ComRegisterReplica(plain, "replica", 3306, "replicator", "")
+	require.True(t, sql.ErrSpecificAccessDenied.Is(err), "%v", err)
+	err = handler.ComBinlogDumpGTID(plain, "", 0, nil)
+	require.True(t, sql.ErrSpecificAccessDenied.Is(err), "%v", err)
+	require.Nil(t, recorder.registered)
+	require.Nil(t, recorder.dumped)
+
+	replicator := connect(3, "replicator")
+	require.NoError(t, handler.ComRegisterReplica(replicator, "replica", 3306, "", ""))
+	require.NoError(t, handler.ComBinlogDumpGTID(replicator, "", 0, nil))
+	require.NotNil(t, recorder.registered)
+	require.NotNil(t, recorder.dumped)
 }

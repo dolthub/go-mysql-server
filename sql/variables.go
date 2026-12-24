@@ -20,7 +20,38 @@ import (
 	"sync/atomic"
 )
 
-var SystemVariables SystemVariableRegistry
+const MaxAllowedPacketSessionVar = "max_allowed_packet"
+
+// WarnIfMaxPacketSizeExceeded checks whether a string result of
+// |baseBytes| + |extraUnits|*|unitBytes| bytes exceeds |ctx|'s
+// @@max_allowed_packet limit. When exceeded, it records warning 1301 for
+// |funcName| on |ctx| and returns true.
+//
+// The size is split into |baseBytes|, |extraUnits|, and |unitBytes| because
+// computing |extraUnits|*|unitBytes| in callers can overflow int64.
+func WarnIfMaxPacketSizeExceeded(ctx *Context, funcName string, baseBytes, extraUnits, unitBytes int64) (bool, error) {
+	if unitBytes <= 0 {
+		return false, fmt.Errorf("unexpected unit size %d", unitBytes)
+	}
+	v, err := ctx.Session.GetSessionVariable(ctx, MaxAllowedPacketSessionVar)
+	if err != nil {
+		return false, err
+	}
+	maxPacket, err := Int64Value(v)
+	if err != nil {
+		return false, err
+	}
+
+	exceeded := baseBytes > maxPacket
+	if !exceeded && extraUnits > 0 {
+		exceeded = extraUnits > (maxPacket-baseBytes)/unitBytes
+	}
+	if !exceeded {
+		return false, nil
+	}
+	ctx.Warn(1301, "Result of %s() was larger than max_allowed_packet (%d) - truncated", funcName, maxPacket)
+	return true, nil
+}
 
 // EngineVariables groups the variable registries owned by one engine. Callers
 // creating independent engines must give each engine a distinct bundle.
@@ -29,12 +60,25 @@ type EngineVariables struct {
 	Status StatusVariableRegistry
 }
 
-// ContextAwareSystemVariableRegistry is an optional extension for initializing
-// values with a context that belongs to the same engine as the registry.
-// AssignValues remains available for callers using the legacy initialization path.
-type ContextAwareSystemVariableRegistry interface {
-	SystemVariableRegistry
-	AssignValuesWithContext(ctx *Context, vals map[string]interface{}) error
+// ValidateEngineVariables reports whether a bundle can be used by an explicit
+// engine, session, or context constructor.
+func ValidateEngineVariables(vars *EngineVariables) error {
+	if vars == nil {
+		return fmt.Errorf("engine variables: bundle is nil")
+	}
+	if vars.System == nil {
+		return fmt.Errorf("engine variables: system registry is nil")
+	}
+	if vars.Status == nil {
+		return fmt.Errorf("engine variables: status registry is nil")
+	}
+	return nil
+}
+
+func requireEngineVariables(vars *EngineVariables) {
+	if err := ValidateEngineVariables(vars); err != nil {
+		panic(err)
+	}
 }
 
 // SystemVariableRegistry is a registry of system variables. Each session gets
@@ -45,8 +89,6 @@ type SystemVariableRegistry interface {
 	// The registry retains each definition; callers must provide a fresh
 	// definition (and any mutable scope or type it contains) for each registry.
 	AddSystemVariables(sysVars []SystemVariable)
-	// AssignValues assigns the given values to the system variables in this registry
-	AssignValues(vals map[string]interface{}) error
 	// NewSessionMap returns values for variables with session scope.
 	NewSessionMap() map[string]SystemVarValue
 	// GetGlobal returns the current global value of the system variable with the given name
@@ -55,6 +97,9 @@ type SystemVariableRegistry interface {
 	SetGlobal(ctx *Context, name string, val interface{}) error
 	// GetAllGlobalVariables returns a copy of all global variable values.
 	GetAllGlobalVariables() map[string]interface{}
+	// AssignValues initializes global values without SetGlobal's dynamic and scope checks, such as when loading
+	// persisted values. |ctx| must belong to this registry's engine and is passed to initialization callbacks.
+	AssignValues(ctx *Context, vals map[string]interface{}) error
 }
 
 // SystemVariable is used to system variables.
@@ -378,10 +423,13 @@ type SystemVarValue struct {
 	Val interface{}
 }
 
-var StatusVariables StatusVariableRegistry
-
 // StatusVariableRegistry is a registry of status variables.
 type StatusVariableRegistry interface {
+	// AddStatusVariables registers definitions during engine initialization. The caller must have
+	// exclusive access to the registry and finish registration before creating sessions or serving
+	// queries. A later definition replaces an earlier one with the same case-sensitive name.
+	// Definitions must remain unchanged once the registry is shared.
+	AddStatusVariables(vars ...StatusVariable)
 	// NewSessionMap returns a deep copy of the status variables that are
 	// not GlobalOnly scope (i.e. SessionOnly or Both)
 	NewSessionMap() map[string]StatusVarValue
@@ -406,6 +454,7 @@ const (
 	StatusVariableScope_Both
 )
 
+// StatusVariable describes a status variable and its initial value.
 type StatusVariable interface {
 	GetName() string
 	GetScope() StatusVariableScope
@@ -416,16 +465,38 @@ type StatusVariable interface {
 	NewValue() StatusVarValue
 }
 
+// ComputedGlobalStatusVariable optionally supplies a query-time global value.
+// Session values are still initialized by NewValue.
+type ComputedGlobalStatusVariable interface {
+	StatusVariable
+	// ComputedStatus returns the source of the read-only global value, or nil to use the stored value.
+	// Whether a source is present must remain fixed after registration.
+	ComputedStatus() ComputedStatusValue
+}
+
+// ComputedStatusValue supplies the value of a global status variable at read time.
+type ComputedStatusValue interface {
+	// Get must support concurrent calls. Returning false omits the variable from that read.
+	// A returned value must remain stable for the lifetime of the snapshot.
+	Get() (any, bool)
+}
+
 // MySQLStatusVariable represents a mysql status variable whose value can be set, but not incremented.
 // Counters should use MySQLStatusCounter instead.
 type MySQLStatusVariable struct {
-	Type    Type
-	Default interface{}
-	Name    string
-	Scope   StatusVariableScope
+	Type          Type
+	Default       interface{}
+	Name          string
+	Scope         StatusVariableScope
+	ComputedValue ComputedStatusValue
 }
 
-var _ StatusVariable = (*MySQLStatusVariable)(nil)
+var _ ComputedGlobalStatusVariable = (*MySQLStatusVariable)(nil)
+
+// ComputedStatus implements ComputedGlobalStatusVariable.
+func (m *MySQLStatusVariable) ComputedStatus() ComputedStatusValue {
+	return m.ComputedValue
+}
 
 // GetName implements StatusVariable.
 func (m *MySQLStatusVariable) GetName() string {

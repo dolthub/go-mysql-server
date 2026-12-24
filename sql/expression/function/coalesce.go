@@ -79,6 +79,14 @@ func (c *Coalesce) Type(ctx *sql.Context) sql.Type {
 		if retType.Equals(argType) {
 			continue
 		}
+		if retType == types.Null && (types.IsTime(argType) || types.IsTimespan(argType)) {
+			retType = argType
+			continue
+		}
+		if (types.IsTime(retType) || types.IsTimespan(retType)) && (types.IsTime(argType) || types.IsTimespan(argType)) {
+			retType = types.GeneralizeTypes(retType, argType)
+			continue
+		}
 
 		// special case for signed and unsigned integers
 		if (types.IsSigned(retType) && types.IsUnsigned(argType)) || (types.IsUnsigned(retType) && types.IsSigned(argType)) {
@@ -99,6 +107,13 @@ func (c *Coalesce) Type(ctx *sql.Context) sql.Type {
 		case expression.ConvertToDecimal:
 			if retType == types.Float64 || argType == types.Float64 {
 				retType = types.Float64
+			} else if types.IsNumber(retType) && types.IsNumber(argType) {
+				// Wide enough for the digits of every argument, as in MySQL.
+				dt, err := types.JoinDecimal(ctx, retType, argType)
+				if err != nil {
+					return types.Float64
+				}
+				retType = dt
 			} else if types.IsDecimal(argType) {
 				retType = argType
 			} else if !types.IsDecimal(retType) {
@@ -211,7 +226,7 @@ func (c *Coalesce) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 
 		if !types.IsEnum(c.Type(ctx)) && !types.IsSet(c.Type(ctx)) {
-			val, _, err = c.Type(ctx).Convert(ctx, val)
+			val, _, err = types.TypeAwareConversion(ctx, val, arg.Type(ctx), c.Type(ctx))
 			if err != nil {
 				return nil, err
 			}

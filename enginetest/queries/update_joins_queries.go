@@ -681,4 +681,104 @@ t1.oid = t2.pid;`,
 			},
 		},
 	},
+	{
+		Dialect: "mysql",
+		Name:    "UPDATE join - alias reuses the name of another table",
+		SetUpScript: []string{
+			"CREATE TABLE w (id INT PRIMARY KEY, v VARCHAR(20))",
+			"CREATE TABLE p (id INT PRIMARY KEY, secretish VARCHAR(20))",
+			"INSERT INTO w VALUES (1, 'w0')",
+			"INSERT INTO p VALUES (1, 'p0')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "UPDATE w AS a JOIN p AS w ON a.id = w.id SET w.secretish = 'p1'",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "UPDATE p AS w JOIN w AS a ON a.id = w.id SET w.secretish = 'p2', a.v = 'w1'",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 2, Info: plan.UpdateInfo{Matched: 2, Updated: 2}}}},
+			},
+			{
+				Query:    "SELECT * FROM w",
+				Expected: []sql.Row{{1, "w1"}},
+			},
+			{
+				Query:    "SELECT * FROM p",
+				Expected: []sql.Row{{1, "p2"}},
+			},
+		},
+	},
+	{
+		Dialect: "mysql",
+		Name:    "aliased update joins with column constraints",
+		SetUpScript: []string{
+			"create table t1 (id int primary key, i int, j int, constraint chk check (j is null));",
+			"insert into t1 values (1, 10, null);",
+			"create table t2 (id int primary key, i int);",
+			"insert into t2 values (1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "update t1 tt join t2 on tt.id = t2.id set tt.i = t2.i",
+				Expected: []sql.Row{
+					{types.OkResult{
+						RowsAffected: 1,
+						Info: plan.UpdateInfo{
+							Matched: 1,
+							Updated: 1,
+						},
+					}},
+				},
+			},
+			{
+				Query: "select * from t1;",
+				Expected: []sql.Row{
+					{1, 1, nil},
+				},
+			},
+		},
+	},
+	{
+		Dialect: "mysql",
+		Name:    "update join check constraints through aliases",
+		SetUpScript: []string{
+			"create table t1 (id int primary key, i int, j int, constraint chk1 check (j is null));",
+			"insert into t1 values (1, 10, null);",
+			"create table t2 (id int primary key, i int, j int, constraint chk2 check (j > 0));",
+			"insert into t2 values (1, 1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "update t1 tt join t2 on tt.id = t2.id set tt.j = 5",
+				ExpectedErr: sql.ErrCheckConstraintViolated,
+			},
+			{
+				// t2 is an alias of t1, so this violates chk1
+				Query:       "update t1 as t2 join t2 as t1 on t1.id = t2.id set t2.j = 5",
+				ExpectedErr: sql.ErrCheckConstraintViolated,
+			},
+			{
+				// t1 is an alias of t2, so this violates chk2
+				Query:       "update t1 as t2 join t2 as t1 on t1.id = t2.id set t1.j = 0",
+				ExpectedErr: sql.ErrCheckConstraintViolated,
+			},
+			{
+				Query: "update t1 as t2 join t2 as t1 on t1.id = t2.id set t1.j = 7, t2.i = 3",
+				Expected: []sql.Row{
+					{types.OkResult{
+						RowsAffected: 2,
+						Info: plan.UpdateInfo{
+							Matched: 2,
+							Updated: 2,
+						},
+					}},
+				},
+			},
+			{
+				Query:    "select * from t1 join t2",
+				Expected: []sql.Row{{1, 3, nil, 1, 1, 7}},
+			},
+		},
+	},
 }

@@ -19,8 +19,10 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net"
 	"regexp"
 	"runtime/trace"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,7 +54,72 @@ var ErrConnectionWasClosed = errors.NewKind("connection was closed")
 // set this to true to get verbose error logging on every query (print a stack trace for most errors)
 var verboseErrorLogging = false
 
-const rowsBatch = 128
+const (
+	rowsBatch = 128
+	// maxBatchBytes sends a batch before it reaches rowsBatch rows once its values hold this many bytes, which bounds
+	// the memory held by batches waiting in resChan for wide rows.
+	maxBatchBytes = 256 * 1024
+	resChanSize   = 4
+)
+
+// resultBatch is a batch of converted rows and the ByteBuffer that holds their bytes.
+type resultBatch struct {
+	res *sqltypes.Result
+	buf *sql.ByteBuffer
+}
+
+// batchBuffers gives each result batch its own ByteBuffer and reuses it once the callback for that batch has returned.
+// One buffer can't be shared and reset between batches, since the converter writes later batches while the callback
+// sends an earlier one. Reuse relies on the callback not keeping the rows or their bytes after it returns: Vitess writes
+// them to the connection before returning, and copies the rows it keeps for a server-side cursor.
+type batchBuffers struct {
+	free chan *sql.ByteBuffer
+}
+
+func newBatchBuffers() *batchBuffers {
+	// The converter fills one buffer, resChan holds resChanSize and the callback holds one.
+	return &batchBuffers{free: make(chan *sql.ByteBuffer, resChanSize+2)}
+}
+
+func (b *batchBuffers) get() *sql.ByteBuffer {
+	select {
+	case buf := <-b.free:
+		return buf
+	default:
+		return sql.ByteBufPool.Get().(*sql.ByteBuffer)
+	}
+}
+
+// put reuses |buf| for a later batch. Call it only after the callback for |buf|'s batch has returned.
+func (b *batchBuffers) put(buf *sql.ByteBuffer) {
+	buf.Reset()
+	select {
+	case b.free <- buf:
+	default:
+		sql.PutByteBuffer(buf)
+	}
+}
+
+// close returns the unused buffers to sql.ByteBufPool.
+func (b *batchBuffers) close() {
+	for {
+		select {
+		case buf := <-b.free:
+			sql.PutByteBuffer(buf)
+		default:
+			return
+		}
+	}
+}
+
+// valuesLen returns the number of bytes held by the values of |row|.
+func valuesLen(row []sqltypes.Value) int {
+	n := 0
+	for _, v := range row {
+		n += v.Len()
+	}
+	return n
+}
 
 type MultiStmtMode int
 
@@ -80,13 +147,10 @@ var _ mysql.ExtendedHandler = (*Handler)(nil)
 var _ mysql.BinlogReplicaHandler = (*Handler)(nil)
 
 func (h *Handler) statusVariables() sql.StatusVariableRegistry {
-	if h.e.IsolatedVariables() {
-		return h.e.Variables().Status
-	}
-	return sql.StatusVariables
+	return h.e.Variables().Status
 }
 
-// NewConnection reports that a new connection has been established.
+// NewConnection registers a newly accepted client connection.
 func (h *Handler) NewConnection(c *mysql.Conn) {
 	if h.sel != nil {
 		h.sel.ClientConnected()
@@ -98,7 +162,6 @@ func (h *Handler) NewConnection(c *mysql.Conn) {
 	status.IncrementGlobal("Connections", 1)
 
 	c.DisableClientMultiStatements = h.disableMultiStmts
-	logrus.WithField(sql.ConnectionIdLogField, c.ConnectionID).WithField("DisableClientMultiStatements", c.DisableClientMultiStatements).Infof("NewConnection")
 }
 
 func (h *Handler) ConnectionAborted(_ *mysql.Conn, _ string) error {
@@ -106,17 +169,33 @@ func (h *Handler) ConnectionAborted(_ *mysql.Conn, _ string) error {
 	return nil
 }
 
-// Called when a new connection successfully
-// authenticated. Responsible for creating the session associated with
-// the connection in the session manager and updating processlist with
-// the authenticated user and remote address.
+// ConnectionAuthenticated registers the authenticated SQL session and logs the new connection.
 func (h *Handler) ConnectionAuthenticated(c *mysql.Conn) error {
-	err := h.sm.ConnReady(context.Background(), c)
-	if err != nil {
+	if err := h.sm.ConnReady(context.Background(), c); err != nil {
 		logrus.Errorf("unable to register new authenticated connection: %s", err.Error())
-		err = sql.CastSQLError(err)
+		return sql.CastSQLError(err)
 	}
-	return err
+
+	user := c.User
+	if account, ok := c.UserData.(sql.MysqlConnectionUser); ok {
+		user = account.User
+	}
+
+	var clientAddress string
+	addr := c.RemoteAddr()
+	if tcpAddr, ok := addr.(*net.TCPAddr); ok {
+		clientAddress = tcpAddr.IP.String()
+	} else {
+		clientAddress = addr.String()
+	}
+
+	logrus.WithFields(logrus.Fields{
+		sql.ConnectionIdLogField:       c.ConnectionID,
+		"DisableClientMultiStatements": c.DisableClientMultiStatements,
+		"user":                         user,
+		"clientAddress":                clientAddress,
+	}).Info("NewConnection")
+	return nil
 }
 
 func (h *Handler) ComInitDB(c *mysql.Conn, schemaName string) error {
@@ -376,9 +455,7 @@ func (h *Handler) ComParsedQuery(
 
 // ComRegisterReplica implements the mysql.BinlogReplicaHandler interface.
 func (h *Handler) ComRegisterReplica(c *mysql.Conn, replicaHost string, replicaPort uint16, replicaUser string, replicaPassword string) error {
-	// TODO: replicaUser and replicaPassword should be validated at this layer (GMS);
-	//       confirm if that has been done already (doesn't seem likely)
-
+	// Like MySQL, this ignores |replicaUser| and |replicaPassword| and checks the connection's own user.
 	logrus.StandardLogger().
 		WithField("connectionId", c.ConnectionID).
 		WithField("replicaHost", replicaHost).
@@ -391,6 +468,9 @@ func (h *Handler) ComRegisterReplica(c *mysql.Conn, replicaHost string, replicaP
 
 	newCtx, err := h.sm.NewContextWithQuery(context.Background(), c, "")
 	if err != nil {
+		return err
+	}
+	if err = h.checkReplicationPrivilege(newCtx); err != nil {
 		return err
 	}
 	primaryController := h.e.Analyzer.Catalog.GetBinlogPrimaryController()
@@ -412,8 +492,21 @@ func (h *Handler) ComBinlogDumpGTID(c *mysql.Conn, logFile string, logPos uint64
 	if err != nil {
 		return err
 	}
+	if err = h.checkReplicationPrivilege(newCtx); err != nil {
+		return err
+	}
 	primaryController := h.e.Analyzer.Catalog.GetBinlogPrimaryController()
 	return primaryController.BinlogDumpGtid(newCtx, c, gtidSet)
+}
+
+// checkReplicationPrivilege returns an error unless the connection's user has REPLICATION SLAVE, which MySQL requires to
+// register as a replica or read the binary log.
+func (h *Handler) checkReplicationPrivilege(ctx *sql.Context) error {
+	op := sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{}, sql.PrivilegeType_ReplicationSlave)
+	if h.e.Analyzer.Catalog.MySQLDb.UserHasPrivileges(ctx, op) {
+		return nil
+	}
+	return sql.ErrSpecificAccessDenied.New("REPLICATION SLAVE")
 }
 
 var queryLoggingRegex = regexp.MustCompile(`[\r\n\t ]+`)
@@ -474,7 +567,7 @@ func (h *Handler) doQuery(
 
 	var prequery string
 	if parsed == nil {
-		_, isPrepared := sqlCtx.Session.GetPreparedQuery(query)
+		_, _, isPrepared := sqlCtx.Session.GetPreparedQuery(query)
 		if mode == MultiStmtModeOn && !isPrepared {
 			parsed, prequery, remainder, err = h.e.Parser.Parse(sqlCtx, query, true)
 			if prequery != "" {
@@ -525,10 +618,10 @@ func (h *Handler) doQuery(
 	var r *sqltypes.Result
 	var processedAtLeastOneBatch bool
 
-	buf := sql.ByteBufPool.Get().(*sql.ByteBuffer)
+	// finalBuf holds the bytes of |r|, so it goes back to the pool only after the last callback below returns.
+	var finalBuf *sql.ByteBuffer
 	defer func() {
-		buf.Reset()
-		sql.ByteBufPool.Put(buf)
+		sql.PutByteBuffer(finalBuf)
 	}()
 
 	// zero/single return schema use spooling shortcut
@@ -537,11 +630,15 @@ func (h *Handler) doQuery(
 	} else if schema == nil {
 		r, err = resultForEmptyIter(sqlCtx, rowIter, resultFields)
 	} else if analyzer.FlagIsSet(qFlags, sql.QFlagMax1Row) {
-		r, err = resultForMax1RowIter(sqlCtx, schema, rowIter, resultFields, buf)
+		finalBuf = sql.ByteBufPool.Get().(*sql.ByteBuffer)
+		r, err = resultForMax1RowIter(sqlCtx, schema, rowIter, resultFields, finalBuf)
 	} else if vr, ok := rowIter.(sql.ValueRowIter); ok && vr.IsValueRowIter(sqlCtx) {
-		r, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, c, schema, vr, resultFields, buf, callback, more)
+		r, finalBuf, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, schema, vr, resultFields, callback, more)
+	} else if vr, ok := rowIter.(sql.ValueRowWriter); ok && vr.IsValueRowWriter(sqlCtx) {
+		iter := sql.ProjectValueRowWriter(vr)
+		r, finalBuf, processedAtLeastOneBatch, err = h.resultForValueRowIter(sqlCtx, schema, iter, resultFields, callback, more)
 	} else {
-		r, processedAtLeastOneBatch, err = h.resultForDefaultIter(sqlCtx, c, schema, rowIter, callback, resultFields, more, buf)
+		r, finalBuf, processedAtLeastOneBatch, err = h.resultForDefaultIter(sqlCtx, schema, rowIter, callback, resultFields, more)
 	}
 	if err != nil {
 		return remainder, err
@@ -574,37 +671,56 @@ func (h *Handler) doQuery(
 }
 
 // resultForOkIter reads a maximum of one result row from a result iterator.
-func resultForOkIter(ctx *sql.Context, iter sql.RowIter) (*sqltypes.Result, error) {
+func resultForOkIter(ctx *sql.Context, iter sql.RowIter) (result *sqltypes.Result, err error) {
 	defer trace.StartRegion(ctx, "Handler.resultForOkIter").End()
+	defer closeIterKeepingFirstError(ctx, iter, &result, &err)
 
 	row, err := iter.Next(ctx)
 	if err != nil {
 		return nil, err
 	}
-	_, err = iter.Next(ctx)
-	if err != io.EOF {
-		return nil, fmt.Errorf("result schema iterator returned more than one row")
-	}
-	if err := iter.Close(ctx); err != nil {
+	if err = requireExhausted(ctx, iter, "result schema iterator returned more than one row"); err != nil {
 		return nil, err
 	}
 	return resultFromOkResult(row[0].(types.OkResult)), nil
 }
 
 // resultForEmptyIter ensures that an expected empty iterator returns no rows.
-func resultForEmptyIter(ctx *sql.Context, iter sql.RowIter, resultFields []*querypb.Field) (*sqltypes.Result, error) {
+func resultForEmptyIter(ctx *sql.Context, iter sql.RowIter, resultFields []*querypb.Field) (result *sqltypes.Result, err error) {
 	defer trace.StartRegion(ctx, "Handler.resultForEmptyIter").End()
-	if _, err := iter.Next(ctx); err != io.EOF {
-		return nil, fmt.Errorf("result schema iterator returned more than zero rows")
-	}
-	if err := iter.Close(ctx); err != nil {
+	defer closeIterKeepingFirstError(ctx, iter, &result, &err)
+
+	if err = requireExhausted(ctx, iter, "result schema iterator returned more than zero rows"); err != nil {
 		return nil, err
 	}
 	return &sqltypes.Result{Fields: resultFields}, nil
 }
 
+// requireExhausted returns |extraRowMsg| as an error if |iter| has another row, and the iterator's own error if it
+// fails.
+func requireExhausted(ctx *sql.Context, iter sql.RowIter, extraRowMsg string) error {
+	_, err := iter.Next(ctx)
+	switch err {
+	case io.EOF:
+		return nil
+	case nil:
+		return fmt.Errorf("%s", extraRowMsg)
+	default:
+		return err
+	}
+}
+
+// closeIterKeepingFirstError closes |iter| on every path, since closing ends an autocommit statement's transaction.
+func closeIterKeepingFirstError(ctx *sql.Context, iter sql.RowIter, result **sqltypes.Result, err *error) {
+	if closeErr := iter.Close(ctx); closeErr != nil && *err == nil {
+		*result = nil
+		*err = closeErr
+	}
+}
+
 // GetDeferredProjections looks for a top-level deferred projection, retrieves its projections, and removes it from the
-// iterator tree.
+// iterator tree. Rows are converted on a different goroutine than the one running the iterator, and the session isn't
+// safe for concurrent use, so only projections that select columns without evaluating anything are deferred.
 func GetDeferredProjections(iter sql.RowIter) (sql.RowIter, []sql.Expression) {
 	switch i := iter.(type) {
 	case *rowexec.ExprCloserIter:
@@ -659,12 +775,15 @@ func resultForMax1RowIter(ctx *sql.Context, schema sql.Schema, iter sql.RowIter,
 	return &sqltypes.Result{Fields: resultFields, Rows: [][]sqltypes.Value{outputRow}, RowsAffected: 1}, nil
 }
 
-// resultForDefaultIter reads batches of rows from the iterator
-// and writes results into the callback function.
-func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema sql.Schema, iter sql.RowIter, callback func(*sqltypes.Result, bool) error, resultFields []*querypb.Field, more bool, buf *sql.ByteBuffer) (*sqltypes.Result, bool, error) {
+// resultForDefaultIter reads batches of rows from the iterator and writes results into the callback function. It
+// returns the last, partial batch and the ByteBuffer holding its bytes, which the caller returns to the pool after
+// sending the batch.
+func (h *Handler) resultForDefaultIter(ctx *sql.Context, schema sql.Schema, iter sql.RowIter, callback func(*sqltypes.Result, bool) error, resultFields []*querypb.Field, more bool) (*sqltypes.Result, *sql.ByteBuffer, bool, error) {
 	defer trace.StartRegion(ctx, "Handler.resultForDefaultIter").End()
 
 	eg, ctx := ctx.NewErrgroup()
+	// Rows are converted on another goroutine, which reads what it needs from the session through convCtx.
+	convCtx := newConversionContext(ctx)
 
 	// Default waitTime is one minute if there is no timeout configured, in which case
 	// it will loop to iterate again unless the socket died by the OS timeout or other problems.
@@ -677,16 +796,8 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 	timer := time.NewTimer(waitTime)
 	defer timer.Stop()
 
-	// Wrap the callback to include a BytesBuffer.Reset() for non-cursor requests, to
-	// clean out rows that have already been spooled.
-	// A server-side cursor allows the caller to fetch results cached on the server-side,
-	// so if a cursor exists, we can't release the buffer memory yet.
-	if c.StatusFlags&uint16(mysql.ServerCursorExists) != 0 {
-		callback = func(r *sqltypes.Result, more bool) error {
-			defer buf.Reset()
-			return callback(r, more)
-		}
-	}
+	bufs := newBatchBuffers()
+	defer bufs.close()
 
 	iter, projs := GetDeferredProjections(iter)
 
@@ -720,18 +831,22 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 	})
 
 	// Drain rows from rowChan, convert to wire format, and send to resChan
-	var resChan = make(chan *sqltypes.Result, 4)
+	var resChan = make(chan resultBatch, resChanSize)
 	var res *sqltypes.Result
+	var buf *sql.ByteBuffer
 	errguard.Go(eg, func() error {
 		defer wg.Done()
 		defer close(resChan)
 
+		var batchBytes int
 		for {
 			if res == nil {
 				res = &sqltypes.Result{
 					Fields: resultFields,
 					Rows:   make([][]sqltypes.Value, 0, rowsBatch),
 				}
+				buf = bufs.get()
+				batchBytes = 0
 			}
 
 			select {
@@ -741,7 +856,7 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 			case <-timer.C:
 				if h.readTimeout != 0 {
 					// Cancel and return so Vitess can call the CloseConnection callback
-					ctx.GetLogger().Warn("connection timeout")
+					convCtx.GetLogger().Warn("connection timeout")
 					return ErrRowTimeout.New()
 				}
 
@@ -758,21 +873,22 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 					continue
 				}
 
-				outRow, sqlErr := RowToSQL(ctx, schema, row, projs, buf)
+				outRow, sqlErr := RowToSQL(convCtx, schema, row, projs, buf)
 				if sqlErr != nil {
 					return sqlErr
 				}
 
-				ctx.GetLogger().Tracef("spooling result row %s", outRow)
+				convCtx.GetLogger().Tracef("spooling result row %s", outRow)
 				res.Rows = append(res.Rows, outRow)
 				res.RowsAffected++
+				batchBytes += valuesLen(outRow)
 
-				if res.RowsAffected == rowsBatch {
+				if res.RowsAffected == rowsBatch || batchBytes >= maxBatchBytes {
 					select {
 					case <-ctx.Done():
 						return context.Cause(ctx)
-					case resChan <- res:
-						res = nil
+					case resChan <- resultBatch{res: res, buf: buf}:
+						res, buf = nil, nil
 					}
 				}
 			}
@@ -789,15 +905,16 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 			select {
 			case <-ctx.Done():
 				return context.Cause(ctx)
-			case r, ok := <-resChan:
+			case batch, ok := <-resChan:
 				if !ok {
 					return nil
 				}
 				processedAtLeastOneBatch = true
-				err = callback(r, more)
+				err = callback(batch.res, more)
 				if err != nil {
 					return err
 				}
+				bufs.put(batch.buf)
 			}
 		}
 	})
@@ -814,15 +931,19 @@ func (h *Handler) resultForDefaultIter(ctx *sql.Context, c *mysql.Conn, schema s
 		if verboseErrorLogging {
 			fmt.Printf("Err: %+v", err)
 		}
-		return nil, false, err
+		sql.PutByteBuffer(buf)
+		return nil, nil, false, err
 	}
-	return res, processedAtLeastOneBatch, nil
+	return res, buf, processedAtLeastOneBatch, nil
 }
 
-func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema sql.Schema, iter sql.ValueRowIter, resultFields []*querypb.Field, buf *sql.ByteBuffer, callback func(*sqltypes.Result, bool) error, more bool) (*sqltypes.Result, bool, error) {
+// resultForValueRowIter is resultForDefaultIter for iterators that return sql.ValueRow.
+func (h *Handler) resultForValueRowIter(ctx *sql.Context, schema sql.Schema, iter sql.ValueRowIter, resultFields []*querypb.Field, callback func(*sqltypes.Result, bool) error, more bool) (*sqltypes.Result, *sql.ByteBuffer, bool, error) {
 	defer trace.StartRegion(ctx, "Handler.resultForValueRowIter").End()
 
 	eg, ctx := ctx.NewErrgroup()
+	// Rows are converted on another goroutine, which reads what it needs from the session through convCtx.
+	convCtx := newConversionContext(ctx)
 
 	// Default waitTime is one minute if there is no timeout configured, in which case
 	// it will loop to iterate again unless the socket died by the OS timeout or other problems.
@@ -835,16 +956,8 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema 
 	timer := time.NewTimer(waitTime)
 	defer timer.Stop()
 
-	// Wrap the callback to include a BytesBuffer.Reset() for non-cursor requests, to
-	// clean out rows that have already been spooled.
-	// A server-side cursor allows the caller to fetch results cached on the server-side,
-	// so if a cursor exists, we can't release the buffer memory yet.
-	if c.StatusFlags&uint16(mysql.ServerCursorExists) != 0 {
-		callback = func(r *sqltypes.Result, more bool) error {
-			defer buf.Reset()
-			return callback(r, more)
-		}
-	}
+	bufs := newBatchBuffers()
+	defer bufs.close()
 
 	wg := sync.WaitGroup{}
 	wg.Add(3)
@@ -876,18 +989,22 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema 
 	})
 
 	// Drain rows from rowChan, convert to wire format, and send to resChan
-	var resChan = make(chan *sqltypes.Result, 4)
+	var resChan = make(chan resultBatch, resChanSize)
 	var res *sqltypes.Result
+	var buf *sql.ByteBuffer
 	errguard.Go(eg, func() error {
 		defer close(resChan)
 		defer wg.Done()
 
+		var batchBytes int
 		for {
 			if res == nil {
 				res = &sqltypes.Result{
 					Fields: resultFields,
 					Rows:   make([][]sqltypes.Value, rowsBatch),
 				}
+				buf = bufs.get()
+				batchBytes = 0
 			}
 
 			select {
@@ -897,7 +1014,7 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema 
 			case <-timer.C:
 				if h.readTimeout != 0 {
 					// Cancel and return so Vitess can call the CloseConnection callback
-					ctx.GetLogger().Warn("connection timeout")
+					convCtx.GetLogger().Warn("connection timeout")
 					return ErrRowTimeout.New()
 				}
 
@@ -906,21 +1023,23 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema 
 					return nil
 				}
 
-				outRow, sqlErr := RowValueToSQLValues(ctx, schema, row, buf)
+				outRow, sqlErr := RowValueToSQLValues(convCtx, schema, row, buf)
 				if sqlErr != nil {
 					return sqlErr
 				}
 
-				ctx.GetLogger().Tracef("spooling result row %s", outRow)
+				convCtx.GetLogger().Tracef("spooling result row %s", outRow)
 				res.Rows[res.RowsAffected] = outRow
 				res.RowsAffected++
+				batchBytes += valuesLen(outRow)
 
-				if res.RowsAffected == rowsBatch {
+				if res.RowsAffected == rowsBatch || batchBytes >= maxBatchBytes {
+					res.Rows = res.Rows[:res.RowsAffected]
 					select {
 					case <-ctx.Done():
 						return context.Cause(ctx)
-					case resChan <- res:
-						res = nil
+					case resChan <- resultBatch{res: res, buf: buf}:
+						res, buf = nil, nil
 					}
 				}
 			}
@@ -937,15 +1056,16 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema 
 			select {
 			case <-ctx.Done():
 				return context.Cause(ctx)
-			case r, ok := <-resChan:
+			case batch, ok := <-resChan:
 				if !ok {
 					return nil
 				}
 				processedAtLeastOneBatch = true
-				err = callback(r, more)
+				err = callback(batch.res, more)
 				if err != nil {
 					return err
 				}
+				bufs.put(batch.buf)
 			}
 		}
 	})
@@ -962,11 +1082,12 @@ func (h *Handler) resultForValueRowIter(ctx *sql.Context, c *mysql.Conn, schema 
 		if verboseErrorLogging {
 			fmt.Printf("Err: %+v", err)
 		}
-		return nil, false, err
+		sql.PutByteBuffer(buf)
+		return nil, nil, false, err
 	}
 
 	res.Rows = res.Rows[:res.RowsAffected]
-	return res, processedAtLeastOneBatch, err
+	return res, buf, processedAtLeastOneBatch, nil
 }
 
 // See https://dev.mysql.com/doc/internals/en/status-flags.html
@@ -1127,6 +1248,50 @@ func updateMaxUsedConnectionsStatusVariable(registry sql.StatusVariableRegistry)
 	}()
 }
 
+// newConversionContext returns a copy of |ctx| for converting result rows to wire format on a goroutine other than
+// the one running the query. The session isn't safe for concurrent use, so what conversion reads from it is read
+// here, on the session's goroutine, and answered from these values; see conversionSession.
+func newConversionContext(ctx *sql.Context) *sql.Context {
+	sqlMode, sqlModeErr := ctx.GetSessionVariable(ctx, sql.SqlModeSessionVar)
+	convCtx := ctx.WithContext(ctx.Context)
+	convCtx.Session = &conversionSession{
+		Session:    ctx.Session,
+		charset:    ctx.GetCharacterSetResults(),
+		sqlMode:    sqlMode,
+		sqlModeErr: sqlModeErr,
+		logger:     ctx.GetLogger(),
+	}
+	return convCtx
+}
+
+// conversionSession answers character_set_results, sql_mode and the logger, which are what converting a value to wire
+// format reads from the session, with values read when the query's result started. Other methods go to the session.
+type conversionSession struct {
+	sql.Session
+	charset    sql.CharacterSetID
+	sqlMode    interface{}
+	sqlModeErr error
+	logger     *logrus.Entry
+}
+
+// GetCharacterSetResults implements sql.Session.
+func (s *conversionSession) GetCharacterSetResults() sql.CharacterSetID {
+	return s.charset
+}
+
+// GetSessionVariable implements sql.Session.
+func (s *conversionSession) GetSessionVariable(ctx *sql.Context, sysVarName string) (interface{}, error) {
+	if strings.EqualFold(sysVarName, sql.SqlModeSessionVar) {
+		return s.sqlMode, s.sqlModeErr
+	}
+	return s.Session.GetSessionVariable(ctx, sysVarName)
+}
+
+// GetLogger implements sql.Session.
+func (s *conversionSession) GetLogger() *logrus.Entry {
+	return s.logger
+}
+
 func toSqlHelper(ctx *sql.Context, typ sql.Type, buf *sql.ByteBuffer, val interface{}) (sqltypes.Value, error) {
 	if buf == nil {
 		return typ.SQL(ctx, nil, val)
@@ -1257,6 +1422,10 @@ func schemaToFields(ctx *sql.Context, s sql.Schema) []*querypb.Field {
 			Flags:        uint32(flags),
 		}
 
+		if types.IsFloat(c.Type) {
+			fields[i].Decimals = notFixedDecimals
+		}
+
 		switch typ := c.Type.(type) {
 		case sql.DecimalType:
 			fields[i].Decimals = uint32(typ.Scale())
@@ -1269,6 +1438,10 @@ func schemaToFields(ctx *sql.Context, s sql.Schema) []*querypb.Field {
 
 	return fields
 }
+
+// notFixedDecimals is the column decimals MySQL reports for floating-point values that have no fixed scale (NOT_FIXED_DEC).
+// Clients such as PHP's mysqlnd round binary-protocol FLOAT values to this many places, so reporting 0 truncates them.
+const notFixedDecimals = 31
 
 func (h *Handler) observeQuery(ctx *sql.Context, query string) func(err error) {
 	span, ctx := ctx.Span("query", otel.WithAttributes(attribute.String("query", query)))

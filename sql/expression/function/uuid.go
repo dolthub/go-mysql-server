@@ -17,6 +17,7 @@ package function
 import (
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/dolthub/vitess/go/sqltypes"
 	"github.com/dolthub/vitess/go/vt/proto/query"
@@ -24,13 +25,14 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
-	"github.com/dolthub/go-mysql-server/sql/variables"
 )
 
 // Global state for UUID_SHORT function
 var (
 	uuidShortMu      sync.Mutex
 	uuidShortCounter uint64
+	// uuidShortStartTime is the process start time, not an engine's start time.
+	uuidShortStartTime = time.Now()
 )
 
 // UUID()
@@ -118,6 +120,11 @@ func (u UUIDFunc) IsNullable(ctx *sql.Context) bool {
 }
 
 func (u UUIDFunc) IsNonDeterministic() bool {
+	return true
+}
+
+// IsVolatile implements [sql.VolatileExpression].
+func (u UUIDFunc) IsVolatile() bool {
 	return true
 }
 
@@ -595,7 +602,7 @@ func (u *UUIDShortFunc) Eval(ctx *sql.Context, row sql.Row) (interface{}, error)
 	}
 
 	// Construct the UUID_SHORT value according to MySQL specification:
-	result := ((serverID & 255) << 56) + (uint64(variables.ServerStartUpTime.Unix()) << 24) + uuidShortCounter
+	result := ((serverID & 255) << 56) + (uint64(uuidShortStartTime.Unix()) << 24) + uuidShortCounter
 	return result, nil
 }
 
@@ -630,5 +637,10 @@ func (u *UUIDShortFunc) IsNullable(ctx *sql.Context) bool {
 
 // IsNonDeterministic returns true since UUID_SHORT generates different values on each call.
 func (u *UUIDShortFunc) IsNonDeterministic() bool {
+	return true
+}
+
+// IsVolatile implements [sql.VolatileExpression].
+func (u *UUIDShortFunc) IsVolatile() bool {
 	return true
 }

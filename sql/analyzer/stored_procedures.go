@@ -154,6 +154,9 @@ func applyProcedures(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scop
 	if _, ok := n.(*plan.CreateProcedure); ok {
 		return n, transform.SameTree, nil
 	}
+	if _, ok := n.(*plan.CreateFunction); ok {
+		return n, transform.SameTree, nil
+	}
 
 	if _, isShowCreateProcedure := n.(*plan.ShowCreateProcedure); !hasProcedureCall(ctx, n) && !isShowCreateProcedure {
 		return n, transform.SameTree, nil

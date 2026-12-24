@@ -32,10 +32,13 @@ type Call struct {
 	Procedure *Procedure
 	Pref      *expression.ProcedureReference
 
-	Name   string
-	Params []sql.Expression
-	Ops    []procedures.InterpreterOperation
-	resSch sql.Schema
+	Name string
+	// ExternalProcDatabase is the database a CALL of an external procedure is qualified with, if any. An external
+	// procedure runs against the current database, so this must name the current database when the CALL runs.
+	ExternalProcDatabase string
+	Params               []sql.Expression
+	Ops                  []procedures.InterpreterOperation
+	resSch               sql.Schema
 
 	Analyzed bool
 }
@@ -222,9 +225,28 @@ func (c *Call) GetAsOf() sql.Expression {
 	return c.asOf
 }
 
+// GetCatalog implements the sql.InterpreterNode interface.
+func (c *Call) GetCatalog() sql.Catalog {
+	return c.cat
+}
+
 // GetStatements implements the sql.InterpreterNode interface.
 func (c *Call) GetStatements() []*procedures.InterpreterOperation {
 	return c.Procedure.Ops
+}
+
+// GetParamNames implements the procedures.InterpreterNode interface.
+func (c *Call) GetParamNames() []string {
+	if c.Procedure == nil || len(c.Procedure.Params) == 0 {
+		return nil
+	}
+
+	names := make([]string, len(c.Procedure.Params))
+	for i, p := range c.Procedure.Params {
+		names[i] = p.Name
+	}
+
+	return names
 }
 
 // SetSchema implements the sql.InterpreterNode interface.

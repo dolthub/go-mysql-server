@@ -17,6 +17,7 @@ package sqle
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -84,6 +85,36 @@ func TestIndependentEngineSQLVariables(t *testing.T) {
 	require.Equal(t, bSelectBefore, bSelectAfter)
 }
 
+type testStatusValue struct {
+	value string
+}
+
+func (s *testStatusValue) Get() (any, bool) {
+	return s.value, s.value != ""
+}
+
+// TestComputedGlobalStatus reads consecutive snapshots from the same SQL session.
+func TestComputedGlobalStatus(t *testing.T) {
+	const name = "Extension_status"
+	const query = "SHOW GLOBAL STATUS LIKE 'Extension_status'"
+	var statusValue testStatusValue
+	vars := variables.NewEngineVariables()
+	vars.Status.AddStatusVariables(&sql.MySQLStatusVariable{
+		Name: name, Scope: sql.StatusVariableScope_Global, Type: types.Text,
+		ComputedValue: &statusValue,
+	})
+	e := New(analyzer.NewDefault(memory.NewDBProvider()), &Config{EngineVariables: vars})
+	defer e.Close()
+	ctx := e.NewContext(t.Context())
+	require.Empty(t, queryEngineVariables(t, e, ctx, query))
+	statusValue.value = "first"
+	snapshot := vars.Status.NewGlobalMap()[name]
+	require.Equal(t, []sql.Row{{name, statusValue.value}}, queryEngineVariables(t, e, ctx, query))
+	statusValue.value = "second"
+	require.Equal(t, []sql.Row{{name, statusValue.value}}, queryEngineVariables(t, e, ctx, query))
+	require.Equal(t, "first", snapshot.Value())
+}
+
 func TestGlobalOnlyVariablesStayLiveInExistingSessions(t *testing.T) {
 	vars := variables.NewEngineVariables()
 	require.NotContains(t, vars.System.NewSessionMap(), "max_connections")
@@ -107,13 +138,51 @@ func TestGlobalOnlyVariablesStayLiveInExistingSessions(t *testing.T) {
 	_, _, _, err := engine.Query(a, "SELECT @@session.max_connections")
 	require.True(t, sql.ErrSystemVariableGlobalOnly.Is(err))
 
-	bootstrap, ok := vars.System.(sql.ContextAwareSystemVariableRegistry)
-	require.True(t, ok)
-	require.NoError(t, bootstrap.AssignValuesWithContext(a, map[string]interface{}{"secure_file_priv": "/tmp/allowed"}))
+	require.NoError(t, vars.System.AssignValues(a, map[string]interface{}{"secure_file_priv": "/tmp/allowed"}))
 	value, err := b.GetSessionVariable(b, "secure_file_priv")
 	require.NoError(t, err)
 	require.Equal(t, "/tmp/allowed", value)
 	require.Equal(t, "/tmp/allowed", queryEngineVariables(t, engine, b, "SHOW SESSION VARIABLES LIKE 'secure_file_priv'")[0][1])
+}
+
+// TestValueFunctionGlobalVariable checks that every read path, including SHOW
+// GLOBAL VARIABLES, reports a ValueFunction variable's live value.
+func TestValueFunctionGlobalVariable(t *testing.T) {
+	const name = "value_function_test"
+	var live atomic.Bool
+	vars := variables.NewEngineVariables()
+	vars.System.AddSystemVariables([]sql.SystemVariable{&sql.MysqlSystemVariable{
+		Name:    name,
+		Scope:   sql.GetMysqlScope(sql.SystemVariableScope_Global),
+		Dynamic: true,
+		Type:    types.NewSystemBoolType(name),
+		Default: int8(0),
+		ValueFunction: func() (interface{}, error) {
+			if live.Load() {
+				return int8(1), nil
+			}
+			return int8(0), nil
+		},
+	}})
+	engine := New(analyzer.NewDefault(memory.NewDBProvider()), &Config{EngineVariables: vars})
+	defer engine.Close()
+	ctx := engine.NewContext(t.Context())
+
+	for _, want := range []bool{true, false} {
+		live.Store(want)
+		wantVal, wantShow := int8(0), "OFF"
+		if want {
+			wantVal, wantShow = int8(1), "ON"
+		}
+		require.Equal(t, wantVal, vars.System.GetAllGlobalVariables()[name])
+		require.Equal(t, wantVal, queryEngineVariables(t, engine, ctx, "SELECT @@global."+name)[0][0])
+		require.Equal(t, wantShow, queryEngineVariables(t, engine, ctx, "SHOW GLOBAL VARIABLES LIKE '"+name+"'")[0][1])
+		require.Equal(t, wantShow, queryEngineVariables(t, engine, ctx, "SHOW VARIABLES LIKE '"+name+"'")[0][1])
+	}
+
+	_, _, _, err := engine.Query(ctx, "SET GLOBAL "+name+" = 1")
+	require.True(t, sql.ErrSystemVariableReadOnly.Is(err))
+	require.Equal(t, int8(0), queryEngineVariables(t, engine, ctx, "SELECT @@global."+name)[0][0])
 }
 
 type recordingPersistSession struct {

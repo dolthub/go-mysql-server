@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cockroachdb/apd/v3"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/sorters"
@@ -31,6 +33,7 @@ var _ sql.WindowFunction = (*MinAgg)(nil)
 var _ sql.WindowFunction = (*AvgAgg)(nil)
 var _ sql.WindowFunction = (*LastAgg)(nil)
 var _ sql.WindowFunction = (*FirstAgg)(nil)
+var _ sql.WindowFunction = (*NthValueAgg)(nil)
 var _ sql.WindowFunction = (*CountAgg)(nil)
 var _ sql.WindowFunction = (*GroupConcatAgg)(nil)
 var _ sql.WindowFunction = (*WindowedJSONArrayAgg)(nil)
@@ -38,6 +41,7 @@ var _ sql.WindowFunction = (*WindowedJSONObjectAgg)(nil)
 var _ sql.WindowFunction = (*StdDevPopAgg)(nil)
 var _ sql.WindowFunction = (*VarSampAgg)(nil)
 
+var _ sql.WindowFunction = (*CumeDist)(nil)
 var _ sql.WindowFunction = (*PercentRank)(nil)
 var _ sql.WindowFunction = (*RowNumber)(nil)
 var _ sql.WindowFunction = (*Lag)(nil)
@@ -86,10 +90,14 @@ func (b *baseWindowFunction) DefaultFramer() sql.WindowFramer {
 type SumAgg struct {
 	baseWindowFunction
 	// use prefix sums to quickly calculate arbitrary frame sum within partition
-	prefixSum      []float64
+	prefixSum []float64
+	// decPrefixSum is used instead of prefixSum when the summed expression is an exact number,
+	// so the result is exact like the non-window SUM.
+	decPrefixSum   []*apd.Decimal
 	nullCnt        []int
 	partitionStart int
 	partitionEnd   int
+	scale          int32
 }
 
 func NewSumAgg(e sql.Expression) *SumAgg {
@@ -124,6 +132,13 @@ func (a *SumAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.partitionStart, a.partitionEnd = interval.Start, interval.End
 	a.Dispose(ctx)
 	var err error
+	if types.IsExactNumber(a.expr.Type(ctx)) {
+		a.prefixSum = nil
+		a.scale = sumScale(ctx, a.expr)
+		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
+		return err
+	}
+	a.decPrefixSum = nil
 	a.prefixSum, a.nullCnt, err = floatPrefixSum(ctx, interval, buf, a.expr)
 	return err
 }
@@ -133,20 +148,63 @@ func (a *SumAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 }
 
 func (a *SumAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
-	if interval.End-interval.Start < 1 {
-		return nil, nil
-	}
-	startIdx := interval.Start - a.partitionStart - 1
-	endIdx := interval.End - a.partitionStart - 1
-	nullCnt := a.nullCnt[endIdx]
-	if startIdx >= 0 {
-		nullCnt -= a.nullCnt[startIdx]
-	}
 	// SUM returns NULL when the frame has no non-NULL values.
-	if nullCnt == interval.End-interval.Start {
+	if computeNonNullCount(interval, a.partitionStart, a.nullCnt) == 0 {
 		return nil, nil
+	}
+	if a.decPrefixSum != nil {
+		return types.DecimalPadToScale(computeDecimalPrefixSum(interval, a.partitionStart, a.decPrefixSum), a.scale), nil
 	}
 	return computePrefixSum(interval, a.partitionStart, a.prefixSum), nil
+}
+
+// decimalPrefixSum is floatPrefixSum for exact numeric expressions, which SUM and AVG add as
+// DECIMAL: summing in float64 turns 109.34 into 109.33999999999999.
+func decimalPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer, e sql.Expression) ([]*apd.Decimal, []int, error) {
+	intervalLen := interval.End - interval.Start
+	sums := make([]*apd.Decimal, intervalLen)
+	nulls := make([]int, intervalLen)
+	last := apd.New(0, 0)
+	var nullCnt int
+	for i := 0; i < intervalLen; i++ {
+		v, err := e.Eval(ctx, buf[interval.Start+i])
+		if err != nil {
+			sums[i] = last
+			nulls[i] = nullCnt
+			continue
+		}
+		if v == nil {
+			nullCnt += 1
+			sums[i] = last
+			nulls[i] = nullCnt
+			continue
+		}
+		if n, ok := sql.IntegerAsInt64(v); ok {
+			cur := apd.New(n, 0)
+			_, _ = sql.DecimalCtx.Add(cur, last, cur)
+			last = cur
+		} else if val, _, err := types.InternalDecimalType.Convert(ctx, v); err == nil && val != nil {
+			// Decimal values can be evaluated as strings, so convert them like sumBuffer.PerformSum does.
+			cur := apd.New(0, 0)
+			_, _ = sql.DecimalCtx.Add(cur, last, val.(*apd.Decimal))
+			last = cur
+		}
+		sums[i] = last
+		nulls[i] = nullCnt
+	}
+	return sums, nulls, nil
+}
+
+// computeDecimalPrefixSum is computePrefixSum for the |prefixSum| array of decimalPrefixSum.
+func computeDecimalPrefixSum(interval sql.WindowInterval, partitionStart int, prefixSum []*apd.Decimal) *apd.Decimal {
+	sum := apd.New(0, 0)
+	for segment := range interval.Segments() {
+		_, _ = sql.DecimalCtx.Add(sum, sum, prefixSum[segment.End-partitionStart-1])
+		if startIdx := segment.Start - partitionStart - 1; startIdx >= 0 {
+			_, _ = sql.DecimalCtx.Sub(sum, sum, prefixSum[startIdx])
+		}
+	}
+	return sum
 }
 
 func floatPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer, e sql.Expression) ([]float64, []int, error) {
@@ -177,25 +235,38 @@ func floatPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.Windo
 	return sums, nulls, nil
 }
 
+// computePrefixSum returns the sum of the values in the non-excluded rows of |interval|, given the partition's
+// |prefixSum| array.
 func computePrefixSum(interval sql.WindowInterval, partitionStart int, prefixSum []float64) float64 {
-	startIdx := interval.Start - partitionStart - 1
-	endIdx := interval.End - partitionStart - 1
-
 	var sum float64
-	if endIdx >= 0 {
-		sum = prefixSum[endIdx]
-	}
-	if startIdx >= 0 {
-		sum -= prefixSum[startIdx]
+	for segment := range interval.Segments() {
+		sum += prefixSum[segment.End-partitionStart-1]
+		if startIdx := segment.Start - partitionStart - 1; startIdx >= 0 {
+			sum -= prefixSum[startIdx]
+		}
 	}
 	return sum
+}
+
+// computeNonNullCount returns the number of non-excluded rows in |interval| with non-NULL values, given the
+// partition's prefix |nullCnt| array.
+func computeNonNullCount(interval sql.WindowInterval, partitionStart int, nullCnt []int) int {
+	var nonNullCnt int
+	for segment := range interval.Segments() {
+		nonNullCnt += segment.End - segment.Start - nullCnt[segment.End-partitionStart-1]
+		if startIdx := segment.Start - partitionStart - 1; startIdx >= 0 {
+			nonNullCnt += nullCnt[startIdx]
+		}
+	}
+	return nonNullCnt
 }
 
 type AvgAgg struct {
 	baseWindowFunction
 
 	// use prefix sums to quickly calculate arbitrary frame sum within partition
-	prefixSum []float64
+	prefixSum    []float64
+	decPrefixSum []*apd.Decimal
 
 	// exclude nulls in average denominator
 	nullCnt []int
@@ -235,6 +306,12 @@ func (a *AvgAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.partitionStart = interval.Start
 	a.partitionEnd = interval.End
 	var err error
+	if types.IsExactNumber(a.expr.Type(ctx)) {
+		a.prefixSum = nil
+		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
+		return err
+	}
+	a.decPrefixSum = nil
 	a.prefixSum, a.nullCnt, err = floatPrefixSum(ctx, interval, buf, a.expr)
 	return err
 }
@@ -244,21 +321,14 @@ func (a *AvgAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 }
 
 func (a *AvgAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
-	startIdx := interval.Start - a.partitionStart - 1
-	endIdx := interval.End - a.partitionStart - 1
-
-	var nonNullCnt int
-	if endIdx >= 0 {
-		nonNullCnt += endIdx + 1
-		nonNullCnt -= a.nullCnt[endIdx]
-	}
-	if startIdx >= 0 {
-		nonNullCnt -= startIdx + 1
-		nonNullCnt += a.nullCnt[startIdx]
-	}
+	nonNullCnt := computeNonNullCount(interval, a.partitionStart, a.nullCnt)
 	// AVG returns NULL when the frame has no non-NULL values.
 	if nonNullCnt == 0 {
 		return nil, nil
+	}
+	if a.decPrefixSum != nil {
+		sum := computeDecimalPrefixSum(interval, a.partitionStart, a.decPrefixSum)
+		return decimalAverage(ctx, a.expr, sum, int64(nonNullCnt)), nil
 	}
 	return computePrefixSum(interval, a.partitionStart, a.prefixSum) / float64(nonNullCnt), nil
 }
@@ -296,7 +366,7 @@ func (b *BitAndAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 
 func (b *BitAndAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
 	res := ^uint64(0) // bitwise not xor, so 0xffff...
-	for i := interval.Start; i < interval.End; i++ {
+	for i := range interval.Indices() {
 		row := buf[i]
 		v, err := b.expr.Eval(ctx, row)
 		if err != nil {
@@ -350,7 +420,7 @@ func (b *BitOrAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 
 func (b *BitOrAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
 	var res uint64
-	for i := interval.Start; i < interval.End; i++ {
+	for i := range interval.Indices() {
 		row := buf[i]
 		v, err := b.expr.Eval(ctx, row)
 		if err != nil {
@@ -404,7 +474,7 @@ func (b *BitXorAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 
 func (b *BitXorAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
 	var res uint64
-	for i := interval.Start; i < interval.End; i++ {
+	for i := range interval.Indices() {
 		row := buf[i]
 		v, err := b.expr.Eval(ctx, row)
 		if err != nil {
@@ -467,7 +537,7 @@ func (a *MaxAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 
 func (a *MaxAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) (interface{}, error) {
 	var max interface{}
-	for i := interval.Start; i < interval.End; i++ {
+	for i := range interval.Indices() {
 		row := buffer[i]
 		v, err := a.expr.Eval(ctx, row)
 		if err != nil {
@@ -534,8 +604,8 @@ func (a *MinAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 
 func (a *MinAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
 	var min interface{}
-	for _, row := range buf[interval.Start:interval.End] {
-		v, err := a.expr.Eval(ctx, row)
+	for i := range interval.Indices() {
+		v, err := a.expr.Eval(ctx, buf[i])
 		if err != nil {
 			return nil, err
 		}
@@ -613,10 +683,10 @@ func (a *LastAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 }
 
 func (a *LastAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) (interface{}, error) {
-	if interval.End-interval.Start < 1 {
+	rowIdx, ok := interval.Last()
+	if !ok {
 		return nil, nil
 	}
-	rowIdx := interval.End - 1
 	if v, ok := a.values[rowIdx]; ok {
 		return v, nil
 	}
@@ -682,13 +752,14 @@ func (a *FirstAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 }
 
 func (a *FirstAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) (interface{}, error) {
-	if interval.End-interval.Start < 1 {
+	rowIdx, ok := interval.Nth(0)
+	if !ok {
 		return nil, nil
 	}
-	if v, ok := a.values[interval.Start]; ok {
+	if v, ok := a.values[rowIdx]; ok {
 		return v, nil
 	}
-	row := buffer[interval.Start]
+	row := buffer[rowIdx]
 	v, err := a.expr.Eval(ctx, row)
 	if err != nil {
 		return nil, err
@@ -696,7 +767,66 @@ func (a *FirstAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer
 	if a.values == nil {
 		a.values = make(map[int]interface{})
 	}
-	a.values[interval.Start] = v
+	a.values[rowIdx] = v
+	return v, nil
+}
+
+type NthValueAgg struct {
+	baseWindowFunction
+	n      int64
+	values map[int]interface{}
+}
+
+func NewNthValueAgg(e sql.Expression, n int64) *NthValueAgg {
+	return &NthValueAgg{
+		baseWindowFunction: newBaseWindowFunction(e),
+		n:                  n,
+	}
+}
+
+func (a *NthValueAgg) WithWindow(ctx *sql.Context, w *sql.WindowDefinition) (sql.WindowFunction, error) {
+	na := *a
+	if w != nil {
+		if err := na.configureWindow(w); err != nil {
+			return nil, err
+		}
+	}
+	return &na, nil
+}
+
+func (a *NthValueAgg) Dispose(ctx *sql.Context) {
+	expression.Dispose(ctx, a.expr)
+}
+
+func (a *NthValueAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) error {
+	a.Dispose(ctx)
+	clear(a.values)
+	return nil
+}
+
+func (a *NthValueAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
+	panic("sliding window interface not implemented yet")
+}
+
+func (a *NthValueAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buffer sql.WindowBuffer) (interface{}, error) {
+	if a.n <= 0 || a.n-1 >= int64(interval.End-interval.Start) {
+		return nil, nil
+	}
+	rowIdx, ok := interval.Nth(int(a.n - 1))
+	if !ok {
+		return nil, nil
+	}
+	if v, ok := a.values[rowIdx]; ok {
+		return v, nil
+	}
+	v, err := a.expr.Eval(ctx, buffer[rowIdx])
+	if err != nil {
+		return nil, err
+	}
+	if a.values == nil {
+		a.values = make(map[int]interface{})
+	}
+	a.values[rowIdx] = v
 	return v, nil
 }
 
@@ -761,7 +891,7 @@ func (a *CountAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 
 func (a *CountAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
 	a.pos++
-	return int64(computePrefixSum(sql.WindowInterval{Start: interval.Start, End: interval.End}, a.partitionStart, a.prefixSum)), nil
+	return int64(computePrefixSum(interval, a.partitionStart, a.prefixSum)), nil
 }
 
 func countPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer, expr sql.Expression) ([]float64, error) {
@@ -973,9 +1103,9 @@ func (a *WindowedJSONArrayAgg) Compute(ctx *sql.Context, interval sql.WindowInte
 }
 
 func (a *WindowedJSONArrayAgg) aggregateVals(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) ([]interface{}, error) {
-	vals := make([]interface{}, 0, interval.End-interval.Start)
-	for _, row := range buf[interval.Start:interval.End] {
-		v, err := a.expr.Eval(ctx, row)
+	vals := make([]interface{}, 0, interval.Len())
+	for i := range interval.Indices() {
+		v, err := a.expr.Eval(ctx, buf[i])
 		if err != nil {
 			return nil, err
 		}
@@ -990,6 +1120,8 @@ func (a *WindowedJSONArrayAgg) aggregateVals(ctx *sql.Context, interval sql.Wind
 			if err != nil {
 				return nil, err
 			}
+		} else {
+			v = types.FormatTemporalForJSON(v, a.expr.Type(ctx))
 		}
 
 		vals = append(vals, v)
@@ -1081,10 +1213,12 @@ func (a *WindowedJSONObjectAgg) aggregateVals(ctx *sql.Context, interval sql.Win
 			if err != nil {
 				return nil, err
 			}
+		} else {
+			val = types.FormatTemporalForJSON(val, a.j.value.Type(ctx))
 		}
 
 		// Update the map.
-		keyAsString, _, err := types.LongText.Convert(ctx, key)
+		keyAsString, _, err := types.TypeAwareConversion(ctx, key, a.j.key.Type(ctx), types.LongText)
 		if err != nil {
 			continue
 		}
@@ -1235,6 +1369,38 @@ func (a *PercentRank) Compute(ctx *sql.Context, interval sql.WindowInterval, buf
 		return float64(0), nil
 	}
 	return float64(rank.(uint64)-1) / float64(a.partitionEnd-a.partitionStart-1), nil
+}
+
+type CumeDist struct {
+	*rankBase
+}
+
+func NewCumeDist(orderBy []sql.Expression) *CumeDist {
+	return &CumeDist{
+		&rankBase{
+			partitionStart: -1,
+			partitionEnd:   -1,
+			pos:            -1,
+			orderBy:        orderBy,
+		},
+	}
+}
+
+func (a *CumeDist) WithWindow(ctx *sql.Context, w *sql.WindowDefinition) (sql.WindowFunction, error) {
+	rb := *a.rankBase
+	if w != nil {
+		rb.orderBy = w.OrderBy.ToExpressions()
+	}
+	return &CumeDist{rankBase: &rb}, nil
+}
+
+// Compute returns the fraction of partition rows less than or equal to the current peer group.
+func (a *CumeDist) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
+	if interval.End-interval.Start < 1 || a.partitionEnd-a.partitionStart < 1 {
+		return nil, nil
+	}
+	a.pos++
+	return float64(interval.End-a.partitionStart) / float64(a.partitionEnd-a.partitionStart), nil
 }
 
 type DenseRank struct {
@@ -1484,7 +1650,7 @@ func (s *StdDevPopAgg) StartPartition(ctx *sql.Context, interval sql.WindowInter
 
 func computeStd(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer, expr sql.Expression, m float64) (float64, error) {
 	var v float64
-	for i := interval.Start; i < interval.End; i++ {
+	for i := range interval.Indices() {
 		row := buf[i]
 		val, err := expr.Eval(ctx, row)
 		if err != nil {
@@ -1505,18 +1671,7 @@ func computeStd(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuf
 }
 
 func (s *StdDevPopAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
-	startIdx := interval.Start - s.partitionStart - 1
-	endIdx := interval.End - s.partitionStart - 1
-
-	var nonNullCnt int
-	if endIdx >= 0 {
-		nonNullCnt += endIdx + 1
-		nonNullCnt -= s.nullCnt[endIdx]
-	}
-	if startIdx >= 0 {
-		nonNullCnt -= startIdx + 1
-		nonNullCnt += s.nullCnt[startIdx]
-	}
+	nonNullCnt := computeNonNullCount(interval, s.partitionStart, s.nullCnt)
 	if nonNullCnt == 0 {
 		return nil, nil
 	}
@@ -1574,18 +1729,7 @@ func (s *StdDevSampAgg) StartPartition(ctx *sql.Context, interval sql.WindowInte
 }
 
 func (s *StdDevSampAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
-	startIdx := interval.Start - s.partitionStart - 1
-	endIdx := interval.End - s.partitionStart - 1
-
-	var nonNullCnt int
-	if endIdx >= 0 {
-		nonNullCnt += endIdx + 1
-		nonNullCnt -= s.nullCnt[endIdx]
-	}
-	if startIdx >= 0 {
-		nonNullCnt -= startIdx + 1
-		nonNullCnt += s.nullCnt[startIdx]
-	}
+	nonNullCnt := computeNonNullCount(interval, s.partitionStart, s.nullCnt)
 	if nonNullCnt <= 1 {
 		return nil, nil
 	}
@@ -1643,18 +1787,7 @@ func (v *VarPopAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval
 }
 
 func (v *VarPopAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
-	startIdx := interval.Start - v.partitionStart - 1
-	endIdx := interval.End - v.partitionStart - 1
-
-	var nonNullCnt int
-	if endIdx >= 0 {
-		nonNullCnt += endIdx + 1
-		nonNullCnt -= v.nullCnt[endIdx]
-	}
-	if startIdx >= 0 {
-		nonNullCnt -= startIdx + 1
-		nonNullCnt += v.nullCnt[startIdx]
-	}
+	nonNullCnt := computeNonNullCount(interval, v.partitionStart, v.nullCnt)
 	if nonNullCnt <= 0 {
 		return nil, nil
 	}
@@ -1712,18 +1845,7 @@ func (v *VarSampAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterva
 }
 
 func (v *VarSampAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
-	startIdx := interval.Start - v.partitionStart - 1
-	endIdx := interval.End - v.partitionStart - 1
-
-	var nonNullCnt int
-	if endIdx >= 0 {
-		nonNullCnt += endIdx + 1
-		nonNullCnt -= v.nullCnt[endIdx]
-	}
-	if startIdx >= 0 {
-		nonNullCnt -= startIdx + 1
-		nonNullCnt += v.nullCnt[startIdx]
-	}
+	nonNullCnt := computeNonNullCount(interval, v.partitionStart, v.nullCnt)
 	if nonNullCnt <= 1 {
 		return nil, nil
 	}

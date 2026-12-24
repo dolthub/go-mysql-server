@@ -37,16 +37,21 @@ func (kt KillType) String() string {
 	panic(fmt.Sprintf("Invalid KillType value %d", kt))
 }
 
+// DynamicPrivilege_ConnectionAdmin allows KILL of other users' threads.
+const DynamicPrivilege_ConnectionAdmin = "connection_admin"
+
 type Kill struct {
 	Kt     KillType
 	ConnID uint32
+	// KillAny is true when the caller has SUPER or CONNECTION_ADMIN and may kill other users' threads.
+	KillAny bool
 }
 
 var _ sql.Node = (*Kill)(nil)
 var _ sql.CollationCoercible = (*Kill)(nil)
 
-func NewKill(kt KillType, connID uint32) *Kill {
-	return &Kill{kt, connID}
+func NewKill(kt KillType, connID uint32, killAny bool) *Kill {
+	return &Kill{Kt: kt, ConnID: connID, KillAny: killAny}
 }
 
 func (k *Kill) Resolved() bool {

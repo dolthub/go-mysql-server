@@ -30,7 +30,7 @@ func NewAvg(e sql.Expression) *Avg {
 }
 
 func (a *Avg) Type(ctx *sql.Context) sql.Type {
-	return types.Float64
+	return avgType(ctx, a.Child)
 }
 
 func (a *Avg) IsNullable(ctx *sql.Context) bool {
@@ -87,7 +87,7 @@ func (a *Avg) NewBuffer(ctx *sql.Context) (sql.AggregationBuffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewAvgBuffer(child), nil
+	return NewAvgBuffer(ctx, child), nil
 }
 
 func (a *Avg) NewWindowFunction(ctx *sql.Context) (sql.WindowFunction, error) {
@@ -734,7 +734,7 @@ func (a *Max) Type(ctx *sql.Context) sql.Type {
 }
 
 func (a *Max) IsNullable(ctx *sql.Context) bool {
-	return false
+	return true
 }
 
 func (a *Max) String() string {
@@ -822,7 +822,7 @@ func (a *Min) Type(ctx *sql.Context) sql.Type {
 }
 
 func (a *Min) IsNullable(ctx *sql.Context) bool {
-	return false
+	return true
 }
 
 func (a *Min) String() string {
@@ -906,11 +906,11 @@ func NewSum(e sql.Expression) *Sum {
 }
 
 func (a *Sum) Type(ctx *sql.Context) sql.Type {
-	return types.Float64
+	return sumType(ctx, a.Child)
 }
 
 func (a *Sum) IsNullable(ctx *sql.Context) bool {
-	return false
+	return true
 }
 
 func (a *Sum) String() string {
@@ -963,7 +963,7 @@ func (a *Sum) NewBuffer(ctx *sql.Context) (sql.AggregationBuffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewSumBuffer(child), nil
+	return NewSumBuffer(ctx, child), nil
 }
 
 func (a *Sum) NewWindowFunction(ctx *sql.Context) (sql.WindowFunction, error) {

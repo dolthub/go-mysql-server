@@ -24,9 +24,12 @@ import (
 )
 
 func (b *Builder) buildKill(inScope *scope, kill *ast.Kill) (outScope *scope) {
-	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, kill.Auth); err != nil && b.authEnabled {
-		b.handleErr(err)
-	}
+	// A user may always kill their own threads. Other users' threads need SUPER or CONNECTION_ADMIN, which is
+	// checked against the target when the statement runs.
+	killAny := b.hasGlobalAuth(kill.Auth) || b.hasGlobalAuth(ast.AuthInformation{
+		AuthType:   sql.AuthType_CONNECTION_ADMIN,
+		TargetType: ast.AuthTargetType_Global,
+	})
 	outScope = inScope.push()
 	connID64 := b.getInt64Value(inScope, kill.ConnID, "Error parsing KILL, expected int literal")
 	connID32 := uint32(connID64)
@@ -35,9 +38,9 @@ func (b *Builder) buildKill(inScope *scope, kill *ast.Kill) (outScope *scope) {
 		b.handleErr(err)
 	}
 	if kill.Connection {
-		outScope.node = plan.NewKill(plan.KillType_Connection, connID32)
+		outScope.node = plan.NewKill(plan.KillType_Connection, connID32, killAny)
 	} else {
-		outScope.node = plan.NewKill(plan.KillType_Query, connID32)
+		outScope.node = plan.NewKill(plan.KillType_Query, connID32, killAny)
 	}
 	return outScope
 }
@@ -81,4 +84,12 @@ func (b *Builder) getInt64Literal(inScope *scope, expr ast.Expr, errStr string) 
 	}
 
 	return nl
+}
+
+// hasGlobalAuth reports whether the caller passes |auth|, without failing the statement when it doesn't.
+func (b *Builder) hasGlobalAuth(auth ast.AuthInformation) bool {
+	if !b.authEnabled {
+		return true
+	}
+	return b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth) == nil
 }

@@ -47,8 +47,8 @@ func TestWindowPartitionIter(t *testing.T) {
 				},
 			),
 			Expected: []sql.Row{
-				{"forest", "leaf", float64(27)},
-				{"desert", "sand", float64(23)},
+				{"forest", "leaf", "27"},
+				{"desert", "sand", "23"},
 			},
 		},
 		{
@@ -64,15 +64,15 @@ func TestWindowPartitionIter(t *testing.T) {
 					},
 				}),
 			Expected: []sql.Row{
-				{"forest", "wildflower", float64(27)},
-				{"forest", "wildflower", float64(27)},
-				{"forest", "wildflower", float64(27)},
-				{"forest", "wildflower", float64(27)},
-				{"forest", "wildflower", float64(27)},
-				{"desert", "mummy", float64(23)},
-				{"desert", "mummy", float64(23)},
-				{"desert", "mummy", float64(23)},
-				{"desert", "mummy", float64(23)},
+				{"forest", "wildflower", "27"},
+				{"forest", "wildflower", "27"},
+				{"forest", "wildflower", "27"},
+				{"forest", "wildflower", "27"},
+				{"forest", "wildflower", "27"},
+				{"desert", "mummy", "23"},
+				{"desert", "mummy", "23"},
+				{"desert", "mummy", "23"},
+				{"desert", "mummy", "23"},
 			},
 		},
 	}
@@ -86,7 +86,7 @@ func TestWindowPartitionIter(t *testing.T) {
 			tt.Iter.child = mustNewRowIter(t, db, ctx)
 			res, err := sql.RowIterToRows(ctx, tt.Iter)
 			require.NoError(t, err)
-			require.Equal(t, tt.Expected, res)
+			require.Equal(t, tt.Expected, decimalsAsStrings(res))
 		})
 	}
 }
@@ -238,15 +238,15 @@ func TestWindowPartition_MaterializeOutput(t *testing.T) {
 			{int64(8), "desert", "scorpion", 8},
 			{int64(9), "desert", "mummy", 5},
 		}
-		i.partitions = []sql.WindowInterval{{0, 5}, {5, 9}}
+		i.partitions = []sql.WindowInterval{{Start: 0, End: 5}, {Start: 5, End: 9}}
 		i.outputOrdering = []int{5, 1, 2, 3, 4, 0, 6, 7, 8}
 		output, err := i.materializeOutput(ctx)
 		require.NoError(t, err)
-		expOutput := sql.WindowBuffer{
-			{float64(23)},
-			{float64(27)},
+		expOutput := []sql.Row{
+			{"23"},
+			{"27"},
 		}
-		require.Equal(t, expOutput, output)
+		require.Equal(t, expOutput, decimalsAsStrings([]sql.Row(output)))
 	})
 
 	t.Run("nil input", func(t *testing.T) {
@@ -259,7 +259,7 @@ func TestWindowPartition_MaterializeOutput(t *testing.T) {
 				},
 			})
 		i.input = []sql.Row{}
-		i.partitions = []sql.WindowInterval{{0, 0}}
+		i.partitions = []sql.WindowInterval{{}}
 		i.outputOrdering = []int{}
 		output, err := i.materializeOutput(ctx)
 		require.Equal(t, io.EOF, err)

@@ -18,6 +18,109 @@ package queries
 
 var PlanTests = []QueryPlanTest{
 	{
+		Query: `select * from xy where x in (select u as z from uv)`,
+		ExpectedPlan: "Project\n" +
+			" ├─ columns: [xy.x:1!null, xy.y:2]\n" +
+			" └─ LookupJoin\n" +
+			"     ├─ Distinct\n" +
+			"     │   └─ Project\n" +
+			"     │       ├─ columns: [uv.u:0!null->z:5]\n" +
+			"     │       └─ ProcessTable\n" +
+			"     │           └─ Table\n" +
+			"     │               ├─ name: uv\n" +
+			"     │               └─ columns: [u v]\n" +
+			"     └─ IndexedTableAccess(xy)\n" +
+			"         ├─ index: [xy.x]\n" +
+			"         ├─ keys: [z:0!null]\n" +
+			"         ├─ colSet: (1,2)\n" +
+			"         ├─ tableId: 1\n" +
+			"         └─ Table\n" +
+			"             ├─ name: xy\n" +
+			"             └─ columns: [x y]\n" +
+			"",
+		ExpectedEstimates: "Project\n" +
+			" ├─ columns: [xy.x, xy.y]\n" +
+			" └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
+			"     ├─ Distinct\n" +
+			"     │   └─ Project\n" +
+			"     │       ├─ columns: [uv.u as z]\n" +
+			"     │       └─ Table\n" +
+			"     │           └─ name: uv\n" +
+			"     └─ IndexedTableAccess(xy)\n" +
+			"         ├─ index: [xy.x]\n" +
+			"         └─ keys: z\n" +
+			"",
+		ExpectedAnalysis: "Project\n" +
+			" ├─ columns: [xy.x, xy.y]\n" +
+			" └─ LookupJoin (estimated cost=13.338 rows=4) (actual rows=4 loops=1)\n" +
+			"     ├─ Distinct\n" +
+			"     │   └─ Project\n" +
+			"     │       ├─ columns: [uv.u as z]\n" +
+			"     │       └─ Table\n" +
+			"     │           └─ name: uv\n" +
+			"     └─ IndexedTableAccess(xy)\n" +
+			"         ├─ index: [xy.x]\n" +
+			"         └─ keys: z\n" +
+			"",
+	},
+	{
+		Query: `select * from xy where x not in (select u as z from uv)`,
+		ExpectedPlan: "Project\n" +
+			" ├─ columns: [xy.x:0!null, xy.y:1]\n" +
+			" └─ Filter\n" +
+			"     ├─ z:2!null IS NULL\n" +
+			"     └─ LeftOuterHashJoinExcludingNulls\n" +
+			"         ├─ Eq\n" +
+			"         │   ├─ xy.x:0!null\n" +
+			"         │   └─ z:2!null\n" +
+			"         ├─ ProcessTable\n" +
+			"         │   └─ Table\n" +
+			"         │       ├─ name: xy\n" +
+			"         │       └─ columns: [x y]\n" +
+			"         └─ HashLookup\n" +
+			"             ├─ left-key: TUPLE(xy.x:0!null)\n" +
+			"             ├─ right-key: TUPLE(z:0!null)\n" +
+			"             └─ Project\n" +
+			"                 ├─ columns: [uv.u:0!null->z:5]\n" +
+			"                 └─ ProcessTable\n" +
+			"                     └─ Table\n" +
+			"                         ├─ name: uv\n" +
+			"                         └─ columns: [u v]\n" +
+			"",
+		ExpectedEstimates: "Project\n" +
+			" ├─ columns: [xy.x, xy.y]\n" +
+			" └─ Filter\n" +
+			"     ├─ z IS NULL\n" +
+			"     └─ LeftOuterHashJoinExcludingNulls (estimated cost=1032.000 rows=1000)\n" +
+			"         ├─ (xy.x = z)\n" +
+			"         ├─ Table\n" +
+			"         │   └─ name: xy\n" +
+			"         └─ HashLookup\n" +
+			"             ├─ left-key: (xy.x)\n" +
+			"             ├─ right-key: (z)\n" +
+			"             └─ Project\n" +
+			"                 ├─ columns: [uv.u as z]\n" +
+			"                 └─ Table\n" +
+			"                     └─ name: uv\n" +
+			"",
+		ExpectedAnalysis: "Project\n" +
+			" ├─ columns: [xy.x, xy.y]\n" +
+			" └─ Filter\n" +
+			"     ├─ z IS NULL\n" +
+			"     └─ LeftOuterHashJoinExcludingNulls (estimated cost=1032.000 rows=1000) (actual rows=4 loops=1)\n" +
+			"         ├─ (xy.x = z)\n" +
+			"         ├─ Table\n" +
+			"         │   └─ name: xy\n" +
+			"         └─ HashLookup\n" +
+			"             ├─ left-key: (xy.x)\n" +
+			"             ├─ right-key: (z)\n" +
+			"             └─ Project\n" +
+			"                 ├─ columns: [uv.u as z]\n" +
+			"                 └─ Table\n" +
+			"                     └─ name: uv\n" +
+			"",
+	},
+	{
 		Query: `
 Select x
 from (select * from xy) sq1
@@ -72,7 +175,7 @@ offset 1;`,
 			" │   ├─ cacheable: true\n" +
 			" │   ├─ alias-string: select SUM(x) from cte\n" +
 			" │   └─ Project\n" +
-			" │       ├─ columns: [sum(cte.x):2!null->SUM(x):0]\n" +
+			" │       ├─ columns: [sum(cte.x):2->SUM(x)]\n" +
 			" │       └─ GroupBy\n" +
 			" │           ├─ select: SUM(cte.x:2!null)\n" +
 			" │           ├─ group: \n" +
@@ -82,7 +185,7 @@ offset 1;`,
 			" │                   ├─ columns: [x]\n" +
 			" │                   ├─ colSet: (7)\n" +
 			" │                   └─ tableId: 1\n" +
-			" │  ->xy:0]\n" +
+			" │  ->xy:11]\n" +
 			" └─ TableAlias(cte)\n" +
 			"     └─ ProcessTable\n" +
 			"         └─ Table\n" +
@@ -254,28 +357,28 @@ offset 1;`,
 	{
 		Query: `select count(i) from mytable`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(mytable.i):0!null->count(i):0]\n" +
+			" ├─ columns: [count(mytable.i):0!null->count(i)]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(mytable.i):0!null->COUNT(mytable.i):0]\n" +
+			"     ├─ columns: [mytable.COUNT(mytable.i):0!null]\n" +
 			"     └─ table_count(mytable) as COUNT(mytable.i)\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [count(mytable.i) as `count(i)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(mytable.i) as `COUNT(mytable.i)`]\n" +
+			"     ├─ columns: [mytable.COUNT(mytable.i)]\n" +
 			"     └─ table_count(mytable) as COUNT(mytable.i)\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [count(mytable.i) as `count(i)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(mytable.i) as `COUNT(mytable.i)`]\n" +
+			"     ├─ columns: [mytable.COUNT(mytable.i)]\n" +
 			"     └─ table_count(mytable) as COUNT(mytable.i)\n" +
 			"",
 	},
 	{
 		Query: `select count(pk1) from two_pk`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(two_pk.pk1):0!null->count(pk1):0]\n" +
+			" ├─ columns: [count(two_pk.pk1):0!null->count(pk1)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(two_pk.pk1:0!null)\n" +
 			"     ├─ group: \n" +
@@ -308,9 +411,6 @@ offset 1;`,
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [xy.x:1!null]\n" +
 			" └─ LookupJoin\n" +
-			"     ├─ Eq\n" +
-			"     │   ├─ xy.y:2\n" +
-			"     │   └─ xy_1.x:0!null\n" +
 			"     ├─ Distinct\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [xy_1.x:0!null]\n" +
@@ -343,7 +443,6 @@ offset 1;`,
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [xy.x]\n" +
 			" └─ LookupJoin (estimated cost=3334.539 rows=1000)\n" +
-			"     ├─ (xy.y = xy_1.x)\n" +
 			"     ├─ Distinct\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [xy_1.x]\n" +
@@ -364,7 +463,6 @@ offset 1;`,
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [xy.x]\n" +
 			" └─ LookupJoin (estimated cost=3334.539 rows=1000) (actual rows=4 loops=1)\n" +
-			"     ├─ (xy.y = xy_1.x)\n" +
 			"     ├─ Distinct\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [xy_1.x]\n" +
@@ -470,7 +568,7 @@ From xy;`,
 			" │                           └─ Table\n" +
 			" │                               ├─ name: uv\n" +
 			" │                               └─ columns: [u]\n" +
-			" │   THEN 1 (tinyint) ELSE 2 (tinyint) END->s:0]\n" +
+			" │   THEN 1 (tinyint) ELSE 2 (tinyint) END->s:7]\n" +
 			" └─ Project\n" +
 			"     ├─ columns: [xy.x:0!null, xy.y:1, CASE  WHEN xy.x:0!null IS NULL THEN 0 (tinyint) WHEN InSubquery\n" +
 			"     │   ├─ left: xy.x:0!null\n" +
@@ -503,7 +601,7 @@ From xy;`,
 			"     │                           └─ Table\n" +
 			"     │                               ├─ name: uv\n" +
 			"     │                               └─ columns: [u]\n" +
-			"     │   THEN 1 (tinyint) ELSE 2 (tinyint) END->s:0]\n" +
+			"     │   THEN 1 (tinyint) ELSE 2 (tinyint) END->s:7]\n" +
 			"     └─ ProcessTable\n" +
 			"         └─ Table\n" +
 			"             ├─ name: xy\n" +
@@ -633,75 +731,66 @@ From xy;`,
 	{
 		Query: `select /*+ JOIN_ORDER(uv,xy) */ count(*) from xy where y in (select distinct v from uv);`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->count(*):0]\n" +
+			" ├─ columns: [count(1):0!null->count(*)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(1 (bigint))\n" +
 			"     ├─ group: \n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [xy.x:1!null, xy.y:2]\n" +
-			"         └─ LookupJoin\n" +
-			"             ├─ Distinct\n" +
-			"             │   └─ Project\n" +
-			"             │       ├─ columns: [uv.v:1]\n" +
-			"             │       └─ ProcessTable\n" +
-			"             │           └─ Table\n" +
-			"             │               ├─ name: uv\n" +
-			"             │               └─ columns: [u v]\n" +
-			"             └─ IndexedTableAccess(xy)\n" +
-			"                 ├─ index: [xy.y]\n" +
-			"                 ├─ keys: [uv.v:0]\n" +
-			"                 ├─ colSet: (1,2)\n" +
-			"                 ├─ tableId: 1\n" +
-			"                 └─ Table\n" +
-			"                     ├─ name: xy\n" +
-			"                     └─ columns: [x y]\n" +
+			"     └─ LookupJoin\n" +
+			"         ├─ Distinct\n" +
+			"         │   └─ Project\n" +
+			"         │       ├─ columns: [uv.v:1]\n" +
+			"         │       └─ ProcessTable\n" +
+			"         │           └─ Table\n" +
+			"         │               ├─ name: uv\n" +
+			"         │               └─ columns: [u v]\n" +
+			"         └─ IndexedTableAccess(xy)\n" +
+			"             ├─ index: [xy.y]\n" +
+			"             ├─ keys: [uv.v:0]\n" +
+			"             ├─ colSet: (1,2)\n" +
+			"             ├─ tableId: 1\n" +
+			"             └─ Table\n" +
+			"                 ├─ name: xy\n" +
+			"                 └─ columns: [x y]\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [count(1) as `count(*)`]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(1)\n" +
 			"     ├─ group: \n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [xy.x, xy.y]\n" +
-			"         └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
-			"             ├─ Distinct\n" +
-			"             │   └─ Project\n" +
-			"             │       ├─ columns: [uv.v]\n" +
-			"             │       └─ Table\n" +
-			"             │           └─ name: uv\n" +
-			"             └─ IndexedTableAccess(xy)\n" +
-			"                 ├─ index: [xy.y]\n" +
-			"                 └─ keys: uv.v\n" +
+			"     └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
+			"         ├─ Distinct\n" +
+			"         │   └─ Project\n" +
+			"         │       ├─ columns: [uv.v]\n" +
+			"         │       └─ Table\n" +
+			"         │           └─ name: uv\n" +
+			"         └─ IndexedTableAccess(xy)\n" +
+			"             ├─ index: [xy.y]\n" +
+			"             └─ keys: uv.v\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [count(1) as `count(*)`]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(1)\n" +
 			"     ├─ group: \n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [xy.x, xy.y]\n" +
-			"         └─ LookupJoin (estimated cost=13.338 rows=4) (actual rows=2 loops=1)\n" +
-			"             ├─ Distinct\n" +
-			"             │   └─ Project\n" +
-			"             │       ├─ columns: [uv.v]\n" +
-			"             │       └─ Table\n" +
-			"             │           └─ name: uv\n" +
-			"             └─ IndexedTableAccess(xy)\n" +
-			"                 ├─ index: [xy.y]\n" +
-			"                 └─ keys: uv.v\n" +
+			"     └─ LookupJoin (estimated cost=13.338 rows=4) (actual rows=2 loops=1)\n" +
+			"         ├─ Distinct\n" +
+			"         │   └─ Project\n" +
+			"         │       ├─ columns: [uv.v]\n" +
+			"         │       └─ Table\n" +
+			"         │           └─ name: uv\n" +
+			"         └─ IndexedTableAccess(xy)\n" +
+			"             ├─ index: [xy.y]\n" +
+			"             └─ keys: uv.v\n" +
 			"",
 	},
 	{
 		Query: `SELECT /*+ JOIN_ORDER(uv,xy) */ count(*) from xy where y in (select distinct u from uv);`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->count(*):0]\n" +
+			" ├─ columns: [count(1):0!null->count(*)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(1 (bigint))\n" +
 			"     ├─ group: \n" +
 			"     └─ LookupJoin\n" +
-			"         ├─ Eq\n" +
-			"         │   ├─ xy.y:2\n" +
-			"         │   └─ uv.u:0!null\n" +
 			"         ├─ OrderedDistinct\n" +
 			"         │   └─ Project\n" +
 			"         │       ├─ columns: [uv.u:0!null]\n" +
@@ -724,7 +813,6 @@ From xy;`,
 			"     ├─ select: COUNT(1)\n" +
 			"     ├─ group: \n" +
 			"     └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
-			"         ├─ (xy.y = uv.u)\n" +
 			"         ├─ OrderedDistinct\n" +
 			"         │   └─ Project\n" +
 			"         │       ├─ columns: [uv.u]\n" +
@@ -740,7 +828,6 @@ From xy;`,
 			"     ├─ select: COUNT(1)\n" +
 			"     ├─ group: \n" +
 			"     └─ LookupJoin (estimated cost=13.338 rows=4) (actual rows=4 loops=1)\n" +
-			"         ├─ (xy.y = uv.u)\n" +
 			"         ├─ OrderedDistinct\n" +
 			"         │   └─ Project\n" +
 			"         │       ├─ columns: [uv.u]\n" +
@@ -754,49 +841,49 @@ From xy;`,
 	{
 		Query: `select count(*) from mytable`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->count(*):0]\n" +
+			" ├─ columns: [count(1):0!null->count(*)]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(1):0!null->COUNT(1):0]\n" +
+			"     ├─ columns: [mytable.COUNT(1):0!null]\n" +
 			"     └─ table_count(mytable) as COUNT(1)\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [count(1) as `count(*)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [mytable.COUNT(1)]\n" +
 			"     └─ table_count(mytable) as COUNT(1)\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [count(1) as `count(*)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [mytable.COUNT(1)]\n" +
 			"     └─ table_count(mytable) as COUNT(1)\n" +
 			"",
 	},
 	{
 		Query: `select count(*) as cnt from mytable`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->cnt:0]\n" +
+			" ├─ columns: [count(1):0!null->cnt:4]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(1):0!null->COUNT(1):0]\n" +
+			"     ├─ columns: [mytable.COUNT(1):0!null]\n" +
 			"     └─ table_count(mytable) as COUNT(1)\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [count(1) as cnt]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [mytable.COUNT(1)]\n" +
 			"     └─ table_count(mytable) as COUNT(1)\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [count(1) as cnt]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [mytable.COUNT(1)]\n" +
 			"     └─ table_count(mytable) as COUNT(1)\n" +
 			"",
 	},
 	{
 		Query: `select count(*) from keyless`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->count(*):0]\n" +
+			" ├─ columns: [count(1):0!null->count(*)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(1 (bigint))\n" +
 			"     ├─ group: \n" +
@@ -827,21 +914,21 @@ From xy;`,
 	{
 		Query: `select count(*) from xy`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->count(*):0]\n" +
+			" ├─ columns: [count(1):0!null->count(*)]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [xy.COUNT(1):0!null->COUNT(1):0]\n" +
+			"     ├─ columns: [xy.COUNT(1):0!null]\n" +
 			"     └─ table_count(xy) as COUNT(1)\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [count(1) as `count(*)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [xy.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [xy.COUNT(1)]\n" +
 			"     └─ table_count(xy) as COUNT(1)\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [count(1) as `count(*)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [xy.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [xy.COUNT(1)]\n" +
 			"     └─ table_count(xy) as COUNT(1)\n" +
 			"",
 	},
@@ -850,19 +937,19 @@ From xy;`,
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [count(1):0!null]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(1):0!null->COUNT(1):0]\n" +
+			"     ├─ columns: [mytable.COUNT(1):0!null]\n" +
 			"     └─ table_count(mytable) as COUNT(1)\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [count(1)]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [mytable.COUNT(1)]\n" +
 			"     └─ table_count(mytable) as COUNT(1)\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [count(1)]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [mytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [mytable.COUNT(1)]\n" +
 			"     └─ table_count(mytable) as COUNT(1)\n" +
 			"",
 	},
@@ -871,19 +958,19 @@ From xy;`,
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [count(1):0!null]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [xy.COUNT(1):0!null->COUNT(1):0]\n" +
+			"     ├─ columns: [xy.COUNT(1):0!null]\n" +
 			"     └─ table_count(xy) as COUNT(1)\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [count(1)]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [xy.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [xy.COUNT(1)]\n" +
 			"     └─ table_count(xy) as COUNT(1)\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [count(1)]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [xy.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [xy.COUNT(1)]\n" +
 			"     └─ table_count(xy) as COUNT(1)\n" +
 			"",
 	},
@@ -941,9 +1028,9 @@ From xy;`,
 			" ├─ colSet: (5)\n" +
 			" ├─ tableId: 2\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [count(1):0!null->count(*):0]\n" +
+			"     ├─ columns: [count(1):0!null->count(*)]\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [xy.COUNT(1):0!null->COUNT(1):0]\n" +
+			"         ├─ columns: [xy.COUNT(1):0!null]\n" +
 			"         └─ table_count(xy) as COUNT(1)\n" +
 			"",
 		ExpectedEstimates: "SubqueryAlias\n" +
@@ -956,7 +1043,7 @@ From xy;`,
 			" └─ Project\n" +
 			"     ├─ columns: [count(1) as `count(*)`]\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [xy.COUNT(1) as `COUNT(1)`]\n" +
+			"         ├─ columns: [xy.COUNT(1)]\n" +
 			"         └─ table_count(xy) as COUNT(1)\n" +
 			"",
 		ExpectedAnalysis: "SubqueryAlias\n" +
@@ -969,7 +1056,7 @@ From xy;`,
 			" └─ Project\n" +
 			"     ├─ columns: [count(1) as `count(*)`]\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [xy.COUNT(1) as `COUNT(1)`]\n" +
+			"         ├─ columns: [xy.COUNT(1)]\n" +
 			"         └─ table_count(xy) as COUNT(1)\n" +
 			"",
 	},
@@ -980,19 +1067,19 @@ From xy;`,
 			" │   ├─ cacheable: true\n" +
 			" │   ├─ alias-string: select count(*) from xy\n" +
 			" │   └─ Project\n" +
-			" │       ├─ columns: [count(1):1!null->count(*):0]\n" +
+			" │       ├─ columns: [count(1):1!null->count(*)]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [xy.COUNT(1):1!null->COUNT(1):0]\n" +
+			" │           ├─ columns: [xy.COUNT(1):1!null]\n" +
 			" │           └─ table_count(xy) as COUNT(1)\n" +
-			" │  ->(select count(*) from xy):0, Subquery\n" +
+			" │  ->(select count(*) from xy), Subquery\n" +
 			" │   ├─ cacheable: true\n" +
 			" │   ├─ alias-string: select count(*) from uv\n" +
 			" │   └─ Project\n" +
-			" │       ├─ columns: [count(1):1!null->count(*):0]\n" +
+			" │       ├─ columns: [count(1):1!null->count(*)]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.COUNT(1):1!null->COUNT(1):0]\n" +
+			" │           ├─ columns: [uv.COUNT(1):1!null]\n" +
 			" │           └─ table_count(uv) as COUNT(1)\n" +
-			" │  ->(select count(*) from uv):0]\n" +
+			" │  ->(select count(*) from uv)]\n" +
 			" └─ Project\n" +
 			"     ├─ columns: [dual.:0!null]\n" +
 			"     └─ ProcessTable\n" +
@@ -1006,14 +1093,14 @@ From xy;`,
 			" │   └─ Project\n" +
 			" │       ├─ columns: [count(1) as `count(*)`]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [xy.COUNT(1) as `COUNT(1)`]\n" +
+			" │           ├─ columns: [xy.COUNT(1)]\n" +
 			" │           └─ table_count(xy) as COUNT(1)\n" +
 			" │   as `(select count(*) from xy)`, Subquery\n" +
 			" │   ├─ cacheable: true\n" +
 			" │   └─ Project\n" +
 			" │       ├─ columns: [count(1) as `count(*)`]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.COUNT(1) as `COUNT(1)`]\n" +
+			" │           ├─ columns: [uv.COUNT(1)]\n" +
 			" │           └─ table_count(uv) as COUNT(1)\n" +
 			" │   as `(select count(*) from uv)`]\n" +
 			" └─ Project\n" +
@@ -1027,14 +1114,14 @@ From xy;`,
 			" │   └─ Project\n" +
 			" │       ├─ columns: [count(1) as `count(*)`]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [xy.COUNT(1) as `COUNT(1)`]\n" +
+			" │           ├─ columns: [xy.COUNT(1)]\n" +
 			" │           └─ table_count(xy) as COUNT(1)\n" +
 			" │   as `(select count(*) from xy)`, Subquery\n" +
 			" │   ├─ cacheable: true\n" +
 			" │   └─ Project\n" +
 			" │       ├─ columns: [count(1) as `count(*)`]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.COUNT(1) as `COUNT(1)`]\n" +
+			" │           ├─ columns: [uv.COUNT(1)]\n" +
 			" │           └─ table_count(uv) as COUNT(1)\n" +
 			" │   as `(select count(*) from uv)`]\n" +
 			" └─ Project\n" +
@@ -1050,21 +1137,21 @@ From xy;`,
 			" │   ├─ cacheable: true\n" +
 			" │   ├─ alias-string: select count(*) from xy\n" +
 			" │   └─ Project\n" +
-			" │       ├─ columns: [count(1):1!null->count(*):0]\n" +
+			" │       ├─ columns: [count(1):1!null->count(*)]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [xy.COUNT(1):1!null->COUNT(1):0]\n" +
+			" │           ├─ columns: [xy.COUNT(1):1!null]\n" +
 			" │           └─ table_count(xy) as COUNT(1)\n" +
-			" │  ->(select count(*) from xy):0, Subquery\n" +
+			" │  ->(select count(*) from xy), Subquery\n" +
 			" │   ├─ cacheable: true\n" +
 			" │   ├─ alias-string: select count(*) from uv\n" +
 			" │   └─ Project\n" +
-			" │       ├─ columns: [count(1):1!null->count(*):0]\n" +
+			" │       ├─ columns: [count(1):1!null->count(*)]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.COUNT(1):1!null->COUNT(1):0]\n" +
+			" │           ├─ columns: [uv.COUNT(1):1!null]\n" +
 			" │           └─ table_count(uv) as COUNT(1)\n" +
-			" │  ->(select count(*) from uv):0, count(1):0!null->count(*):0]\n" +
+			" │  ->(select count(*) from uv), count(1):0!null->count(*)]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [ab.COUNT(1):0!null->COUNT(1):0]\n" +
+			"     ├─ columns: [ab.COUNT(1):0!null]\n" +
 			"     └─ table_count(ab) as COUNT(1)\n" +
 			"",
 		ExpectedEstimates: "Project\n" +
@@ -1073,18 +1160,18 @@ From xy;`,
 			" │   └─ Project\n" +
 			" │       ├─ columns: [count(1) as `count(*)`]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [xy.COUNT(1) as `COUNT(1)`]\n" +
+			" │           ├─ columns: [xy.COUNT(1)]\n" +
 			" │           └─ table_count(xy) as COUNT(1)\n" +
 			" │   as `(select count(*) from xy)`, Subquery\n" +
 			" │   ├─ cacheable: true\n" +
 			" │   └─ Project\n" +
 			" │       ├─ columns: [count(1) as `count(*)`]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.COUNT(1) as `COUNT(1)`]\n" +
+			" │           ├─ columns: [uv.COUNT(1)]\n" +
 			" │           └─ table_count(uv) as COUNT(1)\n" +
 			" │   as `(select count(*) from uv)`, count(1) as `count(*)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [ab.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [ab.COUNT(1)]\n" +
 			"     └─ table_count(ab) as COUNT(1)\n" +
 			"",
 		ExpectedAnalysis: "Project\n" +
@@ -1093,18 +1180,18 @@ From xy;`,
 			" │   └─ Project\n" +
 			" │       ├─ columns: [count(1) as `count(*)`]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [xy.COUNT(1) as `COUNT(1)`]\n" +
+			" │           ├─ columns: [xy.COUNT(1)]\n" +
 			" │           └─ table_count(xy) as COUNT(1)\n" +
 			" │   as `(select count(*) from xy)`, Subquery\n" +
 			" │   ├─ cacheable: true\n" +
 			" │   └─ Project\n" +
 			" │       ├─ columns: [count(1) as `count(*)`]\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [uv.COUNT(1) as `COUNT(1)`]\n" +
+			" │           ├─ columns: [uv.COUNT(1)]\n" +
 			" │           └─ table_count(uv) as COUNT(1)\n" +
 			" │   as `(select count(*) from uv)`, count(1) as `count(*)`]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [ab.COUNT(1) as `COUNT(1)`]\n" +
+			"     ├─ columns: [ab.COUNT(1)]\n" +
 			"     └─ table_count(ab) as COUNT(1)\n" +
 			"",
 	},
@@ -1121,7 +1208,7 @@ WHERE
  s_i_id=ol_i_id AND
  s_quantity < 15;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(distinct stock1.s_i_id):0!null->COUNT(DISTINCT (s_i_id)):0]\n" +
+			" ├─ columns: [count(distinct stock1.s_i_id):0!null->COUNT(DISTINCT (s_i_id))]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(DISTINCT stock1.s_i_id)\n" +
 			"     ├─ group: \n" +
@@ -1475,7 +1562,7 @@ where
 	{
 		Query: `SELECT col1->'$.key1' from (SELECT JSON_OBJECT('key1', 1, 'key2', 'abc')) as dt(col1);`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [json_extract(dt.col1, '$.key1')->col1->'$.key1':0]\n" +
+			" ├─ columns: [json_extract(dt.col1, '$.key1')->col1->'$.key1']\n" +
 			" └─ SubqueryAlias\n" +
 			"     ├─ name: dt\n" +
 			"     ├─ outerVisibility: false\n" +
@@ -1523,7 +1610,7 @@ where
 	{
 		Query: `SELECT col1->>'$.key1' from (SELECT JSON_OBJECT('key1', 1, 'key2', 'abc')) as dt(col1);`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [json_unquote(json_extract(dt.col1, '$.key1'))->col1->>'$.key1':0]\n" +
+			" ├─ columns: [json_unquote(json_extract(dt.col1, '$.key1'))->col1->>'$.key1']\n" +
 			" └─ SubqueryAlias\n" +
 			"     ├─ name: dt\n" +
 			"     ├─ outerVisibility: false\n" +
@@ -1581,7 +1668,7 @@ where
 			FROM included_parts
 			GROUP BY sub_part`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [included_parts.sub_part:1!null, sum(included_parts.quantity):0!null->total_quantity:0]\n" +
+			" ├─ columns: [included_parts.sub_part:1!null, sum(included_parts.quantity):0->total_quantity:20]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: SUM(included_parts.quantity:2!null), included_parts.sub_part:0!null\n" +
 			"     ├─ group: included_parts.sub_part:0!null\n" +
@@ -1602,7 +1689,7 @@ where
 			"                 │           ├─ Eq\n" +
 			"                 │           │   ├─ parts.part:1!null\n" +
 			"                 │           │   └─ parts_1.part:0!null\n" +
-			"                 │           ├─ Distinct\n" +
+			"                 │           ├─ Max1Row\n" +
 			"                 │           │   └─ Project\n" +
 			"                 │           │       ├─ columns: [parts_1.part:0!null]\n" +
 			"                 │           │       └─ TableAlias(parts_1)\n" +
@@ -1654,7 +1741,7 @@ where
 			"                 │       ├─ columns: [parts.part, parts.sub_part, parts.quantity]\n" +
 			"                 │       └─ InnerJoin\n" +
 			"                 │           ├─ (parts.part = parts_1.part)\n" +
-			"                 │           ├─ Distinct\n" +
+			"                 │           ├─ Max1Row\n" +
 			"                 │           │   └─ Project\n" +
 			"                 │           │       ├─ columns: [parts_1.part]\n" +
 			"                 │           │       └─ TableAlias(parts_1)\n" +
@@ -1694,7 +1781,7 @@ where
 			"                 │       ├─ columns: [parts.part, parts.sub_part, parts.quantity]\n" +
 			"                 │       └─ InnerJoin\n" +
 			"                 │           ├─ (parts.part = parts_1.part)\n" +
-			"                 │           ├─ Distinct\n" +
+			"                 │           ├─ Max1Row\n" +
 			"                 │           │   └─ Project\n" +
 			"                 │           │       ├─ columns: [parts_1.part]\n" +
 			"                 │           │       └─ TableAlias(parts_1)\n" +
@@ -2035,9 +2122,6 @@ Select * from (
 			"         └─ Project\n" +
 			"             ├─ columns: [xy.x:1!null]\n" +
 			"             └─ LookupJoin\n" +
-			"                 ├─ Eq\n" +
-			"                 │   ├─ xy.x:1!null\n" +
-			"                 │   └─ cte.s:0!null\n" +
 			"                 ├─ Distinct\n" +
 			"                 │   └─ SubqueryAlias\n" +
 			"                 │       ├─ name: cte\n" +
@@ -2112,7 +2196,6 @@ Select * from (
 			"         └─ Project\n" +
 			"             ├─ columns: [xy.x]\n" +
 			"             └─ LookupJoin\n" +
-			"                 ├─ (xy.x = cte.s)\n" +
 			"                 ├─ Distinct\n" +
 			"                 │   └─ SubqueryAlias\n" +
 			"                 │       ├─ name: cte\n" +
@@ -2175,7 +2258,6 @@ Select * from (
 			"         └─ Project\n" +
 			"             ├─ columns: [xy.x]\n" +
 			"             └─ LookupJoin\n" +
-			"                 ├─ (xy.x = cte.s)\n" +
 			"                 ├─ Distinct\n" +
 			"                 │   └─ SubqueryAlias\n" +
 			"                 │       ├─ name: cte\n" +
@@ -2245,9 +2327,6 @@ Select * from (
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [xy.x:1!null, xy.y:2]\n" +
 			" └─ LookupJoin\n" +
-			"     ├─ Eq\n" +
-			"     │   ├─ xy.x:1!null\n" +
-			"     │   └─ ab.a:0!null\n" +
 			"     ├─ OrderedDistinct\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [ab.a:0!null]\n" +
@@ -2283,7 +2362,6 @@ Select * from (
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [xy.x, xy.y]\n" +
 			" └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
-			"     ├─ (xy.x = ab.a)\n" +
 			"     ├─ OrderedDistinct\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [ab.a]\n" +
@@ -2304,7 +2382,6 @@ Select * from (
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [xy.x, xy.y]\n" +
 			" └─ LookupJoin (estimated cost=13.338 rows=4) (actual rows=4 loops=1)\n" +
-			"     ├─ (xy.x = ab.a)\n" +
 			"     ├─ OrderedDistinct\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [ab.a]\n" +
@@ -2392,7 +2469,7 @@ Select * from (
 			"     │           │           └─ Table\n" +
 			"     │           │               ├─ name: uv\n" +
 			"     │           │               └─ columns: [u]\n" +
-			"     │           │  ->(select u from uv where u = sq.p):0]\n" +
+			"     │           │  ->(select u from uv where u = sq.p)]\n" +
 			"     │           └─ TableAlias(sq)\n" +
 			"     │               └─ Table\n" +
 			"     │                   ├─ name: pq\n" +
@@ -2458,10 +2535,7 @@ Select * from (
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [mytable.s:2!null]\n" +
 			" └─ LookupJoin\n" +
-			"     ├─ Eq\n" +
-			"     │   ├─ mytable.i:1!null\n" +
-			"     │   └─ othertable.i2:0!null\n" +
-			"     ├─ Distinct\n" +
+			"     ├─ Max1Row\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [othertable.i2:1!null]\n" +
 			"     │       └─ IndexedTableAccess(othertable)\n" +
@@ -2484,8 +2558,7 @@ Select * from (
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [mytable.s]\n" +
 			" └─ LookupJoin (estimated cost=3.305 rows=1)\n" +
-			"     ├─ (mytable.i = othertable.i2)\n" +
-			"     ├─ Distinct\n" +
+			"     ├─ Max1Row\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [othertable.i2]\n" +
 			"     │       └─ IndexedTableAccess(othertable)\n" +
@@ -2498,8 +2571,7 @@ Select * from (
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [mytable.s]\n" +
 			" └─ LookupJoin (estimated cost=3.305 rows=1) (actual rows=1 loops=1)\n" +
-			"     ├─ (mytable.i = othertable.i2)\n" +
-			"     ├─ Distinct\n" +
+			"     ├─ Max1Row\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [othertable.i2]\n" +
 			"     │       └─ IndexedTableAccess(othertable)\n" +
@@ -2557,57 +2629,51 @@ Select * from (
 	},
 	{
 		Query: `select /*+ JOIN_ORDER(rs, xy) */ * from rs left join xy on y = s order by 1, 3`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [rs.r:0!null, rs.s:1, xy.x:2!null, xy.y:3]\n" +
-			" └─ Sort(rs.r:0!null ASC nullsFirst, xy.x:2!null ASC nullsFirst)\n" +
-			"     └─ LeftOuterMergeJoin\n" +
-			"         ├─ cmp: Eq\n" +
-			"         │   ├─ rs.s:1\n" +
-			"         │   └─ xy.y:3\n" +
-			"         ├─ IndexedTableAccess(rs)\n" +
-			"         │   ├─ index: [rs.s]\n" +
-			"         │   ├─ static: [{[NULL, ∞)}]\n" +
-			"         │   ├─ colSet: (1,2)\n" +
-			"         │   ├─ tableId: 1\n" +
-			"         │   └─ Table\n" +
-			"         │       ├─ name: rs\n" +
-			"         │       └─ columns: [r s]\n" +
-			"         └─ IndexedTableAccess(xy)\n" +
-			"             ├─ index: [xy.y]\n" +
-			"             ├─ static: [{[NULL, ∞)}]\n" +
-			"             ├─ colSet: (3,4)\n" +
-			"             ├─ tableId: 2\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: xy\n" +
-			"                 └─ columns: [x y]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [rs.r, rs.s, xy.x, xy.y]\n" +
-			" └─ Sort(rs.r ASC, xy.x ASC)\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=2032.530 rows=1250)\n" +
-			"         ├─ cmp: (rs.s = xy.y)\n" +
-			"         ├─ IndexedTableAccess(rs)\n" +
-			"         │   ├─ index: [rs.s]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [r s]\n" +
-			"         └─ IndexedTableAccess(xy)\n" +
-			"             ├─ index: [xy.y]\n" +
-			"             ├─ filters: [{[NULL, ∞)}]\n" +
+		ExpectedPlan: "Sort(rs.r:0!null ASC nullsFirst, xy.x:2 ASC nullsFirst)\n" +
+			" └─ LeftOuterMergeJoin\n" +
+			"     ├─ cmp: Eq\n" +
+			"     │   ├─ rs.s:1\n" +
+			"     │   └─ xy.y:3\n" +
+			"     ├─ IndexedTableAccess(rs)\n" +
+			"     │   ├─ index: [rs.s]\n" +
+			"     │   ├─ static: [{[NULL, ∞)}]\n" +
+			"     │   ├─ colSet: (1,2)\n" +
+			"     │   ├─ tableId: 1\n" +
+			"     │   └─ Table\n" +
+			"     │       ├─ name: rs\n" +
+			"     │       └─ columns: [r s]\n" +
+			"     └─ IndexedTableAccess(xy)\n" +
+			"         ├─ index: [xy.y]\n" +
+			"         ├─ static: [{[NULL, ∞)}]\n" +
+			"         ├─ colSet: (3,4)\n" +
+			"         ├─ tableId: 2\n" +
+			"         └─ Table\n" +
+			"             ├─ name: xy\n" +
 			"             └─ columns: [x y]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [rs.r, rs.s, xy.x, xy.y]\n" +
-			" └─ Sort(rs.r ASC, xy.x ASC)\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=2032.530 rows=1250) (actual rows=5 loops=1)\n" +
-			"         ├─ cmp: (rs.s = xy.y)\n" +
-			"         ├─ IndexedTableAccess(rs)\n" +
-			"         │   ├─ index: [rs.s]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [r s]\n" +
-			"         └─ IndexedTableAccess(xy)\n" +
-			"             ├─ index: [xy.y]\n" +
-			"             ├─ filters: [{[NULL, ∞)}]\n" +
-			"             └─ columns: [x y]\n" +
+		ExpectedEstimates: "Sort(rs.r ASC, xy.x ASC)\n" +
+			" └─ LeftOuterMergeJoin (estimated cost=2032.530 rows=1250)\n" +
+			"     ├─ cmp: (rs.s = xy.y)\n" +
+			"     ├─ IndexedTableAccess(rs)\n" +
+			"     │   ├─ index: [rs.s]\n" +
+			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
+			"     │   └─ columns: [r s]\n" +
+			"     └─ IndexedTableAccess(xy)\n" +
+			"         ├─ index: [xy.y]\n" +
+			"         ├─ filters: [{[NULL, ∞)}]\n" +
+			"         └─ columns: [x y]\n" +
+			"",
+		ExpectedAnalysis: "Sort(rs.r ASC, xy.x ASC)\n" +
+			" └─ LeftOuterMergeJoin (estimated cost=2032.530 rows=1250) (actual rows=5 loops=1)\n" +
+			"     ├─ cmp: (rs.s = xy.y)\n" +
+			"     ├─ IndexedTableAccess(rs)\n" +
+			"     │   ├─ index: [rs.s]\n" +
+			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
+			"     │   └─ columns: [r s]\n" +
+			"     └─ IndexedTableAccess(xy)\n" +
+			"         ├─ index: [xy.y]\n" +
+			"         ├─ filters: [{[NULL, ∞)}]\n" +
+			"         └─ columns: [x y]\n" +
 			"",
 	},
 	{
@@ -3291,11 +3357,11 @@ Select * from (
 			" │       └─ Filter\n" +
 			" │           ├─ AND\n" +
 			" │           │   ├─ Eq\n" +
-			" │           │   │   ├─ xy.y:1\n" +
-			" │           │   │   └─ 1 (int)\n" +
+			" │           │   │   ├─ uv.u:5!null\n" +
+			" │           │   │   └─ xy.x:0!null\n" +
 			" │           │   └─ Eq\n" +
-			" │           │       ├─ uv.u:5!null\n" +
-			" │           │       └─ xy.x:0!null\n" +
+			" │           │       ├─ xy.y:1\n" +
+			" │           │       └─ 1 (int)\n" +
 			" │           └─ IndexedTableAccess(uv)\n" +
 			" │               ├─ index: [uv.u]\n" +
 			" │               ├─ keys: [xy.x:0!null]\n" +
@@ -3304,7 +3370,7 @@ Select * from (
 			" │               └─ Table\n" +
 			" │                   ├─ name: uv\n" +
 			" │                   └─ columns: [u]\n" +
-			" │  ->is_one:0]\n" +
+			" │  ->is_one:8]\n" +
 			" └─ Project\n" +
 			"     ├─ columns: [xy.x:2!null, xy.y:3, uv.u:0!null, uv.v:1, Subquery\n" +
 			"     │   ├─ cacheable: false\n" +
@@ -3314,11 +3380,11 @@ Select * from (
 			"     │       └─ Filter\n" +
 			"     │           ├─ AND\n" +
 			"     │           │   ├─ Eq\n" +
-			"     │           │   │   ├─ xy.y:3\n" +
-			"     │           │   │   └─ 1 (int)\n" +
+			"     │           │   │   ├─ uv.u:4!null\n" +
+			"     │           │   │   └─ xy.x:2!null\n" +
 			"     │           │   └─ Eq\n" +
-			"     │           │       ├─ uv.u:4!null\n" +
-			"     │           │       └─ xy.x:2!null\n" +
+			"     │           │       ├─ xy.y:3\n" +
+			"     │           │       └─ 1 (int)\n" +
 			"     │           └─ IndexedTableAccess(uv)\n" +
 			"     │               ├─ index: [uv.u]\n" +
 			"     │               ├─ keys: [xy.x:2!null]\n" +
@@ -3327,7 +3393,7 @@ Select * from (
 			"     │               └─ Table\n" +
 			"     │                   ├─ name: uv\n" +
 			"     │                   └─ columns: [u]\n" +
-			"     │  ->is_one:0]\n" +
+			"     │  ->is_one:8]\n" +
 			"     └─ Sort(xy.y:3 ASC nullsFirst)\n" +
 			"         └─ LookupJoin\n" +
 			"             ├─ ProcessTable\n" +
@@ -3349,7 +3415,7 @@ Select * from (
 			" │   └─ Project\n" +
 			" │       ├─ columns: [1]\n" +
 			" │       └─ Filter\n" +
-			" │           ├─ ((xy.y = 1) AND (uv.u = xy.x))\n" +
+			" │           ├─ ((uv.u = xy.x) AND (xy.y = 1))\n" +
 			" │           └─ IndexedTableAccess(uv)\n" +
 			" │               ├─ index: [uv.u]\n" +
 			" │               ├─ columns: [u]\n" +
@@ -3361,7 +3427,7 @@ Select * from (
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [1]\n" +
 			"     │       └─ Filter\n" +
-			"     │           ├─ ((xy.y = 1) AND (uv.u = xy.x))\n" +
+			"     │           ├─ ((uv.u = xy.x) AND (xy.y = 1))\n" +
 			"     │           └─ IndexedTableAccess(uv)\n" +
 			"     │               ├─ index: [uv.u]\n" +
 			"     │               ├─ columns: [u]\n" +
@@ -3381,7 +3447,7 @@ Select * from (
 			" │   └─ Project\n" +
 			" │       ├─ columns: [1]\n" +
 			" │       └─ Filter\n" +
-			" │           ├─ ((xy.y = 1) AND (uv.u = xy.x))\n" +
+			" │           ├─ ((uv.u = xy.x) AND (xy.y = 1))\n" +
 			" │           └─ IndexedTableAccess(uv)\n" +
 			" │               ├─ index: [uv.u]\n" +
 			" │               ├─ columns: [u]\n" +
@@ -3393,7 +3459,7 @@ Select * from (
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [1]\n" +
 			"     │       └─ Filter\n" +
-			"     │           ├─ ((xy.y = 1) AND (uv.u = xy.x))\n" +
+			"     │           ├─ ((uv.u = xy.x) AND (xy.y = 1))\n" +
 			"     │           └─ IndexedTableAccess(uv)\n" +
 			"     │               ├─ index: [uv.u]\n" +
 			"     │               ├─ columns: [u]\n" +
@@ -3433,7 +3499,7 @@ Select * from (
 			"         │               ├─ columns: []\n" +
 			"         │               ├─ colSet: ()\n" +
 			"         │               └─ tableId: 0\n" +
-			"         │  ->is_one:0]\n" +
+			"         │  ->is_one:6]\n" +
 			"         └─ Project\n" +
 			"             ├─ columns: [xy.x:2!null, xy.y:3, uv.u:0!null, uv.v:1, Subquery\n" +
 			"             │   ├─ cacheable: false\n" +
@@ -3449,7 +3515,7 @@ Select * from (
 			"             │               ├─ columns: []\n" +
 			"             │               ├─ colSet: ()\n" +
 			"             │               └─ tableId: 0\n" +
-			"             │  ->is_one:0]\n" +
+			"             │  ->is_one:6]\n" +
 			"             └─ LookupJoin\n" +
 			"                 ├─ Table\n" +
 			"                 │   ├─ name: uv\n" +
@@ -3553,7 +3619,7 @@ Select * from (
 			" │               ├─ columns: []\n" +
 			" │               ├─ colSet: ()\n" +
 			" │               └─ tableId: 0\n" +
-			" │  ->is_one:0]\n" +
+			" │  ->is_one:6]\n" +
 			" └─ Project\n" +
 			"     ├─ columns: [xy.x:2!null, xy.y:3, uv.u:0!null, uv.v:1, Subquery\n" +
 			"     │   ├─ cacheable: false\n" +
@@ -3569,7 +3635,7 @@ Select * from (
 			"     │               ├─ columns: []\n" +
 			"     │               ├─ colSet: ()\n" +
 			"     │               └─ tableId: 0\n" +
-			"     │  ->is_one:0]\n" +
+			"     │  ->is_one:6]\n" +
 			"     └─ LookupJoin\n" +
 			"         ├─ ProcessTable\n" +
 			"         │   └─ Table\n" +
@@ -3754,7 +3820,7 @@ Select * from (
 			"     └─ RecursiveCTE\n" +
 			"         └─ Union distinct\n" +
 			"             ├─ Project\n" +
-			"             │   ├─ columns: [bus_routes.origin:0!null->dst:0]\n" +
+			"             │   ├─ columns: [bus_routes.origin:0!null->dst:3]\n" +
 			"             │   └─ IndexedTableAccess(bus_routes)\n" +
 			"             │       ├─ index: [bus_routes.origin,bus_routes.dst]\n" +
 			"             │       ├─ static: [{[New York, New York], [NULL, ∞)}]\n" +
@@ -3997,8 +4063,8 @@ Select * from (
 	{
 		Query: `select i+0.0/(lag(i) over (order by s)) from mytable order by 1;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [(mytable.i:1!null + (0.0 (decimal(2,1)) / lag(mytable.i, 1) over ( order by mytable.s asc):0))->i+0.0/(lag(i) over (order by s)):0]\n" +
-			" └─ Sort((mytable.i:1!null + (0.0 (decimal(2,1)) / lag(mytable.i, 1) over ( order by mytable.s asc):0))->i+0.0/(lag(i) over (order by s)):0 ASC nullsFirst)\n" +
+			" ├─ columns: [(mytable.i:1!null + (0.0 (decimal(2,1)) / lag(mytable.i, 1) over ( order by mytable.s asc):0))->i+0.0/(lag(i) over (order by s))]\n" +
+			" └─ Sort((mytable.i:1!null + (0.0 (decimal(2,1)) / lag(mytable.i, 1) over ( order by mytable.s asc):0))->i+0.0/(lag(i) over (order by s)) ASC nullsFirst)\n" +
 			"     └─ Window\n" +
 			"         ├─ lag(mytable.i, 1) over ( order by mytable.s ASC)\n" +
 			"         ├─ mytable.i:0!null\n" +
@@ -4027,8 +4093,8 @@ Select * from (
 	{
 		Query: `select f64/f32, f32/(lag(i) over (order by f64)) from floattable order by 1,2;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [(floattable.f64:1!null / floattable.f32:2!null)->f64/f32:0, (floattable.f32:2!null / lag(floattable.i, 1) over ( order by floattable.f64 asc):0)->f32/(lag(i) over (order by f64)):0]\n" +
-			" └─ Sort((floattable.f64:1!null / floattable.f32:2!null)->f64/f32:0 ASC nullsFirst, (floattable.f32:2!null / lag(floattable.i, 1) over ( order by floattable.f64 asc):0)->f32/(lag(i) over (order by f64)):0 ASC nullsFirst)\n" +
+			" ├─ columns: [(floattable.f64:1!null / floattable.f32:2!null)->f64/f32, (floattable.f32:2!null / lag(floattable.i, 1) over ( order by floattable.f64 asc):0)->f32/(lag(i) over (order by f64))]\n" +
+			" └─ Sort((floattable.f64:1!null / floattable.f32:2!null)->f64/f32 ASC nullsFirst, (floattable.f32:2!null / lag(floattable.i, 1) over ( order by floattable.f64 asc):0)->f32/(lag(i) over (order by f64)) ASC nullsFirst)\n" +
 			"     └─ Window\n" +
 			"         ├─ lag(floattable.i, 1) over ( order by floattable.f64 ASC)\n" +
 			"         ├─ floattable.f64:2!null\n" +
@@ -4448,9 +4514,6 @@ Select * from (
 			" │       └─ Project\n" +
 			" │           ├─ columns: [ab.a:4!null]\n" +
 			" │           └─ LookupJoin\n" +
-			" │               ├─ Eq\n" +
-			" │               │   ├─ ab.a:4!null\n" +
-			" │               │   └─ uv.u:3!null\n" +
 			" │               ├─ OrderedDistinct\n" +
 			" │               │   └─ Project\n" +
 			" │               │       ├─ columns: [uv.u:3!null]\n" +
@@ -4467,7 +4530,7 @@ Select * from (
 			" │                   └─ Table\n" +
 			" │                       ├─ name: ab\n" +
 			" │                       └─ columns: [a b]\n" +
-			" │  ->s:0]\n" +
+			" │  ->s:7]\n" +
 			" └─ Project\n" +
 			"     ├─ columns: [xy.x:0!null, xy.y:1, InSubquery\n" +
 			"     │   ├─ left: 1 (tinyint)\n" +
@@ -4477,9 +4540,6 @@ Select * from (
 			"     │       └─ Project\n" +
 			"     │           ├─ columns: [ab.a:3!null]\n" +
 			"     │           └─ LookupJoin\n" +
-			"     │               ├─ Eq\n" +
-			"     │               │   ├─ ab.a:3!null\n" +
-			"     │               │   └─ uv.u:2!null\n" +
 			"     │               ├─ OrderedDistinct\n" +
 			"     │               │   └─ Project\n" +
 			"     │               │       ├─ columns: [uv.u:2!null]\n" +
@@ -4496,7 +4556,7 @@ Select * from (
 			"     │                   └─ Table\n" +
 			"     │                       ├─ name: ab\n" +
 			"     │                       └─ columns: [a b]\n" +
-			"     │  ->s:0]\n" +
+			"     │  ->s:7]\n" +
 			"     └─ ProcessTable\n" +
 			"         └─ Table\n" +
 			"             ├─ name: xy\n" +
@@ -4510,7 +4570,6 @@ Select * from (
 			" │       └─ Project\n" +
 			" │           ├─ columns: [ab.a]\n" +
 			" │           └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
-			" │               ├─ (ab.a = uv.u)\n" +
 			" │               ├─ OrderedDistinct\n" +
 			" │               │   └─ Project\n" +
 			" │               │       ├─ columns: [uv.u]\n" +
@@ -4529,7 +4588,6 @@ Select * from (
 			"     │       └─ Project\n" +
 			"     │           ├─ columns: [ab.a]\n" +
 			"     │           └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
-			"     │               ├─ (ab.a = uv.u)\n" +
 			"     │               ├─ OrderedDistinct\n" +
 			"     │               │   └─ Project\n" +
 			"     │               │       ├─ columns: [uv.u]\n" +
@@ -4551,7 +4609,6 @@ Select * from (
 			" │       └─ Project\n" +
 			" │           ├─ columns: [ab.a]\n" +
 			" │           └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
-			" │               ├─ (ab.a = uv.u)\n" +
 			" │               ├─ OrderedDistinct\n" +
 			" │               │   └─ Project\n" +
 			" │               │       ├─ columns: [uv.u]\n" +
@@ -4570,7 +4627,6 @@ Select * from (
 			"     │       └─ Project\n" +
 			"     │           ├─ columns: [ab.a]\n" +
 			"     │           └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
-			"     │               ├─ (ab.a = uv.u)\n" +
 			"     │               ├─ OrderedDistinct\n" +
 			"     │               │   └─ Project\n" +
 			"     │               │       ├─ columns: [uv.u]\n" +
@@ -4877,7 +4933,7 @@ Select * from (
 	{
 		Query: `select count(*) cnt from ab where exists (select * from xy where x = a) group by a`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->cnt:0]\n" +
+			" ├─ columns: [count(1):0!null->cnt:6]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(1 (bigint))\n" +
 			"     ├─ group: ab.a:0!null\n" +
@@ -4938,9 +4994,9 @@ Select * from (
 			"     │   ├─ colSet: (12,13)\n" +
 			"     │   ├─ tableId: 3\n" +
 			"     │   └─ Project\n" +
-			"     │       ├─ columns: [count(1):0!null->u:0, 123 (tinyint)->v:11]\n" +
+			"     │       ├─ columns: [count(1):0!null->u:10, 123 (tinyint)->v:11]\n" +
 			"     │       └─ Project\n" +
-			"     │           ├─ columns: [emptytable.COUNT(1):0!null->COUNT(1):0]\n" +
+			"     │           ├─ columns: [emptytable.COUNT(1):0!null]\n" +
 			"     │           └─ table_count(emptytable) as COUNT(1)\n" +
 			"     └─ HashLookup\n" +
 			"         ├─ left-key: TUPLE(uv.u:0!null)\n" +
@@ -4964,7 +5020,7 @@ Select * from (
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [count(1) as u, 123 as v]\n" +
 			"     │       └─ Project\n" +
-			"     │           ├─ columns: [emptytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     │           ├─ columns: [emptytable.COUNT(1)]\n" +
 			"     │           └─ table_count(emptytable) as COUNT(1)\n" +
 			"     └─ HashLookup\n" +
 			"         ├─ left-key: (uv.u)\n" +
@@ -4987,7 +5043,7 @@ Select * from (
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [count(1) as u, 123 as v]\n" +
 			"     │       └─ Project\n" +
-			"     │           ├─ columns: [emptytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     │           ├─ columns: [emptytable.COUNT(1)]\n" +
 			"     │           └─ table_count(emptytable) as COUNT(1)\n" +
 			"     └─ HashLookup\n" +
 			"         ├─ left-key: (uv.u)\n" +
@@ -5013,7 +5069,7 @@ Select * from (
 			"     │   ├─ colSet: (12,13)\n" +
 			"     │   ├─ tableId: 3\n" +
 			"     │   └─ Project\n" +
-			"     │       ├─ columns: [count(1):0!null->u:0, 123 (tinyint)->v:11]\n" +
+			"     │       ├─ columns: [count(1):0!null->u:10, 123 (tinyint)->v:11]\n" +
 			"     │       └─ GroupBy\n" +
 			"     │           ├─ select: COUNT(1 (bigint))\n" +
 			"     │           ├─ group: \n" +
@@ -5086,9 +5142,9 @@ Select * from (
 			"     │       ├─ cacheable: true\n" +
 			"     │       ├─ alias-string: select count(*) u, 123 v from emptytable\n" +
 			"     │       └─ Project\n" +
-			"     │           ├─ columns: [count(1):6!null->u:0, 123 (tinyint)->v:11]\n" +
+			"     │           ├─ columns: [count(1):6!null->u:10, 123 (tinyint)->v:11]\n" +
 			"     │           └─ Project\n" +
-			"     │               ├─ columns: [emptytable.COUNT(1):6!null->COUNT(1):0]\n" +
+			"     │               ├─ columns: [emptytable.COUNT(1):6!null]\n" +
 			"     │               └─ table_count(emptytable) as COUNT(1)\n" +
 			"     └─ ProcessTable\n" +
 			"         └─ Table\n" +
@@ -5105,7 +5161,7 @@ Select * from (
 			"     │       └─ Project\n" +
 			"     │           ├─ columns: [count(1) as u, 123 as v]\n" +
 			"     │           └─ Project\n" +
-			"     │               ├─ columns: [emptytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     │               ├─ columns: [emptytable.COUNT(1)]\n" +
 			"     │               └─ table_count(emptytable) as COUNT(1)\n" +
 			"     └─ Table\n" +
 			"         └─ name: one_pk\n" +
@@ -5120,7 +5176,7 @@ Select * from (
 			"     │       └─ Project\n" +
 			"     │           ├─ columns: [count(1) as u, 123 as v]\n" +
 			"     │           └─ Project\n" +
-			"     │               ├─ columns: [emptytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     │               ├─ columns: [emptytable.COUNT(1)]\n" +
 			"     │               └─ table_count(emptytable) as COUNT(1)\n" +
 			"     └─ Table\n" +
 			"         └─ name: one_pk\n" +
@@ -5137,7 +5193,7 @@ Select * from (
 			"     │       ├─ cacheable: true\n" +
 			"     │       ├─ alias-string: select count(*) u, 123 v from mytable where false\n" +
 			"     │       └─ Project\n" +
-			"     │           ├─ columns: [count(1):6!null->u:0, 123 (tinyint)->v:11]\n" +
+			"     │           ├─ columns: [count(1):6!null->u:10, 123 (tinyint)->v:11]\n" +
 			"     │           └─ GroupBy\n" +
 			"     │               ├─ select: COUNT(1 (bigint))\n" +
 			"     │               ├─ group: \n" +
@@ -5194,9 +5250,9 @@ Select * from (
 			"     │       ├─ colSet: (8,9)\n" +
 			"     │       ├─ tableId: 3\n" +
 			"     │       └─ Project\n" +
-			"     │           ├─ columns: [count(1):0!null->u:0, 123 (tinyint)->v:7]\n" +
+			"     │           ├─ columns: [count(1):0!null->u:6, 123 (tinyint)->v:7]\n" +
 			"     │           └─ Project\n" +
-			"     │               ├─ columns: [emptytable.COUNT(1):0!null->COUNT(1):0]\n" +
+			"     │               ├─ columns: [emptytable.COUNT(1):0!null]\n" +
 			"     │               └─ table_count(emptytable) as COUNT(1)\n" +
 			"     └─ HashLookup\n" +
 			"         ├─ left-key: TUPLE()\n" +
@@ -5218,7 +5274,7 @@ Select * from (
 			"     │       └─ Project\n" +
 			"     │           ├─ columns: [count(1) as u, 123 as v]\n" +
 			"     │           └─ Project\n" +
-			"     │               ├─ columns: [emptytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     │               ├─ columns: [emptytable.COUNT(1)]\n" +
 			"     │               └─ table_count(emptytable) as COUNT(1)\n" +
 			"     └─ HashLookup\n" +
 			"         ├─ left-key: ()\n" +
@@ -5238,7 +5294,7 @@ Select * from (
 			"     │       └─ Project\n" +
 			"     │           ├─ columns: [count(1) as u, 123 as v]\n" +
 			"     │           └─ Project\n" +
-			"     │               ├─ columns: [emptytable.COUNT(1) as `COUNT(1)`]\n" +
+			"     │               ├─ columns: [emptytable.COUNT(1)]\n" +
 			"     │               └─ table_count(emptytable) as COUNT(1)\n" +
 			"     └─ HashLookup\n" +
 			"         ├─ left-key: ()\n" +
@@ -5250,7 +5306,7 @@ Select * from (
 	{
 		Query: `SELECT count(*), (SELECT i FROM mytable WHERE i = 1 group by i);`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->count(*):0, Subquery\n" +
+			" ├─ columns: [count(1):0!null->count(*), Subquery\n" +
 			" │   ├─ cacheable: true\n" +
 			" │   ├─ alias-string: select i from mytable where i = 1 group by i\n" +
 			" │   └─ GroupBy\n" +
@@ -5264,7 +5320,7 @@ Select * from (
 			" │           └─ Table\n" +
 			" │               ├─ name: mytable\n" +
 			" │               └─ columns: [i]\n" +
-			" │  ->(SELECT i FROM mytable WHERE i = 1 group by i):0]\n" +
+			" │  ->(SELECT i FROM mytable WHERE i = 1 group by i)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(1 (bigint))\n" +
 			"     ├─ group: \n" +
@@ -5439,42 +5495,44 @@ inner join xy on a = x;`,
 			" │   ├─ colSet: (7-10)\n" +
 			" │   ├─ tableId: 4\n" +
 			" │   └─ Project\n" +
-			" │       ├─ columns: [ab.a:0!null, ab.b:1, uv.u:2!null, uv.v:3]\n" +
-			" │       └─ HashJoin\n" +
-			" │           ├─ Eq\n" +
-			" │           │   ├─ uv.u:2!null\n" +
-			" │           │   └─ pq.p:4!null\n" +
-			" │           ├─ LeftOuterMergeJoin\n" +
-			" │           │   ├─ cmp: Eq\n" +
-			" │           │   │   ├─ ab.a:0!null\n" +
-			" │           │   │   └─ uv.u:2!null\n" +
-			" │           │   ├─ IndexedTableAccess(ab)\n" +
-			" │           │   │   ├─ index: [ab.a]\n" +
-			" │           │   │   ├─ static: [{[NULL, ∞)}]\n" +
-			" │           │   │   ├─ colSet: (1,2)\n" +
-			" │           │   │   ├─ tableId: 1\n" +
-			" │           │   │   └─ Table\n" +
-			" │           │   │       ├─ name: ab\n" +
-			" │           │   │       └─ columns: [a b]\n" +
-			" │           │   └─ IndexedTableAccess(uv)\n" +
-			" │           │       ├─ index: [uv.u]\n" +
-			" │           │       ├─ static: [{[NULL, ∞)}]\n" +
-			" │           │       ├─ colSet: (3,4)\n" +
-			" │           │       ├─ tableId: 2\n" +
-			" │           │       └─ Table\n" +
-			" │           │           ├─ name: uv\n" +
-			" │           │           └─ columns: [u v]\n" +
-			" │           └─ HashLookup\n" +
-			" │               ├─ left-key: TUPLE(uv.u:2!null)\n" +
-			" │               ├─ right-key: TUPLE(pq.p:0!null)\n" +
-			" │               └─ Distinct\n" +
-			" │                   └─ Project\n" +
-			" │                       ├─ columns: [pq.p:0!null]\n" +
-			" │                       └─ Table\n" +
-			" │                           ├─ name: pq\n" +
-			" │                           ├─ columns: [p q]\n" +
-			" │                           ├─ colSet: (5,6)\n" +
-			" │                           └─ tableId: 3\n" +
+			" │       ├─ columns: [ab.a:0!null, ab.b:1, uv.u:2, uv.v:3]\n" +
+			" │       └─ Project\n" +
+			" │           ├─ columns: [ab.a:0!null, ab.b:1, uv.u:2!null, uv.v:3]\n" +
+			" │           └─ HashJoin\n" +
+			" │               ├─ Eq\n" +
+			" │               │   ├─ uv.u:2\n" +
+			" │               │   └─ pq.p:4!null\n" +
+			" │               ├─ LeftOuterMergeJoin\n" +
+			" │               │   ├─ cmp: Eq\n" +
+			" │               │   │   ├─ ab.a:0!null\n" +
+			" │               │   │   └─ uv.u:2!null\n" +
+			" │               │   ├─ IndexedTableAccess(ab)\n" +
+			" │               │   │   ├─ index: [ab.a]\n" +
+			" │               │   │   ├─ static: [{[NULL, ∞)}]\n" +
+			" │               │   │   ├─ colSet: (1,2)\n" +
+			" │               │   │   ├─ tableId: 1\n" +
+			" │               │   │   └─ Table\n" +
+			" │               │   │       ├─ name: ab\n" +
+			" │               │   │       └─ columns: [a b]\n" +
+			" │               │   └─ IndexedTableAccess(uv)\n" +
+			" │               │       ├─ index: [uv.u]\n" +
+			" │               │       ├─ static: [{[NULL, ∞)}]\n" +
+			" │               │       ├─ colSet: (3,4)\n" +
+			" │               │       ├─ tableId: 2\n" +
+			" │               │       └─ Table\n" +
+			" │               │           ├─ name: uv\n" +
+			" │               │           └─ columns: [u v]\n" +
+			" │               └─ HashLookup\n" +
+			" │                   ├─ left-key: TUPLE(uv.u:2)\n" +
+			" │                   ├─ right-key: TUPLE(pq.p:0!null)\n" +
+			" │                   └─ Distinct\n" +
+			" │                       └─ Project\n" +
+			" │                           ├─ columns: [pq.p:0!null]\n" +
+			" │                           └─ Table\n" +
+			" │                               ├─ name: pq\n" +
+			" │                               ├─ columns: [p q]\n" +
+			" │                               ├─ colSet: (5,6)\n" +
+			" │                               └─ tableId: 3\n" +
 			" └─ IndexedTableAccess(xy)\n" +
 			"     ├─ index: [xy.x]\n" +
 			"     ├─ keys: [alias2.a:0!null]\n" +
@@ -5494,25 +5552,27 @@ inner join xy on a = x;`,
 			" │   ├─ tableId: 4\n" +
 			" │   └─ Project\n" +
 			" │       ├─ columns: [ab.a, ab.b, uv.u, uv.v]\n" +
-			" │       └─ HashJoin (estimated cost=1032.000 rows=1000)\n" +
-			" │           ├─ (uv.u = pq.p)\n" +
-			" │           ├─ LeftOuterMergeJoin (estimated cost=1024.040 rows=1000)\n" +
-			" │           │   ├─ cmp: (ab.a = uv.u)\n" +
-			" │           │   ├─ IndexedTableAccess(ab)\n" +
-			" │           │   │   ├─ index: [ab.a]\n" +
-			" │           │   │   └─ filters: [{[NULL, ∞)}]\n" +
-			" │           │   └─ IndexedTableAccess(uv)\n" +
-			" │           │       ├─ index: [uv.u]\n" +
-			" │           │       └─ filters: [{[NULL, ∞)}]\n" +
-			" │           └─ HashLookup\n" +
-			" │               ├─ left-key: (uv.u)\n" +
-			" │               ├─ right-key: (pq.p)\n" +
-			" │               └─ Distinct\n" +
-			" │                   └─ Project\n" +
-			" │                       ├─ columns: [pq.p]\n" +
-			" │                       └─ Table\n" +
-			" │                           ├─ name: pq\n" +
-			" │                           └─ columns: [p q]\n" +
+			" │       └─ Project\n" +
+			" │           ├─ columns: [ab.a, ab.b, uv.u, uv.v]\n" +
+			" │           └─ HashJoin (estimated cost=1032.000 rows=1000)\n" +
+			" │               ├─ (uv.u = pq.p)\n" +
+			" │               ├─ LeftOuterMergeJoin (estimated cost=1024.040 rows=1000)\n" +
+			" │               │   ├─ cmp: (ab.a = uv.u)\n" +
+			" │               │   ├─ IndexedTableAccess(ab)\n" +
+			" │               │   │   ├─ index: [ab.a]\n" +
+			" │               │   │   └─ filters: [{[NULL, ∞)}]\n" +
+			" │               │   └─ IndexedTableAccess(uv)\n" +
+			" │               │       ├─ index: [uv.u]\n" +
+			" │               │       └─ filters: [{[NULL, ∞)}]\n" +
+			" │               └─ HashLookup\n" +
+			" │                   ├─ left-key: (uv.u)\n" +
+			" │                   ├─ right-key: (pq.p)\n" +
+			" │                   └─ Distinct\n" +
+			" │                       └─ Project\n" +
+			" │                           ├─ columns: [pq.p]\n" +
+			" │                           └─ Table\n" +
+			" │                               ├─ name: pq\n" +
+			" │                               └─ columns: [p q]\n" +
 			" └─ IndexedTableAccess(xy)\n" +
 			"     ├─ index: [xy.x]\n" +
 			"     ├─ columns: [x y]\n" +
@@ -5528,25 +5588,27 @@ inner join xy on a = x;`,
 			" │   ├─ tableId: 4\n" +
 			" │   └─ Project\n" +
 			" │       ├─ columns: [ab.a, ab.b, uv.u, uv.v]\n" +
-			" │       └─ HashJoin (estimated cost=1032.000 rows=1000) (actual rows=4 loops=1)\n" +
-			" │           ├─ (uv.u = pq.p)\n" +
-			" │           ├─ LeftOuterMergeJoin (estimated cost=1024.040 rows=1000) (actual rows=4 loops=1)\n" +
-			" │           │   ├─ cmp: (ab.a = uv.u)\n" +
-			" │           │   ├─ IndexedTableAccess(ab)\n" +
-			" │           │   │   ├─ index: [ab.a]\n" +
-			" │           │   │   └─ filters: [{[NULL, ∞)}]\n" +
-			" │           │   └─ IndexedTableAccess(uv)\n" +
-			" │           │       ├─ index: [uv.u]\n" +
-			" │           │       └─ filters: [{[NULL, ∞)}]\n" +
-			" │           └─ HashLookup\n" +
-			" │               ├─ left-key: (uv.u)\n" +
-			" │               ├─ right-key: (pq.p)\n" +
-			" │               └─ Distinct\n" +
-			" │                   └─ Project\n" +
-			" │                       ├─ columns: [pq.p]\n" +
-			" │                       └─ Table\n" +
-			" │                           ├─ name: pq\n" +
-			" │                           └─ columns: [p q]\n" +
+			" │       └─ Project\n" +
+			" │           ├─ columns: [ab.a, ab.b, uv.u, uv.v]\n" +
+			" │           └─ HashJoin (estimated cost=1032.000 rows=1000) (actual rows=4 loops=1)\n" +
+			" │               ├─ (uv.u = pq.p)\n" +
+			" │               ├─ LeftOuterMergeJoin (estimated cost=1024.040 rows=1000) (actual rows=4 loops=1)\n" +
+			" │               │   ├─ cmp: (ab.a = uv.u)\n" +
+			" │               │   ├─ IndexedTableAccess(ab)\n" +
+			" │               │   │   ├─ index: [ab.a]\n" +
+			" │               │   │   └─ filters: [{[NULL, ∞)}]\n" +
+			" │               │   └─ IndexedTableAccess(uv)\n" +
+			" │               │       ├─ index: [uv.u]\n" +
+			" │               │       └─ filters: [{[NULL, ∞)}]\n" +
+			" │               └─ HashLookup\n" +
+			" │                   ├─ left-key: (uv.u)\n" +
+			" │                   ├─ right-key: (pq.p)\n" +
+			" │                   └─ Distinct\n" +
+			" │                       └─ Project\n" +
+			" │                           ├─ columns: [pq.p]\n" +
+			" │                           └─ Table\n" +
+			" │                               ├─ name: pq\n" +
+			" │                               └─ columns: [p q]\n" +
 			" └─ IndexedTableAccess(xy)\n" +
 			"     ├─ index: [xy.x]\n" +
 			"     ├─ columns: [x y]\n" +
@@ -5565,9 +5627,6 @@ where exists
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [ab.a:1!null, ab.b:2]\n" +
 			" └─ LookupJoin\n" +
-			"     ├─ Eq\n" +
-			"     │   ├─ ab.a:1!null\n" +
-			"     │   └─ uv.u:0!null\n" +
 			"     ├─ OrderedDistinct\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [uv.u:0!null]\n" +
@@ -5603,7 +5662,6 @@ where exists
 		ExpectedEstimates: "Project\n" +
 			" ├─ columns: [ab.a, ab.b]\n" +
 			" └─ LookupJoin (estimated cost=13.338 rows=4)\n" +
-			"     ├─ (ab.a = uv.u)\n" +
 			"     ├─ OrderedDistinct\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [uv.u]\n" +
@@ -5624,7 +5682,6 @@ where exists
 		ExpectedAnalysis: "Project\n" +
 			" ├─ columns: [ab.a, ab.b]\n" +
 			" └─ LookupJoin (estimated cost=13.338 rows=4) (actual rows=4 loops=1)\n" +
-			"     ├─ (ab.a = uv.u)\n" +
 			"     ├─ OrderedDistinct\n" +
 			"     │   └─ Project\n" +
 			"     │       ├─ columns: [uv.u]\n" +
@@ -5782,7 +5839,7 @@ inner join uv on a = u
 full join pq on a = p
 `,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [ab.a:2!null, ab.b:3, uv.u:0!null, uv.v:1, pq.p:4!null, pq.q:5]\n" +
+			" ├─ columns: [ab.a:2, ab.b:3, uv.u:0, uv.v:1, pq.p:4, pq.q:5]\n" +
 			" └─ FullOuterJoin\n" +
 			"     ├─ Eq\n" +
 			"     │   ├─ ab.a:2!null\n" +
@@ -5958,158 +6015,152 @@ inner join pq on true
 	left join pq on alias1.a = p
 	where exists (select * from uv where a = u)
 	`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [alias1.a:0!null, alias1.b:1, pq.p:2!null, pq.q:3]\n" +
-			" └─ LeftOuterHashJoin\n" +
-			"     ├─ Eq\n" +
-			"     │   ├─ alias1.a:0!null\n" +
-			"     │   └─ pq.p:2!null\n" +
-			"     ├─ Project\n" +
-			"     │   ├─ columns: [alias1.a:0!null, alias1.b:1]\n" +
-			"     │   └─ HashJoin\n" +
-			"     │       ├─ Eq\n" +
-			"     │       │   ├─ alias1.a:0!null\n" +
-			"     │       │   └─ uv.u:2!null\n" +
-			"     │       ├─ SubqueryAlias\n" +
-			"     │       │   ├─ name: alias1\n" +
-			"     │       │   ├─ outerVisibility: false\n" +
-			"     │       │   ├─ isLateral: false\n" +
-			"     │       │   ├─ cacheable: true\n" +
-			"     │       │   ├─ colSet: (5,6)\n" +
-			"     │       │   ├─ tableId: 3\n" +
-			"     │       │   └─ Project\n" +
-			"     │       │       ├─ columns: [ab.a:0!null, ab.b:1]\n" +
-			"     │       │       └─ Filter\n" +
-			"     │       │           ├─ xy.x:2!null IS NULL\n" +
-			"     │       │           └─ LeftOuterMergeJoin\n" +
-			"     │       │               ├─ cmp: Eq\n" +
-			"     │       │               │   ├─ ab.a:0!null\n" +
-			"     │       │               │   └─ xy.x:2!null\n" +
-			"     │       │               ├─ IndexedTableAccess(ab)\n" +
-			"     │       │               │   ├─ index: [ab.a]\n" +
-			"     │       │               │   ├─ static: [{[NULL, ∞)}]\n" +
-			"     │       │               │   ├─ colSet: (1,2)\n" +
-			"     │       │               │   ├─ tableId: 1\n" +
-			"     │       │               │   └─ Table\n" +
-			"     │       │               │       ├─ name: ab\n" +
-			"     │       │               │       └─ columns: [a b]\n" +
-			"     │       │               └─ Project\n" +
-			"     │       │                   ├─ columns: [xy.x:0!null]\n" +
-			"     │       │                   └─ IndexedTableAccess(xy)\n" +
-			"     │       │                       ├─ index: [xy.x]\n" +
-			"     │       │                       ├─ static: [{[NULL, ∞)}]\n" +
-			"     │       │                       ├─ colSet: (3,4)\n" +
-			"     │       │                       ├─ tableId: 2\n" +
-			"     │       │                       └─ Table\n" +
-			"     │       │                           ├─ name: xy\n" +
-			"     │       │                           └─ columns: [x y]\n" +
-			"     │       └─ HashLookup\n" +
-			"     │           ├─ left-key: TUPLE(alias1.a:0!null)\n" +
-			"     │           ├─ right-key: TUPLE(uv.u:0!null)\n" +
-			"     │           └─ Distinct\n" +
-			"     │               └─ Project\n" +
-			"     │                   ├─ columns: [uv.u:0!null]\n" +
-			"     │                   └─ ProcessTable\n" +
-			"     │                       └─ Table\n" +
-			"     │                           ├─ name: uv\n" +
-			"     │                           └─ columns: [u v]\n" +
-			"     └─ HashLookup\n" +
-			"         ├─ left-key: TUPLE(alias1.a:0!null)\n" +
-			"         ├─ right-key: TUPLE(pq.p:0!null)\n" +
-			"         └─ ProcessTable\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: pq\n" +
-			"                 └─ columns: [p q]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [alias1.a, alias1.b, pq.p, pq.q]\n" +
-			" └─ LeftOuterHashJoin (estimated cost=114.000 rows=100)\n" +
-			"     ├─ (alias1.a = pq.p)\n" +
-			"     ├─ Project\n" +
-			"     │   ├─ columns: [alias1.a, alias1.b]\n" +
-			"     │   └─ HashJoin (estimated cost=114.000 rows=100)\n" +
-			"     │       ├─ (alias1.a = uv.u)\n" +
-			"     │       ├─ SubqueryAlias\n" +
-			"     │       │   ├─ name: alias1\n" +
-			"     │       │   ├─ outerVisibility: false\n" +
-			"     │       │   ├─ isLateral: false\n" +
-			"     │       │   ├─ cacheable: true\n" +
-			"     │       │   ├─ colSet: (5,6)\n" +
-			"     │       │   ├─ tableId: 3\n" +
-			"     │       │   └─ Project\n" +
-			"     │       │       ├─ columns: [ab.a, ab.b]\n" +
-			"     │       │       └─ Filter\n" +
-			"     │       │           ├─ xy.x IS NULL\n" +
-			"     │       │           └─ LeftOuterMergeJoin (estimated cost=2030.000 rows=1000)\n" +
-			"     │       │               ├─ cmp: (ab.a = xy.x)\n" +
-			"     │       │               ├─ IndexedTableAccess(ab)\n" +
-			"     │       │               │   ├─ index: [ab.a]\n" +
-			"     │       │               │   └─ filters: [{[NULL, ∞)}]\n" +
-			"     │       │               └─ Project\n" +
-			"     │       │                   ├─ columns: [xy.x]\n" +
-			"     │       │                   └─ IndexedTableAccess(xy)\n" +
-			"     │       │                       ├─ index: [xy.x]\n" +
-			"     │       │                       ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │       │                       └─ columns: [x y]\n" +
-			"     │       └─ HashLookup\n" +
-			"     │           ├─ left-key: (alias1.a)\n" +
-			"     │           ├─ right-key: (uv.u)\n" +
-			"     │           └─ Distinct\n" +
-			"     │               └─ Project\n" +
-			"     │                   ├─ columns: [uv.u]\n" +
-			"     │                   └─ Table\n" +
-			"     │                       ├─ name: uv\n" +
-			"     │                       └─ columns: [u v]\n" +
-			"     └─ HashLookup\n" +
-			"         ├─ left-key: (alias1.a)\n" +
-			"         ├─ right-key: (pq.p)\n" +
+		ExpectedPlan: "LeftOuterHashJoin\n" +
+			" ├─ Eq\n" +
+			" │   ├─ alias1.a:0!null\n" +
+			" │   └─ pq.p:2!null\n" +
+			" ├─ Project\n" +
+			" │   ├─ columns: [alias1.a:0!null, alias1.b:1]\n" +
+			" │   └─ HashJoin\n" +
+			" │       ├─ Eq\n" +
+			" │       │   ├─ alias1.a:0!null\n" +
+			" │       │   └─ uv.u:2!null\n" +
+			" │       ├─ SubqueryAlias\n" +
+			" │       │   ├─ name: alias1\n" +
+			" │       │   ├─ outerVisibility: false\n" +
+			" │       │   ├─ isLateral: false\n" +
+			" │       │   ├─ cacheable: true\n" +
+			" │       │   ├─ colSet: (5,6)\n" +
+			" │       │   ├─ tableId: 3\n" +
+			" │       │   └─ Project\n" +
+			" │       │       ├─ columns: [ab.a:0!null, ab.b:1]\n" +
+			" │       │       └─ Filter\n" +
+			" │       │           ├─ xy.x:2!null IS NULL\n" +
+			" │       │           └─ LeftOuterMergeJoin\n" +
+			" │       │               ├─ cmp: Eq\n" +
+			" │       │               │   ├─ ab.a:0!null\n" +
+			" │       │               │   └─ xy.x:2!null\n" +
+			" │       │               ├─ IndexedTableAccess(ab)\n" +
+			" │       │               │   ├─ index: [ab.a]\n" +
+			" │       │               │   ├─ static: [{[NULL, ∞)}]\n" +
+			" │       │               │   ├─ colSet: (1,2)\n" +
+			" │       │               │   ├─ tableId: 1\n" +
+			" │       │               │   └─ Table\n" +
+			" │       │               │       ├─ name: ab\n" +
+			" │       │               │       └─ columns: [a b]\n" +
+			" │       │               └─ Project\n" +
+			" │       │                   ├─ columns: [xy.x:0!null]\n" +
+			" │       │                   └─ IndexedTableAccess(xy)\n" +
+			" │       │                       ├─ index: [xy.x]\n" +
+			" │       │                       ├─ static: [{[NULL, ∞)}]\n" +
+			" │       │                       ├─ colSet: (3,4)\n" +
+			" │       │                       ├─ tableId: 2\n" +
+			" │       │                       └─ Table\n" +
+			" │       │                           ├─ name: xy\n" +
+			" │       │                           └─ columns: [x y]\n" +
+			" │       └─ HashLookup\n" +
+			" │           ├─ left-key: TUPLE(alias1.a:0!null)\n" +
+			" │           ├─ right-key: TUPLE(uv.u:0!null)\n" +
+			" │           └─ Distinct\n" +
+			" │               └─ Project\n" +
+			" │                   ├─ columns: [uv.u:0!null]\n" +
+			" │                   └─ ProcessTable\n" +
+			" │                       └─ Table\n" +
+			" │                           ├─ name: uv\n" +
+			" │                           └─ columns: [u v]\n" +
+			" └─ HashLookup\n" +
+			"     ├─ left-key: TUPLE(alias1.a:0!null)\n" +
+			"     ├─ right-key: TUPLE(pq.p:0!null)\n" +
+			"     └─ ProcessTable\n" +
 			"         └─ Table\n" +
-			"             └─ name: pq\n" +
+			"             ├─ name: pq\n" +
+			"             └─ columns: [p q]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [alias1.a, alias1.b, pq.p, pq.q]\n" +
-			" └─ LeftOuterHashJoin (estimated cost=114.000 rows=100) (actual rows=0 loops=1)\n" +
-			"     ├─ (alias1.a = pq.p)\n" +
-			"     ├─ Project\n" +
-			"     │   ├─ columns: [alias1.a, alias1.b]\n" +
-			"     │   └─ HashJoin (estimated cost=114.000 rows=100) (actual rows=0 loops=1)\n" +
-			"     │       ├─ (alias1.a = uv.u)\n" +
-			"     │       ├─ SubqueryAlias\n" +
-			"     │       │   ├─ name: alias1\n" +
-			"     │       │   ├─ outerVisibility: false\n" +
-			"     │       │   ├─ isLateral: false\n" +
-			"     │       │   ├─ cacheable: true\n" +
-			"     │       │   ├─ colSet: (5,6)\n" +
-			"     │       │   ├─ tableId: 3\n" +
-			"     │       │   └─ Project\n" +
-			"     │       │       ├─ columns: [ab.a, ab.b]\n" +
-			"     │       │       └─ Filter\n" +
-			"     │       │           ├─ xy.x IS NULL\n" +
-			"     │       │           └─ LeftOuterMergeJoin (estimated cost=2030.000 rows=1000) (actual rows=4 loops=1)\n" +
-			"     │       │               ├─ cmp: (ab.a = xy.x)\n" +
-			"     │       │               ├─ IndexedTableAccess(ab)\n" +
-			"     │       │               │   ├─ index: [ab.a]\n" +
-			"     │       │               │   └─ filters: [{[NULL, ∞)}]\n" +
-			"     │       │               └─ Project\n" +
-			"     │       │                   ├─ columns: [xy.x]\n" +
-			"     │       │                   └─ IndexedTableAccess(xy)\n" +
-			"     │       │                       ├─ index: [xy.x]\n" +
-			"     │       │                       ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │       │                       └─ columns: [x y]\n" +
-			"     │       └─ HashLookup\n" +
-			"     │           ├─ left-key: (alias1.a)\n" +
-			"     │           ├─ right-key: (uv.u)\n" +
-			"     │           └─ Distinct\n" +
-			"     │               └─ Project\n" +
-			"     │                   ├─ columns: [uv.u]\n" +
-			"     │                   └─ Table\n" +
-			"     │                       ├─ name: uv\n" +
-			"     │                       └─ columns: [u v]\n" +
-			"     └─ HashLookup\n" +
-			"         ├─ left-key: (alias1.a)\n" +
-			"         ├─ right-key: (pq.p)\n" +
-			"         └─ Table\n" +
-			"             └─ name: pq\n" +
+		ExpectedEstimates: "LeftOuterHashJoin (estimated cost=114.000 rows=100)\n" +
+			" ├─ (alias1.a = pq.p)\n" +
+			" ├─ Project\n" +
+			" │   ├─ columns: [alias1.a, alias1.b]\n" +
+			" │   └─ HashJoin (estimated cost=114.000 rows=100)\n" +
+			" │       ├─ (alias1.a = uv.u)\n" +
+			" │       ├─ SubqueryAlias\n" +
+			" │       │   ├─ name: alias1\n" +
+			" │       │   ├─ outerVisibility: false\n" +
+			" │       │   ├─ isLateral: false\n" +
+			" │       │   ├─ cacheable: true\n" +
+			" │       │   ├─ colSet: (5,6)\n" +
+			" │       │   ├─ tableId: 3\n" +
+			" │       │   └─ Project\n" +
+			" │       │       ├─ columns: [ab.a, ab.b]\n" +
+			" │       │       └─ Filter\n" +
+			" │       │           ├─ xy.x IS NULL\n" +
+			" │       │           └─ LeftOuterMergeJoin (estimated cost=2030.000 rows=1000)\n" +
+			" │       │               ├─ cmp: (ab.a = xy.x)\n" +
+			" │       │               ├─ IndexedTableAccess(ab)\n" +
+			" │       │               │   ├─ index: [ab.a]\n" +
+			" │       │               │   └─ filters: [{[NULL, ∞)}]\n" +
+			" │       │               └─ Project\n" +
+			" │       │                   ├─ columns: [xy.x]\n" +
+			" │       │                   └─ IndexedTableAccess(xy)\n" +
+			" │       │                       ├─ index: [xy.x]\n" +
+			" │       │                       ├─ filters: [{[NULL, ∞)}]\n" +
+			" │       │                       └─ columns: [x y]\n" +
+			" │       └─ HashLookup\n" +
+			" │           ├─ left-key: (alias1.a)\n" +
+			" │           ├─ right-key: (uv.u)\n" +
+			" │           └─ Distinct\n" +
+			" │               └─ Project\n" +
+			" │                   ├─ columns: [uv.u]\n" +
+			" │                   └─ Table\n" +
+			" │                       ├─ name: uv\n" +
+			" │                       └─ columns: [u v]\n" +
+			" └─ HashLookup\n" +
+			"     ├─ left-key: (alias1.a)\n" +
+			"     ├─ right-key: (pq.p)\n" +
+			"     └─ Table\n" +
+			"         └─ name: pq\n" +
+			"",
+		ExpectedAnalysis: "LeftOuterHashJoin (estimated cost=114.000 rows=100) (actual rows=0 loops=1)\n" +
+			" ├─ (alias1.a = pq.p)\n" +
+			" ├─ Project\n" +
+			" │   ├─ columns: [alias1.a, alias1.b]\n" +
+			" │   └─ HashJoin (estimated cost=114.000 rows=100) (actual rows=0 loops=1)\n" +
+			" │       ├─ (alias1.a = uv.u)\n" +
+			" │       ├─ SubqueryAlias\n" +
+			" │       │   ├─ name: alias1\n" +
+			" │       │   ├─ outerVisibility: false\n" +
+			" │       │   ├─ isLateral: false\n" +
+			" │       │   ├─ cacheable: true\n" +
+			" │       │   ├─ colSet: (5,6)\n" +
+			" │       │   ├─ tableId: 3\n" +
+			" │       │   └─ Project\n" +
+			" │       │       ├─ columns: [ab.a, ab.b]\n" +
+			" │       │       └─ Filter\n" +
+			" │       │           ├─ xy.x IS NULL\n" +
+			" │       │           └─ LeftOuterMergeJoin (estimated cost=2030.000 rows=1000) (actual rows=4 loops=1)\n" +
+			" │       │               ├─ cmp: (ab.a = xy.x)\n" +
+			" │       │               ├─ IndexedTableAccess(ab)\n" +
+			" │       │               │   ├─ index: [ab.a]\n" +
+			" │       │               │   └─ filters: [{[NULL, ∞)}]\n" +
+			" │       │               └─ Project\n" +
+			" │       │                   ├─ columns: [xy.x]\n" +
+			" │       │                   └─ IndexedTableAccess(xy)\n" +
+			" │       │                       ├─ index: [xy.x]\n" +
+			" │       │                       ├─ filters: [{[NULL, ∞)}]\n" +
+			" │       │                       └─ columns: [x y]\n" +
+			" │       └─ HashLookup\n" +
+			" │           ├─ left-key: (alias1.a)\n" +
+			" │           ├─ right-key: (uv.u)\n" +
+			" │           └─ Distinct\n" +
+			" │               └─ Project\n" +
+			" │                   ├─ columns: [uv.u]\n" +
+			" │                   └─ Table\n" +
+			" │                       ├─ name: uv\n" +
+			" │                       └─ columns: [u v]\n" +
+			" └─ HashLookup\n" +
+			"     ├─ left-key: (alias1.a)\n" +
+			"     ├─ right-key: (pq.p)\n" +
+			"     └─ Table\n" +
+			"         └─ name: pq\n" +
 			"",
 	},
 	{
@@ -6228,7 +6279,7 @@ inner join pq on true
 	{
 		Query: `select i from mytable full join othertable on mytable.i = othertable.i2`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [mytable.i:0!null]\n" +
+			" ├─ columns: [mytable.i:0]\n" +
 			" └─ FullOuterJoin\n" +
 			"     ├─ Eq\n" +
 			"     │   ├─ mytable.i:0!null\n" +
@@ -6269,7 +6320,7 @@ inner join pq on true
 		Query: `SELECT mytable.i FROM mytable INNER JOIN othertable ON (mytable.i = othertable.i2) LEFT JOIN othertable T4 ON (mytable.i = T4.i2) ORDER BY othertable.i2, T4.s2`,
 		ExpectedPlan: "Project\n" +
 			" ├─ columns: [mytable.i:0!null]\n" +
-			" └─ Sort(othertable.i2:1!null ASC nullsFirst, t4.s2:2!null ASC nullsFirst)\n" +
+			" └─ Sort(othertable.i2:1!null ASC nullsFirst, t4.s2:2 ASC nullsFirst)\n" +
 			"     └─ LeftOuterJoin\n" +
 			"         ├─ Eq\n" +
 			"         │   ├─ mytable.i:0!null\n" +
@@ -6410,7 +6461,7 @@ inner join pq on true
 	{
 		Query: `SELECT pk1 AS one, pk2 AS two FROM two_pk ORDER BY pk1, pk2`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [two_pk.pk1:0!null->one:0, two_pk.pk2:1!null->two:0]\n" +
+			" ├─ columns: [two_pk.pk1:0!null->one:8, two_pk.pk2:1!null->two:9]\n" +
 			" └─ IndexedTableAccess(two_pk)\n" +
 			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
 			"     ├─ static: [{[NULL, ∞), [NULL, ∞)}]\n" +
@@ -6438,9 +6489,9 @@ inner join pq on true
 	{
 		Query: `SELECT pk1 AS one, pk2 AS two FROM two_pk ORDER BY one, two`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [two_pk.pk1:0!null->one:0, two_pk.pk2:1!null->two:0]\n" +
+			" ├─ columns: [two_pk.pk1:0!null->one:8, two_pk.pk2:1!null->two:9]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [two_pk.pk1:0!null, two_pk.pk2:1!null, two_pk.c1:2!null, two_pk.c2:3!null, two_pk.c3:4!null, two_pk.c4:5!null, two_pk.c5:6!null, two_pk.pk1:0!null->one:0, two_pk.pk2:1!null->two:0]\n" +
+			"     ├─ columns: [two_pk.pk1:0!null, two_pk.pk2:1!null, two_pk.c1:2!null, two_pk.c2:3!null, two_pk.c3:4!null, two_pk.c4:5!null, two_pk.c5:6!null, two_pk.pk1:0!null->one:8, two_pk.pk2:1!null->two:9]\n" +
 			"     └─ IndexedTableAccess(two_pk)\n" +
 			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
 			"         ├─ static: [{[NULL, ∞), [NULL, ∞)}]\n" +
@@ -6530,7 +6581,7 @@ inner join pq on true
 	{
 		Query: `SELECT SUM(i) OVER (PARTITION BY s ORDER BY i) AS total FROM mytable`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [sum(mytable.i) over ( partition by mytable.s order by mytable.i asc):0!null->total:0]\n" +
+			" ├─ columns: [sum(mytable.i) over ( partition by mytable.s order by mytable.i asc):0->total:4]\n" +
 			" └─ Window\n" +
 			"     ├─ SUM\n" +
 			"     │   ├─ over ( partition by mytable.s order by mytable.i ASC)\n" +
@@ -6559,8 +6610,8 @@ inner join pq on true
 		Query: `select row_number() over (order by i desc), mytable.i as i2
 				from mytable join othertable on i = i2 order by 1`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [row_number() over ( order by mytable.i desc):0!null->row_number() over (order by i desc):0, mytable.i:1!null->i2:0]\n" +
-			" └─ Sort(row_number() over ( order by mytable.i desc):0!null->row_number() over (order by i desc):0 ASC nullsFirst)\n" +
+			" ├─ columns: [row_number() over ( order by mytable.i desc):0!null->row_number() over (order by i desc), mytable.i:1!null->i2:7]\n" +
+			" └─ Sort(row_number() over ( order by mytable.i desc):0!null->row_number() over (order by i desc) ASC nullsFirst)\n" +
 			"     └─ Window\n" +
 			"         ├─ row_number() over ( order by mytable.i DESC)\n" +
 			"         ├─ mytable.i:0!null\n" +
@@ -6717,8 +6768,8 @@ inner join pq on true
 				where mytable.i = 2
 				order by 1`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [row_number() over ( order by mytable.i desc):0!null->row_number() over (order by i desc):0, mytable.i:1!null->i2:0]\n" +
-			" └─ Sort(row_number() over ( order by mytable.i desc):0!null->row_number() over (order by i desc):0 ASC nullsFirst)\n" +
+			" ├─ columns: [row_number() over ( order by mytable.i desc):0!null->row_number() over (order by i desc), mytable.i:1!null->i2:7]\n" +
+			" └─ Sort(row_number() over ( order by mytable.i desc):0!null->row_number() over (order by i desc) ASC nullsFirst)\n" +
 			"     └─ Window\n" +
 			"         ├─ row_number() over ( order by mytable.i DESC)\n" +
 			"         ├─ mytable.i:0!null\n" +
@@ -7719,7 +7770,7 @@ inner join pq on true
 	{
 		Query: `SELECT sub.i, sub.i2, sub.s2, ot.i2, ot.s2 FROM othertable ot LEFT JOIN (SELECT i, i2, s2 FROM mytable INNER JOIN othertable ON i = i2 WHERE CONVERT(s2, signed) <> 0) sub ON sub.i = ot.i2 WHERE ot.i2 > 0`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [sub.i:2!null, sub.i2:3!null, sub.s2:4!null, ot.i2:1!null, ot.s2:0!null]\n" +
+			" ├─ columns: [sub.i:2, sub.i2:3, sub.s2:4, ot.i2:1!null, ot.s2:0!null]\n" +
 			" └─ LeftOuterJoin\n" +
 			"     ├─ Eq\n" +
 			"     │   ├─ sub.i:2!null\n" +
@@ -8057,7 +8108,7 @@ inner join pq on true
 			" └─ Project\n" +
 			"     ├─ columns: [i:0!null, s:1!null]\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [(sub.i:0!null + 10 (tinyint))->sub.i + 10:0, ot.s2:3!null]\n" +
+			"         ├─ columns: [(sub.i:0!null + 10 (tinyint))->sub.i + 10, ot.s2:3!null]\n" +
 			"         └─ HashJoin\n" +
 			"             ├─ Eq\n" +
 			"             │   ├─ sub.i:0!null\n" +
@@ -8825,7 +8876,7 @@ inner join pq on true
 	{
 		Query: `SELECT s2, i2, i FROM mytable LEFT JOIN (SELECT * FROM othertable) othertable ON i2 = i`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [othertable.s2:1!null, othertable.i2:2!null, mytable.i:0!null]\n" +
+			" ├─ columns: [othertable.s2:1, othertable.i2:2, mytable.i:0!null]\n" +
 			" └─ LeftOuterMergeJoin\n" +
 			"     ├─ cmp: Eq\n" +
 			"     │   ├─ mytable.i:0!null\n" +
@@ -8879,60 +8930,54 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT s2, i2, i FROM (SELECT * FROM mytable) mytable RIGHT JOIN (SELECT * FROM othertable) othertable ON i2 = i`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [othertable.s2:0!null, othertable.i2:1!null, mytable.i:2!null]\n" +
-			" └─ LeftOuterMergeJoin\n" +
-			"     ├─ cmp: Eq\n" +
-			"     │   ├─ othertable.i2:1!null\n" +
-			"     │   └─ mytable.i:2!null\n" +
-			"     ├─ TableAlias(othertable)\n" +
-			"     │   └─ IndexedTableAccess(othertable)\n" +
-			"     │       ├─ index: [othertable.i2]\n" +
-			"     │       ├─ static: [{[NULL, ∞)}]\n" +
-			"     │       ├─ colSet: (7,8)\n" +
-			"     │       ├─ tableId: 3\n" +
-			"     │       └─ Table\n" +
-			"     │           ├─ name: othertable\n" +
-			"     │           └─ columns: [s2 i2]\n" +
-			"     └─ TableAlias(mytable)\n" +
-			"         └─ IndexedTableAccess(mytable)\n" +
-			"             ├─ index: [mytable.i]\n" +
-			"             ├─ static: [{[NULL, ∞)}]\n" +
-			"             ├─ colSet: (3)\n" +
-			"             ├─ tableId: 1\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: mytable\n" +
-			"                 └─ columns: [i]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [othertable.s2, othertable.i2, mytable.i]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=6.090 rows=3)\n" +
-			"     ├─ cmp: (othertable.i2 = mytable.i)\n" +
-			"     ├─ TableAlias(othertable)\n" +
-			"     │   └─ IndexedTableAccess(othertable)\n" +
-			"     │       ├─ index: [othertable.i2]\n" +
-			"     │       ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │       └─ columns: [s2 i2]\n" +
-			"     └─ TableAlias(mytable)\n" +
-			"         └─ IndexedTableAccess(mytable)\n" +
-			"             ├─ index: [mytable.i]\n" +
-			"             ├─ filters: [{[NULL, ∞)}]\n" +
+		ExpectedPlan: "LeftOuterMergeJoin\n" +
+			" ├─ cmp: Eq\n" +
+			" │   ├─ othertable.i2:1!null\n" +
+			" │   └─ mytable.i:2!null\n" +
+			" ├─ TableAlias(othertable)\n" +
+			" │   └─ IndexedTableAccess(othertable)\n" +
+			" │       ├─ index: [othertable.i2]\n" +
+			" │       ├─ static: [{[NULL, ∞)}]\n" +
+			" │       ├─ colSet: (7,8)\n" +
+			" │       ├─ tableId: 3\n" +
+			" │       └─ Table\n" +
+			" │           ├─ name: othertable\n" +
+			" │           └─ columns: [s2 i2]\n" +
+			" └─ TableAlias(mytable)\n" +
+			"     └─ IndexedTableAccess(mytable)\n" +
+			"         ├─ index: [mytable.i]\n" +
+			"         ├─ static: [{[NULL, ∞)}]\n" +
+			"         ├─ colSet: (3)\n" +
+			"         ├─ tableId: 1\n" +
+			"         └─ Table\n" +
+			"             ├─ name: mytable\n" +
 			"             └─ columns: [i]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [othertable.s2, othertable.i2, mytable.i]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=6.090 rows=3) (actual rows=3 loops=1)\n" +
-			"     ├─ cmp: (othertable.i2 = mytable.i)\n" +
-			"     ├─ TableAlias(othertable)\n" +
-			"     │   └─ IndexedTableAccess(othertable)\n" +
-			"     │       ├─ index: [othertable.i2]\n" +
-			"     │       ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │       └─ columns: [s2 i2]\n" +
-			"     └─ TableAlias(mytable)\n" +
-			"         └─ IndexedTableAccess(mytable)\n" +
-			"             ├─ index: [mytable.i]\n" +
-			"             ├─ filters: [{[NULL, ∞)}]\n" +
-			"             └─ columns: [i]\n" +
+		ExpectedEstimates: "LeftOuterMergeJoin (estimated cost=6.090 rows=3)\n" +
+			" ├─ cmp: (othertable.i2 = mytable.i)\n" +
+			" ├─ TableAlias(othertable)\n" +
+			" │   └─ IndexedTableAccess(othertable)\n" +
+			" │       ├─ index: [othertable.i2]\n" +
+			" │       ├─ filters: [{[NULL, ∞)}]\n" +
+			" │       └─ columns: [s2 i2]\n" +
+			" └─ TableAlias(mytable)\n" +
+			"     └─ IndexedTableAccess(mytable)\n" +
+			"         ├─ index: [mytable.i]\n" +
+			"         ├─ filters: [{[NULL, ∞)}]\n" +
+			"         └─ columns: [i]\n" +
+			"",
+		ExpectedAnalysis: "LeftOuterMergeJoin (estimated cost=6.090 rows=3) (actual rows=3 loops=1)\n" +
+			" ├─ cmp: (othertable.i2 = mytable.i)\n" +
+			" ├─ TableAlias(othertable)\n" +
+			" │   └─ IndexedTableAccess(othertable)\n" +
+			" │       ├─ index: [othertable.i2]\n" +
+			" │       ├─ filters: [{[NULL, ∞)}]\n" +
+			" │       └─ columns: [s2 i2]\n" +
+			" └─ TableAlias(mytable)\n" +
+			"     └─ IndexedTableAccess(mytable)\n" +
+			"         ├─ index: [mytable.i]\n" +
+			"         ├─ filters: [{[NULL, ∞)}]\n" +
+			"         └─ columns: [i]\n" +
 			"",
 	},
 	{
@@ -11074,57 +11119,51 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT s2, i2, i FROM mytable RIGHT JOIN (SELECT * FROM othertable) othertable ON i2 = i`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [othertable.s2:0!null, othertable.i2:1!null, mytable.i:2!null]\n" +
-			" └─ LeftOuterMergeJoin\n" +
-			"     ├─ cmp: Eq\n" +
-			"     │   ├─ othertable.i2:1!null\n" +
-			"     │   └─ mytable.i:2!null\n" +
-			"     ├─ TableAlias(othertable)\n" +
-			"     │   └─ IndexedTableAccess(othertable)\n" +
-			"     │       ├─ index: [othertable.i2]\n" +
-			"     │       ├─ static: [{[NULL, ∞)}]\n" +
-			"     │       ├─ colSet: (5,6)\n" +
-			"     │       ├─ tableId: 2\n" +
-			"     │       └─ Table\n" +
-			"     │           ├─ name: othertable\n" +
-			"     │           └─ columns: [s2 i2]\n" +
-			"     └─ IndexedTableAccess(mytable)\n" +
-			"         ├─ index: [mytable.i]\n" +
-			"         ├─ static: [{[NULL, ∞)}]\n" +
-			"         ├─ colSet: (1)\n" +
-			"         ├─ tableId: 1\n" +
-			"         └─ Table\n" +
-			"             ├─ name: mytable\n" +
-			"             └─ columns: [i]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [othertable.s2, othertable.i2, mytable.i]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=6.090 rows=3)\n" +
-			"     ├─ cmp: (othertable.i2 = mytable.i)\n" +
-			"     ├─ TableAlias(othertable)\n" +
-			"     │   └─ IndexedTableAccess(othertable)\n" +
-			"     │       ├─ index: [othertable.i2]\n" +
-			"     │       ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │       └─ columns: [s2 i2]\n" +
-			"     └─ IndexedTableAccess(mytable)\n" +
-			"         ├─ index: [mytable.i]\n" +
-			"         ├─ filters: [{[NULL, ∞)}]\n" +
+		ExpectedPlan: "LeftOuterMergeJoin\n" +
+			" ├─ cmp: Eq\n" +
+			" │   ├─ othertable.i2:1!null\n" +
+			" │   └─ mytable.i:2!null\n" +
+			" ├─ TableAlias(othertable)\n" +
+			" │   └─ IndexedTableAccess(othertable)\n" +
+			" │       ├─ index: [othertable.i2]\n" +
+			" │       ├─ static: [{[NULL, ∞)}]\n" +
+			" │       ├─ colSet: (5,6)\n" +
+			" │       ├─ tableId: 2\n" +
+			" │       └─ Table\n" +
+			" │           ├─ name: othertable\n" +
+			" │           └─ columns: [s2 i2]\n" +
+			" └─ IndexedTableAccess(mytable)\n" +
+			"     ├─ index: [mytable.i]\n" +
+			"     ├─ static: [{[NULL, ∞)}]\n" +
+			"     ├─ colSet: (1)\n" +
+			"     ├─ tableId: 1\n" +
+			"     └─ Table\n" +
+			"         ├─ name: mytable\n" +
 			"         └─ columns: [i]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [othertable.s2, othertable.i2, mytable.i]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=6.090 rows=3) (actual rows=3 loops=1)\n" +
-			"     ├─ cmp: (othertable.i2 = mytable.i)\n" +
-			"     ├─ TableAlias(othertable)\n" +
-			"     │   └─ IndexedTableAccess(othertable)\n" +
-			"     │       ├─ index: [othertable.i2]\n" +
-			"     │       ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │       └─ columns: [s2 i2]\n" +
-			"     └─ IndexedTableAccess(mytable)\n" +
-			"         ├─ index: [mytable.i]\n" +
-			"         ├─ filters: [{[NULL, ∞)}]\n" +
-			"         └─ columns: [i]\n" +
+		ExpectedEstimates: "LeftOuterMergeJoin (estimated cost=6.090 rows=3)\n" +
+			" ├─ cmp: (othertable.i2 = mytable.i)\n" +
+			" ├─ TableAlias(othertable)\n" +
+			" │   └─ IndexedTableAccess(othertable)\n" +
+			" │       ├─ index: [othertable.i2]\n" +
+			" │       ├─ filters: [{[NULL, ∞)}]\n" +
+			" │       └─ columns: [s2 i2]\n" +
+			" └─ IndexedTableAccess(mytable)\n" +
+			"     ├─ index: [mytable.i]\n" +
+			"     ├─ filters: [{[NULL, ∞)}]\n" +
+			"     └─ columns: [i]\n" +
+			"",
+		ExpectedAnalysis: "LeftOuterMergeJoin (estimated cost=6.090 rows=3) (actual rows=3 loops=1)\n" +
+			" ├─ cmp: (othertable.i2 = mytable.i)\n" +
+			" ├─ TableAlias(othertable)\n" +
+			" │   └─ IndexedTableAccess(othertable)\n" +
+			" │       ├─ index: [othertable.i2]\n" +
+			" │       ├─ filters: [{[NULL, ∞)}]\n" +
+			" │       └─ columns: [s2 i2]\n" +
+			" └─ IndexedTableAccess(mytable)\n" +
+			"     ├─ index: [mytable.i]\n" +
+			"     ├─ filters: [{[NULL, ∞)}]\n" +
+			"     └─ columns: [i]\n" +
 			"",
 	},
 	{
@@ -11278,41 +11317,138 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT mytable.i, mytable.s FROM mytable WHERE mytable.i = (SELECT i2 FROM othertable LIMIT 1)`,
-		ExpectedPlan: "SemiJoin\n" +
-			" ├─ Eq\n" +
-			" │   ├─ mytable.i:0!null\n" +
-			" │   └─ othertable.i2:2!null\n" +
-			" ├─ ProcessTable\n" +
-			" │   └─ Table\n" +
-			" │       ├─ name: mytable\n" +
-			" │       └─ columns: [i s]\n" +
-			" └─ Limit(1)\n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [othertable.i2:1!null]\n" +
-			"         └─ ProcessTable\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: othertable\n" +
-			"                 └─ columns: [s2 i2]\n" +
-			"",
-		ExpectedEstimates: "SemiJoin (estimated cost=7.545 rows=3)\n" +
-			" ├─ (mytable.i = othertable.i2)\n" +
-			" ├─ Table\n" +
-			" │   └─ name: mytable\n" +
-			" └─ Limit(1)\n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [othertable.i2]\n" +
+		ExpectedPlan: "Project\n" +
+			" ├─ columns: [mytable.i:1!null, mytable.s:2!null]\n" +
+			" └─ LookupJoin\n" +
+			"     ├─ Max1Row\n" +
+			"     │   └─ Limit(1)\n" +
+			"     │       └─ Project\n" +
+			"     │           ├─ columns: [othertable.i2:1!null]\n" +
+			"     │           └─ ProcessTable\n" +
+			"     │               └─ Table\n" +
+			"     │                   ├─ name: othertable\n" +
+			"     │                   └─ columns: [s2 i2]\n" +
+			"     └─ IndexedTableAccess(mytable)\n" +
+			"         ├─ index: [mytable.i]\n" +
+			"         ├─ keys: [othertable.i2:0!null]\n" +
+			"         ├─ colSet: (1,2)\n" +
+			"         ├─ tableId: 1\n" +
 			"         └─ Table\n" +
-			"             └─ name: othertable\n" +
+			"             ├─ name: mytable\n" +
+			"             └─ columns: [i s]\n" +
 			"",
-		ExpectedAnalysis: "SemiJoin (estimated cost=7.545 rows=3) (actual rows=1 loops=1)\n" +
-			" ├─ (mytable.i = othertable.i2)\n" +
-			" ├─ Table\n" +
-			" │   └─ name: mytable\n" +
-			" └─ Limit(1)\n" +
-			"     └─ Project\n" +
-			"         ├─ columns: [othertable.i2]\n" +
+		ExpectedEstimates: "Project\n" +
+			" ├─ columns: [mytable.i, mytable.s]\n" +
+			" └─ LookupJoin (estimated cost=3.305 rows=1)\n" +
+			"     ├─ Max1Row\n" +
+			"     │   └─ Limit(1)\n" +
+			"     │       └─ Project\n" +
+			"     │           ├─ columns: [othertable.i2]\n" +
+			"     │           └─ Table\n" +
+			"     │               └─ name: othertable\n" +
+			"     └─ IndexedTableAccess(mytable)\n" +
+			"         ├─ index: [mytable.i]\n" +
+			"         └─ keys: othertable.i2\n" +
+			"",
+		ExpectedAnalysis: "Project\n" +
+			" ├─ columns: [mytable.i, mytable.s]\n" +
+			" └─ LookupJoin (estimated cost=3.305 rows=1) (actual rows=1 loops=1)\n" +
+			"     ├─ Max1Row\n" +
+			"     │   └─ Limit(1)\n" +
+			"     │       └─ Project\n" +
+			"     │           ├─ columns: [othertable.i2]\n" +
+			"     │           └─ Table\n" +
+			"     │               └─ name: othertable\n" +
+			"     └─ IndexedTableAccess(mytable)\n" +
+			"         ├─ index: [mytable.i]\n" +
+			"         └─ keys: othertable.i2\n" +
+			"",
+	},
+	{
+		Query: `SELECT pk1, pk2 FROM two_pk WHERE pk1 = (SELECT pk FROM one_pk WHERE pk = 1) AND pk2 = (SELECT pk FROM one_pk WHERE pk = 0)`,
+		ExpectedPlan: "Project\n" +
+			" ├─ columns: [two_pk.pk1:2!null, two_pk.pk2:3!null]\n" +
+			" └─ LookupJoin\n" +
+			"     ├─ Project\n" +
+			"     │   ├─ columns: [one_pk.pk:1!null, one_pk_1.pk:0!null]\n" +
+			"     │   └─ CrossJoin\n" +
+			"     │       ├─ Max1Row\n" +
+			"     │       │   └─ Project\n" +
+			"     │       │       ├─ columns: [one_pk_1.pk:0!null]\n" +
+			"     │       │       └─ TableAlias(one_pk_1)\n" +
+			"     │       │           └─ IndexedTableAccess(one_pk)\n" +
+			"     │       │               ├─ index: [one_pk.pk]\n" +
+			"     │       │               ├─ static: [{[0, 0]}]\n" +
+			"     │       │               ├─ colSet: (14-19)\n" +
+			"     │       │               ├─ tableId: 3\n" +
+			"     │       │               └─ Table\n" +
+			"     │       │                   ├─ name: one_pk\n" +
+			"     │       │                   └─ columns: [pk c1 c2 c3 c4 c5]\n" +
+			"     │       └─ Max1Row\n" +
+			"     │           └─ Project\n" +
+			"     │               ├─ columns: [one_pk.pk:0!null]\n" +
+			"     │               └─ IndexedTableAccess(one_pk)\n" +
+			"     │                   ├─ index: [one_pk.pk]\n" +
+			"     │                   ├─ static: [{[1, 1]}]\n" +
+			"     │                   ├─ colSet: (8-13)\n" +
+			"     │                   ├─ tableId: 2\n" +
+			"     │                   └─ Table\n" +
+			"     │                       ├─ name: one_pk\n" +
+			"     │                       └─ columns: [pk c1 c2 c3 c4 c5]\n" +
+			"     └─ IndexedTableAccess(two_pk)\n" +
+			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"         ├─ keys: [one_pk.pk:0!null one_pk_1.pk:1!null]\n" +
+			"         ├─ colSet: (1-7)\n" +
+			"         ├─ tableId: 1\n" +
 			"         └─ Table\n" +
-			"             └─ name: othertable\n" +
+			"             ├─ name: two_pk\n" +
+			"             └─ columns: [pk1 pk2 c1 c2 c3 c4 c5]\n" +
+			"",
+		ExpectedEstimates: "Project\n" +
+			" ├─ columns: [two_pk.pk1, two_pk.pk2]\n" +
+			" └─ LookupJoin (estimated cost=3.307 rows=1)\n" +
+			"     ├─ Project\n" +
+			"     │   ├─ columns: [one_pk.pk, one_pk_1.pk]\n" +
+			"     │   └─ CrossJoin (estimated cost=2.010 rows=1)\n" +
+			"     │       ├─ Max1Row\n" +
+			"     │       │   └─ Project\n" +
+			"     │       │       ├─ columns: [one_pk_1.pk]\n" +
+			"     │       │       └─ TableAlias(one_pk_1)\n" +
+			"     │       │           └─ IndexedTableAccess(one_pk)\n" +
+			"     │       │               ├─ index: [one_pk.pk]\n" +
+			"     │       │               └─ filters: [{[0, 0]}]\n" +
+			"     │       └─ Max1Row\n" +
+			"     │           └─ Project\n" +
+			"     │               ├─ columns: [one_pk.pk]\n" +
+			"     │               └─ IndexedTableAccess(one_pk)\n" +
+			"     │                   ├─ index: [one_pk.pk]\n" +
+			"     │                   └─ filters: [{[1, 1]}]\n" +
+			"     └─ IndexedTableAccess(two_pk)\n" +
+			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"         └─ keys: one_pk.pk, one_pk_1.pk\n" +
+			"",
+		ExpectedAnalysis: "Project\n" +
+			" ├─ columns: [two_pk.pk1, two_pk.pk2]\n" +
+			" └─ LookupJoin (estimated cost=3.307 rows=1) (actual rows=1 loops=1)\n" +
+			"     ├─ Project\n" +
+			"     │   ├─ columns: [one_pk.pk, one_pk_1.pk]\n" +
+			"     │   └─ CrossJoin (estimated cost=2.010 rows=1) (actual rows=1 loops=1)\n" +
+			"     │       ├─ Max1Row\n" +
+			"     │       │   └─ Project\n" +
+			"     │       │       ├─ columns: [one_pk_1.pk]\n" +
+			"     │       │       └─ TableAlias(one_pk_1)\n" +
+			"     │       │           └─ IndexedTableAccess(one_pk)\n" +
+			"     │       │               ├─ index: [one_pk.pk]\n" +
+			"     │       │               └─ filters: [{[0, 0]}]\n" +
+			"     │       └─ Max1Row\n" +
+			"     │           └─ Project\n" +
+			"     │               ├─ columns: [one_pk.pk]\n" +
+			"     │               └─ IndexedTableAccess(one_pk)\n" +
+			"     │                   ├─ index: [one_pk.pk]\n" +
+			"     │                   └─ filters: [{[1, 1]}]\n" +
+			"     └─ IndexedTableAccess(two_pk)\n" +
+			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"         └─ keys: one_pk.pk, one_pk_1.pk\n" +
 			"",
 	},
 	{
@@ -11512,7 +11648,7 @@ inner join pq on true
 	{
 		Query: `SELECT i, i2, s2 FROM mytable RIGHT JOIN othertable ON i = i2 - 1`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [mytable.i:2!null, othertable.i2:1!null, othertable.s2:0!null]\n" +
+			" ├─ columns: [mytable.i:2, othertable.i2:1!null, othertable.s2:0!null]\n" +
 			" └─ LeftOuterJoin\n" +
 			"     ├─ Eq\n" +
 			"     │   ├─ mytable.i:2!null\n" +
@@ -11876,145 +12012,127 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT pk,pk1,pk2 FROM one_pk LEFT JOIN two_pk ON one_pk.pk <=> two_pk.pk1 AND one_pk.pk = two_pk.pk2`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, two_pk.pk1:1!null, two_pk.pk2:2!null]\n" +
-			" └─ LeftOuterLookupJoin\n" +
-			"     ├─ ProcessTable\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: one_pk\n" +
-			"     │       └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ keys: [one_pk.pk:0!null one_pk.pk:0!null]\n" +
-			"         ├─ colSet: (7,8)\n" +
-			"         ├─ tableId: 2\n" +
-			"         └─ Table\n" +
-			"             ├─ name: two_pk\n" +
-			"             └─ columns: [pk1 pk2]\n" +
+		ExpectedPlan: "LeftOuterLookupJoin\n" +
+			" ├─ ProcessTable\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: one_pk\n" +
+			" │       └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ keys: [one_pk.pk:0!null one_pk.pk:0!null]\n" +
+			"     ├─ colSet: (7,8)\n" +
+			"     ├─ tableId: 2\n" +
+			"     └─ Table\n" +
+			"         ├─ name: two_pk\n" +
+			"         └─ columns: [pk1 pk2]\n" +
 			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ LeftOuterLookupJoin (estimated cost=13.228 rows=4)\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: one_pk\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ columns: [pk1 pk2]\n" +
-			"         └─ keys: one_pk.pk, one_pk.pk\n" +
+		ExpectedEstimates: "LeftOuterLookupJoin (estimated cost=13.228 rows=4)\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: one_pk\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ columns: [pk1 pk2]\n" +
+			"     └─ keys: one_pk.pk, one_pk.pk\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ LeftOuterLookupJoin (estimated cost=13.228 rows=4) (actual rows=4 loops=1)\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: one_pk\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ columns: [pk1 pk2]\n" +
-			"         └─ keys: one_pk.pk, one_pk.pk\n" +
+		ExpectedAnalysis: "LeftOuterLookupJoin (estimated cost=13.228 rows=4) (actual rows=4 loops=1)\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: one_pk\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ columns: [pk1 pk2]\n" +
+			"     └─ keys: one_pk.pk, one_pk.pk\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,pk1,pk2 FROM one_pk LEFT JOIN two_pk ON one_pk.pk = two_pk.pk1 AND one_pk.pk <=> two_pk.pk2`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, two_pk.pk1:1!null, two_pk.pk2:2!null]\n" +
-			" └─ LeftOuterMergeJoin\n" +
-			"     ├─ cmp: Eq\n" +
-			"     │   ├─ one_pk.pk:0!null\n" +
-			"     │   └─ two_pk.pk1:1!null\n" +
-			"     ├─ sel: (one_pk.pk:0!null <=> two_pk.pk2:2!null)\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ static: [{[NULL, ∞)}]\n" +
-			"     │   ├─ colSet: (1)\n" +
-			"     │   ├─ tableId: 1\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: one_pk\n" +
-			"     │       └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ static: [{[NULL, ∞), [NULL, ∞)}]\n" +
-			"         ├─ colSet: (7,8)\n" +
-			"         ├─ tableId: 2\n" +
-			"         └─ Table\n" +
-			"             ├─ name: two_pk\n" +
-			"             └─ columns: [pk1 pk2]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=8.120 rows=4)\n" +
-			"     ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
-			"     ├─ sel: (one_pk.pk <=> two_pk.pk2)\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+		ExpectedPlan: "LeftOuterMergeJoin\n" +
+			" ├─ cmp: Eq\n" +
+			" │   ├─ one_pk.pk:0!null\n" +
+			" │   └─ two_pk.pk1:1!null\n" +
+			" ├─ sel: (one_pk.pk:0!null <=> two_pk.pk2:2!null)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ static: [{[NULL, ∞)}]\n" +
+			" │   ├─ colSet: (1)\n" +
+			" │   ├─ tableId: 1\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: one_pk\n" +
+			" │       └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ static: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"     ├─ colSet: (7,8)\n" +
+			"     ├─ tableId: 2\n" +
+			"     └─ Table\n" +
+			"         ├─ name: two_pk\n" +
 			"         └─ columns: [pk1 pk2]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=8.120 rows=4) (actual rows=4 loops=1)\n" +
-			"     ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
-			"     ├─ sel: (one_pk.pk <=> two_pk.pk2)\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
-			"         └─ columns: [pk1 pk2]\n" +
+		ExpectedEstimates: "LeftOuterMergeJoin (estimated cost=8.120 rows=4)\n" +
+			" ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
+			" ├─ sel: (one_pk.pk <=> two_pk.pk2)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{[NULL, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"     └─ columns: [pk1 pk2]\n" +
+			"",
+		ExpectedAnalysis: "LeftOuterMergeJoin (estimated cost=8.120 rows=4) (actual rows=4 loops=1)\n" +
+			" ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
+			" ├─ sel: (one_pk.pk <=> two_pk.pk2)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{[NULL, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"     └─ columns: [pk1 pk2]\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,pk1,pk2 FROM one_pk LEFT JOIN two_pk ON one_pk.pk <=> two_pk.pk1 AND one_pk.pk <=> two_pk.pk2`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, two_pk.pk1:1!null, two_pk.pk2:2!null]\n" +
-			" └─ LeftOuterLookupJoin\n" +
-			"     ├─ ProcessTable\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: one_pk\n" +
-			"     │       └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ keys: [one_pk.pk:0!null one_pk.pk:0!null]\n" +
-			"         ├─ colSet: (7,8)\n" +
-			"         ├─ tableId: 2\n" +
-			"         └─ Table\n" +
-			"             ├─ name: two_pk\n" +
-			"             └─ columns: [pk1 pk2]\n" +
+		ExpectedPlan: "LeftOuterLookupJoin\n" +
+			" ├─ ProcessTable\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: one_pk\n" +
+			" │       └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ keys: [one_pk.pk:0!null one_pk.pk:0!null]\n" +
+			"     ├─ colSet: (7,8)\n" +
+			"     ├─ tableId: 2\n" +
+			"     └─ Table\n" +
+			"         ├─ name: two_pk\n" +
+			"         └─ columns: [pk1 pk2]\n" +
 			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ LeftOuterLookupJoin (estimated cost=13.228 rows=4)\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: one_pk\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ columns: [pk1 pk2]\n" +
-			"         └─ keys: one_pk.pk, one_pk.pk\n" +
+		ExpectedEstimates: "LeftOuterLookupJoin (estimated cost=13.228 rows=4)\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: one_pk\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ columns: [pk1 pk2]\n" +
+			"     └─ keys: one_pk.pk, one_pk.pk\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ LeftOuterLookupJoin (estimated cost=13.228 rows=4) (actual rows=4 loops=1)\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: one_pk\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ columns: [pk1 pk2]\n" +
-			"         └─ keys: one_pk.pk, one_pk.pk\n" +
+		ExpectedAnalysis: "LeftOuterLookupJoin (estimated cost=13.228 rows=4) (actual rows=4 loops=1)\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: one_pk\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ columns: [pk1 pk2]\n" +
+			"     └─ keys: one_pk.pk, one_pk.pk\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,pk1,pk2 FROM one_pk RIGHT JOIN two_pk ON one_pk.pk=two_pk.pk1 AND one_pk.pk=two_pk.pk2`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, two_pk.pk1:0!null, two_pk.pk2:1!null]\n" +
+			" ├─ columns: [one_pk.pk:2, two_pk.pk1:0!null, two_pk.pk2:1!null]\n" +
 			" └─ LeftOuterMergeJoin\n" +
 			"     ├─ cmp: Eq\n" +
 			"     │   ├─ two_pk.pk1:0!null\n" +
@@ -13093,7 +13211,7 @@ inner join pq on true
 			"     └─ TableAlias(tpk2)\n" +
 			"         └─ IndexedTableAccess(two_pk)\n" +
 			"             ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"             ├─ keys: [tpk.pk2:2!null tpk.pk1:1!null]\n" +
+			"             ├─ keys: [tpk.pk2:2 tpk.pk1:1]\n" +
 			"             ├─ colSet: (14,15)\n" +
 			"             ├─ tableId: 3\n" +
 			"             └─ Table\n" +
@@ -13177,7 +13295,7 @@ inner join pq on true
 			"     └─ TableAlias(tpk2)\n" +
 			"         └─ IndexedTableAccess(two_pk)\n" +
 			"             ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"             ├─ keys: [tpk.pk2:2!null tpk.pk1:1!null]\n" +
+			"             ├─ keys: [tpk.pk2:2 tpk.pk1:1]\n" +
 			"             ├─ colSet: (14,15)\n" +
 			"             ├─ tableId: 3\n" +
 			"             └─ Table\n" +
@@ -13316,7 +13434,7 @@ inner join pq on true
 						RIGHT JOIN two_pk tpk ON one_pk.pk=tpk.pk1 AND one_pk.pk=tpk.pk2
 						RIGHT JOIN two_pk tpk2 ON tpk.pk1=TPk2.pk2 AND tpk.pk2=TPK2.pk1`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:4!null]\n" +
+			" ├─ columns: [one_pk.pk:4]\n" +
 			" └─ LeftOuterJoin\n" +
 			"     ├─ AND\n" +
 			"     │   ├─ Eq\n" +
@@ -13453,112 +13571,100 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT pk,pk1,pk2 FROM one_pk LEFT JOIN two_pk ON pk=pk1`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, two_pk.pk1:1!null, two_pk.pk2:2!null]\n" +
-			" └─ LeftOuterMergeJoin\n" +
-			"     ├─ cmp: Eq\n" +
-			"     │   ├─ one_pk.pk:0!null\n" +
-			"     │   └─ two_pk.pk1:1!null\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ static: [{[NULL, ∞)}]\n" +
-			"     │   ├─ colSet: (1)\n" +
-			"     │   ├─ tableId: 1\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: one_pk\n" +
-			"     │       └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ static: [{[NULL, ∞), [NULL, ∞)}]\n" +
-			"         ├─ colSet: (7,8)\n" +
-			"         ├─ tableId: 2\n" +
-			"         └─ Table\n" +
-			"             ├─ name: two_pk\n" +
-			"             └─ columns: [pk1 pk2]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=8.160 rows=5)\n" +
-			"     ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+		ExpectedPlan: "LeftOuterMergeJoin\n" +
+			" ├─ cmp: Eq\n" +
+			" │   ├─ one_pk.pk:0!null\n" +
+			" │   └─ two_pk.pk1:1!null\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ static: [{[NULL, ∞)}]\n" +
+			" │   ├─ colSet: (1)\n" +
+			" │   ├─ tableId: 1\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: one_pk\n" +
+			" │       └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ static: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"     ├─ colSet: (7,8)\n" +
+			"     ├─ tableId: 2\n" +
+			"     └─ Table\n" +
+			"         ├─ name: two_pk\n" +
 			"         └─ columns: [pk1 pk2]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=8.160 rows=5) (actual rows=6 loops=1)\n" +
-			"     ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(two_pk)\n" +
-			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"         ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
-			"         └─ columns: [pk1 pk2]\n" +
+		ExpectedEstimates: "LeftOuterMergeJoin (estimated cost=8.160 rows=5)\n" +
+			" ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{[NULL, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"     └─ columns: [pk1 pk2]\n" +
+			"",
+		ExpectedAnalysis: "LeftOuterMergeJoin (estimated cost=8.160 rows=5) (actual rows=6 loops=1)\n" +
+			" ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{[NULL, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(two_pk)\n" +
+			"     ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"     ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"     └─ columns: [pk1 pk2]\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, niltable.i:1!null, niltable.f:2]\n" +
-			" └─ LeftOuterMergeJoin\n" +
-			"     ├─ cmp: Eq\n" +
-			"     │   ├─ one_pk.pk:0!null\n" +
-			"     │   └─ niltable.i:1!null\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ static: [{[NULL, ∞)}]\n" +
-			"     │   ├─ colSet: (1)\n" +
-			"     │   ├─ tableId: 1\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: one_pk\n" +
-			"     │       └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(niltable)\n" +
-			"         ├─ index: [niltable.i]\n" +
-			"         ├─ static: [{[NULL, ∞)}]\n" +
-			"         ├─ colSet: (7,10)\n" +
-			"         ├─ tableId: 2\n" +
-			"         └─ Table\n" +
-			"             ├─ name: niltable\n" +
-			"             └─ columns: [i f]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
-			"     ├─ cmp: (one_pk.pk = niltable.i)\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(niltable)\n" +
-			"         ├─ index: [niltable.i]\n" +
-			"         ├─ filters: [{[NULL, ∞)}]\n" +
+		ExpectedPlan: "LeftOuterMergeJoin\n" +
+			" ├─ cmp: Eq\n" +
+			" │   ├─ one_pk.pk:0!null\n" +
+			" │   └─ niltable.i:1!null\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ static: [{[NULL, ∞)}]\n" +
+			" │   ├─ colSet: (1)\n" +
+			" │   ├─ tableId: 1\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: one_pk\n" +
+			" │       └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ static: [{[NULL, ∞)}]\n" +
+			"     ├─ colSet: (7,10)\n" +
+			"     ├─ tableId: 2\n" +
+			"     └─ Table\n" +
+			"         ├─ name: niltable\n" +
 			"         └─ columns: [i f]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
-			"     ├─ cmp: (one_pk.pk = niltable.i)\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(niltable)\n" +
-			"         ├─ index: [niltable.i]\n" +
-			"         ├─ filters: [{[NULL, ∞)}]\n" +
-			"         └─ columns: [i f]\n" +
+		ExpectedEstimates: "LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
+			" ├─ cmp: (one_pk.pk = niltable.i)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{[NULL, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ filters: [{[NULL, ∞)}]\n" +
+			"     └─ columns: [i f]\n" +
+			"",
+		ExpectedAnalysis: "LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
+			" ├─ cmp: (one_pk.pk = niltable.i)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{[NULL, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ filters: [{[NULL, ∞)}]\n" +
+			"     └─ columns: [i f]\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk RIGHT JOIN niltable ON pk=i`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, niltable.i:0!null, niltable.f:1]\n" +
+			" ├─ columns: [one_pk.pk:2, niltable.i:0!null, niltable.f:1]\n" +
 			" └─ LeftOuterMergeJoin\n" +
 			"     ├─ cmp: Eq\n" +
 			"     │   ├─ niltable.i:0!null\n" +
@@ -13612,10 +13718,10 @@ inner join pq on true
 						RIGHT JOIN niltable nt ON pk=nt.i
 						RIGHT JOIN niltable nt2 ON pk=nt2.i + 1`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, nt.i:1!null, nt2.i:0!null]\n" +
+			" ├─ columns: [one_pk.pk:2, nt.i:1, nt2.i:0!null]\n" +
 			" └─ LeftOuterHashJoin\n" +
 			"     ├─ Eq\n" +
-			"     │   ├─ one_pk.pk:2!null\n" +
+			"     │   ├─ one_pk.pk:2\n" +
 			"     │   └─ (nt2.i:0!null + 1 (tinyint))\n" +
 			"     ├─ TableAlias(nt2)\n" +
 			"     │   └─ ProcessTable\n" +
@@ -13624,7 +13730,7 @@ inner join pq on true
 			"     │           └─ columns: [i]\n" +
 			"     └─ HashLookup\n" +
 			"         ├─ left-key: TUPLE((nt2.i:0!null + 1 (tinyint)))\n" +
-			"         ├─ right-key: TUPLE(one_pk.pk:1!null)\n" +
+			"         ├─ right-key: TUPLE(one_pk.pk:1)\n" +
 			"         └─ LeftOuterMergeJoin\n" +
 			"             ├─ cmp: Eq\n" +
 			"             │   ├─ nt.i:1!null\n" +
@@ -13696,64 +13802,58 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i AND f IS NOT NULL`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, niltable.i:1!null, niltable.f:2]\n" +
-			" └─ LeftOuterMergeJoin\n" +
-			"     ├─ cmp: Eq\n" +
-			"     │   ├─ one_pk.pk:0!null\n" +
-			"     │   └─ niltable.i:1!null\n" +
-			"     ├─ sel: NOT\n" +
-			"     │   └─ niltable.f:2 IS NULL\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ static: [{[NULL, ∞)}]\n" +
-			"     │   ├─ colSet: (1)\n" +
-			"     │   ├─ tableId: 1\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: one_pk\n" +
-			"     │       └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(niltable)\n" +
-			"         ├─ index: [niltable.i]\n" +
-			"         ├─ static: [{[NULL, ∞)}]\n" +
-			"         ├─ colSet: (7,10)\n" +
-			"         ├─ tableId: 2\n" +
-			"         └─ Table\n" +
-			"             ├─ name: niltable\n" +
-			"             └─ columns: [i f]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
-			"     ├─ cmp: (one_pk.pk = niltable.i)\n" +
-			"     ├─ sel: (NOT(niltable.f IS NULL))\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(niltable)\n" +
-			"         ├─ index: [niltable.i]\n" +
-			"         ├─ filters: [{[NULL, ∞)}]\n" +
+		ExpectedPlan: "LeftOuterMergeJoin\n" +
+			" ├─ cmp: Eq\n" +
+			" │   ├─ one_pk.pk:0!null\n" +
+			" │   └─ niltable.i:1!null\n" +
+			" ├─ sel: NOT\n" +
+			" │   └─ niltable.f:2 IS NULL\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ static: [{[NULL, ∞)}]\n" +
+			" │   ├─ colSet: (1)\n" +
+			" │   ├─ tableId: 1\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: one_pk\n" +
+			" │       └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ static: [{[NULL, ∞)}]\n" +
+			"     ├─ colSet: (7,10)\n" +
+			"     ├─ tableId: 2\n" +
+			"     └─ Table\n" +
+			"         ├─ name: niltable\n" +
 			"         └─ columns: [i f]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
-			"     ├─ cmp: (one_pk.pk = niltable.i)\n" +
-			"     ├─ sel: (NOT(niltable.f IS NULL))\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(niltable)\n" +
-			"         ├─ index: [niltable.i]\n" +
-			"         ├─ filters: [{[NULL, ∞)}]\n" +
-			"         └─ columns: [i f]\n" +
+		ExpectedEstimates: "LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
+			" ├─ cmp: (one_pk.pk = niltable.i)\n" +
+			" ├─ sel: (NOT(niltable.f IS NULL))\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{[NULL, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ filters: [{[NULL, ∞)}]\n" +
+			"     └─ columns: [i f]\n" +
+			"",
+		ExpectedAnalysis: "LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
+			" ├─ cmp: (one_pk.pk = niltable.i)\n" +
+			" ├─ sel: (NOT(niltable.f IS NULL))\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{[NULL, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ filters: [{[NULL, ∞)}]\n" +
+			"     └─ columns: [i f]\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk RIGHT JOIN niltable ON pk=i and pk > 0`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, niltable.i:0!null, niltable.f:1]\n" +
+			" ├─ columns: [one_pk.pk:2, niltable.i:0!null, niltable.f:1]\n" +
 			" └─ LeftOuterMergeJoin\n" +
 			"     ├─ cmp: Eq\n" +
 			"     │   ├─ niltable.i:0!null\n" +
@@ -13809,67 +13909,61 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i WHERE f IS NOT NULL`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, niltable.i:1!null, niltable.f:2]\n" +
-			" └─ Filter\n" +
-			"     ├─ NOT\n" +
-			"     │   └─ niltable.f:2 IS NULL\n" +
-			"     └─ LeftOuterMergeJoin\n" +
-			"         ├─ cmp: Eq\n" +
-			"         │   ├─ one_pk.pk:0!null\n" +
-			"         │   └─ niltable.i:1!null\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ static: [{[NULL, ∞)}]\n" +
-			"         │   ├─ colSet: (1)\n" +
-			"         │   ├─ tableId: 1\n" +
-			"         │   └─ Table\n" +
-			"         │       ├─ name: one_pk\n" +
-			"         │       └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ static: [{[NULL, ∞)}]\n" +
-			"             ├─ colSet: (7,10)\n" +
-			"             ├─ tableId: 2\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: niltable\n" +
-			"                 └─ columns: [i f]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ Filter\n" +
-			"     ├─ (NOT(niltable.f IS NULL))\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
-			"         ├─ cmp: (one_pk.pk = niltable.i)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ filters: [{[NULL, ∞)}]\n" +
+		ExpectedPlan: "Filter\n" +
+			" ├─ NOT\n" +
+			" │   └─ niltable.f:2 IS NULL\n" +
+			" └─ LeftOuterMergeJoin\n" +
+			"     ├─ cmp: Eq\n" +
+			"     │   ├─ one_pk.pk:0!null\n" +
+			"     │   └─ niltable.i:1!null\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ static: [{[NULL, ∞)}]\n" +
+			"     │   ├─ colSet: (1)\n" +
+			"     │   ├─ tableId: 1\n" +
+			"     │   └─ Table\n" +
+			"     │       ├─ name: one_pk\n" +
+			"     │       └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(niltable)\n" +
+			"         ├─ index: [niltable.i]\n" +
+			"         ├─ static: [{[NULL, ∞)}]\n" +
+			"         ├─ colSet: (7,10)\n" +
+			"         ├─ tableId: 2\n" +
+			"         └─ Table\n" +
+			"             ├─ name: niltable\n" +
 			"             └─ columns: [i f]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ Filter\n" +
-			"     ├─ (NOT(niltable.f IS NULL))\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
-			"         ├─ cmp: (one_pk.pk = niltable.i)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ filters: [{[NULL, ∞)}]\n" +
-			"             └─ columns: [i f]\n" +
+		ExpectedEstimates: "Filter\n" +
+			" ├─ (NOT(niltable.f IS NULL))\n" +
+			" └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
+			"     ├─ cmp: (one_pk.pk = niltable.i)\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
+			"     │   └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(niltable)\n" +
+			"         ├─ index: [niltable.i]\n" +
+			"         ├─ filters: [{[NULL, ∞)}]\n" +
+			"         └─ columns: [i f]\n" +
+			"",
+		ExpectedAnalysis: "Filter\n" +
+			" ├─ (NOT(niltable.f IS NULL))\n" +
+			" └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
+			"     ├─ cmp: (one_pk.pk = niltable.i)\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
+			"     │   └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(niltable)\n" +
+			"         ├─ index: [niltable.i]\n" +
+			"         ├─ filters: [{[NULL, ∞)}]\n" +
+			"         └─ columns: [i f]\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i WHERE i2 > 1`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, niltable.i:1!null, niltable.f:3]\n" +
+			" ├─ columns: [one_pk.pk:0!null, niltable.i:1, niltable.f:3]\n" +
 			" └─ Filter\n" +
 			"     ├─ GreaterThan\n" +
 			"     │   ├─ niltable.i2:2\n" +
@@ -13928,68 +14022,62 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i WHERE i > 1`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, niltable.i:1!null, niltable.f:2]\n" +
-			" └─ Filter\n" +
-			"     ├─ GreaterThan\n" +
-			"     │   ├─ niltable.i:1!null\n" +
-			"     │   └─ 1 (bigint)\n" +
-			"     └─ LeftOuterMergeJoin\n" +
-			"         ├─ cmp: Eq\n" +
-			"         │   ├─ one_pk.pk:0!null\n" +
-			"         │   └─ niltable.i:1!null\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ static: [{[NULL, ∞)}]\n" +
-			"         │   ├─ colSet: (1)\n" +
-			"         │   ├─ tableId: 1\n" +
-			"         │   └─ Table\n" +
-			"         │       ├─ name: one_pk\n" +
-			"         │       └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ static: [{[NULL, ∞)}]\n" +
-			"             ├─ colSet: (7,10)\n" +
-			"             ├─ tableId: 2\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: niltable\n" +
-			"                 └─ columns: [i f]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ Filter\n" +
-			"     ├─ (niltable.i > 1)\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
-			"         ├─ cmp: (one_pk.pk = niltable.i)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ filters: [{[NULL, ∞)}]\n" +
+		ExpectedPlan: "Filter\n" +
+			" ├─ GreaterThan\n" +
+			" │   ├─ niltable.i:1\n" +
+			" │   └─ 1 (bigint)\n" +
+			" └─ LeftOuterMergeJoin\n" +
+			"     ├─ cmp: Eq\n" +
+			"     │   ├─ one_pk.pk:0!null\n" +
+			"     │   └─ niltable.i:1!null\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ static: [{[NULL, ∞)}]\n" +
+			"     │   ├─ colSet: (1)\n" +
+			"     │   ├─ tableId: 1\n" +
+			"     │   └─ Table\n" +
+			"     │       ├─ name: one_pk\n" +
+			"     │       └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(niltable)\n" +
+			"         ├─ index: [niltable.i]\n" +
+			"         ├─ static: [{[NULL, ∞)}]\n" +
+			"         ├─ colSet: (7,10)\n" +
+			"         ├─ tableId: 2\n" +
+			"         └─ Table\n" +
+			"             ├─ name: niltable\n" +
 			"             └─ columns: [i f]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ Filter\n" +
-			"     ├─ (niltable.i > 1)\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
-			"         ├─ cmp: (one_pk.pk = niltable.i)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ filters: [{[NULL, ∞)}]\n" +
-			"             └─ columns: [i f]\n" +
+		ExpectedEstimates: "Filter\n" +
+			" ├─ (niltable.i > 1)\n" +
+			" └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
+			"     ├─ cmp: (one_pk.pk = niltable.i)\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
+			"     │   └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(niltable)\n" +
+			"         ├─ index: [niltable.i]\n" +
+			"         ├─ filters: [{[NULL, ∞)}]\n" +
+			"         └─ columns: [i f]\n" +
+			"",
+		ExpectedAnalysis: "Filter\n" +
+			" ├─ (niltable.i > 1)\n" +
+			" └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
+			"     ├─ cmp: (one_pk.pk = niltable.i)\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
+			"     │   └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(niltable)\n" +
+			"         ├─ index: [niltable.i]\n" +
+			"         ├─ filters: [{[NULL, ∞)}]\n" +
+			"         └─ columns: [i f]\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i WHERE c1 > 10`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, niltable.i:2!null, niltable.f:3]\n" +
+			" ├─ columns: [one_pk.pk:0!null, niltable.i:2, niltable.f:3]\n" +
 			" └─ LeftOuterMergeJoin\n" +
 			"     ├─ cmp: Eq\n" +
 			"     │   ├─ one_pk.pk:0!null\n" +
@@ -14049,7 +14137,7 @@ inner join pq on true
 	{
 		Query: `SELECT pk,i,f FROM one_pk RIGHT JOIN niltable ON pk=i WHERE f IS NOT NULL`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, niltable.i:0!null, niltable.f:1]\n" +
+			" ├─ columns: [one_pk.pk:2, niltable.i:0!null, niltable.f:1]\n" +
 			" └─ LeftOuterMergeJoin\n" +
 			"     ├─ cmp: Eq\n" +
 			"     │   ├─ niltable.i:0!null\n" +
@@ -14107,49 +14195,43 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i WHERE pk > 1`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, niltable.i:1!null, niltable.f:2]\n" +
-			" └─ LeftOuterLookupJoin\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ static: [{(1, ∞)}]\n" +
-			"     │   ├─ colSet: (1)\n" +
-			"     │   ├─ tableId: 1\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: one_pk\n" +
-			"     │       └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(niltable)\n" +
-			"         ├─ index: [niltable.i]\n" +
-			"         ├─ keys: [one_pk.pk:0!null]\n" +
-			"         ├─ colSet: (7,10)\n" +
-			"         ├─ tableId: 2\n" +
-			"         └─ Table\n" +
-			"             ├─ name: niltable\n" +
-			"             └─ columns: [i f]\n" +
+		ExpectedPlan: "LeftOuterLookupJoin\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ static: [{(1, ∞)}]\n" +
+			" │   ├─ colSet: (1)\n" +
+			" │   ├─ tableId: 1\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: one_pk\n" +
+			" │       └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ keys: [one_pk.pk:0!null]\n" +
+			"     ├─ colSet: (7,10)\n" +
+			"     ├─ tableId: 2\n" +
+			"     └─ Table\n" +
+			"         ├─ name: niltable\n" +
+			"         └─ columns: [i f]\n" +
 			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ LeftOuterLookupJoin (estimated cost=6.618 rows=2)\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ filters: [{(1, ∞)}]\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(niltable)\n" +
-			"         ├─ index: [niltable.i]\n" +
-			"         ├─ columns: [i f]\n" +
-			"         └─ keys: one_pk.pk\n" +
+		ExpectedEstimates: "LeftOuterLookupJoin (estimated cost=6.618 rows=2)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{(1, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ columns: [i f]\n" +
+			"     └─ keys: one_pk.pk\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ LeftOuterLookupJoin (estimated cost=6.618 rows=2) (actual rows=2 loops=1)\n" +
-			"     ├─ IndexedTableAccess(one_pk)\n" +
-			"     │   ├─ index: [one_pk.pk]\n" +
-			"     │   ├─ filters: [{(1, ∞)}]\n" +
-			"     │   └─ columns: [pk]\n" +
-			"     └─ IndexedTableAccess(niltable)\n" +
-			"         ├─ index: [niltable.i]\n" +
-			"         ├─ columns: [i f]\n" +
-			"         └─ keys: one_pk.pk\n" +
+		ExpectedAnalysis: "LeftOuterLookupJoin (estimated cost=6.618 rows=2) (actual rows=2 loops=1)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{(1, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ columns: [i f]\n" +
+			"     └─ keys: one_pk.pk\n" +
 			"",
 	},
 	{
@@ -14203,10 +14285,10 @@ inner join pq on true
 	{
 		Query: `SELECT pk,i,f FROM one_pk RIGHT JOIN niltable ON pk=i WHERE pk > 0`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, niltable.i:0!null, niltable.f:1]\n" +
+			" ├─ columns: [one_pk.pk:2, niltable.i:0!null, niltable.f:1]\n" +
 			" └─ Filter\n" +
 			"     ├─ GreaterThan\n" +
-			"     │   ├─ one_pk.pk:2!null\n" +
+			"     │   ├─ one_pk.pk:2\n" +
 			"     │   └─ 0 (smallint)\n" +
 			"     └─ LeftOuterMergeJoin\n" +
 			"         ├─ cmp: Eq\n" +
@@ -15080,8 +15162,55 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i ORDER BY 1`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, niltable.i:1!null, niltable.f:2]\n" +
+		ExpectedPlan: "LeftOuterMergeJoin\n" +
+			" ├─ cmp: Eq\n" +
+			" │   ├─ one_pk.pk:0!null\n" +
+			" │   └─ niltable.i:1!null\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ static: [{[NULL, ∞)}]\n" +
+			" │   ├─ colSet: (1)\n" +
+			" │   ├─ tableId: 1\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: one_pk\n" +
+			" │       └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ static: [{[NULL, ∞)}]\n" +
+			"     ├─ colSet: (7,10)\n" +
+			"     ├─ tableId: 2\n" +
+			"     └─ Table\n" +
+			"         ├─ name: niltable\n" +
+			"         └─ columns: [i f]\n" +
+			"",
+		ExpectedEstimates: "LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
+			" ├─ cmp: (one_pk.pk = niltable.i)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{[NULL, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ filters: [{[NULL, ∞)}]\n" +
+			"     └─ columns: [i f]\n" +
+			"",
+		ExpectedAnalysis: "LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
+			" ├─ cmp: (one_pk.pk = niltable.i)\n" +
+			" ├─ IndexedTableAccess(one_pk)\n" +
+			" │   ├─ index: [one_pk.pk]\n" +
+			" │   ├─ filters: [{[NULL, ∞)}]\n" +
+			" │   └─ columns: [pk]\n" +
+			" └─ IndexedTableAccess(niltable)\n" +
+			"     ├─ index: [niltable.i]\n" +
+			"     ├─ filters: [{[NULL, ∞)}]\n" +
+			"     └─ columns: [i f]\n" +
+			"",
+	},
+	{
+		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i WHERE f IS NOT NULL ORDER BY 1`,
+		ExpectedPlan: "Filter\n" +
+			" ├─ NOT\n" +
+			" │   └─ niltable.f:2 IS NULL\n" +
 			" └─ LeftOuterMergeJoin\n" +
 			"     ├─ cmp: Eq\n" +
 			"     │   ├─ one_pk.pk:0!null\n" +
@@ -15103,8 +15232,8 @@ inner join pq on true
 			"             ├─ name: niltable\n" +
 			"             └─ columns: [i f]\n" +
 			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
+		ExpectedEstimates: "Filter\n" +
+			" ├─ (NOT(niltable.f IS NULL))\n" +
 			" └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
 			"     ├─ cmp: (one_pk.pk = niltable.i)\n" +
 			"     ├─ IndexedTableAccess(one_pk)\n" +
@@ -15116,8 +15245,8 @@ inner join pq on true
 			"         ├─ filters: [{[NULL, ∞)}]\n" +
 			"         └─ columns: [i f]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
+		ExpectedAnalysis: "Filter\n" +
+			" ├─ (NOT(niltable.f IS NULL))\n" +
 			" └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
 			"     ├─ cmp: (one_pk.pk = niltable.i)\n" +
 			"     ├─ IndexedTableAccess(one_pk)\n" +
@@ -15131,118 +15260,53 @@ inner join pq on true
 			"",
 	},
 	{
-		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i WHERE f IS NOT NULL ORDER BY 1`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, niltable.i:1!null, niltable.f:2]\n" +
-			" └─ Filter\n" +
-			"     ├─ NOT\n" +
-			"     │   └─ niltable.f:2 IS NULL\n" +
-			"     └─ LeftOuterMergeJoin\n" +
-			"         ├─ cmp: Eq\n" +
-			"         │   ├─ one_pk.pk:0!null\n" +
-			"         │   └─ niltable.i:1!null\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ static: [{[NULL, ∞)}]\n" +
-			"         │   ├─ colSet: (1)\n" +
-			"         │   ├─ tableId: 1\n" +
-			"         │   └─ Table\n" +
-			"         │       ├─ name: one_pk\n" +
-			"         │       └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ static: [{[NULL, ∞)}]\n" +
-			"             ├─ colSet: (7,10)\n" +
-			"             ├─ tableId: 2\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: niltable\n" +
-			"                 └─ columns: [i f]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ Filter\n" +
-			"     ├─ (NOT(niltable.f IS NULL))\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4)\n" +
-			"         ├─ cmp: (one_pk.pk = niltable.i)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ filters: [{[NULL, ∞)}]\n" +
-			"             └─ columns: [i f]\n" +
-			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ Filter\n" +
-			"     ├─ (NOT(niltable.f IS NULL))\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=10.140 rows=4) (actual rows=4 loops=1)\n" +
-			"         ├─ cmp: (one_pk.pk = niltable.i)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ filters: [{[NULL, ∞)}]\n" +
-			"             └─ columns: [i f]\n" +
-			"",
-	},
-	{
 		Query: `SELECT pk,i,f FROM one_pk LEFT JOIN niltable ON pk=i WHERE pk > 1 ORDER BY 1`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, niltable.i:1!null, niltable.f:2]\n" +
-			" └─ Sort(one_pk.pk:0!null ASC nullsFirst)\n" +
-			"     └─ LeftOuterLookupJoin\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ static: [{(1, ∞)}]\n" +
-			"         │   ├─ colSet: (1)\n" +
-			"         │   ├─ tableId: 1\n" +
-			"         │   └─ Table\n" +
-			"         │       ├─ name: one_pk\n" +
-			"         │       └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ keys: [one_pk.pk:0!null]\n" +
-			"             ├─ colSet: (7,10)\n" +
-			"             ├─ tableId: 2\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: niltable\n" +
-			"                 └─ columns: [i f]\n" +
+		ExpectedPlan: "Sort(one_pk.pk:0!null ASC nullsFirst)\n" +
+			" └─ LeftOuterLookupJoin\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ static: [{(1, ∞)}]\n" +
+			"     │   ├─ colSet: (1)\n" +
+			"     │   ├─ tableId: 1\n" +
+			"     │   └─ Table\n" +
+			"     │       ├─ name: one_pk\n" +
+			"     │       └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(niltable)\n" +
+			"         ├─ index: [niltable.i]\n" +
+			"         ├─ keys: [one_pk.pk:0!null]\n" +
+			"         ├─ colSet: (7,10)\n" +
+			"         ├─ tableId: 2\n" +
+			"         └─ Table\n" +
+			"             ├─ name: niltable\n" +
+			"             └─ columns: [i f]\n" +
 			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ Sort(one_pk.pk ASC)\n" +
-			"     └─ LeftOuterLookupJoin (estimated cost=6.618 rows=2)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{(1, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ columns: [i f]\n" +
-			"             └─ keys: one_pk.pk\n" +
+		ExpectedEstimates: "Sort(one_pk.pk ASC)\n" +
+			" └─ LeftOuterLookupJoin (estimated cost=6.618 rows=2)\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ filters: [{(1, ∞)}]\n" +
+			"     │   └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(niltable)\n" +
+			"         ├─ index: [niltable.i]\n" +
+			"         ├─ columns: [i f]\n" +
+			"         └─ keys: one_pk.pk\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, niltable.i, niltable.f]\n" +
-			" └─ Sort(one_pk.pk ASC)\n" +
-			"     └─ LeftOuterLookupJoin (estimated cost=6.618 rows=2) (actual rows=2 loops=1)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{(1, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(niltable)\n" +
-			"             ├─ index: [niltable.i]\n" +
-			"             ├─ columns: [i f]\n" +
-			"             └─ keys: one_pk.pk\n" +
+		ExpectedAnalysis: "Sort(one_pk.pk ASC)\n" +
+			" └─ LeftOuterLookupJoin (estimated cost=6.618 rows=2) (actual rows=2 loops=1)\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ filters: [{(1, ∞)}]\n" +
+			"     │   └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(niltable)\n" +
+			"         ├─ index: [niltable.i]\n" +
+			"         ├─ columns: [i f]\n" +
+			"         └─ keys: one_pk.pk\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,i,f FROM one_pk RIGHT JOIN niltable ON pk=i ORDER BY 2,3`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, niltable.i:0!null, niltable.f:1]\n" +
+			" ├─ columns: [one_pk.pk:2, niltable.i:0!null, niltable.f:1]\n" +
 			" └─ Sort(niltable.i:0!null ASC nullsFirst, niltable.f:1 ASC nullsFirst)\n" +
 			"     └─ LeftOuterMergeJoin\n" +
 			"         ├─ cmp: Eq\n" +
@@ -15297,7 +15361,7 @@ inner join pq on true
 	{
 		Query: `SELECT pk,i,f FROM one_pk RIGHT JOIN niltable ON pk=i WHERE f IS NOT NULL ORDER BY 2,3`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, niltable.i:0!null, niltable.f:1]\n" +
+			" ├─ columns: [one_pk.pk:2, niltable.i:0!null, niltable.f:1]\n" +
 			" └─ Sort(niltable.i:0!null ASC nullsFirst, niltable.f:1 ASC nullsFirst)\n" +
 			"     └─ LeftOuterMergeJoin\n" +
 			"         ├─ cmp: Eq\n" +
@@ -15359,11 +15423,11 @@ inner join pq on true
 	{
 		Query: `SELECT pk,i,f FROM one_pk RIGHT JOIN niltable ON pk=i WHERE pk > 0 ORDER BY 2,3`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, niltable.i:0!null, niltable.f:1]\n" +
+			" ├─ columns: [one_pk.pk:2, niltable.i:0!null, niltable.f:1]\n" +
 			" └─ Sort(niltable.i:0!null ASC nullsFirst, niltable.f:1 ASC nullsFirst)\n" +
 			"     └─ Filter\n" +
 			"         ├─ GreaterThan\n" +
-			"         │   ├─ one_pk.pk:2!null\n" +
+			"         │   ├─ one_pk.pk:2\n" +
 			"         │   └─ 0 (smallint)\n" +
 			"         └─ LeftOuterMergeJoin\n" +
 			"             ├─ cmp: Eq\n" +
@@ -15422,7 +15486,7 @@ inner join pq on true
 	{
 		Query: `SELECT pk,i,f FROM one_pk RIGHT JOIN niltable ON pk=i and pk > 0 ORDER BY 2,3`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, niltable.i:0!null, niltable.f:1]\n" +
+			" ├─ columns: [one_pk.pk:2, niltable.i:0!null, niltable.f:1]\n" +
 			" └─ Sort(niltable.i:0!null ASC nullsFirst, niltable.f:1 ASC nullsFirst)\n" +
 			"     └─ LeftOuterMergeJoin\n" +
 			"         ├─ cmp: Eq\n" +
@@ -15621,124 +15685,112 @@ inner join pq on true
 	},
 	{
 		Query: `SELECT pk,pk1,pk2 FROM one_pk LEFT JOIN two_pk ON one_pk.pk=two_pk.pk1 AND one_pk.pk=two_pk.pk2 ORDER BY 1,2,3`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, two_pk.pk1:1!null, two_pk.pk2:2!null]\n" +
-			" └─ Sort(one_pk.pk:0!null ASC nullsFirst, two_pk.pk1:1!null ASC nullsFirst, two_pk.pk2:2!null ASC nullsFirst)\n" +
-			"     └─ LeftOuterMergeJoin\n" +
-			"         ├─ cmp: Eq\n" +
-			"         │   ├─ one_pk.pk:0!null\n" +
-			"         │   └─ two_pk.pk1:1!null\n" +
-			"         ├─ sel: Eq\n" +
-			"         │   ├─ one_pk.pk:0!null\n" +
-			"         │   └─ two_pk.pk2:2!null\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ static: [{[NULL, ∞)}]\n" +
-			"         │   ├─ colSet: (1)\n" +
-			"         │   ├─ tableId: 1\n" +
-			"         │   └─ Table\n" +
-			"         │       ├─ name: one_pk\n" +
-			"         │       └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(two_pk)\n" +
-			"             ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"             ├─ static: [{[NULL, ∞), [NULL, ∞)}]\n" +
-			"             ├─ colSet: (7,8)\n" +
-			"             ├─ tableId: 2\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: two_pk\n" +
-			"                 └─ columns: [pk1 pk2]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ Sort(one_pk.pk ASC, two_pk.pk1 ASC, two_pk.pk2 ASC)\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=8.120 rows=4)\n" +
-			"         ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
-			"         ├─ sel: (one_pk.pk = two_pk.pk2)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(two_pk)\n" +
-			"             ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"             ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+		ExpectedPlan: "Sort(one_pk.pk:0!null ASC nullsFirst, two_pk.pk1:1 ASC nullsFirst, two_pk.pk2:2 ASC nullsFirst)\n" +
+			" └─ LeftOuterMergeJoin\n" +
+			"     ├─ cmp: Eq\n" +
+			"     │   ├─ one_pk.pk:0!null\n" +
+			"     │   └─ two_pk.pk1:1!null\n" +
+			"     ├─ sel: Eq\n" +
+			"     │   ├─ one_pk.pk:0!null\n" +
+			"     │   └─ two_pk.pk2:2!null\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ static: [{[NULL, ∞)}]\n" +
+			"     │   ├─ colSet: (1)\n" +
+			"     │   ├─ tableId: 1\n" +
+			"     │   └─ Table\n" +
+			"     │       ├─ name: one_pk\n" +
+			"     │       └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(two_pk)\n" +
+			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"         ├─ static: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"         ├─ colSet: (7,8)\n" +
+			"         ├─ tableId: 2\n" +
+			"         └─ Table\n" +
+			"             ├─ name: two_pk\n" +
 			"             └─ columns: [pk1 pk2]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ Sort(one_pk.pk ASC, two_pk.pk1 ASC, two_pk.pk2 ASC)\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=8.120 rows=4) (actual rows=4 loops=1)\n" +
-			"         ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
-			"         ├─ sel: (one_pk.pk = two_pk.pk2)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(two_pk)\n" +
-			"             ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"             ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
-			"             └─ columns: [pk1 pk2]\n" +
+		ExpectedEstimates: "Sort(one_pk.pk ASC, two_pk.pk1 ASC, two_pk.pk2 ASC)\n" +
+			" └─ LeftOuterMergeJoin (estimated cost=8.120 rows=4)\n" +
+			"     ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
+			"     ├─ sel: (one_pk.pk = two_pk.pk2)\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
+			"     │   └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(two_pk)\n" +
+			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"         ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"         └─ columns: [pk1 pk2]\n" +
+			"",
+		ExpectedAnalysis: "Sort(one_pk.pk ASC, two_pk.pk1 ASC, two_pk.pk2 ASC)\n" +
+			" └─ LeftOuterMergeJoin (estimated cost=8.120 rows=4) (actual rows=4 loops=1)\n" +
+			"     ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
+			"     ├─ sel: (one_pk.pk = two_pk.pk2)\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
+			"     │   └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(two_pk)\n" +
+			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"         ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"         └─ columns: [pk1 pk2]\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,pk1,pk2 FROM one_pk LEFT JOIN two_pk ON pk=pk1 ORDER BY 1,2,3`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, two_pk.pk1:1!null, two_pk.pk2:2!null]\n" +
-			" └─ Sort(one_pk.pk:0!null ASC nullsFirst, two_pk.pk1:1!null ASC nullsFirst, two_pk.pk2:2!null ASC nullsFirst)\n" +
-			"     └─ LeftOuterMergeJoin\n" +
-			"         ├─ cmp: Eq\n" +
-			"         │   ├─ one_pk.pk:0!null\n" +
-			"         │   └─ two_pk.pk1:1!null\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ static: [{[NULL, ∞)}]\n" +
-			"         │   ├─ colSet: (1)\n" +
-			"         │   ├─ tableId: 1\n" +
-			"         │   └─ Table\n" +
-			"         │       ├─ name: one_pk\n" +
-			"         │       └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(two_pk)\n" +
-			"             ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"             ├─ static: [{[NULL, ∞), [NULL, ∞)}]\n" +
-			"             ├─ colSet: (7,8)\n" +
-			"             ├─ tableId: 2\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: two_pk\n" +
-			"                 └─ columns: [pk1 pk2]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ Sort(one_pk.pk ASC, two_pk.pk1 ASC, two_pk.pk2 ASC)\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=8.160 rows=5)\n" +
-			"         ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(two_pk)\n" +
-			"             ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"             ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+		ExpectedPlan: "Sort(one_pk.pk:0!null ASC nullsFirst, two_pk.pk1:1 ASC nullsFirst, two_pk.pk2:2 ASC nullsFirst)\n" +
+			" └─ LeftOuterMergeJoin\n" +
+			"     ├─ cmp: Eq\n" +
+			"     │   ├─ one_pk.pk:0!null\n" +
+			"     │   └─ two_pk.pk1:1!null\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ static: [{[NULL, ∞)}]\n" +
+			"     │   ├─ colSet: (1)\n" +
+			"     │   ├─ tableId: 1\n" +
+			"     │   └─ Table\n" +
+			"     │       ├─ name: one_pk\n" +
+			"     │       └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(two_pk)\n" +
+			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"         ├─ static: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"         ├─ colSet: (7,8)\n" +
+			"         ├─ tableId: 2\n" +
+			"         └─ Table\n" +
+			"             ├─ name: two_pk\n" +
 			"             └─ columns: [pk1 pk2]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [one_pk.pk, two_pk.pk1, two_pk.pk2]\n" +
-			" └─ Sort(one_pk.pk ASC, two_pk.pk1 ASC, two_pk.pk2 ASC)\n" +
-			"     └─ LeftOuterMergeJoin (estimated cost=8.160 rows=5) (actual rows=6 loops=1)\n" +
-			"         ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
-			"         ├─ IndexedTableAccess(one_pk)\n" +
-			"         │   ├─ index: [one_pk.pk]\n" +
-			"         │   ├─ filters: [{[NULL, ∞)}]\n" +
-			"         │   └─ columns: [pk]\n" +
-			"         └─ IndexedTableAccess(two_pk)\n" +
-			"             ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
-			"             ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
-			"             └─ columns: [pk1 pk2]\n" +
+		ExpectedEstimates: "Sort(one_pk.pk ASC, two_pk.pk1 ASC, two_pk.pk2 ASC)\n" +
+			" └─ LeftOuterMergeJoin (estimated cost=8.160 rows=5)\n" +
+			"     ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
+			"     │   └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(two_pk)\n" +
+			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"         ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"         └─ columns: [pk1 pk2]\n" +
+			"",
+		ExpectedAnalysis: "Sort(one_pk.pk ASC, two_pk.pk1 ASC, two_pk.pk2 ASC)\n" +
+			" └─ LeftOuterMergeJoin (estimated cost=8.160 rows=5) (actual rows=6 loops=1)\n" +
+			"     ├─ cmp: (one_pk.pk = two_pk.pk1)\n" +
+			"     ├─ IndexedTableAccess(one_pk)\n" +
+			"     │   ├─ index: [one_pk.pk]\n" +
+			"     │   ├─ filters: [{[NULL, ∞)}]\n" +
+			"     │   └─ columns: [pk]\n" +
+			"     └─ IndexedTableAccess(two_pk)\n" +
+			"         ├─ index: [two_pk.pk1,two_pk.pk2]\n" +
+			"         ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
+			"         └─ columns: [pk1 pk2]\n" +
 			"",
 	},
 	{
 		Query: `SELECT pk,pk1,pk2 FROM one_pk RIGHT JOIN two_pk ON one_pk.pk=two_pk.pk1 AND one_pk.pk=two_pk.pk2 ORDER BY 1,2,3`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:2!null, two_pk.pk1:0!null, two_pk.pk2:1!null]\n" +
-			" └─ Sort(one_pk.pk:2!null ASC nullsFirst, two_pk.pk1:0!null ASC nullsFirst, two_pk.pk2:1!null ASC nullsFirst)\n" +
+			" ├─ columns: [one_pk.pk:2, two_pk.pk1:0!null, two_pk.pk2:1!null]\n" +
+			" └─ Sort(one_pk.pk:2 ASC nullsFirst, two_pk.pk1:0!null ASC nullsFirst, two_pk.pk2:1!null ASC nullsFirst)\n" +
 			"     └─ LeftOuterMergeJoin\n" +
 			"         ├─ cmp: Eq\n" +
 			"         │   ├─ two_pk.pk1:0!null\n" +
@@ -15969,7 +16021,7 @@ inner join pq on true
 	{
 		Query: `SELECT pk,pk1,pk2,one_pk.c1 AS foo, two_pk.c1 AS bar FROM one_pk JOIN two_pk ON one_pk.c1=two_pk.c1 ORDER BY 1,2,3`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:0!null, two_pk.pk1:2!null, two_pk.pk2:3!null, one_pk.c1:1->foo:0, two_pk.c1:4!null->bar:0]\n" +
+			" ├─ columns: [one_pk.pk:0!null, two_pk.pk1:2!null, two_pk.pk2:3!null, one_pk.c1:1->foo:14, two_pk.c1:4!null->bar:15]\n" +
 			" └─ Sort(one_pk.pk:0!null ASC nullsFirst, two_pk.pk1:2!null ASC nullsFirst, two_pk.pk2:3!null ASC nullsFirst)\n" +
 			"     └─ HashJoin\n" +
 			"         ├─ Eq\n" +
@@ -16021,7 +16073,7 @@ inner join pq on true
 	{
 		Query: `SELECT pk,pk1,pk2,one_pk.c1 AS foo,two_pk.c1 AS bar FROM one_pk JOIN two_pk ON one_pk.c1=two_pk.c1 WHERE one_pk.c1=10`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [one_pk.pk:3!null, two_pk.pk1:0!null, two_pk.pk2:1!null, one_pk.c1:4->foo:0, two_pk.c1:2!null->bar:0]\n" +
+			" ├─ columns: [one_pk.pk:3!null, two_pk.pk1:0!null, two_pk.pk2:1!null, one_pk.c1:4->foo:14, two_pk.c1:2!null->bar:15]\n" +
 			" └─ HashJoin\n" +
 			"     ├─ Eq\n" +
 			"     │   ├─ one_pk.c1:4\n" +
@@ -16317,12 +16369,12 @@ inner join pq on true
 			"     │           ├─ alias-string: select i2 from othertable where i2 = i and i > 2\n" +
 			"     │           └─ Filter\n" +
 			"     │               ├─ AND\n" +
-			"     │               │   ├─ GreaterThan\n" +
-			"     │               │   │   ├─ mt.i:0!null\n" +
-			"     │               │   │   └─ 2 (bigint)\n" +
-			"     │               │   └─ Eq\n" +
-			"     │               │       ├─ othertable.i2:2!null\n" +
-			"     │               │       └─ mt.i:0!null\n" +
+			"     │               │   ├─ Eq\n" +
+			"     │               │   │   ├─ othertable.i2:2!null\n" +
+			"     │               │   │   └─ mt.i:0!null\n" +
+			"     │               │   └─ GreaterThan\n" +
+			"     │               │       ├─ mt.i:0!null\n" +
+			"     │               │       └─ 2 (bigint)\n" +
 			"     │               └─ IndexedTableAccess(othertable)\n" +
 			"     │                   ├─ index: [othertable.i2]\n" +
 			"     │                   ├─ keys: [mt.i:0!null]\n" +
@@ -16352,7 +16404,7 @@ inner join pq on true
 			"     │   IS NULL)) AND (NOT(Subquery\n" +
 			"     │   ├─ cacheable: false\n" +
 			"     │   └─ Filter\n" +
-			"     │       ├─ ((mt.i > 2) AND (othertable.i2 = mt.i))\n" +
+			"     │       ├─ ((othertable.i2 = mt.i) AND (mt.i > 2))\n" +
 			"     │       └─ IndexedTableAccess(othertable)\n" +
 			"     │           ├─ index: [othertable.i2]\n" +
 			"     │           ├─ columns: [i2]\n" +
@@ -16376,7 +16428,7 @@ inner join pq on true
 			"     │   IS NULL)) AND (NOT(Subquery\n" +
 			"     │   ├─ cacheable: false\n" +
 			"     │   └─ Filter\n" +
-			"     │       ├─ ((mt.i > 2) AND (othertable.i2 = mt.i))\n" +
+			"     │       ├─ ((othertable.i2 = mt.i) AND (mt.i > 2))\n" +
 			"     │       └─ IndexedTableAccess(othertable)\n" +
 			"     │           ├─ index: [othertable.i2]\n" +
 			"     │           ├─ columns: [i2]\n" +
@@ -16402,7 +16454,7 @@ inner join pq on true
 			" │           └─ Table\n" +
 			" │               ├─ name: one_pk\n" +
 			" │               └─ columns: [pk]\n" +
-			" │  ->(SELECT pk from one_pk where pk = 1 limit 1):0]\n" +
+			" │  ->(SELECT pk from one_pk where pk = 1 limit 1)]\n" +
 			" └─ Sort(t1.pk:7!null ASC nullsFirst, t2.pk2:1!null ASC nullsFirst)\n" +
 			"     └─ CrossJoin\n" +
 			"         ├─ Filter\n" +
@@ -16470,7 +16522,7 @@ inner join pq on true
 	{
 		Query: `SELECT ROW_NUMBER() OVER (ORDER BY s2 ASC) idx, i2, s2 FROM othertable WHERE s2 <> 'second' ORDER BY i2 ASC`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [row_number() over ( order by othertable.s2 asc):0!null->idx:0, othertable.i2:1!null, othertable.s2:2!null]\n" +
+			" ├─ columns: [row_number() over ( order by othertable.s2 asc):0!null->idx:4, othertable.i2:1!null, othertable.s2:2!null]\n" +
 			" └─ Sort(othertable.i2:1!null ASC nullsFirst)\n" +
 			"     └─ Window\n" +
 			"         ├─ row_number() over ( order by othertable.s2 ASC)\n" +
@@ -16519,7 +16571,7 @@ inner join pq on true
 			"     │       ├─ othertable.s2:2!null\n" +
 			"     │       └─ second (longtext)\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [row_number() over ( order by othertable.s2 asc):0!null->idx:0, othertable.i2:1!null, othertable.s2:2!null]\n" +
+			"         ├─ columns: [row_number() over ( order by othertable.s2 asc):0!null->idx:4, othertable.i2:1!null, othertable.s2:2!null]\n" +
 			"         └─ Sort(othertable.i2:1!null ASC nullsFirst)\n" +
 			"             └─ Window\n" +
 			"                 ├─ row_number() over ( order by othertable.s2 ASC)\n" +
@@ -16569,7 +16621,7 @@ inner join pq on true
 	{
 		Query: `SELECT ROW_NUMBER() OVER (ORDER BY s2 ASC) idx, i2, s2 FROM othertable WHERE i2 < 2 OR i2 > 2 ORDER BY i2 ASC`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [row_number() over ( order by othertable.s2 asc):0!null->idx:0, othertable.i2:1!null, othertable.s2:2!null]\n" +
+			" ├─ columns: [row_number() over ( order by othertable.s2 asc):0!null->idx:4, othertable.i2:1!null, othertable.s2:2!null]\n" +
 			" └─ Sort(othertable.i2:1!null ASC nullsFirst)\n" +
 			"     └─ Window\n" +
 			"         ├─ row_number() over ( order by othertable.s2 ASC)\n" +
@@ -16621,7 +16673,7 @@ inner join pq on true
 			"     │       ├─ othertable.i2:1!null\n" +
 			"     │       └─ 2 (bigint)\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [row_number() over ( order by othertable.s2 asc):0!null->idx:0, othertable.i2:1!null, othertable.s2:2!null]\n" +
+			"         ├─ columns: [row_number() over ( order by othertable.s2 asc):0!null->idx:4, othertable.i2:1!null, othertable.s2:2!null]\n" +
 			"         └─ Sort(othertable.i2:1!null ASC nullsFirst)\n" +
 			"             └─ Window\n" +
 			"                 ├─ row_number() over ( order by othertable.s2 ASC)\n" +
@@ -16671,7 +16723,7 @@ inner join pq on true
 	{
 		Query: `SELECT t, n, lag(t, 1, t+1) over (partition by n) FROM bigtable`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [bigtable.t:1!null, bigtable.n:2, lag(bigtable.t, 1, (bigtable.t + 1)) over ( partition by bigtable.n rows between unbounded preceding and unbounded following):0->lag(t, 1, t+1) over (partition by n):0]\n" +
+			" ├─ columns: [bigtable.t:1!null, bigtable.n:2, lag(bigtable.t, 1, (bigtable.t + 1)) over ( partition by bigtable.n rows between unbounded preceding and unbounded following):0->lag(t, 1, t+1) over (partition by n)]\n" +
 			" └─ Window\n" +
 			"     ├─ lag(bigtable.t, 1, (bigtable.t + 1)) over ( partition by bigtable.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)\n" +
 			"     ├─ bigtable.t:0!null\n" +
@@ -16699,7 +16751,7 @@ inner join pq on true
 	{
 		Query: `select i, row_number() over (w3) from mytable window w1 as (w2), w2 as (), w3 as (w1)`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [mytable.i:1!null, row_number() over ( rows between unbounded preceding and unbounded following):0!null->row_number() over (w3):0]\n" +
+			" ├─ columns: [mytable.i:1!null, row_number() over ( rows between unbounded preceding and unbounded following):0!null->row_number() over (w3)]\n" +
 			" └─ Window\n" +
 			"     ├─ row_number() over ( ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)\n" +
 			"     ├─ mytable.i:0!null\n" +
@@ -16726,7 +16778,7 @@ inner join pq on true
 	{
 		Query: `select i, row_number() over (w1 partition by s) from mytable window w1 as (order by i asc)`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [mytable.i:1!null, row_number() over ( partition by mytable.s order by mytable.i asc):0!null->row_number() over (w1 partition by s):0]\n" +
+			" ├─ columns: [mytable.i:1!null, row_number() over ( partition by mytable.s order by mytable.i asc):0!null->row_number() over (w1 partition by s)]\n" +
 			" └─ Window\n" +
 			"     ├─ row_number() over ( partition by mytable.s order by mytable.i ASC)\n" +
 			"     ├─ mytable.i:0!null\n" +
@@ -17121,7 +17173,7 @@ inner join pq on true
 	{
 		Query: `SELECT a.* FROM one_pk a CROSS JOIN one_pk c RIGHT JOIN one_pk b ON b.pk = c.pk and b.pk = a.pk`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [a.pk:2!null, a.c1:3, a.c2:4, a.c3:5, a.c4:6, a.c5:7]\n" +
+			" ├─ columns: [a.pk:2, a.c1:3, a.c2:4, a.c3:5, a.c4:6, a.c5:7]\n" +
 			" └─ LeftOuterHashJoin\n" +
 			"     ├─ AND\n" +
 			"     │   ├─ Eq\n" +
@@ -17511,10 +17563,10 @@ inner join pq on true
 	{
 		Query: `select a.pk, c.v2 from one_pk_three_idx a cross join one_pk_three_idx b right join one_pk_three_idx c on b.pk = c.v1 where b.pk = 0 and c.v2 = 0;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [a.pk:3!null, c.v2:1]\n" +
+			" ├─ columns: [a.pk:3, c.v2:1]\n" +
 			" └─ Filter\n" +
 			"     ├─ Eq\n" +
-			"     │   ├─ b.pk:2!null\n" +
+			"     │   ├─ b.pk:2\n" +
 			"     │   └─ 0 (bigint)\n" +
 			"     └─ LeftOuterHashJoin\n" +
 			"         ├─ Eq\n" +
@@ -17686,7 +17738,7 @@ inner join pq on true
 	{
 		Query: `with a as (select a.i, a.s from mytable a CROSS JOIN mytable b) select * from a RIGHT JOIN mytable c on a.i+1 = c.i-1;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [a.i:2!null, a.s:3!null, c.i:0!null, c.s:1!null]\n" +
+			" ├─ columns: [a.i:2, a.s:3, c.i:0!null, c.s:1!null]\n" +
 			" └─ LeftOuterJoin\n" +
 			"     ├─ Eq\n" +
 			"     │   ├─ (a.i:2!null + 1 (tinyint))\n" +
@@ -17770,7 +17822,7 @@ inner join pq on true
 	{
 		Query: `select a.* from mytable a RIGHT JOIN mytable b on a.i = b.i+1 LEFT JOIN mytable c on a.i = c.i-1 RIGHT JOIN mytable d on b.i = d.i;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [a.i:2!null, a.s:3!null]\n" +
+			" ├─ columns: [a.i:2, a.s:3]\n" +
 			" └─ LeftOuterJoin\n" +
 			"     ├─ Eq\n" +
 			"     │   ├─ b.i:1!null\n" +
@@ -17782,7 +17834,7 @@ inner join pq on true
 			"     │           └─ columns: [i]\n" +
 			"     └─ LeftOuterJoin\n" +
 			"         ├─ Eq\n" +
-			"         │   ├─ a.i:2!null\n" +
+			"         │   ├─ a.i:2\n" +
 			"         │   └─ (c.i:4!null - 1 (tinyint))\n" +
 			"         ├─ LeftOuterMergeJoin\n" +
 			"         │   ├─ cmp: Eq\n" +
@@ -17871,14 +17923,14 @@ inner join pq on true
 	{
 		Query: `select a.*,b.* from mytable a RIGHT JOIN othertable b on a.i = b.i2+1 LEFT JOIN mytable c on a.i = c.i-1 LEFT JOIN othertable d on b.i2 = d.i2;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [a.i:2!null, a.s:3!null, b.s2:0!null, b.i2:1!null]\n" +
+			" ├─ columns: [a.i:2, a.s:3, b.s2:0!null, b.i2:1!null]\n" +
 			" └─ LeftOuterJoin\n" +
 			"     ├─ Eq\n" +
 			"     │   ├─ b.i2:1!null\n" +
 			"     │   └─ d.i2:5!null\n" +
 			"     ├─ LeftOuterJoin\n" +
 			"     │   ├─ Eq\n" +
-			"     │   │   ├─ a.i:2!null\n" +
+			"     │   │   ├─ a.i:2\n" +
 			"     │   │   └─ (c.i:4!null - 1 (tinyint))\n" +
 			"     │   ├─ LeftOuterMergeJoin\n" +
 			"     │   │   ├─ cmp: Eq\n" +
@@ -17971,14 +18023,14 @@ inner join pq on true
 	{
 		Query: `select a.*,b.* from mytable a RIGHT JOIN othertable b on a.i = b.i2+1 RIGHT JOIN mytable c on a.i = c.i-1 LEFT JOIN othertable d on b.i2 = d.i2;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [a.i:3!null, a.s:4!null, b.s2:1!null, b.i2:2!null]\n" +
+			" ├─ columns: [a.i:3, a.s:4, b.s2:1, b.i2:2]\n" +
 			" └─ LeftOuterJoin\n" +
 			"     ├─ Eq\n" +
-			"     │   ├─ b.i2:2!null\n" +
+			"     │   ├─ b.i2:2\n" +
 			"     │   └─ d.i2:5!null\n" +
 			"     ├─ LeftOuterJoin\n" +
 			"     │   ├─ Eq\n" +
-			"     │   │   ├─ a.i:3!null\n" +
+			"     │   │   ├─ a.i:3\n" +
 			"     │   │   └─ (c.i:0!null - 1 (tinyint))\n" +
 			"     │   ├─ TableAlias(c)\n" +
 			"     │   │   └─ ProcessTable\n" +
@@ -18451,10 +18503,10 @@ inner join pq on true
 	{
 		Query: `select a.* from one_pk_two_idx a RIGHT JOIN (one_pk_two_idx i JOIN one_pk_three_idx j on i.v1 = j.pk) on a.pk = i.v1 LEFT JOIN (one_pk_two_idx k JOIN one_pk_three_idx l on k.v1 = l.pk) on a.pk = l.v2;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [a.pk:2!null, a.v1:3, a.v2:4]\n" +
+			" ├─ columns: [a.pk:2, a.v1:3, a.v2:4]\n" +
 			" └─ LeftOuterHashJoin\n" +
 			"     ├─ Eq\n" +
-			"     │   ├─ a.pk:2!null\n" +
+			"     │   ├─ a.pk:2\n" +
 			"     │   └─ l.v2:7\n" +
 			"     ├─ LeftOuterLookupJoin\n" +
 			"     │   ├─ MergeJoin\n" +
@@ -18489,7 +18541,7 @@ inner join pq on true
 			"     │               ├─ name: one_pk_two_idx\n" +
 			"     │               └─ columns: [pk v1 v2]\n" +
 			"     └─ HashLookup\n" +
-			"         ├─ left-key: TUPLE(a.pk:2!null)\n" +
+			"         ├─ left-key: TUPLE(a.pk:2)\n" +
 			"         ├─ right-key: TUPLE(l.v2:2)\n" +
 			"         └─ MergeJoin\n" +
 			"             ├─ cmp: Eq\n" +
@@ -18594,7 +18646,7 @@ inner join pq on true
 	{
 		Query: `select a.* from one_pk_two_idx a LEFT JOIN (one_pk_two_idx i JOIN one_pk_three_idx j on i.pk = j.v3) on a.pk = i.pk RIGHT JOIN (one_pk_two_idx k JOIN one_pk_three_idx l on k.v2 = l.v3) on a.v1 = l.v2;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [a.pk:3!null, a.v1:4, a.v2:5]\n" +
+			" ├─ columns: [a.pk:3, a.v1:4, a.v2:5]\n" +
 			" └─ LeftOuterHashJoin\n" +
 			"     ├─ Eq\n" +
 			"     │   ├─ a.v1:4\n" +
@@ -19985,7 +20037,7 @@ inner join pq on true
 	{
 		Query: `WITH recursive n(i) as (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i+1 <= 10 LIMIT 5) SELECT count(i) FROM n;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(n.i):0!null->count(i):0]\n" +
+			" ├─ columns: [count(n.i):0!null->count(i)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(n.i:0!null)\n" +
 			"     ├─ group: \n" +
@@ -20007,7 +20059,7 @@ inner join pq on true
 			"                 │       ├─ colSet: ()\n" +
 			"                 │       └─ tableId: 0\n" +
 			"                 └─ Project\n" +
-			"                     ├─ columns: [(n.i:0!null + 1 (tinyint))->i + 1:0]\n" +
+			"                     ├─ columns: [(n.i:0!null + 1 (tinyint))->i + 1]\n" +
 			"                     └─ Filter\n" +
 			"                         ├─ LessThanOrEqual\n" +
 			"                         │   ├─ (n.i:0!null + 1 (tinyint))\n" +
@@ -20068,7 +20120,7 @@ inner join pq on true
 	{
 		Query: `WITH recursive n(i) as (SELECT 1 UNION ALL SELECT i + 1 FROM n GROUP BY i HAVING i+1 <= 10) SELECT count(i) FROM n;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(n.i):0!null->count(i):0]\n" +
+			" ├─ columns: [count(n.i):0!null->count(i)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(n.i:0!null)\n" +
 			"     ├─ group: \n" +
@@ -20089,7 +20141,7 @@ inner join pq on true
 			"                 │       ├─ colSet: ()\n" +
 			"                 │       └─ tableId: 0\n" +
 			"                 └─ Project\n" +
-			"                     ├─ columns: [(n.i:0!null + 1 (tinyint))->i + 1:0]\n" +
+			"                     ├─ columns: [(n.i:0!null + 1 (tinyint))->i + 1]\n" +
 			"                     └─ Having\n" +
 			"                         ├─ LessThanOrEqual\n" +
 			"                         │   ├─ (n.i:0!null + 1 (tinyint))\n" +
@@ -20155,7 +20207,7 @@ inner join pq on true
 	{
 		Query: `WITH recursive n(i) as (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i+1 <= 10 LIMIT 1) SELECT count(i) FROM n;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(n.i):0!null->count(i):0]\n" +
+			" ├─ columns: [count(n.i):0!null->count(i)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(n.i:0!null)\n" +
 			"     ├─ group: \n" +
@@ -20177,7 +20229,7 @@ inner join pq on true
 			"                 │       ├─ colSet: ()\n" +
 			"                 │       └─ tableId: 0\n" +
 			"                 └─ Project\n" +
-			"                     ├─ columns: [(n.i:0!null + 1 (tinyint))->i + 1:0]\n" +
+			"                     ├─ columns: [(n.i:0!null + 1 (tinyint))->i + 1]\n" +
 			"                     └─ Filter\n" +
 			"                         ├─ LessThanOrEqual\n" +
 			"                         │   ├─ (n.i:0!null + 1 (tinyint))\n" +
@@ -20523,7 +20575,7 @@ inner join pq on true
 	{
 		Query: `With recursive a(x) as (select 1 union select 4 union select * from (select 2 union select 3) b union select x+1 from a where x < 10) select count(*) from a;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->count(*):0]\n" +
+			" ├─ columns: [count(1):0!null->count(*)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(1 (bigint))\n" +
 			"     ├─ group: \n" +
@@ -20575,7 +20627,7 @@ inner join pq on true
 			"                 │                   ├─ colSet: ()\n" +
 			"                 │                   └─ tableId: 0\n" +
 			"                 └─ Project\n" +
-			"                     ├─ columns: [(a.x:0!null + 1 (tinyint))->x+1:0]\n" +
+			"                     ├─ columns: [(a.x:0!null + 1 (tinyint))->x+1]\n" +
 			"                     └─ Filter\n" +
 			"                         ├─ LessThan\n" +
 			"                         │   ├─ a.x:0!null\n" +
@@ -20789,7 +20841,7 @@ inner join pq on true
 			" ├─ limit: 1\n" +
 			" ├─ Union distinct\n" +
 			" │   ├─ Project\n" +
-			" │   │   ├─ columns: [t1.j:0!null->k:0]\n" +
+			" │   │   ├─ columns: [t1.j:0!null->k:7]\n" +
 			" │   │   └─ HashJoin\n" +
 			" │   │       ├─ Eq\n" +
 			" │   │       │   ├─ t1.j:0!null\n" +
@@ -20965,7 +21017,7 @@ inner join pq on true
 			" ├─ limit: 2\n" +
 			" ├─ Union distinct\n" +
 			" │   ├─ Project\n" +
-			" │   │   ├─ columns: [t1.j:0!null->k:0]\n" +
+			" │   │   ├─ columns: [t1.j:0!null->k:10]\n" +
 			" │   │   └─ HashJoin\n" +
 			" │   │       ├─ Eq\n" +
 			" │   │       │   ├─ t1.j:0!null\n" +
@@ -22479,7 +22531,7 @@ WHERE keyless.c0 IN (
    WHERE cte.j = keyless.c0
 );`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->COUNT(*):0]\n" +
+			" ├─ columns: [count(1):0!null->COUNT(*)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(1 (bigint))\n" +
 			"     ├─ group: \n" +
@@ -22518,7 +22570,7 @@ WHERE keyless.c0 IN (
 			"         │                   │           │               ├─ colSet: (3,4)\n" +
 			"         │                   │           │               └─ tableId: 2\n" +
 			"         │                   │           └─ Project\n" +
-			"         │                   │               ├─ columns: [(cte.depth:4!null + 1 (tinyint))->cte.depth + 1:0, cte.i:5, (t2.c1:3 + 1 (tinyint))->T2.c1 + 1:0]\n" +
+			"         │                   │               ├─ columns: [(cte.depth:4!null + 1 (tinyint))->cte.depth + 1, cte.i:5, (t2.c1:3 + 1 (tinyint))->T2.c1 + 1]\n" +
 			"         │                   │               └─ InnerJoin\n" +
 			"         │                   │                   ├─ Eq\n" +
 			"         │                   │                   │   ├─ cte.depth:4!null\n" +
@@ -22569,7 +22621,7 @@ WHERE keyless.c0 IN (
    WHERE cte.j = keyless.c0
 );`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [count(1):0!null->COUNT(*):0]\n" +
+			" ├─ columns: [count(1):0!null->COUNT(*)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: COUNT(1 (bigint))\n" +
 			"     ├─ group: \n" +
@@ -22608,7 +22660,7 @@ WHERE keyless.c0 IN (
 			"         │                   │           │               ├─ colSet: (3,4)\n" +
 			"         │                   │           │               └─ tableId: 2\n" +
 			"         │                   │           └─ Project\n" +
-			"         │                   │               ├─ columns: [(cte.depth:4!null + 1 (tinyint))->cte.depth + 1:0, cte.i:5, (t2.c1:3 + 1 (tinyint))->T2.c1 + 1:0]\n" +
+			"         │                   │               ├─ columns: [(cte.depth:4!null + 1 (tinyint))->cte.depth + 1, cte.i:5, (t2.c1:3 + 1 (tinyint))->T2.c1 + 1]\n" +
 			"         │                   │               └─ InnerJoin\n" +
 			"         │                   │                   ├─ Eq\n" +
 			"         │                   │                   │   ├─ cte.depth:4!null\n" +
@@ -22824,7 +22876,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select pk1, pk2, row_number() over (partition by pk1 order by c1 desc) from two_pk order by 1,2;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [two_pk.pk1:1!null, two_pk.pk2:2!null, row_number() over ( partition by two_pk.pk1 order by two_pk.c1 desc):0!null->row_number() over (partition by pk1 order by c1 desc):0]\n" +
+			" ├─ columns: [two_pk.pk1:1!null, two_pk.pk2:2!null, row_number() over ( partition by two_pk.pk1 order by two_pk.c1 desc):0!null->row_number() over (partition by pk1 order by c1 desc)]\n" +
 			" └─ Sort(two_pk.pk1:1!null ASC nullsFirst, two_pk.pk2:2!null ASC nullsFirst)\n" +
 			"     └─ Window\n" +
 			"         ├─ row_number() over ( partition by two_pk.pk1 order by two_pk.c1 DESC)\n" +
@@ -23325,9 +23377,9 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select x as xx, y as yy from xy_hasnull_idx order by yy desc`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [xy_hasnull_idx.x:0!null->xx:0, xy_hasnull_idx.y:1->yy:0]\n" +
+			" ├─ columns: [xy_hasnull_idx.x:0!null->xx:3, xy_hasnull_idx.y:1->yy:4]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [xy_hasnull_idx.x:0!null, xy_hasnull_idx.y:1, xy_hasnull_idx.x:0!null->xx:0, xy_hasnull_idx.y:1->yy:0]\n" +
+			"     ├─ columns: [xy_hasnull_idx.x:0!null, xy_hasnull_idx.y:1, xy_hasnull_idx.x:0!null->xx:3, xy_hasnull_idx.y:1->yy:4]\n" +
 			"     └─ IndexedTableAccess(xy_hasnull_idx)\n" +
 			"         ├─ index: [xy_hasnull_idx.y]\n" +
 			"         ├─ static: [{[NULL, ∞)}]\n" +
@@ -23362,9 +23414,9 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select x as xx, y as yy from xy_hasnull_idx order by YY desc`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [xy_hasnull_idx.x:0!null->xx:0, xy_hasnull_idx.y:1->yy:0]\n" +
+			" ├─ columns: [xy_hasnull_idx.x:0!null->xx:3, xy_hasnull_idx.y:1->yy:4]\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [xy_hasnull_idx.x:0!null, xy_hasnull_idx.y:1, xy_hasnull_idx.x:0!null->xx:0, xy_hasnull_idx.y:1->yy:0]\n" +
+			"     ├─ columns: [xy_hasnull_idx.x:0!null, xy_hasnull_idx.y:1, xy_hasnull_idx.x:0!null->xx:3, xy_hasnull_idx.y:1->yy:4]\n" +
 			"     └─ IndexedTableAccess(xy_hasnull_idx)\n" +
 			"         ├─ index: [xy_hasnull_idx.y]\n" +
 			"         ├─ static: [{[NULL, ∞)}]\n" +
@@ -23424,7 +23476,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select max(x) from xy`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [max(xy.x):0!null->max(x):0]\n" +
+			" ├─ columns: [max(xy.x):0->max(x)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(xy.x:0!null)\n" +
 			"     ├─ group: \n" +
@@ -23467,7 +23519,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select min(x) from xy`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [min(xy.x):0!null->min(x):0]\n" +
+			" ├─ columns: [min(xy.x):0->min(x)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MIN(xy.x:0!null)\n" +
 			"     ├─ group: \n" +
@@ -23507,7 +23559,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select max(y) from xy`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [max(xy.y):0!null->max(y):0]\n" +
+			" ├─ columns: [max(xy.y):0->max(y)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(xy.y:0)\n" +
 			"     ├─ group: \n" +
@@ -23538,7 +23590,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select max(x)+100 from xy`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [(max(xy.x):0!null + 100 (tinyint))->max(x)+100:0]\n" +
+			" ├─ columns: [(max(xy.x):0 + 100 (tinyint))->max(x)+100]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(xy.x:0!null)\n" +
 			"     ├─ group: \n" +
@@ -23581,7 +23633,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select max(x) as xx from xy`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [max(xy.x):0!null->xx:0]\n" +
+			" ├─ columns: [max(xy.x):0->xx:4]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(xy.x:0!null)\n" +
 			"     ├─ group: \n" +
@@ -23624,7 +23676,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select 1, 2.0, '3', max(x) from xy`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [1 (tinyint), 2.0 (decimal(2,1)), 3 (longtext), max(xy.x):0!null->max(x):0]\n" +
+			" ├─ columns: [1 (tinyint), 2.0 (decimal(2,1)), 3 (longtext), max(xy.x):0->max(x)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(xy.x:0!null)\n" +
 			"     ├─ group: \n" +
@@ -23667,7 +23719,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select min(x) from xy where x > 0`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [min(xy.x):0!null->min(x):0]\n" +
+			" ├─ columns: [min(xy.x):0->min(x)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MIN(xy.x:0!null)\n" +
 			"     ├─ group: \n" +
@@ -23707,7 +23759,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select max(x) from xy where x < 3`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [max(xy.x):0!null->max(x):0]\n" +
+			" ├─ columns: [max(xy.x):0->max(x)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(xy.x:0!null)\n" +
 			"     ├─ group: \n" +
@@ -23750,7 +23802,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select min(x) from xy where y > 0`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [min(xy.x):0!null->min(x):0]\n" +
+			" ├─ columns: [min(xy.x):0->min(x)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MIN(xy.x:0!null)\n" +
 			"     ├─ group: \n" +
@@ -23787,7 +23839,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select max(x) from xy where y < 3`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [max(xy.x):0!null->max(x):0]\n" +
+			" ├─ columns: [max(xy.x):0->max(x)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(xy.x:0!null)\n" +
 			"     ├─ group: \n" +
@@ -23831,7 +23883,7 @@ WHERE keyless.c0 IN (
 			" ├─ colSet: (5)\n" +
 			" ├─ tableId: 2\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [max(xy.x):0!null->max(x):0]\n" +
+			"     ├─ columns: [max(xy.x):0->max(x)]\n" +
 			"     └─ GroupBy\n" +
 			"         ├─ select: MAX(xy.x:0!null)\n" +
 			"         ├─ group: \n" +
@@ -23888,7 +23940,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `with cte(i) as (select max(x) from xy) select i + 100 from cte`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [(cte.i:0!null + 100 (tinyint))->i + 100:0]\n" +
+			" ├─ columns: [(cte.i:0 + 100 (tinyint))->i + 100]\n" +
 			" └─ SubqueryAlias\n" +
 			"     ├─ name: cte\n" +
 			"     ├─ outerVisibility: false\n" +
@@ -23897,7 +23949,7 @@ WHERE keyless.c0 IN (
 			"     ├─ colSet: (6)\n" +
 			"     ├─ tableId: 3\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [max(xy.x):0!null->max(x):0]\n" +
+			"         ├─ columns: [max(xy.x):0->max(x)]\n" +
 			"         └─ GroupBy\n" +
 			"             ├─ select: MAX(xy.x:0!null)\n" +
 			"             ├─ group: \n" +
@@ -23958,7 +24010,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `with cte(i) as (select x from xy) select max(i) from cte`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [max(cte.i):0!null->max(i):0]\n" +
+			" ├─ columns: [max(cte.i):0->max(i)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(cte.i:0!null)\n" +
 			"     ├─ group: \n" +
@@ -24011,7 +24063,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select max(x) from xy group by y`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [max(xy.x):0!null->max(x):0]\n" +
+			" ├─ columns: [max(xy.x):0->max(x)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(xy.x:0!null)\n" +
 			"     ├─ group: xy.y:1\n" +
@@ -24042,7 +24094,7 @@ WHERE keyless.c0 IN (
 	{
 		Query: `select max(x) from xy join uv where x = u`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [max(xy.x):0!null->max(x):0]\n" +
+			" ├─ columns: [max(xy.x):0->max(x)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(xy.x:1!null)\n" +
 			"     ├─ group: \n" +
@@ -24353,7 +24405,7 @@ order by xy.x, xy.y, uv.u, uv.v;`,
 			"         │       ├─ cacheable: false\n" +
 			"         │       ├─ alias-string: select max(v) from uv where xy.x = uv.u\n" +
 			"         │       └─ Project\n" +
-			"         │           ├─ columns: [max(uv.v):4!null->max(v):0]\n" +
+			"         │           ├─ columns: [max(uv.v):4->max(v)]\n" +
 			"         │           └─ GroupBy\n" +
 			"         │               ├─ select: MAX(uv.v:5)\n" +
 			"         │               ├─ group: \n" +
@@ -24451,7 +24503,7 @@ where exists (
 			" │       ├─ cacheable: false\n" +
 			" │       ├─ alias-string: select max(v) from uv where uv.v = ab2.a and uv.v = ab.a\n" +
 			" │       └─ Project\n" +
-			" │           ├─ columns: [max(uv.v):4!null->max(v):0]\n" +
+			" │           ├─ columns: [max(uv.v):4->max(v)]\n" +
 			" │           └─ GroupBy\n" +
 			" │               ├─ select: MAX(uv.v:4)\n" +
 			" │               ├─ group: \n" +
@@ -24543,7 +24595,7 @@ order by x, y;
 			"     │       ├─ cacheable: false\n" +
 			"     │       ├─ alias-string: select max(v) from uv where uv.v = xy2.x and uv.v = xy.x\n" +
 			"     │       └─ Project\n" +
-			"     │           ├─ columns: [max(uv.v):4!null->max(v):0]\n" +
+			"     │           ├─ columns: [max(uv.v):4->max(v)]\n" +
 			"     │           └─ GroupBy\n" +
 			"     │               ├─ select: MAX(uv.v:4)\n" +
 			"     │               ├─ group: \n" +
@@ -25282,27 +25334,27 @@ order by x, y;
 	},
 	{
 		Query: `select distinct pk1 + 1 from two_pk order by pk1 + 1`,
-		ExpectedPlan: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk1:0!null + 1 (tinyint))->pk1 + 1:0]\n" +
-			"     └─ Sort((two_pk.pk1:0!null + 1 (tinyint)) ASC nullsFirst)\n" +
+		ExpectedPlan: "Sort(pk1 + 1:0!null ASC nullsFirst)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk1:0!null + 1 (tinyint))->pk1 + 1]\n" +
 			"         └─ ProcessTable\n" +
 			"             └─ Table\n" +
 			"                 ├─ name: two_pk\n" +
 			"                 └─ columns: [pk1]\n" +
 			"",
-		ExpectedEstimates: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk1 + 1) as `pk1 + 1`]\n" +
-			"     └─ Sort((two_pk.pk1 + 1) ASC)\n" +
+		ExpectedEstimates: "Sort(pk1 + 1 ASC)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk1 + 1) as `pk1 + 1`]\n" +
 			"         └─ Table\n" +
 			"             ├─ name: two_pk\n" +
 			"             └─ columns: [pk1]\n" +
 			"",
-		ExpectedAnalysis: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk1 + 1) as `pk1 + 1`]\n" +
-			"     └─ Sort((two_pk.pk1 + 1) ASC)\n" +
+		ExpectedAnalysis: "Sort(pk1 + 1 ASC)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk1 + 1) as `pk1 + 1`]\n" +
 			"         └─ Table\n" +
 			"             ├─ name: two_pk\n" +
 			"             └─ columns: [pk1]\n" +
@@ -25310,27 +25362,27 @@ order by x, y;
 	},
 	{
 		Query: `select distinct pk2 + 1 from two_pk order by pk2 + 1`,
-		ExpectedPlan: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk2:0!null + 1 (tinyint))->pk2 + 1:0]\n" +
-			"     └─ Sort((two_pk.pk2:0!null + 1 (tinyint)) ASC nullsFirst)\n" +
+		ExpectedPlan: "Sort(pk2 + 1:0!null ASC nullsFirst)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk2:0!null + 1 (tinyint))->pk2 + 1]\n" +
 			"         └─ ProcessTable\n" +
 			"             └─ Table\n" +
 			"                 ├─ name: two_pk\n" +
 			"                 └─ columns: [pk2]\n" +
 			"",
-		ExpectedEstimates: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk2 + 1) as `pk2 + 1`]\n" +
-			"     └─ Sort((two_pk.pk2 + 1) ASC)\n" +
+		ExpectedEstimates: "Sort(pk2 + 1 ASC)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk2 + 1) as `pk2 + 1`]\n" +
 			"         └─ Table\n" +
 			"             ├─ name: two_pk\n" +
 			"             └─ columns: [pk2]\n" +
 			"",
-		ExpectedAnalysis: "Distinct\n" +
-			" └─ Project\n" +
-			"     ├─ columns: [(two_pk.pk2 + 1) as `pk2 + 1`]\n" +
-			"     └─ Sort((two_pk.pk2 + 1) ASC)\n" +
+		ExpectedAnalysis: "Sort(pk2 + 1 ASC)\n" +
+			" └─ Distinct\n" +
+			"     └─ Project\n" +
+			"         ├─ columns: [(two_pk.pk2 + 1) as `pk2 + 1`]\n" +
 			"         └─ Table\n" +
 			"             ├─ name: two_pk\n" +
 			"             └─ columns: [pk2]\n" +
@@ -25508,11 +25560,13 @@ order by x, y;
 			"",
 		ExpectedEstimates: "TableAlias(othertable_three)\n" +
 			" └─ Table\n" +
-			"     └─ name: othertable\n" +
+			"     ├─ name: othertable\n" +
+			"     └─ columns: [s2 i2]\n" +
 			"",
 		ExpectedAnalysis: "TableAlias(othertable_three)\n" +
 			" └─ Table\n" +
-			"     └─ name: othertable\n" +
+			"     ├─ name: othertable\n" +
+			"     └─ columns: [s2 i2]\n" +
 			"",
 	},
 	{
@@ -25620,77 +25674,71 @@ order by x, y;
 	},
 	{
 		Query: `select * from id_parent child left join id_parent parent on parent.id = child.parent left join id_parent grandparent on grandparent.id = parent.parent where child.id in ('test_0', 'test_5000', 'test_10000')`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [child.id:0!null, child.parent:1, parent.id:2!null, parent.parent:3, grandparent.id:4!null, grandparent.parent:5]\n" +
-			" └─ LeftOuterLookupJoin\n" +
-			"     ├─ LeftOuterLookupJoin\n" +
-			"     │   ├─ TableAlias(child)\n" +
-			"     │   │   └─ IndexedTableAccess(id_parent)\n" +
-			"     │   │       ├─ index: [id_parent.id]\n" +
-			"     │   │       ├─ static: [{[test_0, test_0]}, {[test_10000, test_10000]}, {[test_5000, test_5000]}]\n" +
-			"     │   │       ├─ colSet: (1,2)\n" +
-			"     │   │       ├─ tableId: 1\n" +
-			"     │   │       └─ Table\n" +
-			"     │   │           ├─ name: id_parent\n" +
-			"     │   │           └─ columns: [id parent]\n" +
-			"     │   └─ TableAlias(parent)\n" +
-			"     │       └─ IndexedTableAccess(id_parent)\n" +
-			"     │           ├─ index: [id_parent.id]\n" +
-			"     │           ├─ keys: [child.parent:1]\n" +
-			"     │           ├─ colSet: (3,4)\n" +
-			"     │           ├─ tableId: 2\n" +
-			"     │           └─ Table\n" +
-			"     │               ├─ name: id_parent\n" +
-			"     │               └─ columns: [id parent]\n" +
-			"     └─ TableAlias(grandparent)\n" +
-			"         └─ IndexedTableAccess(id_parent)\n" +
-			"             ├─ index: [id_parent.id]\n" +
-			"             ├─ keys: [parent.parent:3]\n" +
-			"             ├─ colSet: (5,6)\n" +
-			"             ├─ tableId: 3\n" +
-			"             └─ Table\n" +
-			"                 ├─ name: id_parent\n" +
-			"                 └─ columns: [id parent]\n" +
+		ExpectedPlan: "LeftOuterLookupJoin\n" +
+			" ├─ LeftOuterLookupJoin\n" +
+			" │   ├─ TableAlias(child)\n" +
+			" │   │   └─ IndexedTableAccess(id_parent)\n" +
+			" │   │       ├─ index: [id_parent.id]\n" +
+			" │   │       ├─ static: [{[test_0, test_0]}, {[test_10000, test_10000]}, {[test_5000, test_5000]}]\n" +
+			" │   │       ├─ colSet: (1,2)\n" +
+			" │   │       ├─ tableId: 1\n" +
+			" │   │       └─ Table\n" +
+			" │   │           ├─ name: id_parent\n" +
+			" │   │           └─ columns: [id parent]\n" +
+			" │   └─ TableAlias(parent)\n" +
+			" │       └─ IndexedTableAccess(id_parent)\n" +
+			" │           ├─ index: [id_parent.id]\n" +
+			" │           ├─ keys: [child.parent:1]\n" +
+			" │           ├─ colSet: (3,4)\n" +
+			" │           ├─ tableId: 2\n" +
+			" │           └─ Table\n" +
+			" │               ├─ name: id_parent\n" +
+			" │               └─ columns: [id parent]\n" +
+			" └─ TableAlias(grandparent)\n" +
+			"     └─ IndexedTableAccess(id_parent)\n" +
+			"         ├─ index: [id_parent.id]\n" +
+			"         ├─ keys: [parent.parent:3]\n" +
+			"         ├─ colSet: (5,6)\n" +
+			"         ├─ tableId: 3\n" +
+			"         └─ Table\n" +
+			"             ├─ name: id_parent\n" +
+			"             └─ columns: [id parent]\n" +
 			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [child.id, child.parent, parent.id, parent.parent, grandparent.id, grandparent.parent]\n" +
-			" └─ LeftOuterLookupJoin (estimated cost=3.351 rows=1)\n" +
-			"     ├─ LeftOuterLookupJoin (estimated cost=3.351 rows=1)\n" +
-			"     │   ├─ TableAlias(child)\n" +
-			"     │   │   └─ IndexedTableAccess(id_parent)\n" +
-			"     │   │       ├─ index: [id_parent.id]\n" +
-			"     │   │       ├─ filters: [{[test_0, test_0]}, {[test_10000, test_10000]}, {[test_5000, test_5000]}]\n" +
-			"     │   │       └─ columns: [id parent]\n" +
-			"     │   └─ TableAlias(parent)\n" +
-			"     │       └─ IndexedTableAccess(id_parent)\n" +
-			"     │           ├─ index: [id_parent.id]\n" +
-			"     │           ├─ columns: [id parent]\n" +
-			"     │           └─ keys: child.parent\n" +
-			"     └─ TableAlias(grandparent)\n" +
-			"         └─ IndexedTableAccess(id_parent)\n" +
-			"             ├─ index: [id_parent.id]\n" +
-			"             ├─ columns: [id parent]\n" +
-			"             └─ keys: parent.parent\n" +
+		ExpectedEstimates: "LeftOuterLookupJoin (estimated cost=3.351 rows=1)\n" +
+			" ├─ LeftOuterLookupJoin (estimated cost=3.351 rows=1)\n" +
+			" │   ├─ TableAlias(child)\n" +
+			" │   │   └─ IndexedTableAccess(id_parent)\n" +
+			" │   │       ├─ index: [id_parent.id]\n" +
+			" │   │       ├─ filters: [{[test_0, test_0]}, {[test_10000, test_10000]}, {[test_5000, test_5000]}]\n" +
+			" │   │       └─ columns: [id parent]\n" +
+			" │   └─ TableAlias(parent)\n" +
+			" │       └─ IndexedTableAccess(id_parent)\n" +
+			" │           ├─ index: [id_parent.id]\n" +
+			" │           ├─ columns: [id parent]\n" +
+			" │           └─ keys: child.parent\n" +
+			" └─ TableAlias(grandparent)\n" +
+			"     └─ IndexedTableAccess(id_parent)\n" +
+			"         ├─ index: [id_parent.id]\n" +
+			"         ├─ columns: [id parent]\n" +
+			"         └─ keys: parent.parent\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [child.id, child.parent, parent.id, parent.parent, grandparent.id, grandparent.parent]\n" +
-			" └─ LeftOuterLookupJoin (estimated cost=3.351 rows=1) (actual rows=0 loops=1)\n" +
-			"     ├─ LeftOuterLookupJoin (estimated cost=3.351 rows=1) (actual rows=0 loops=1)\n" +
-			"     │   ├─ TableAlias(child)\n" +
-			"     │   │   └─ IndexedTableAccess(id_parent)\n" +
-			"     │   │       ├─ index: [id_parent.id]\n" +
-			"     │   │       ├─ filters: [{[test_0, test_0]}, {[test_10000, test_10000]}, {[test_5000, test_5000]}]\n" +
-			"     │   │       └─ columns: [id parent]\n" +
-			"     │   └─ TableAlias(parent)\n" +
-			"     │       └─ IndexedTableAccess(id_parent)\n" +
-			"     │           ├─ index: [id_parent.id]\n" +
-			"     │           ├─ columns: [id parent]\n" +
-			"     │           └─ keys: child.parent\n" +
-			"     └─ TableAlias(grandparent)\n" +
-			"         └─ IndexedTableAccess(id_parent)\n" +
-			"             ├─ index: [id_parent.id]\n" +
-			"             ├─ columns: [id parent]\n" +
-			"             └─ keys: parent.parent\n" +
+		ExpectedAnalysis: "LeftOuterLookupJoin (estimated cost=3.351 rows=1) (actual rows=0 loops=1)\n" +
+			" ├─ LeftOuterLookupJoin (estimated cost=3.351 rows=1) (actual rows=0 loops=1)\n" +
+			" │   ├─ TableAlias(child)\n" +
+			" │   │   └─ IndexedTableAccess(id_parent)\n" +
+			" │   │       ├─ index: [id_parent.id]\n" +
+			" │   │       ├─ filters: [{[test_0, test_0]}, {[test_10000, test_10000]}, {[test_5000, test_5000]}]\n" +
+			" │   │       └─ columns: [id parent]\n" +
+			" │   └─ TableAlias(parent)\n" +
+			" │       └─ IndexedTableAccess(id_parent)\n" +
+			" │           ├─ index: [id_parent.id]\n" +
+			" │           ├─ columns: [id parent]\n" +
+			" │           └─ keys: child.parent\n" +
+			" └─ TableAlias(grandparent)\n" +
+			"     └─ IndexedTableAccess(id_parent)\n" +
+			"         ├─ index: [id_parent.id]\n" +
+			"         ├─ columns: [id parent]\n" +
+			"         └─ keys: parent.parent\n" +
 			"",
 	},
 	{
@@ -25716,10 +25764,10 @@ order by x, y;
 			right join id_parent p20 on p19.id = p20.id
     		`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [p1.id:2!null, p1.parent:3, p2.id:4!null, p2.parent:5, p3.id:6!null, p3.parent:7, p4.id:8!null, p4.parent:9, p5.id:10!null, p5.parent:11, p6.id:12!null, p6.parent:13, p7.id:14!null, p7.parent:15, p8.id:16!null, p8.parent:17, p9.id:18!null, p9.parent:19, p10.id:20!null, p10.parent:21, p11.id:22!null, p11.parent:23, p12.id:24!null, p12.parent:25, p13.id:26!null, p13.parent:27, p14.id:28!null, p14.parent:29, p15.id:30!null, p15.parent:31, p16.id:32!null, p16.parent:33, p17.id:34!null, p17.parent:35, p18.id:36!null, p18.parent:37, p19.id:38!null, p19.parent:39, p20.id:0!null, p20.parent:1]\n" +
+			" ├─ columns: [p1.id:2, p1.parent:3, p2.id:4, p2.parent:5, p3.id:6, p3.parent:7, p4.id:8, p4.parent:9, p5.id:10, p5.parent:11, p6.id:12, p6.parent:13, p7.id:14, p7.parent:15, p8.id:16, p8.parent:17, p9.id:18, p9.parent:19, p10.id:20, p10.parent:21, p11.id:22, p11.parent:23, p12.id:24, p12.parent:25, p13.id:26, p13.parent:27, p14.id:28, p14.parent:29, p15.id:30, p15.parent:31, p16.id:32, p16.parent:33, p17.id:34, p17.parent:35, p18.id:36, p18.parent:37, p19.id:38, p19.parent:39, p20.id:0!null, p20.parent:1]\n" +
 			" └─ LeftOuterHashJoin\n" +
 			"     ├─ Eq\n" +
-			"     │   ├─ p19.id:38!null\n" +
+			"     │   ├─ p19.id:38\n" +
 			"     │   └─ p20.id:0!null\n" +
 			"     ├─ TableAlias(p20)\n" +
 			"     │   └─ ProcessTable\n" +
@@ -25728,7 +25776,7 @@ order by x, y;
 			"     │           └─ columns: [id parent]\n" +
 			"     └─ HashLookup\n" +
 			"         ├─ left-key: TUPLE(p20.id:0!null)\n" +
-			"         ├─ right-key: TUPLE(p19.id:36!null)\n" +
+			"         ├─ right-key: TUPLE(p19.id:36)\n" +
 			"         └─ LeftOuterLookupJoin\n" +
 			"             ├─ LeftOuterLookupJoin\n" +
 			"             │   ├─ LeftOuterLookupJoin\n" +
@@ -25771,7 +25819,7 @@ order by x, y;
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   └─ TableAlias(p3)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p2.id:4!null]\n" +
+			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p2.id:4]\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ colSet: (5,6)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ tableId: 3\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           └─ Table\n" +
@@ -25780,7 +25828,7 @@ order by x, y;
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   └─ TableAlias(p4)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p3.id:6!null]\n" +
+			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p3.id:6]\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ colSet: (7,8)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ tableId: 4\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   │           └─ Table\n" +
@@ -25789,7 +25837,7 @@ order by x, y;
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │   └─ TableAlias(p5)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p4.id:8!null]\n" +
+			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p4.id:8]\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ colSet: (9,10)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ tableId: 5\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   │           └─ Table\n" +
@@ -25798,7 +25846,7 @@ order by x, y;
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │   └─ TableAlias(p6)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p5.id:10!null]\n" +
+			"             │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p5.id:10]\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ colSet: (11,12)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │           ├─ tableId: 6\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │   │           └─ Table\n" +
@@ -25807,7 +25855,7 @@ order by x, y;
 			"             │   │   │   │   │   │   │   │   │   │   │   │   └─ TableAlias(p7)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p6.id:12!null]\n" +
+			"             │   │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p6.id:12]\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │           ├─ colSet: (13,14)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │           ├─ tableId: 7\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │   │           └─ Table\n" +
@@ -25816,7 +25864,7 @@ order by x, y;
 			"             │   │   │   │   │   │   │   │   │   │   │   └─ TableAlias(p8)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p7.id:14!null]\n" +
+			"             │   │   │   │   │   │   │   │   │   │   │           ├─ keys: [p7.id:14]\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │           ├─ colSet: (15,16)\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │           ├─ tableId: 8\n" +
 			"             │   │   │   │   │   │   │   │   │   │   │           └─ Table\n" +
@@ -25825,7 +25873,7 @@ order by x, y;
 			"             │   │   │   │   │   │   │   │   │   │   └─ TableAlias(p9)\n" +
 			"             │   │   │   │   │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │   │   │   │   │           ├─ keys: [p8.id:16!null]\n" +
+			"             │   │   │   │   │   │   │   │   │   │           ├─ keys: [p8.id:16]\n" +
 			"             │   │   │   │   │   │   │   │   │   │           ├─ colSet: (17,18)\n" +
 			"             │   │   │   │   │   │   │   │   │   │           ├─ tableId: 9\n" +
 			"             │   │   │   │   │   │   │   │   │   │           └─ Table\n" +
@@ -25834,7 +25882,7 @@ order by x, y;
 			"             │   │   │   │   │   │   │   │   │   └─ TableAlias(p10)\n" +
 			"             │   │   │   │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │   │   │   │           ├─ keys: [p9.id:18!null]\n" +
+			"             │   │   │   │   │   │   │   │   │           ├─ keys: [p9.id:18]\n" +
 			"             │   │   │   │   │   │   │   │   │           ├─ colSet: (19,20)\n" +
 			"             │   │   │   │   │   │   │   │   │           ├─ tableId: 10\n" +
 			"             │   │   │   │   │   │   │   │   │           └─ Table\n" +
@@ -25843,7 +25891,7 @@ order by x, y;
 			"             │   │   │   │   │   │   │   │   └─ TableAlias(p11)\n" +
 			"             │   │   │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │   │   │           ├─ keys: [p10.id:20!null]\n" +
+			"             │   │   │   │   │   │   │   │           ├─ keys: [p10.id:20]\n" +
 			"             │   │   │   │   │   │   │   │           ├─ colSet: (21,22)\n" +
 			"             │   │   │   │   │   │   │   │           ├─ tableId: 11\n" +
 			"             │   │   │   │   │   │   │   │           └─ Table\n" +
@@ -25852,7 +25900,7 @@ order by x, y;
 			"             │   │   │   │   │   │   │   └─ TableAlias(p12)\n" +
 			"             │   │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │   │           ├─ keys: [p11.id:22!null]\n" +
+			"             │   │   │   │   │   │   │           ├─ keys: [p11.id:22]\n" +
 			"             │   │   │   │   │   │   │           ├─ colSet: (23,24)\n" +
 			"             │   │   │   │   │   │   │           ├─ tableId: 12\n" +
 			"             │   │   │   │   │   │   │           └─ Table\n" +
@@ -25861,7 +25909,7 @@ order by x, y;
 			"             │   │   │   │   │   │   └─ TableAlias(p13)\n" +
 			"             │   │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │   │           ├─ keys: [p12.id:24!null]\n" +
+			"             │   │   │   │   │   │           ├─ keys: [p12.id:24]\n" +
 			"             │   │   │   │   │   │           ├─ colSet: (25,26)\n" +
 			"             │   │   │   │   │   │           ├─ tableId: 13\n" +
 			"             │   │   │   │   │   │           └─ Table\n" +
@@ -25870,7 +25918,7 @@ order by x, y;
 			"             │   │   │   │   │   └─ TableAlias(p14)\n" +
 			"             │   │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │   │           ├─ keys: [p13.id:26!null]\n" +
+			"             │   │   │   │   │           ├─ keys: [p13.id:26]\n" +
 			"             │   │   │   │   │           ├─ colSet: (27,28)\n" +
 			"             │   │   │   │   │           ├─ tableId: 14\n" +
 			"             │   │   │   │   │           └─ Table\n" +
@@ -25879,7 +25927,7 @@ order by x, y;
 			"             │   │   │   │   └─ TableAlias(p15)\n" +
 			"             │   │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │   │           ├─ keys: [p14.id:28!null]\n" +
+			"             │   │   │   │           ├─ keys: [p14.id:28]\n" +
 			"             │   │   │   │           ├─ colSet: (29,30)\n" +
 			"             │   │   │   │           ├─ tableId: 15\n" +
 			"             │   │   │   │           └─ Table\n" +
@@ -25888,7 +25936,7 @@ order by x, y;
 			"             │   │   │   └─ TableAlias(p16)\n" +
 			"             │   │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │   │           ├─ keys: [p15.id:30!null]\n" +
+			"             │   │   │           ├─ keys: [p15.id:30]\n" +
 			"             │   │   │           ├─ colSet: (31,32)\n" +
 			"             │   │   │           ├─ tableId: 16\n" +
 			"             │   │   │           └─ Table\n" +
@@ -25897,7 +25945,7 @@ order by x, y;
 			"             │   │   └─ TableAlias(p17)\n" +
 			"             │   │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │   │           ├─ index: [id_parent.id]\n" +
-			"             │   │           ├─ keys: [p16.id:32!null]\n" +
+			"             │   │           ├─ keys: [p16.id:32]\n" +
 			"             │   │           ├─ colSet: (33,34)\n" +
 			"             │   │           ├─ tableId: 17\n" +
 			"             │   │           └─ Table\n" +
@@ -25906,7 +25954,7 @@ order by x, y;
 			"             │   └─ TableAlias(p18)\n" +
 			"             │       └─ IndexedTableAccess(id_parent)\n" +
 			"             │           ├─ index: [id_parent.id]\n" +
-			"             │           ├─ keys: [p17.id:34!null]\n" +
+			"             │           ├─ keys: [p17.id:34]\n" +
 			"             │           ├─ colSet: (35,36)\n" +
 			"             │           ├─ tableId: 18\n" +
 			"             │           └─ Table\n" +
@@ -25915,7 +25963,7 @@ order by x, y;
 			"             └─ TableAlias(p19)\n" +
 			"                 └─ IndexedTableAccess(id_parent)\n" +
 			"                     ├─ index: [id_parent.id]\n" +
-			"                     ├─ keys: [p18.id:36!null]\n" +
+			"                     ├─ keys: [p18.id:36]\n" +
 			"                     ├─ colSet: (37,38)\n" +
 			"                     ├─ tableId: 19\n" +
 			"                     └─ Table\n" +
@@ -26230,71 +26278,59 @@ order by x, y;
 	},
 	{
 		Query: `select * from mytable left join othertable on 3 > 2`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [mytable.i:0!null, mytable.s:1!null, othertable.s2:2!null, othertable.i2:3!null]\n" +
-			" └─ LeftOuterJoin\n" +
-			"     ├─ ProcessTable\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: mytable\n" +
-			"     │       └─ columns: [i s]\n" +
-			"     └─ ProcessTable\n" +
-			"         └─ Table\n" +
-			"             ├─ name: othertable\n" +
-			"             └─ columns: [s2 i2]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [mytable.i, mytable.s, othertable.s2, othertable.i2]\n" +
-			" └─ LeftOuterJoin (estimated cost=8.090 rows=3)\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: mytable\n" +
-			"     │   └─ columns: [i s]\n" +
+		ExpectedPlan: "LeftOuterJoin\n" +
+			" ├─ ProcessTable\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: mytable\n" +
+			" │       └─ columns: [i s]\n" +
+			" └─ ProcessTable\n" +
 			"     └─ Table\n" +
 			"         ├─ name: othertable\n" +
 			"         └─ columns: [s2 i2]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [mytable.i, mytable.s, othertable.s2, othertable.i2]\n" +
-			" └─ LeftOuterJoin (estimated cost=8.090 rows=3) (actual rows=9 loops=1)\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: mytable\n" +
-			"     │   └─ columns: [i s]\n" +
-			"     └─ Table\n" +
-			"         ├─ name: othertable\n" +
-			"         └─ columns: [s2 i2]\n" +
+		ExpectedEstimates: "LeftOuterJoin (estimated cost=8.090 rows=3)\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: mytable\n" +
+			" │   └─ columns: [i s]\n" +
+			" └─ Table\n" +
+			"     ├─ name: othertable\n" +
+			"     └─ columns: [s2 i2]\n" +
+			"",
+		ExpectedAnalysis: "LeftOuterJoin (estimated cost=8.090 rows=3) (actual rows=9 loops=1)\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: mytable\n" +
+			" │   └─ columns: [i s]\n" +
+			" └─ Table\n" +
+			"     ├─ name: othertable\n" +
+			"     └─ columns: [s2 i2]\n" +
 			"",
 	},
 	{
 		Query: `select * from mytable left join othertable on 3 < 2`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [mytable.i:0!null, mytable.s:1!null, othertable.s2:2!null, othertable.i2:3!null]\n" +
-			" └─ LeftOuterJoin\n" +
-			"     ├─ ProcessTable\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: mytable\n" +
-			"     │       └─ columns: [i s]\n" +
-			"     └─ EmptyTable\n" +
+		ExpectedPlan: "LeftOuterJoin\n" +
+			" ├─ ProcessTable\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: mytable\n" +
+			" │       └─ columns: [i s]\n" +
+			" └─ EmptyTable\n" +
 			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [mytable.i, mytable.s, othertable.s2, othertable.i2]\n" +
-			" └─ LeftOuterJoin (estimated cost=2.030 rows=3)\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: mytable\n" +
-			"     │   └─ columns: [i s]\n" +
-			"     └─ EmptyTable\n" +
+		ExpectedEstimates: "LeftOuterJoin (estimated cost=2.030 rows=3)\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: mytable\n" +
+			" │   └─ columns: [i s]\n" +
+			" └─ EmptyTable\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [mytable.i, mytable.s, othertable.s2, othertable.i2]\n" +
-			" └─ LeftOuterJoin (estimated cost=2.030 rows=3) (actual rows=3 loops=1)\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: mytable\n" +
-			"     │   └─ columns: [i s]\n" +
-			"     └─ EmptyTable\n" +
+		ExpectedAnalysis: "LeftOuterJoin (estimated cost=2.030 rows=3) (actual rows=3 loops=1)\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: mytable\n" +
+			" │   └─ columns: [i s]\n" +
+			" └─ EmptyTable\n" +
 			"",
 	},
 	{
 		Query: `select * from mytable right join othertable on 3 > 2`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [mytable.i:2!null, mytable.s:3!null, othertable.s2:0!null, othertable.i2:1!null]\n" +
+			" ├─ columns: [mytable.i:2, mytable.s:3, othertable.s2:0!null, othertable.i2:1!null]\n" +
 			" └─ LeftOuterJoin\n" +
 			"     ├─ ProcessTable\n" +
 			"     │   └─ Table\n" +
@@ -26329,7 +26365,7 @@ order by x, y;
 	{
 		Query: `select * from mytable right join othertable on 3 < 2`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [mytable.i:2!null, mytable.s:3!null, othertable.s2:0!null, othertable.i2:1!null]\n" +
+			" ├─ columns: [mytable.i:2, mytable.s:3, othertable.s2:0!null, othertable.i2:1!null]\n" +
 			" └─ LeftOuterJoin\n" +
 			"     ├─ ProcessTable\n" +
 			"     │   └─ Table\n" +
@@ -26356,75 +26392,63 @@ order by x, y;
 	},
 	{
 		Query: `select * from mytable full outer join othertable on 3 > 2`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [mytable.i:0!null, mytable.s:1!null, othertable.s2:2!null, othertable.i2:3!null]\n" +
-			" └─ FullOuterJoin\n" +
-			"     ├─ ProcessTable\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: mytable\n" +
-			"     │       └─ columns: [i s]\n" +
-			"     └─ ProcessTable\n" +
-			"         └─ Table\n" +
-			"             ├─ name: othertable\n" +
-			"             └─ columns: [s2 i2]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [mytable.i, mytable.s, othertable.s2, othertable.i2]\n" +
-			" └─ FullOuterJoin (estimated cost=16.180 rows=3)\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: mytable\n" +
-			"     │   └─ columns: [i s]\n" +
+		ExpectedPlan: "FullOuterJoin\n" +
+			" ├─ ProcessTable\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: mytable\n" +
+			" │       └─ columns: [i s]\n" +
+			" └─ ProcessTable\n" +
 			"     └─ Table\n" +
 			"         ├─ name: othertable\n" +
 			"         └─ columns: [s2 i2]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [mytable.i, mytable.s, othertable.s2, othertable.i2]\n" +
-			" └─ FullOuterJoin (estimated cost=16.180 rows=3) (actual rows=9 loops=1)\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: mytable\n" +
-			"     │   └─ columns: [i s]\n" +
-			"     └─ Table\n" +
-			"         ├─ name: othertable\n" +
-			"         └─ columns: [s2 i2]\n" +
+		ExpectedEstimates: "FullOuterJoin (estimated cost=16.180 rows=3)\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: mytable\n" +
+			" │   └─ columns: [i s]\n" +
+			" └─ Table\n" +
+			"     ├─ name: othertable\n" +
+			"     └─ columns: [s2 i2]\n" +
+			"",
+		ExpectedAnalysis: "FullOuterJoin (estimated cost=16.180 rows=3) (actual rows=9 loops=1)\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: mytable\n" +
+			" │   └─ columns: [i s]\n" +
+			" └─ Table\n" +
+			"     ├─ name: othertable\n" +
+			"     └─ columns: [s2 i2]\n" +
 			"",
 	},
 	{
 		Query: `select * from mytable full outer join othertable on 3 < 2`,
-		ExpectedPlan: "Project\n" +
-			" ├─ columns: [mytable.i:0!null, mytable.s:1!null, othertable.s2:2!null, othertable.i2:3!null]\n" +
-			" └─ FullOuterJoin\n" +
-			"     ├─ false (tinyint(1))\n" +
-			"     ├─ ProcessTable\n" +
-			"     │   └─ Table\n" +
-			"     │       ├─ name: mytable\n" +
-			"     │       └─ columns: [i s]\n" +
-			"     └─ ProcessTable\n" +
-			"         └─ Table\n" +
-			"             ├─ name: othertable\n" +
-			"             └─ columns: [s2 i2]\n" +
-			"",
-		ExpectedEstimates: "Project\n" +
-			" ├─ columns: [mytable.i, mytable.s, othertable.s2, othertable.i2]\n" +
-			" └─ FullOuterJoin (estimated cost=16.180 rows=3)\n" +
-			"     ├─ false\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: mytable\n" +
-			"     │   └─ columns: [i s]\n" +
+		ExpectedPlan: "FullOuterJoin\n" +
+			" ├─ false (tinyint(1))\n" +
+			" ├─ ProcessTable\n" +
+			" │   └─ Table\n" +
+			" │       ├─ name: mytable\n" +
+			" │       └─ columns: [i s]\n" +
+			" └─ ProcessTable\n" +
 			"     └─ Table\n" +
 			"         ├─ name: othertable\n" +
 			"         └─ columns: [s2 i2]\n" +
 			"",
-		ExpectedAnalysis: "Project\n" +
-			" ├─ columns: [mytable.i, mytable.s, othertable.s2, othertable.i2]\n" +
-			" └─ FullOuterJoin (estimated cost=16.180 rows=3) (actual rows=6 loops=1)\n" +
-			"     ├─ false\n" +
-			"     ├─ Table\n" +
-			"     │   ├─ name: mytable\n" +
-			"     │   └─ columns: [i s]\n" +
-			"     └─ Table\n" +
-			"         ├─ name: othertable\n" +
-			"         └─ columns: [s2 i2]\n" +
+		ExpectedEstimates: "FullOuterJoin (estimated cost=16.180 rows=3)\n" +
+			" ├─ false\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: mytable\n" +
+			" │   └─ columns: [i s]\n" +
+			" └─ Table\n" +
+			"     ├─ name: othertable\n" +
+			"     └─ columns: [s2 i2]\n" +
+			"",
+		ExpectedAnalysis: "FullOuterJoin (estimated cost=16.180 rows=3) (actual rows=6 loops=1)\n" +
+			" ├─ false\n" +
+			" ├─ Table\n" +
+			" │   ├─ name: mytable\n" +
+			" │   └─ columns: [i s]\n" +
+			" └─ Table\n" +
+			"     ├─ name: othertable\n" +
+			"     └─ columns: [s2 i2]\n" +
 			"",
 	},
 	{
@@ -26588,7 +26612,7 @@ order by x, y;
 	{
 		Query: `SELECT MIN(pk2) FROM two_pk WHERE pk1=1`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [min(two_pk.pk2):0!null->MIN(pk2):0]\n" +
+			" ├─ columns: [min(two_pk.pk2):0->MIN(pk2)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MIN(two_pk.pk2:1!null)\n" +
 			"     ├─ group: \n" +
@@ -26628,7 +26652,7 @@ order by x, y;
 	{
 		Query: `SELECT MAX(pk2) FROM two_pk WHERE pk1=1`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [max(two_pk.pk2):0!null->MAX(pk2):0]\n" +
+			" ├─ columns: [max(two_pk.pk2):0->MAX(pk2)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(two_pk.pk2:1!null)\n" +
 			"     ├─ group: \n" +
@@ -26671,7 +26695,7 @@ order by x, y;
 	{
 		Query: `SELECT MIN(pk2) FROM two_pk WHERE pk1=1 GROUP BY pk1`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [min(two_pk.pk2):0!null->MIN(pk2):0]\n" +
+			" ├─ columns: [min(two_pk.pk2):0->MIN(pk2)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MIN(two_pk.pk2:1!null)\n" +
 			"     ├─ group: two_pk.pk1:0!null\n" +
@@ -26711,7 +26735,7 @@ order by x, y;
 	{
 		Query: `SELECT MAX(pk2) FROM two_pk WHERE pk1=1 GROUP BY pk1`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [max(two_pk.pk2):0!null->MAX(pk2):0]\n" +
+			" ├─ columns: [max(two_pk.pk2):0->MAX(pk2)]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: MAX(two_pk.pk2:1!null)\n" +
 			"     ├─ group: two_pk.pk1:0!null\n" +

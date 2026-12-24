@@ -2,7 +2,8 @@ unaryAggs:
 - name:     "Avg"
   desc:     "returns the average value of expr in all rows."
   nullable: true
-  retType:  "types.Float64"
+  retType:  "avgType(ctx, a.Child)"
+  bufferTakesCtx: true
 - name:    "BitAnd"
   sqlName: "bit_and"
   desc:    "returns the bitwise AND of all bits in expr."
@@ -30,12 +31,15 @@ unaryAggs:
   desc: "returns the last value in a sequence of elements of an aggregation."
 - name: "Max"
   desc: "returns the maximum value of expr in all rows."
+  nullable: true
 - name: "Min"
   desc: "returns the minimum value of expr in all rows."
+  nullable: true
 - name:     "Sum"
   desc:     "returns the sum of expr in all rows"
-  nullable: false
-  retType:  "types.Float64"
+  nullable: true
+  retType:  "sumType(ctx, a.Child)"
+  bufferTakesCtx: true
 - name: "StdDevPop"
   sqlName: "stddev_pop"
   desc: "returns the population standard deviation of expr"

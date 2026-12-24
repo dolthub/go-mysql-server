@@ -24,9 +24,6 @@ import (
 	"github.com/dolthub/go-mysql-server/enginetest/queries"
 	"github.com/dolthub/go-mysql-server/enginetest/setup"
 	"github.com/dolthub/go-mysql-server/sql"
-	"github.com/dolthub/go-mysql-server/sql/analyzer"
-	"github.com/dolthub/go-mysql-server/sql/plan"
-	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -34,22 +31,6 @@ import (
 // returns a RowIter rather than a scalar, like Postgres's unnest or generate_series). The in-memory backend
 // doesn't define any set-returning functions natively, so we register a custom one with the engine's catalog.
 func TestSetReturningFunctionQueries(t *testing.T) {
-	// Project nodes only expand set-returning expressions into rows when flagged with IncludesNestedIters.
-	// GMS doesn't set the flag itself; integrators like Doltgres do it in an analyzer rule registered in the
-	// global rule sets, which also disables the simple-select fast path in getBatchesForNode (that path runs
-	// a fixed rule list and would skip any custom rule). Register an equivalent rule the same way, and
-	// restore the globals when the test finishes.
-	savedAlwaysBeforeDefault := analyzer.AlwaysBeforeDefault
-	savedOnceAfterAll := analyzer.OnceAfterAll
-	analyzer.AlwaysBeforeDefault = append(savedAlwaysBeforeDefault[:len(savedAlwaysBeforeDefault):len(savedAlwaysBeforeDefault)],
-		analyzer.Rule{Id: analyzer.RuleId(-1), Apply: markSRFProjections})
-	analyzer.OnceAfterAll = append(savedOnceAfterAll[:len(savedOnceAfterAll):len(savedOnceAfterAll)],
-		analyzer.Rule{Id: analyzer.RuleId(-1), Apply: markSRFProjections})
-	defer func() {
-		analyzer.AlwaysBeforeDefault = savedAlwaysBeforeDefault
-		analyzer.OnceAfterAll = savedOnceAfterAll
-	}()
-
 	harness := enginetest.NewDefaultMemoryHarness()
 	harness.Setup(setup.MydbData)
 	engine, err := harness.NewEngine(t)
@@ -158,31 +139,39 @@ func TestSetReturningFunctionQueries(t *testing.T) {
 				Query:    "SELECT t.id, (SELECT elem FROM (SELECT srf_seq(3) AS elem) AS expanded WHERE elem = t.n) FROM srf_t AS t ORDER BY t.id;",
 				Expected: []sql.Row{{7, 3}, {8, 1}},
 			},
+			{
+				Query:    "SELECT srf_seq((SELECT n FROM srf_t WHERE id = 7));",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT srf_seq(srf_seq(3));",
+				Expected: []sql.Row{{1}, {1}, {2}, {1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT srf_seq(srf_seq(srf_seq(2)));",
+				Expected: []sql.Row{{1}, {1}, {1}, {2}},
+			},
+			{
+				Query:    "SELECT srf_seq(srf_seq(3)), srf_seq(2);",
+				Expected: []sql.Row{{1, 1}, {1, 2}, {2, 2}, {1, nil}, {2, nil}, {3, nil}},
+			},
+			{
+				Query:    "SELECT srf_seq(srf_seq(2) + 1) * 10;",
+				Expected: []sql.Row{{10}, {20}, {10}, {20}, {30}},
+			},
+			{
+				Query:    "SELECT id, srf_seq(srf_seq(n)) FROM srf_t ORDER BY id;",
+				Expected: []sql.Row{{7, 1}, {7, 1}, {7, 2}, {7, 1}, {7, 2}, {7, 3}, {8, 1}},
+			},
+			{
+				Query:           "SELECT t.id, (SELECT sum(g) FROM (SELECT srf_seq(srf_seq(t.n)) AS g) s) FROM srf_t AS t ORDER BY t.id;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "(SELECT sum(g) FROM (SELECT srf_seq(srf_seq(t.n)) AS g) s)", Type: types.MustCreateColumnDecimalType(41, 0)}},
+				Expected:        []sql.Row{{7, "10"}, {8, "1"}},
+			},
 		},
 	}
 
 	enginetest.TestScriptWithEngine(t, engine, harness, script)
-}
-
-// markSRFProjections flags Project nodes whose projections contain a set-returning expression with
-// IncludesNestedIters, which makes their iterators expand those expressions into rows.
-func markSRFProjections(ctx *sql.Context, a *analyzer.Analyzer, node sql.Node, scope *plan.Scope, sel analyzer.RuleSelector, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
-	return transform.Node(ctx, node, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
-		p, ok := n.(*plan.Project)
-		if !ok || p.IncludesNestedIters {
-			return n, transform.SameTree, nil
-		}
-		for _, e := range p.Projections {
-			hasSRF := transform.InspectExpr(ctx, e, func(ctx *sql.Context, e sql.Expression) bool {
-				rie, ok := e.(sql.RowIterExpression)
-				return ok && rie.ReturnsRowIter()
-			})
-			if hasSRF {
-				return p.WithIncludesNestedIters(true), transform.NewTree, nil
-			}
-		}
-		return n, transform.SameTree, nil
-	})
 }
 
 // srfSeqExpr is a set-returning function that yields the integers 1 through n. It must be expanded into rows
