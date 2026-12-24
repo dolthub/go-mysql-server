@@ -58,6 +58,60 @@ var tupleEqualityTests = []tupleEqualityTest{
 // TupleScriptTests verifies tuple comparisons that require table-backed query planning.
 var TupleScriptTests = []ScriptTest{
 	{
+		Name:    "a row IN a subquery is looked up by all its columns, and is NULL if only NULLs keep it from matching",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE readings (pk INT PRIMARY KEY, name VARCHAR(20) COLLATE utf8mb4_0900_ai_ci, n INT, d DATE);",
+			"INSERT INTO readings VALUES (1, 'ab', 1, '2026-01-01'), (2, 'ab', 2, '2026-01-02'), (3, 'cd', 5, '2026-01-03'), (4, NULL, 7, '2026-01-04'), (5, 'ef', NULL, NULL), (6, 'gh', NULL, '2026-01-05');",
+			"CREATE TABLE listed (pk INT PRIMARY KEY, name VARCHAR(20) COLLATE utf8mb4_0900_ai_ci, n INT);",
+			"INSERT INTO listed VALUES (1, 'AB', 2), (2, 'CD', 5), (3, NULL, 2), (4, 'EF', NULL);",
+			"CREATE TABLE docs (pk INT PRIMARY KEY, j JSON);",
+			"INSERT INTO docs VALUES (1, '{\"a\": \"k\", \"b\": \"u\"}'), (2, '{\"a\": \"m\", \"b\": \"u\"}');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT pk FROM readings WHERE (name, d) IN (SELECT name, MAX(d) FROM readings GROUP BY name) ORDER BY pk",
+				Expected: []sql.Row{{2}, {3}, {6}},
+			},
+			{
+				Query:    "SELECT pk FROM readings WHERE (n, name) IN (SELECT MAX(n), UPPER(name) FROM readings GROUP BY name) ORDER BY pk",
+				Expected: []sql.Row{{2}, {3}},
+			},
+			{
+				Query:    "SELECT pk FROM readings WHERE (name, n) IN (SELECT name, n FROM listed) OR pk = 1 ORDER BY pk",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT pk, (name, n) IN (SELECT name, n FROM listed), (n, name) IN (SELECT n, name FROM listed) FROM readings ORDER BY pk",
+				Expected: []sql.Row{{1, false, false}, {2, true, true}, {3, true, true}, {4, nil, nil}, {5, nil, nil}, {6, nil, nil}},
+			},
+			{
+				Query:    "SELECT pk, (name, n) NOT IN (SELECT name, n FROM listed) FROM readings ORDER BY pk",
+				Expected: []sql.Row{{1, true}, {2, false}, {3, false}, {4, nil}, {5, nil}, {6, nil}},
+			},
+			{
+				Query:    "SELECT pk, (name, n) IN (SELECT name, n FROM listed WHERE name IS NOT NULL AND n IS NOT NULL) FROM readings ORDER BY pk",
+				Expected: []sql.Row{{1, false}, {2, true}, {3, true}, {4, false}, {5, false}, {6, false}},
+			},
+			{
+				Query:    "SELECT pk, (name, n) IN (SELECT name, n FROM listed WHERE listed.pk = readings.pk) FROM readings ORDER BY pk",
+				Expected: []sql.Row{{1, false}, {2, false}, {3, false}, {4, nil}, {5, false}, {6, false}},
+			},
+			{
+				Query:    "SELECT pk, (name, n) IN (SELECT name, n FROM listed WHERE FALSE) FROM readings WHERE pk < 3 ORDER BY pk",
+				Expected: []sql.Row{{1, false}, {2, false}},
+			},
+			{
+				Query:    "SELECT (1, 5) IN (SELECT 1, NULL), (1, NULL) IN (SELECT 1, 2), (NULL, NULL) IN (SELECT 1, 2), (1, 5) NOT IN (SELECT 1, NULL), (1, NULL) IN (SELECT 2, NULL)",
+				Expected: []sql.Row{{nil, nil, nil, nil, false}},
+			},
+			{
+				Query:    "SELECT pk FROM docs a WHERE (a.j->>'$.a', a.j->>'$.b') IN (SELECT b.j->>'$.a', b.j->>'$.b' FROM docs b) ORDER BY pk",
+				Expected: []sql.Row{{1}, {2}},
+			},
+		},
+	},
+	{
 		Name: "row-value in with null components",
 		SetUpScript: []string{
 			"CREATE TABLE tuple_in_t (id INT PRIMARY KEY, c0 INT, c1 INT);",
