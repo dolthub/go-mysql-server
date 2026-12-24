@@ -882,4 +882,42 @@ WHERE
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12911
+		Name: "not equal to a fractional string on an indexed integer column",
+		// PostgreSQL does not compare a string to a number or boolean column this way.
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (pk INT PRIMARY KEY, b BOOLEAN, i INT, KEY (i));",
+			"INSERT INTO t VALUES (1, FALSE, 0), (2, TRUE, 1), (3, TRUE, 2);",
+			"CREATE TABLE u (b BOOLEAN PRIMARY KEY);",
+			"INSERT INTO u VALUES (FALSE), (TRUE);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT pk FROM t WHERE i <> '.1' ORDER BY pk;",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT pk FROM t WHERE i NOT IN ('.5', '1') ORDER BY pk;",
+				Expected: []sql.Row{{1}, {3}},
+			},
+			{
+				Query:    "SELECT b FROM u WHERE b <> '.1' ORDER BY b;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT t.pk, u.b FROM t INNER JOIN u ON (u.b <> '.1') WHERE t.pk = 1 ORDER BY u.b;",
+				Expected: []sql.Row{{1, 0}, {1, 1}},
+			},
+			{
+				Query:    "SELECT pk FROM t WHERE i <> '1' ORDER BY pk;",
+				Expected: []sql.Row{{1}, {3}},
+			},
+			{
+				Query:    "SELECT pk FROM t WHERE i <> 'abc' ORDER BY pk;",
+				Expected: []sql.Row{{2}, {3}},
+			},
+		},
+	},
 }

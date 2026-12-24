@@ -289,6 +289,24 @@ func (b *MySQLIndexBuilder) NotEquals(ctx *Context, colExpr string, keyType Type
 		}
 	}
 
+	// A string compared to an integer column is converted to a number, so '.1' is 0.1 and no integer equals it.
+	// Converting it to the column type would give 0 and wrongly exclude 0 from the range.
+	if t, ok := colTyp.(NumberType); ok && t.IsNumericType() && !t.IsFloat() {
+		var s string
+		switch k := key.(type) {
+		case string:
+			s = k
+		case []byte:
+			s = string(k)
+		}
+		if dec, _, err := apd.NewFromString(strings.TrimSpace(s)); err == nil {
+			if intDec, err := DecimalRound(dec, 0); err == nil && dec.Cmp(intDec) != 0 {
+				b.updateCol(ctx, colExpr, NotNullRangeColumnExpr(colTyp))
+				return b
+			}
+		}
+	}
+
 	key, inRange, err := b.convertKey(ctx, colTyp, keyType, key)
 	if err != nil {
 		b.isInvalid = true
