@@ -189,6 +189,7 @@ func (c *comparison) compareValues(ctx *sql.Context, left, right any) (cmp int, 
 			if err != nil {
 				return 0, err
 			}
+			compareType = collateCompareType(ctx, compareType, lTyp, rTyp, c.Left(), c.Right())
 		}
 
 		cmp, hasNull, err := NullUnsafeCompareTuples(ctx, left.([]interface{}), right.([]interface{}), compareType.(types.TupleType))
@@ -215,11 +216,55 @@ func (c *comparison) compareValues(ctx *sql.Context, left, right any) (cmp int, 
 	if types.IsSet(compareType) {
 		return compareType.Compare(ctx, left, right)
 	}
-	collationPreference, _ := c.CollationCoercibility(ctx)
-	if stringCompareType, ok := compareType.(sql.StringType); ok && types.IsTextOnly(stringCompareType) {
-		compareType = types.MustCreateString(stringCompareType.Type(), stringCompareType.Length(), collationPreference)
+	return collateCompareType(ctx, compareType, lTyp, rTyp, c.Left(), c.Right()).Compare(ctx, l, r)
+}
+
+// collateCompareType returns |compareType|, the type that castLeftAndRight casts values of |lTyp| and |rTyp| to, with
+// its string types in the collation that the operands resolve to. The cast itself gives them the default collation.
+// |left| and |right| are the operands, or nil for an element of a row that has no expression of its own, such as a
+// column of a subquery.
+func collateCompareType(ctx *sql.Context, compareType, lTyp, rTyp sql.Type, left, right sql.Expression) sql.Type {
+	switch t := compareType.(type) {
+	case types.TupleType:
+		lTupleType, lOk := lTyp.(types.TupleType)
+		rTupleType, rOk := rTyp.(types.TupleType)
+		if !lOk || !rOk || len(lTupleType) != len(t) || len(rTupleType) != len(t) {
+			return compareType
+		}
+		collated := make(types.TupleType, len(t))
+		for i := range t {
+			collated[i] = collateCompareType(ctx, t[i], lTupleType[i], rTupleType[i], tupleElement(left, i), tupleElement(right, i))
+		}
+		return collated
+	case sql.StringType:
+		if !types.IsTextOnly(t) {
+			return compareType
+		}
+		lCollation, lCoercibility := operandCoercibility(ctx, lTyp, left)
+		rCollation, rCoercibility := operandCoercibility(ctx, rTyp, right)
+		collation, _ := sql.ResolveCoercibility(lCollation, lCoercibility, rCollation, rCoercibility)
+		return types.MustCreateString(t.Type(), t.Length(), collation)
 	}
-	return compareType.Compare(ctx, l, r)
+	return compareType
+}
+
+// tupleElement returns element |i| of |expr| if it is a Tuple that has one, and nil otherwise.
+func tupleElement(expr sql.Expression, i int) sql.Expression {
+	if tuple, ok := expr.(Tuple); ok && i < len(tuple) {
+		return tuple[i]
+	}
+	return nil
+}
+
+// operandCoercibility returns the collation and coercibility of |expr|, or if it is nil those of a column of |typ|.
+func operandCoercibility(ctx *sql.Context, typ sql.Type, expr sql.Expression) (sql.CollationID, byte) {
+	if expr != nil {
+		return sql.GetCoercibility(ctx, expr)
+	}
+	if collated, ok := typ.(sql.TypeWithCollation); ok {
+		return collated.Collation(), sql.CoercibilityImplicit
+	}
+	return sql.Collation_binary, sql.CoercibilityIgnorable
 }
 
 // CompareValue the two given values using the types of the expressions in the comparison.
@@ -652,11 +697,12 @@ func (e *NullSafeEquals) Compare(ctx *sql.Context, row sql.Row) (int, error) {
 		return 0, err
 	}
 
-	return nullSafeCompare(ctx, e.Left().Type(ctx), e.Right().Type(ctx), left, right)
+	return nullSafeCompare(ctx, e.Left().Type(ctx), e.Right().Type(ctx), e.Left(), e.Right(), left, right)
 }
 
 // nullSafeCompare compares |left| and |right|, where two NULLs compare equal and a NULL never equals a non-NULL value.
-func nullSafeCompare(ctx *sql.Context, lTyp, rTyp sql.Type, left, right any) (int, error) {
+// |lExpr| and |rExpr| are the expressions they are values of, or nil as for collateCompareType.
+func nullSafeCompare(ctx *sql.Context, lTyp, rTyp sql.Type, lExpr, rExpr sql.Expression, left, right any) (int, error) {
 	if left == nil && right == nil {
 		return 0, nil
 	} else if left == nil {
@@ -680,7 +726,7 @@ func nullSafeCompare(ctx *sql.Context, lTyp, rTyp sql.Type, left, right any) (in
 			len(lTupleType) == len(leftTuple) &&
 			len(rTupleType) == len(rightTuple) {
 			for i := range leftTuple {
-				cmp, err := nullSafeCompare(ctx, lTupleType[i], rTupleType[i], leftTuple[i], rightTuple[i])
+				cmp, err := nullSafeCompare(ctx, lTupleType[i], rTupleType[i], tupleElement(lExpr, i), tupleElement(rExpr, i), leftTuple[i], rightTuple[i])
 				if err != nil {
 					return 0, err
 				}
@@ -697,7 +743,7 @@ func nullSafeCompare(ctx *sql.Context, lTyp, rTyp sql.Type, left, right any) (in
 		return 0, err
 	}
 
-	return compareType.Compare(ctx, left, right)
+	return collateCompareType(ctx, compareType, lTyp, rTyp, lExpr, rExpr).Compare(ctx, left, right)
 }
 
 // Eval implements the Expression interface.

@@ -23,6 +23,58 @@ import (
 // ExpressionsScriptTests contains self-contained expressions script tests.
 var ExpressionsScriptTests = []ScriptTest{
 	{
+		Name:    "<=> and row comparisons use the collation their operands resolve to",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE names (pk INT PRIMARY KEY, a VARCHAR(60) COLLATE utf8mb4_0900_ai_ci, b VARCHAR(20) COLLATE utf8mb4_0900_ai_ci, x VARCHAR(20) COLLATE utf8mb4_0900_bin, n INT);",
+			"INSERT INTO names VALUES (1, 'ab', 'AB', 'AB', 1), (2, 'cd', 'xx', 'cd', 2), (3, NULL, 'EF', NULL, 3);",
+			"CREATE TABLE listed (pk INT PRIMARY KEY, b VARCHAR(20) COLLATE utf8mb4_0900_ai_ci, n INT);",
+			"INSERT INTO listed VALUES (1, 'AB', 1), (2, 'CD', 2), (3, NULL, 3);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT pk, a = b, a <=> b, b <=> a FROM names ORDER BY pk",
+				Expected: []sql.Row{{1, true, true, true}, {2, false, false, false}, {3, nil, false, false}},
+			},
+			{
+				Query:    "SELECT pk, a <=> x, x <=> a FROM names ORDER BY pk",
+				Expected: []sql.Row{{1, false, false}, {2, true, true}, {3, true, true}},
+			},
+			{
+				Query:    "SELECT pk, a <=> 'AB', a <=> 'AB' COLLATE utf8mb4_0900_bin FROM names ORDER BY pk",
+				Expected: []sql.Row{{1, true, false}, {2, false, false}, {3, false, false}},
+			},
+			{
+				Query:    "SELECT pk, (a, n) = (b, n), (a, n) <=> (b, n), (a, n) <> (b, n) FROM names ORDER BY pk",
+				Expected: []sql.Row{{1, true, true, false}, {2, false, false, true}, {3, nil, false, nil}},
+			},
+			{
+				Query:    "SELECT pk, (a, n) = ('AB', 1), (a, n) = ('AB' COLLATE utf8mb4_0900_bin, 1) FROM names ORDER BY pk",
+				Expected: []sql.Row{{1, true, false}, {2, false, false}, {3, false, false}},
+			},
+			{
+				Query:    "SELECT pk, (a, n) > (b, 0), (a, n) >= (b, n), (a, n) < (b, 9) FROM names ORDER BY pk",
+				Expected: []sql.Row{{1, true, true, true}, {2, false, false, true}, {3, nil, nil, nil}},
+			},
+			{
+				Query:    "SELECT pk, (a, (b, n)) = (b, (a, n)) FROM names WHERE a IS NOT NULL ORDER BY pk",
+				Expected: []sql.Row{{1, true}, {2, false}},
+			},
+			{
+				Query:    "SELECT pk, (a, n) IN ((b, n), ('zz', 9)), (a, n) IN (('AB', 1), ('CD', 2)), (a, n) NOT IN (('AB', 1)) FROM names ORDER BY pk",
+				Expected: []sql.Row{{1, true, true, false}, {2, false, true, true}, {3, nil, false, true}},
+			},
+			{
+				Query:    "SELECT pk FROM names WHERE (a, n) IN (SELECT b, n FROM listed) ORDER BY pk",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT pk, (a, n) = (SELECT b, n FROM listed WHERE listed.pk = names.pk) FROM names ORDER BY pk",
+				Expected: []sql.Row{{1, true}, {2, true}, {3, nil}},
+			},
+		},
+	},
+	{
 		// MySQL starts a comment at "--" only when whitespace or a control character follows it:
 		// https://dev.mysql.com/doc/refman/8.4/en/ansi-diff-comments.html
 		Name:    "-- starts a comment only before whitespace",
