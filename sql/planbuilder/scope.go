@@ -280,10 +280,7 @@ func (s *scope) parentForColumnResolution() (nextScope *scope, correlatedSubquer
 // when we fail a resolveColumn.
 func (s *scope) triggerCol(table, col string) (scopeColumn, bool) {
 	// hallucinate tablecol
-	dbName := ""
-	if s.b.currentDatabase != nil {
-		dbName = s.b.currentDatabase.Name()
-	}
+	dbName := s.b.defaultDbName()
 	for _, t := range s.b.TriggerCtx().UnresolvedTables {
 		if strings.EqualFold(t, table) {
 			col := scopeColumn{db: dbName, table: table, col: col}

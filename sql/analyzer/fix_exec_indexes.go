@@ -42,7 +42,7 @@ func assignExecIndexes(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Sc
 			return n, transform.SameTree, nil
 		}
 	case *plan.Update:
-		if n.HasSingleRel && !n.IsJoin && scope.IsEmpty() && !n.IsProcNested {
+		if n.HasSingleRel && !n.IsJoin && scope.IsEmpty() {
 			// joins, subqueries, triggers, and procedures preclude fast indexing
 			if cols, ok := relIsProjected(ctx, n.Child); !ok {
 				// simplest case, no projection
@@ -53,7 +53,7 @@ func assignExecIndexes(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Sc
 			}
 		}
 	case *plan.DeleteFrom:
-		if n.RefsSingleRel && !n.HasExplicitTargets() && scope.IsEmpty() && !n.IsProcNested && !n.Child.Schema(ctx).HasVirtualColumns() {
+		if n.RefsSingleRel && !n.HasExplicitTargets() && scope.IsEmpty() && !n.Child.Schema(ctx).HasVirtualColumns() {
 			// joins, subqueries, triggers, and procedures preclude fast indexing
 			return offsetAssignIndexes(ctx, n), transform.NewTree, nil
 		}

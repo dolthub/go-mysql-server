@@ -241,14 +241,14 @@ func BuildProcedureHelper(ctx *sql.Context, cat sql.Catalog, isCreateProc bool, 
 	b := New(ctx, cat, nil)
 	b.DisableAuth()
 	b.SetParserOptions(sql.NewSqlModeFromString(procDetails.SqlMode).ParserOptions())
+	var asOfVal interface{}
 	if asOf != nil {
-		asOf, err := asOf.Eval(b.ctx, nil)
+		asOfVal, err = asOf.Eval(b.ctx, nil)
 		if err != nil {
 			b.handleErr(err)
 		}
-		b.ProcCtx().AsOf = asOf
 	}
-	b.ProcCtx().DbName = db.Name()
+	defer b.withDefaultDatabase(db, asOfVal)()
 	if isCreateProc {
 		// TODO: we want to skip certain validations for CREATE PROCEDURE
 		b.qFlags.Set(sql.QFlagCreateProcedure)
@@ -294,10 +294,8 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 	var asOf sql.Expression = nil
 	if c.AsOf != nil {
 		asOf = b.buildAsOfExpr(inScope, c.AsOf)
-	} else if b.ProcCtx().AsOf != nil {
-		asOf = expression.NewLiteral(b.ProcCtx().AsOf, types.Text)
-	} else if b.ViewCtx().AsOf != nil {
-		asOf = expression.NewLiteral(b.ViewCtx().AsOf, types.Text)
+	} else if defaultAsOf := b.defaultAsOf(); defaultAsOf != nil {
+		asOf = expression.NewLiteral(defaultAsOf, types.Text)
 	}
 
 	procName := c.ProcName.Name.String()
@@ -309,17 +307,13 @@ func (b *Builder) buildCall(inScope *scope, c *ast.Call) (outScope *scope) {
 	var db sql.Database = nil
 	if dbName := c.ProcName.Qualifier.String(); dbName != "" {
 		db = b.resolveDb(dbName)
-	} else if b.ProcCtx().DbName != "" {
-		db = b.resolveDb(b.ProcCtx().DbName)
-	} else if b.ViewCtx().DbName != "" {
-		db = b.resolveDb(b.ViewCtx().DbName)
-	} else if b.ctx.GetCurrentDatabase() != "" {
+	} else if b.defaultDbName() != "" {
 		if esp == nil {
-			db = b.currentDb()
+			db = b.defaultDb()
 		} else {
-			// An external procedure doesn't belong to the current database, so it can run even when the current
+			// An external procedure doesn't belong to the default database, so it can run even when the default
 			// database can't be resolved, as when an integrator's procedure repairs that.
-			db = b.tryCurrentDb()
+			db = b.tryDefaultDb()
 		}
 	}
 

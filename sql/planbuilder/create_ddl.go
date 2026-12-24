@@ -243,7 +243,7 @@ func (b *Builder) buildCreateProcedure(inScope *scope, subQuery string, fullQuer
 	if dbName := c.ProcedureSpec.ProcName.Qualifier.String(); dbName != "" {
 		db = b.resolveDb(dbName)
 	} else {
-		db = b.currentDb()
+		db = b.defaultDb()
 	}
 
 	now := time.Now()
@@ -275,7 +275,7 @@ func (b *Builder) buildCreateFunction(inScope *scope, subQuery string, fullQuery
 	if dbName := c.FunctionSpec.FuncName.Qualifier.String(); dbName != "" {
 		db = b.resolveDb(dbName)
 	} else {
-		db = b.currentDb()
+		db = b.defaultDb()
 	}
 
 	b.validateCreateFunction(inScope, db.Name(), subQuery)
@@ -631,7 +631,7 @@ func (b *Builder) buildCreateEvent(inScope *scope, subQuery string, fullQuery st
 	eventSpec := c.EventSpec
 	dbName := strings.ToLower(eventSpec.EventName.Qualifier.String())
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 	database := b.resolveDb(dbName)
 	b.checkDefinerPrivilege(c.EventSpec.Definer)
@@ -738,7 +738,7 @@ func (b *Builder) buildAlterEvent(inScope *scope, subQuery string, fullQuery str
 	if dbName := eventSpec.EventName.Qualifier.String(); dbName != "" {
 		database = b.resolveDb(dbName)
 	} else {
-		database = b.currentDb()
+		database = b.defaultDb()
 	}
 
 	b.checkDefinerPrivilege(c.EventSpec.Definer)
@@ -851,10 +851,7 @@ func (b *Builder) buildAlterEvent(inScope *scope, subQuery string, fullQuery str
 func (b *Builder) buildCreateView(inScope *scope, subQuery string, fullQuery string, c *ast.DDL) (outScope *scope) {
 	dbName := c.Table.DbQualifier.String()
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
-		if b.ViewCtx().DbName != "" {
-			dbName = b.ViewCtx().DbName
-		}
+		dbName = b.defaultDbName()
 
 		if dbName == "" {
 			b.handleErr(sql.ErrNoDatabaseSelected.New())
