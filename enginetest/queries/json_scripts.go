@@ -873,17 +873,61 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/13083
 		Name: "JSON_ARRAYAGG on column with no rows returns NULL",
 		SetUpScript: []string{
 			"create table t2 (o_id int primary key)",
+			"create table t3 (o_id int primary key)",
+			"insert into t3 values (1), (2)",
+			"create table agg_results (pk int primary key, j json)",
+			"insert into agg_results select 1, coalesce(json_arrayagg(o_id), json_array()) from t2",
+			"insert into agg_results select 2, json_arrayagg(o_id) from t2",
+			"create table agg_copy as select json_arrayagg(o_id) as j from t2",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
 				Query: "SELECT JSON_ARRAYAGG(o_id) FROM t2",
 				Expected: []sql.Row{
-					{
-						types.MustJSON(`[]`),
-					},
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT COALESCE(JSON_ARRAYAGG(o_id), JSON_ARRAY()) FROM t2",
+				Expected: []sql.Row{
+					{types.MustJSON(`[]`)},
+				},
+			},
+			{
+				Query: "SELECT pk, j, j IS NULL, JSON_TYPE(j) FROM agg_results ORDER BY pk",
+				Expected: []sql.Row{
+					{1, types.MustJSON(`[]`), false, "ARRAY"},
+					{2, nil, true, nil},
+				},
+			},
+			{
+				Query: "SELECT j, j IS NULL FROM agg_copy",
+				Expected: []sql.Row{
+					{nil, true},
+				},
+			},
+			{
+				Query: "SELECT JSON_ARRAYAGG(o_id) IS NULL FROM t2 HAVING JSON_ARRAYAGG(o_id) IS NULL",
+				Expected: []sql.Row{
+					{true},
+				},
+			},
+			{
+				Query: "SELECT o_id, (SELECT JSON_ARRAYAGG(o_id) FROM t3 b WHERE b.o_id > a.o_id) FROM t3 a ORDER BY o_id",
+				Expected: []sql.Row{
+					{1, types.MustJSON(`[2]`)},
+					{2, nil},
+				},
+			},
+			{
+				Query: "SELECT o_id, JSON_ARRAYAGG(o_id) OVER (ORDER BY o_id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING) FROM t3 ORDER BY o_id",
+				Expected: []sql.Row{
+					{1, nil},
+					{2, types.MustJSON(`[1]`)},
 				},
 			},
 		},

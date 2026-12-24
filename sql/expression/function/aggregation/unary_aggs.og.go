@@ -560,7 +560,7 @@ func (a *JsonArray) Type(ctx *sql.Context) sql.Type {
 }
 
 func (a *JsonArray) IsNullable(ctx *sql.Context) bool {
-	return false
+	return true
 }
 
 func (a *JsonArray) String() string {

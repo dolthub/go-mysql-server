@@ -776,6 +776,11 @@ func (j *jsonArrayBuffer) Update(ctx *sql.Context, row sql.Row) error {
 
 // Eval implements the AggregationBuffer interface.
 func (j *jsonArrayBuffer) Eval(ctx *sql.Context) (interface{}, error) {
+	// When no rows are present return NULL
+	if len(j.vals) == 0 {
+		return nil, nil
+	}
+
 	return types.JSONDocument{Val: j.vals}, nil
 }
 

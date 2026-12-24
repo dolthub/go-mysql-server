@@ -63,7 +63,7 @@ func TestJsonArrayAgg_Empty(t *testing.T) {
 
 	v, err := b.Eval(ctx)
 	assert.NoError(err)
-	assert.Equal(types.JSONDocument{Val: []interface{}(nil)}, v)
+	assert.Nil(v)
 }
 
 func TestJsonArrayAgg_JSON(t *testing.T) {

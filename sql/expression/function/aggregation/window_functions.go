@@ -1099,6 +1099,10 @@ func (a *WindowedJSONArrayAgg) Compute(ctx *sql.Context, interval sql.WindowInte
 	if err != nil {
 		return nil, nil
 	}
+	// When the frame holds no rows return NULL
+	if len(res) == 0 {
+		return nil, nil
+	}
 	return types.JSONDocument{Val: res}, nil
 }
 

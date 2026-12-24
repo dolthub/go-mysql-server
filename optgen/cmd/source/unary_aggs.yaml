@@ -25,6 +25,7 @@ unaryAggs:
 - name:    "JsonArray"
   sqlName: "json_arrayagg"
   desc:    "returns result set as a single JSON array."
+  nullable: true
   retType: "types.JSON"
 - name: "Last"
   windowSqlName: "last_value"
