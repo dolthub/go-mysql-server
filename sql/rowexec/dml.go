@@ -343,7 +343,7 @@ func tableKeyForFK(table sql.Table) fkTableKey {
 	}
 	unwrappedTable := table
 	if rt, ok := table.(*plan.ResolvedTable); ok {
-		if db := rt.UnwrappedDatabase(); db != nil {
+		if db := rt.Database(); db != nil {
 			key.db = strings.ToLower(db.Name())
 			if ds, ok := db.(sql.DatabaseSchema); ok {
 				key.schema = strings.ToLower(ds.SchemaName())
