@@ -17,6 +17,7 @@ package plan
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -440,13 +441,25 @@ func normalizeForKeyValueCache(ctx *sql.Context, val interface{}) (interface{}, 
 	return val, nil
 }
 
+// putAllRows puts each of |vals|, the results of a subquery with schema |sch|, in |cache| under its hash. The rows of a
+// subquery of several columns are hashed column by column, and are also kept together under allRowsKey, with those that
+// hold a NULL under rowsWithNullKey, for a row that cannot be looked up by its hash.
 func putAllRows(ctx *sql.Context, cache sql.KeyValueCache, sch sql.Schema, vals []interface{}) error {
+	var allRows, rowsWithNull [][]any
 	for _, val := range vals {
 		normVal, err := normalizeForKeyValueCache(ctx, val)
 		if err != nil {
 			return err
 		}
-		rowKey, err := hash.HashOf(ctx, sch, sql.NewRow(normVal))
+		hashRow := sql.NewRow(normVal)
+		if tuple, ok := normVal.([]any); ok && len(sch) > 1 {
+			hashRow = tuple
+			allRows = append(allRows, tuple)
+			if slices.Contains(tuple, nil) {
+				rowsWithNull = append(rowsWithNull, tuple)
+			}
+		}
+		rowKey, err := hash.HashOf(ctx, sch, hashRow)
 		if err != nil {
 			return err
 		}
@@ -454,6 +467,14 @@ func putAllRows(ctx *sql.Context, cache sql.KeyValueCache, sch sql.Schema, vals 
 		if err != nil {
 			return err
 		}
+	}
+	if len(allRows) > 0 {
+		if err := cache.Put(allRowsKey, allRows); err != nil {
+			return err
+		}
+	}
+	if len(rowsWithNull) > 0 {
+		return cache.Put(rowsWithNullKey, rowsWithNull)
 	}
 	return nil
 }
