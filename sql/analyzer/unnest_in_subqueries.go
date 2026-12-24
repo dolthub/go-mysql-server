@@ -106,6 +106,9 @@ func unnestInSubqueries(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.S
 					sq, _ = e.Right().(*plan.Subquery)
 					l = e.Left()
 					inSubquery = e
+				case *expression.NullSafeEquals:
+					// A scalar subquery with no rows is NULL, and NULL <=> NULL is true. A semi join with an empty
+					// right side returns no rows, so the comparison cannot be turned into a join.
 				case expression.Comparer, expression.Equality:
 					sq, l, joinF, err = scalarSubqueryComparison(ctx, e.(expression.BinaryExpression))
 					if err != nil {
