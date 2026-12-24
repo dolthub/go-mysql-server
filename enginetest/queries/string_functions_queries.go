@@ -502,6 +502,32 @@ var StringFunctionsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name:    "a DATE or TIME read as a pattern or by MAKE_SET and EXPORT_SET is written as its type",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE days (pk INT PRIMARY KEY, d DATE, tm TIME);",
+			"INSERT INTO days VALUES (1, '2026-08-20', '01:02:03'), (2, '2026-08-21', '00:00:00'), (3, NULL, NULL);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT pk, '2026-08-20' REGEXP d, '01:02:03' REGEXP tm FROM days ORDER BY pk",
+				Expected: []sql.Row{{1, 1, 1}, {2, 0, 0}, {3, nil, nil}},
+			},
+			{
+				Query:    "SELECT pk, REGEXP_LIKE('x2026-08-20', d), REGEXP_INSTR('x2026-08-20', d), REGEXP_SUBSTR('x2026-08-20', d), REGEXP_REPLACE('x2026-08-20', d, 'y') FROM days ORDER BY pk",
+				Expected: []sql.Row{{1, 1, 2, "2026-08-20", "xy"}, {2, 0, 0, nil, "x2026-08-20"}, {3, nil, nil, nil, nil}},
+			},
+			{
+				Query:    "SELECT pk, MAKE_SET(1, d), MAKE_SET(3, d, tm), MAKE_SET(1, CAST(d AS DATETIME)) FROM days ORDER BY pk",
+				Expected: []sql.Row{{1, "2026-08-20", "2026-08-20,01:02:03", "2026-08-20 00:00:00"}, {2, "2026-08-21", "2026-08-21,00:00:00", "2026-08-21 00:00:00"}, {3, "", "", ""}},
+			},
+			{
+				Query:    "SELECT pk, EXPORT_SET(5, d, 'n', ',', 3), EXPORT_SET(5, 'y', d, ',', 3), EXPORT_SET(5, 'y', 'n', d, 3), EXPORT_SET(1, tm, 'n', ',', 2) FROM days ORDER BY pk",
+				Expected: []sql.Row{{1, "2026-08-20,n,2026-08-20", "y,2026-08-20,y", "y2026-08-20n2026-08-20y", "01:02:03,n"}, {2, "2026-08-21,n,2026-08-21", "y,2026-08-21,y", "y2026-08-21n2026-08-21y", "00:00:00,n"}, {3, nil, nil, nil, nil}},
+			},
+		},
+	},
+	{
 		Name:    "LIKE expression with ESCAPE clause",
 		Dialect: "mysql",
 		SetUpScript: []string{
