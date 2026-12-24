@@ -9,6 +9,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/sql/variables"
 )
 
 func TestStrToDate(t *testing.T) {
@@ -126,6 +127,55 @@ func TestStrToDateFailure(t *testing.T) {
 		})
 		req := require.New(t)
 		req.True(f.IsNullable(ctx))
+	}
+}
+
+func TestStrToDateType(t *testing.T) {
+	ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
+	dateArg := expression.NewLiteral("2003-01-02", types.Text)
+
+	concatFmt, err := NewConcat(ctx,
+		expression.NewLiteral("%Y-", types.Text),
+		expression.NewLiteral("%m-%d", types.Text),
+	)
+	require.NoError(t, err)
+
+	concatFracFmt, err := NewConcat(ctx,
+		expression.NewLiteral("%H:%i:%s.", types.Text),
+		expression.NewLiteral("%f", types.Text),
+	)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name     string
+		format   sql.Expression
+		expected sql.Type
+	}{
+		{"date", expression.NewLiteral("%Y-%m-%d", types.Text), types.Date},
+		{"datetime", expression.NewLiteral("%Y-%m-%d %H:%i:%s", types.Text), types.Datetime},
+		{"datetime6", expression.NewLiteral("%Y-%m-%d %H:%i:%s.%f", types.Text), types.DatetimeMaxPrecision},
+		{"time", expression.NewLiteral("%H:%i:%s", types.Text), types.Time},
+		{"time6", expression.NewLiteral("%H:%i:%s.%f", types.Text), types.TimeMaxPrecision},
+		{"day_and_hour_is_time", expression.NewLiteral("%d %H", types.Text), types.Time},
+		{"day_and_frac_is_time6", expression.NewLiteral("%d %f", types.Text), types.TimeMaxPrecision},
+		{"day_only_is_date", expression.NewLiteral("%d", types.Text), types.Date},
+		{"ampm_only_is_date", expression.NewLiteral("%p", types.Text), types.Date},
+		{"no_specifiers_is_date", expression.NewLiteral("abc", types.Text), types.Date},
+		{"unknown_spec_ignored", expression.NewLiteral("%Y-%m-%d %q", types.Text), types.Date},
+		{"trailing_percent_ignored", expression.NewLiteral("%Y-%m-%d%", types.Text), types.Date},
+		{"double_percent_H_is_date", expression.NewLiteral("%%H", types.Text), types.Date},
+		{"constant_concat_date", concatFmt, types.Date},
+		{"constant_concat_time6", concatFracFmt, types.TimeMaxPrecision},
+		{"null_format", expression.NewLiteral(nil, types.Null), types.DatetimeMaxPrecision},
+		{"column_format", expression.NewGetField(0, types.Text, "f", true), types.DatetimeMaxPrecision},
+		{"user_var_format", expression.NewUserVar("fmt"), types.DatetimeMaxPrecision},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fn := NewStrToDate(ctx, dateArg, tt.format)
+			require.True(t, tt.expected.Equals(fn.Type(ctx)), "expected %s, got %s", tt.expected, fn.Type(ctx))
+		})
 	}
 }
 

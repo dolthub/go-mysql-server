@@ -7,16 +7,6 @@ import (
 )
 
 var (
-	dateSpecifiers = []uint8{'a', 'b', 'c', 'D', 'd', 'e', 'j', 'M', 'm', 'U', 'u', 'V', 'v', 'W', 'w', 'X', 'x', 'Y', 'y'}
-	timeSpecifiers = []uint8{'f', 'H', 'h', 'I', 'i', 'k', 'l', 'p', 'r', 'S', 's', 'T'}
-
-	supportedSpecifiers = map[byte]bool{
-		'a': true, 'b': true, 'c': true, 'D': true, 'd': true, 'e': true,
-		'f': true, 'H': true, 'h': true, 'I': true, 'i': true, 'j': true,
-		'k': true, 'l': true, 'M': true, 'm': true, 'p': true, 'r': true,
-		'S': true, 's': true, 'T': true, 'Y': true, 'y': true, '%': true,
-	}
-
 	monthNames = []string{
 		"January", "February", "March", "April", "May", "June",
 		"July", "August", "September", "October", "November", "December",
@@ -40,40 +30,6 @@ type ParsedDateTime struct {
 	Second      int
 	Microsecond int
 	HasTrailing bool
-}
-
-// HasDateOrTime returns whether the format string contains date or time specifiers.
-func HasDateOrTime(format string) (hasDate bool, hasTime bool, err error) {
-	specifiers := make(map[uint8]bool)
-	for i := 0; i < len(format); i++ {
-		if format[i] == '%' {
-			if len(format) <= i+1 {
-				return false, false, fmt.Errorf("\"%%\" found at end of format string")
-			}
-			spec := format[i+1]
-			if !supportedSpecifiers[spec] {
-				return false, false, fmt.Errorf("unknown format specifier \"%c\"", spec)
-			}
-			specifiers[spec] = true
-			i++
-		}
-	}
-
-	for _, s := range dateSpecifiers {
-		if specifiers[s] {
-			hasDate = true
-			break
-		}
-	}
-
-	for _, s := range timeSpecifiers {
-		if specifiers[s] {
-			hasTime = true
-			break
-		}
-	}
-
-	return hasDate, hasTime, nil
 }
 
 // ParseDateWithFormat parses val according to MySQL STR_TO_DATE format rules.

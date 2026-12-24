@@ -10857,6 +10857,53 @@ var DateParseQueries = []QueryTest{
 	},
 }
 
+var DateParseScripts = []ScriptTest{
+	{
+		Name: "STR_TO_DATE result column types",
+		SetUpScript: []string{
+			`CREATE TABLE t_types AS SELECT
+				STR_TO_DATE(NULL, '%Y-%m-%d') AS c_date,
+				STR_TO_DATE(NULL, '%Y-%m-%d %H:%i:%s') AS c_dt,
+				STR_TO_DATE(NULL, '%Y-%m-%d %H:%i:%s.%f') AS c_dt6,
+				STR_TO_DATE(NULL, '%H:%i:%s') AS c_time,
+				STR_TO_DATE(NULL, '%H:%i:%s.%f') AS c_time6,
+				STR_TO_DATE(NULL, '%d %H') AS c_d_h,
+				STR_TO_DATE(NULL, '%d %f') AS c_d_f,
+				STR_TO_DATE(NULL, '%d') AS c_d,
+				STR_TO_DATE(NULL, '%p') AS c_p,
+				STR_TO_DATE(NULL, 'abc') AS c_nospec,
+				STR_TO_DATE(NULL, CONCAT('%Y-', '%m-%d')) AS c_concat,
+				STR_TO_DATE(NULL, NULL) AS c_nullfmt`,
+			`CREATE TABLE t_col_fmt AS SELECT STR_TO_DATE('2003-01-02', f) AS c_col FROM (SELECT '%Y-%m-%d' AS f) s`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "DESCRIBE t_types",
+				Expected: []sql.Row{
+					{"c_date", "date", "YES", "", nil, ""},
+					{"c_dt", "datetime", "YES", "", nil, ""},
+					{"c_dt6", "datetime(6)", "YES", "", nil, ""},
+					{"c_time", "time", "YES", "", nil, ""},
+					{"c_time6", "time(6)", "YES", "", nil, ""},
+					{"c_d_h", "time", "YES", "", nil, ""},
+					{"c_d_f", "time(6)", "YES", "", nil, ""},
+					{"c_d", "date", "YES", "", nil, ""},
+					{"c_p", "date", "YES", "", nil, ""},
+					{"c_nospec", "date", "YES", "", nil, ""},
+					{"c_concat", "date", "YES", "", nil, ""},
+					{"c_nullfmt", "datetime(6)", "YES", "", nil, ""},
+				},
+			},
+			{
+				Query: "DESCRIBE t_col_fmt",
+				Expected: []sql.Row{
+					{"c_col", "datetime(6)", "YES", "", nil, ""},
+				},
+			},
+		},
+	},
+}
+
 type QueryErrorTest struct {
 	Query          string
 	Bindings       map[string]sqlparser.Expr

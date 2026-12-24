@@ -6,6 +6,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder/dateparse"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -47,37 +48,78 @@ func (s *StrToDate) String() string {
 	return fmt.Sprintf("%s(%s,%s)", s.FunctionName(), s.Date, s.Format)
 }
 
-// Type returns the expression type.
+// Type returns the expression type based on the format argument when constant,
+// or DATETIME(6) when the format is non-constant or NULL.
 func (s *StrToDate) Type(ctx *sql.Context) sql.Type {
-	// TODO: depending on the format, the return type can be a date, datetime or timestamp
-	//  just make best guess for now
-	formatLit, isLit := s.Format.(*expression.Literal)
-	if !isLit {
-		return types.Datetime
+	if !isConstantFormatExpr(ctx, s.Format) {
+		return types.DatetimeMaxPrecision
 	}
-	format, err := formatLit.Eval(nil, nil)
+	evalCtx := ctx
+	if evalCtx == nil {
+		evalCtx = sql.NewEmptyContext()
+	}
+	format, err := s.Format.Eval(evalCtx, nil)
+	if err != nil || format == nil {
+		return types.DatetimeMaxPrecision
+	}
+	formatStr, _, err := types.ConvertToString(evalCtx, format, types.LongBlob, nil)
 	if err != nil {
-		return types.Datetime
-	}
-	formatStr, isStr := format.(string)
-	if !isStr {
-		return types.Datetime
+		return types.DatetimeMaxPrecision
 	}
 
-	hasDate, hasTime, err := dateparse.HasDateOrTime(formatStr)
-	if err != nil {
+	info := dateparse.ClassifyFormat(formatStr)
+	switch info.Kind {
+	case dateparse.FormatKindDatetime:
+		if info.Fractional {
+			return types.DatetimeMaxPrecision
+		}
 		return types.Datetime
-	}
-	if hasDate && hasTime {
-		return types.Datetime
-	}
-	if hasDate {
+	case dateparse.FormatKindTime:
+		if info.Fractional {
+			return types.TimeMaxPrecision
+		}
+		return types.Time
+	default:
 		return types.Date
 	}
-	if hasTime {
-		return types.Time
+}
+
+func isConstantFormatExpr(ctx *sql.Context, expr sql.Expression) bool {
+	if expr == nil || !expr.Resolved() {
+		return false
 	}
-	return types.Datetime
+	isConst := true
+	sql.Inspect(ctx, expr, func(_ *sql.Context, e sql.Expression) bool {
+		if e == nil {
+			return false
+		}
+		switch e.(type) {
+		case *expression.GetField,
+			*expression.UserVar,
+			*expression.SystemVar,
+			*expression.ProcedureParam,
+			*expression.BindVar,
+			*expression.UnresolvedColumn,
+			*plan.Subquery:
+			isConst = false
+			return false
+		default:
+			if nonDet, ok := e.(sql.NonDeterministicExpression); ok && nonDet.IsNonDeterministic() {
+				isConst = false
+				return false
+			}
+			if _, ok := e.(sql.Aggregation); ok {
+				isConst = false
+				return false
+			}
+			if _, ok := e.(sql.WindowAggregation); ok {
+				isConst = false
+				return false
+			}
+		}
+		return true
+	})
+	return isConst
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -136,9 +178,13 @@ func (s *StrToDate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	hasDate, hasTime, err := dateparse.HasDateOrTime(formatStr)
-	isTimeOnly := err == nil && !hasDate && hasTime
-	if !isTimeOnly && (parsed.Year == 0 || parsed.Month == 0 || parsed.Day == 0) {
+	isTimeOnly := dateparse.ClassifyFormat(formatStr).Kind == dateparse.FormatKindTime
+	if isTimeOnly {
+		if parsed.Day != 0 && (parsed.Year == 0 || parsed.Month == 0) {
+			ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
+			return nil, nil
+		}
+	} else if parsed.Year == 0 || parsed.Month == 0 || parsed.Day == 0 {
 		ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
 		return nil, nil
 	}
