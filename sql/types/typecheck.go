@@ -92,6 +92,7 @@ func IsBit(t sql.Type) bool {
 
 // IsFloat checks if t is float type.
 func IsFloat(t sql.Type) bool {
+	t = WithoutNumericAttributes(t)
 	return t == Float32 || t == Float64 || extendedTypeKindIn(t, reflect.Float32, reflect.Float64)
 }
 
@@ -284,6 +285,7 @@ func IsUnsigned(t sql.Type) bool {
 	if svt, ok := t.(sql.SystemVariableType); ok {
 		t = svt.UnderlyingType()
 	}
+	t = WithoutNumericAttributes(t)
 	return t == Uint8 || t == Uint16 || t == Uint24 || t == Uint32 || t == Uint64 ||
 		extendedTypeKindIn(t, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64)
 }

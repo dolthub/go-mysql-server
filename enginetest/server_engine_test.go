@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dolthub/vitess/go/mysql"
+	querypb "github.com/dolthub/vitess/go/vt/proto/query"
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/gocraft/dbr/v2"
 	"github.com/stretchr/testify/require"
@@ -450,4 +451,109 @@ func TestServerVariables(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestServerZerofill checks that values of ZEROFILL columns are padded with zeros in text results, with the column
+// metadata MySQL sends for them, and that other expressions on them aren't. It uses vitess's client, since
+// go-sql-driver parses integers in text results.
+func TestServerZerofill(t *testing.T) {
+	port, err := sql.GetEmptyPort()
+	require.NoError(t, err)
+	s, err := initTestServer(port)
+	require.NoError(t, err)
+	go s.Start()
+	defer s.Close()
+
+	conn, err := mysql.Connect(context.Background(), &mysql.ConnParams{Host: address, Port: port, Uname: "root"})
+	require.NoError(t, err)
+	defer conn.Close()
+
+	for _, stmt := range []string{
+		"create database zerofill_db",
+		"use zerofill_db",
+		"create table z (pk int primary key, a tinyint(1) unsigned zerofill, c int(11) unsigned zerofill, e bigint(20) zerofill, h int(4) zerofill)",
+		"insert into z values (1, 5, 42, 7, 123456), (2, null, 0, null, 12)",
+		"create table fz (pk int primary key, f float zerofill, d double zerofill, n decimal(8,2) zerofill, n2 decimal(10,0) zerofill, fu float unsigned, nu decimal(6,2) unsigned)",
+		"insert into fz values (1, 1.5, 1.5, 1.5, 42, 1.5, 1.5), (2, 0, 0, 0, 0, 0, 0), (3, 123.25, 0.25, 123456.78, 9999999999, 2, 3)",
+	} {
+		_, err = conn.ExecuteFetch(stmt, 0, false)
+		require.NoError(t, err)
+	}
+
+	type field struct {
+		name     string
+		length   uint32
+		zerofill bool
+	}
+	query := func(q string) ([]field, [][]string) {
+		res, err := conn.ExecuteFetch(q, 100, true)
+		require.NoError(t, err)
+		var fields []field
+		for _, f := range res.Fields {
+			fields = append(fields, field{
+				name:     f.Name,
+				length:   f.ColumnLength,
+				zerofill: f.Flags&uint32(querypb.MySqlFlag_ZEROFILL_FLAG) != 0,
+			})
+		}
+		var rows [][]string
+		for _, row := range res.Rows {
+			var strs []string
+			for _, v := range row {
+				if v.IsNull() {
+					strs = append(strs, "NULL")
+				} else {
+					strs = append(strs, v.ToString())
+				}
+			}
+			rows = append(rows, strs)
+		}
+		return fields, rows
+	}
+
+	zerofillFlags := func(fields []field) []bool {
+		var flags []bool
+		for _, f := range fields {
+			flags = append(flags, f.zerofill)
+		}
+		return flags
+	}
+
+	fields, rows := query("select a, c, e, h from z order by pk")
+	require.Equal(t, []field{{"a", 1, true}, {"c", 11, true}, {"e", 20, true}, {"h", 4, true}}, fields)
+	require.Equal(t, [][]string{
+		{"5", "00000000042", "00000000000000000007", "123456"},
+		{"NULL", "00000000000", "NULL", "0012"},
+	}, rows)
+
+	// Column references keep ZEROFILL through derived tables and aliases, but other expressions don't.
+	fields, rows = query("select d.c, d.c2, abs(d.c), coalesce(d.c), (select max(c) from z), d.c + 1 from (select c, c c2 from z where pk = 1) d")
+	require.Equal(t, []bool{true, true, false, false, false, false}, zerofillFlags(fields))
+	require.Equal(t, [][]string{{"00000000042", "00000000042", "42", "42", "42", "43"}}, rows)
+
+	fields, rows = query("select c, count(*) from z group by c order by c")
+	require.Equal(t, []bool{true, false}, zerofillFlags(fields))
+	require.Equal(t, [][]string{{"00000000000", "1"}, {"00000000042", "1"}}, rows)
+
+	// FLOAT, DOUBLE and DECIMAL are padded to the width of their column: 12 for FLOAT, 22 for DOUBLE, and the
+	// digits and decimal point of a DECIMAL.
+	fields, rows = query("select f, d, n, n2, fu, nu from fz order by pk")
+	require.Equal(t, []field{{"f", 12, true}, {"d", 22, true}, {"n", 9, true}, {"n2", 10, true}, {"fu", 12, false}, {"nu", 7, false}}, fields)
+	require.Equal(t, [][]string{
+		{"0000000001.5", "00000000000000000001.5", "000001.50", "0000000042", "1.5", "1.50"},
+		{"000000000000", "0000000000000000000000", "000000.00", "0000000000", "0", "0.00"},
+		{"000000123.25", "0000000000000000000.25", "123456.78", "9999999999", "2", "3.00"},
+	}, rows)
+
+	fields, rows = query("select n, max(n), abs(n), n + 0 from fz where pk = 1 group by n")
+	require.Equal(t, []bool{true, false, false, false}, zerofillFlags(fields))
+	require.Equal(t, [][]string{{"000001.50", "1.50", "1.50", "1.50"}}, rows)
+
+	res, err := conn.ExecuteFetch("select f, n, fu, f + 0 from fz limit 1", 1, true)
+	require.NoError(t, err)
+	unsigned := func(f *querypb.Field) bool { return f.Flags&uint32(querypb.MySqlFlag_UNSIGNED_FLAG) != 0 }
+	require.True(t, unsigned(res.Fields[0]))
+	require.True(t, unsigned(res.Fields[1]))
+	require.True(t, unsigned(res.Fields[2]))
+	require.False(t, unsigned(res.Fields[3]))
 }

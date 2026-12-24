@@ -60,6 +60,11 @@ type DecimalType_ struct {
 	definesColumn       bool
 	precision           uint8
 	scale               uint8
+	// unsigned is set for columns declared UNSIGNED or ZEROFILL, which don't accept negative values.
+	unsigned bool
+	// zerofill is set for columns declared ZEROFILL. Values of these columns are padded with leading zeros when they
+	// are returned to a client.
+	zerofill bool
 }
 
 // InternalDecimalType is a special DecimalType that is used internally for Decimal comparisons. Not intended for usage
@@ -105,6 +110,20 @@ func createDecimalType(precision uint8, scale uint8, definesColumn bool) (sql.De
 		precision:           precision,
 		scale:               scale,
 	}, nil
+}
+
+// CreateUnsignedColumnDecimalType creates a DecimalType for a table column declared UNSIGNED, which doesn't accept
+// negative values. A |zerofill| column is also padded with leading zeros up to the width of its largest value when
+// its values are returned to a client. ZEROFILL makes a column unsigned, so a ZEROFILL column must use this.
+func CreateUnsignedColumnDecimalType(precision uint8, scale uint8, zerofill bool) (sql.DecimalType, error) {
+	t, err := createDecimalType(precision, scale, true)
+	if err != nil {
+		return nil, err
+	}
+	dt := t.(DecimalType_)
+	dt.unsigned = true
+	dt.zerofill = zerofill
+	return dt, nil
 }
 
 // CreateLiteralDecimalType is only used for literal decimal values that does not have
@@ -187,6 +206,13 @@ func (t DecimalType_) Convert(c context.Context, v interface{}) (interface{}, sq
 	res, inRange, cErr := t.BoundsCheck(dec)
 	if cErr != nil {
 		return nil, inRange, cErr
+	}
+	if t.unsigned && res.Negative {
+		if !res.IsZero() {
+			return new(apd.Decimal), sql.Underflow, nil
+		}
+		// Don't keep a negative zero, which would be returned with a sign.
+		res.Negative = false
 	}
 	return res, inRange, err
 }
@@ -304,6 +330,10 @@ func (t DecimalType_) Equals(otherType sql.Type) bool {
 
 // MaxTextResponseByteLength implements the Type interface
 func (t DecimalType_) MaxTextResponseByteLength(*sql.Context) uint32 {
+	if t.unsigned {
+		// An unsigned value has no sign. This is also the width a ZEROFILL value is padded to.
+		return uint32(t.unsignedWidth())
+	}
 	if t.scale == 0 {
 		// if no digits are reserved for the right-hand side of the decimal point,
 		// just return precision plus one byte for sign
@@ -312,6 +342,23 @@ func (t DecimalType_) MaxTextResponseByteLength(*sql.Context) uint32 {
 		// otherwise return precision plus one byte for sign plus one byte for the decimal point
 		return uint32(t.precision + 2)
 	}
+}
+
+// unsignedWidth returns the most characters an unsigned value of this type needs: its digits, and a decimal point if
+// it has a scale.
+func (t DecimalType_) unsignedWidth() int {
+	if t.scale == 0 {
+		return int(t.precision)
+	}
+	return int(t.precision) + 1
+}
+
+// zeroPad pads |val|, the text of a value, with leading zeros if this type is ZEROFILL.
+func (t DecimalType_) zeroPad(val []byte) []byte {
+	if !t.zerofill {
+		return val
+	}
+	return zeroPadTo(val, t.unsignedWidth())
 }
 
 // Promote implements the Type interface.
@@ -333,7 +380,7 @@ func (t DecimalType_) SQL(ctx *sql.Context, dest []byte, v interface{}) (sqltype
 	}
 	// TODO: reslice?
 	dest = t.AppendStringFixedDecimal(dest, value)
-	return sqltypes.MakeTrusted(sqltypes.Decimal, dest), nil
+	return sqltypes.MakeTrusted(sqltypes.Decimal, t.zeroPad(dest)), nil
 }
 
 func (t DecimalType_) SQLValue(ctx *sql.Context, v sql.Value, dest []byte) (sqltypes.Value, error) {
@@ -343,12 +390,19 @@ func (t DecimalType_) SQLValue(ctx *sql.Context, v sql.Value, dest []byte) (sqlt
 	var buf apd.Decimal
 	values.ReadDecimalInto(v.Val, &buf)
 	dest = t.AppendStringFixedDecimal(dest, &buf)
-	return sqltypes.MakeTrusted(sqltypes.Decimal, dest), nil
+	return sqltypes.MakeTrusted(sqltypes.Decimal, t.zeroPad(dest)), nil
 }
 
 // String implements Type interface.
 func (t DecimalType_) String() string {
-	return fmt.Sprintf("decimal(%v,%v)", t.precision, t.scale)
+	str := fmt.Sprintf("decimal(%v,%v)", t.precision, t.scale)
+	if t.unsigned {
+		str += " unsigned"
+	}
+	if t.zerofill {
+		str += " zerofill"
+	}
+	return str
 }
 
 // ValueType implements Type interface.

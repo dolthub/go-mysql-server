@@ -1108,12 +1108,16 @@ func TestSchemaToFields(t *testing.T) {
 		{Name: "int32", Source: "table1", DatabaseSource: "db1", Type: types.Int32},
 		{Name: "uint64", Source: "table1", DatabaseSource: "db1", Type: types.Uint64},
 		{Name: "int64", Source: "table1", DatabaseSource: "db1", Type: types.Int64},
+		{Name: "zerofill", Source: "table1", DatabaseSource: "db1", Type: types.MustCreateZerofillNumberType(sqltypes.Uint32, 11)},
 
 		// Floating Point and Decimal Types
 		{Name: "float32", Source: "table1", DatabaseSource: "db1", Type: types.Float32},
 		{Name: "float64", Source: "table1", DatabaseSource: "db1", Type: types.Float64},
 		{Name: "decimal10_0", Source: "table1", DatabaseSource: "db1", Type: types.MustCreateDecimalType(10, 0)},
 		{Name: "decimal60_30", Source: "table1", DatabaseSource: "db1", Type: types.MustCreateDecimalType(60, 30)},
+		{Name: "float_zerofill", Source: "table1", DatabaseSource: "db1", Type: types.MustCreateZerofillNumberType(sqltypes.Float32, 0)},
+		{Name: "decimal_zerofill", Source: "table1", DatabaseSource: "db1", Type: mustCreateUnsignedDecimalType(8, 2, true)},
+		{Name: "decimal_unsigned", Source: "table1", DatabaseSource: "db1", Type: mustCreateUnsignedDecimalType(6, 2, false)},
 
 		// Char, Binary, and Bit Types
 		{Name: "varchar50", Source: "table1", DatabaseSource: "db1", Type: types.MustCreateString(sqltypes.VarChar, 50, sql.Collation_Default)},
@@ -1163,12 +1167,16 @@ func TestSchemaToFields(t *testing.T) {
 		{Name: "int32", OrgName: "int32", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_INT32, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 11, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG)},
 		{Name: "uint64", OrgName: "uint64", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_UINT64, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 20, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG | query.MySqlFlag_UNSIGNED_FLAG)},
 		{Name: "int64", OrgName: "int64", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_INT64, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 20, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG)},
+		{Name: "zerofill", OrgName: "zerofill", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_UINT32, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 11, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG | query.MySqlFlag_UNSIGNED_FLAG | query.MySqlFlag_ZEROFILL_FLAG)},
 
 		// Floating Point and Decimal Types
 		{Name: "float32", OrgName: "float32", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_FLOAT32, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 12, Decimals: 31, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG)},
 		{Name: "float64", OrgName: "float64", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_FLOAT64, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 22, Decimals: 31, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG)},
 		{Name: "decimal10_0", OrgName: "decimal10_0", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_DECIMAL, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 11, Decimals: 0, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG)},
 		{Name: "decimal60_30", OrgName: "decimal60_30", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_DECIMAL, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 62, Decimals: 30, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG)},
+		{Name: "float_zerofill", OrgName: "float_zerofill", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_FLOAT32, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 12, Decimals: 31, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG | query.MySqlFlag_UNSIGNED_FLAG | query.MySqlFlag_ZEROFILL_FLAG)},
+		{Name: "decimal_zerofill", OrgName: "decimal_zerofill", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_DECIMAL, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 9, Decimals: 2, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG | query.MySqlFlag_UNSIGNED_FLAG | query.MySqlFlag_ZEROFILL_FLAG)},
+		{Name: "decimal_unsigned", OrgName: "decimal_unsigned", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_DECIMAL, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 7, Decimals: 2, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG | query.MySqlFlag_UNSIGNED_FLAG)},
 
 		// Char, Binary, and Bit Types
 		{Name: "varchar50", OrgName: "varchar50", Table: "table1", OrgTable: "table1", Database: "db1", Type: query.Type_VARCHAR, Charset: uint32(sql.CharacterSet_utf8mb4), ColumnLength: 50 * 4, Flags: uint32(query.MySqlFlag_NOT_NULL_FLAG)},
@@ -1219,6 +1227,14 @@ func TestSchemaToFields(t *testing.T) {
 			assert.Equal(t, expected[i], fields[i])
 		})
 	}
+}
+
+func mustCreateUnsignedDecimalType(precision, scale uint8, zerofill bool) sql.DecimalType {
+	t, err := types.CreateUnsignedColumnDecimalType(precision, scale, zerofill)
+	if err != nil {
+		panic(err)
+	}
+	return t
 }
 
 // TestHandlerMaxTextResponseBytes tests that the handler calculates the correct max text response byte
