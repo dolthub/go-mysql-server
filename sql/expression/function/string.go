@@ -626,7 +626,7 @@ func (q *Quote) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	val, _, err := types.TypeAwareConversion(ctx, arg, q.Child.Type(ctx), types.Blob)
+	val, _, err := types.TypeAwareConversion(ctx, arg, q.Child.Type(ctx), types.LongBlob)
 	if err != nil {
 		return nil, err
 	}

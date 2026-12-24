@@ -553,6 +553,20 @@ var StringFunctionsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name:    "FIELD and QUOTE take arguments over 64 KB",
+		Dialect: "mysql",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT FIELD(REPEAT('a', 70000), 'b', REPEAT('a', 70000)), FIELD('b', REPEAT('a', 70000), 'b')",
+				Expected: []sql.Row{{2, 2}},
+			},
+			{
+				Query:    "SELECT LENGTH(QUOTE(REPEAT('a', 70000))), LENGTH(QUOTE(REPEAT('é', 40000)))",
+				Expected: []sql.Row{{70002, 80002}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12606
 		Name:    "FROM_BASE64 nullability, ENUM, SET, and utf16 columns",
 		Dialect: "mysql",
