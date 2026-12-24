@@ -2113,6 +2113,156 @@ from three_pk outer_table join lateral (
 			},
 		},
 	},
+	{
+		Name: "lateral join on right side of non-lateral join",
+		SetUpScript: []string{
+			"CREATE TABLE c (cid VARCHAR(10) PRIMARY KEY, payload VARCHAR(20));",
+			"INSERT INTO c VALUES ('c1', 'not_json'), ('c2', 'also_not_json'), ('c3', 'still_not_json');",
+			"CREATE TABLE p (cid VARCHAR(10) PRIMARY KEY, v JSON);",
+			`INSERT INTO p VALUES ('c1', '{"m":"m1"}'), ('c2', '{"m":"m2"}'), ('c3', '{"m":"missing"}');`,
+			"CREATE TABLE m (id VARCHAR(10) PRIMARY KEY, val INT);",
+			"INSERT INTO m VALUES ('m1', 10), ('m2', 20);",
+			"CREATE TABLE m_extra (id VARCHAR(10) PRIMARY KEY, tag VARCHAR(10));",
+			"INSERT INTO m_extra VALUES ('m1', 't1'), ('m2', 't2');",
+			"CREATE TABLE o (oid INT PRIMARY KEY, target INT);",
+			"INSERT INTO o VALUES (1, 10), (2, 99);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// Lateral join with indexed lookup on right side of HashJoin
+				Query: `
+SELECT /*+ JOIN_ORDER(c, p, s) */ c.cid, s.id, s.val
+FROM c
+JOIN (
+    p JOIN LATERAL (
+        SELECT m.id, m.val
+        FROM m
+        WHERE m.id = json_unquote(json_extract(p.v, '$.m'))
+    ) s ON true
+) ON c.cid = p.cid
+ORDER BY c.cid;`,
+				Expected: []sql.Row{
+					{"c1", "m1", 10},
+					{"c2", "m2", 20},
+				},
+			},
+			{
+				// LEFT JOIN LATERAL (both matched and unmatched rows) on right side of non-lateral join
+				Query: `
+SELECT /*+ JOIN_ORDER(c, p, s) */ c.cid, s.id, s.val
+FROM c
+JOIN (
+    p LEFT JOIN LATERAL (
+        SELECT m.id, m.val
+        FROM m
+        WHERE m.id = json_unquote(json_extract(p.v, '$.m'))
+    ) s ON true
+) ON c.cid = p.cid
+ORDER BY c.cid;`,
+				Expected: []sql.Row{
+					{"c1", "m1", 10},
+					{"c2", "m2", 20},
+					{"c3", nil, nil},
+				},
+			},
+			{
+				// Lateral join containing a nested non-lateral join on right side of outer non-lateral join
+				Query: `
+SELECT /*+ JOIN_ORDER(c, p, s) */ c.cid, s.id, s.tag
+FROM c
+JOIN (
+    p JOIN LATERAL (
+        SELECT m.id, m_extra.tag
+        FROM m JOIN m_extra ON m.id = m_extra.id
+        WHERE m.id = json_unquote(json_extract(p.v, '$.m'))
+    ) s ON true
+) ON c.cid = p.cid
+ORDER BY c.cid;`,
+				Expected: []sql.Row{
+					{"c1", "m1", "t1"},
+					{"c2", "m2", "t2"},
+				},
+			},
+			{
+				// Lateral join on right side of non-lateral join inside a correlated subquery (scopeLen > 0)
+				Query: `
+SELECT o.oid
+FROM o
+WHERE EXISTS (
+    SELECT /*+ JOIN_ORDER(c, p, s) */ 1
+    FROM c
+    JOIN (
+        p JOIN LATERAL (
+            SELECT m.id, m.val
+            FROM m
+            WHERE m.id = json_unquote(json_extract(p.v, '$.m'))
+              AND m.val = o.target
+        ) s ON true
+    ) ON c.cid = p.cid
+)
+ORDER BY o.oid;`,
+				Expected: []sql.Row{
+					{1},
+				},
+			},
+			{
+				// HashJoin with HashLookup wrapping LateralInnerJoin
+				Query: `
+SELECT /*+ JOIN_ORDER(c, p, s) HASH_JOIN(c, p) */ c.cid, s.id, s.val
+FROM c
+JOIN (
+    p JOIN LATERAL (
+        SELECT m.id, m.val
+        FROM m
+        WHERE m.id = json_unquote(json_extract(p.v, '$.m'))
+    ) s ON true
+) ON c.cid = p.cid
+ORDER BY c.cid;`,
+				Expected: []sql.Row{
+					{"c1", "m1", 10},
+					{"c2", "m2", 20},
+				},
+			},
+			{
+				// HashJoin with HashLookup wrapping LateralLeftJoin (tests makeLeftOuterNonMatchingResult under HashLookup)
+				Query: `
+SELECT /*+ JOIN_ORDER(c, p, s) HASH_JOIN(c, p) */ c.cid, s.id, s.val
+FROM c
+JOIN (
+    p LEFT JOIN LATERAL (
+        SELECT m.id, m.val
+        FROM m
+        WHERE m.id = json_unquote(json_extract(p.v, '$.m'))
+    ) s ON true
+) ON c.cid = p.cid
+ORDER BY c.cid;`,
+				Expected: []sql.Row{
+					{"c1", "m1", 10},
+					{"c2", "m2", 20},
+					{"c3", nil, nil},
+				},
+			},
+			{
+				// Non-indexed LEFT JOIN LATERAL under HashJoin: isolates makeResultRow / makeLeftOuterNonMatchingResult under HashLookup
+				Query: `
+SELECT /*+ JOIN_ORDER(c, p, s) HASH_JOIN(c, p) */ c.cid, s.val
+FROM c
+JOIN (
+    p LEFT JOIN LATERAL (
+        SELECT m.val
+        FROM m
+        WHERE m.val > 15 AND p.cid = 'c2'
+    ) s ON true
+) ON c.cid = p.cid
+ORDER BY c.cid;`,
+				Expected: []sql.Row{
+					{"c1", nil},
+					{"c2", 20},
+					{"c3", nil},
+				},
+			},
+		},
+	},
 }
 
 // JoinsScriptTests contains self-contained joins script tests.
