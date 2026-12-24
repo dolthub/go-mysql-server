@@ -10752,8 +10752,10 @@ var DateParseQueries = []QueryTest{
 		Expected: []sql.Row{{time.Date(-1, time.November, 30, 13, 2, 0, 0, time.UTC)}},
 	},
 	{
-		Query:    "SELECT STR_TO_DATE('9','%m')",
-		Expected: []sql.Row{{time.Date(0, time.August, 31, 0, 0, 0, 0, time.UTC)}},
+		Query:                 "SELECT STR_TO_DATE('9','%m')",
+		Expected:              []sql.Row{{nil}},
+		ExpectedWarning:       1411,
+		ExpectedWarningsCount: 1,
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('9','%s')",
@@ -10761,7 +10763,7 @@ var DateParseQueries = []QueryTest{
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('01/02/99 314', '%m/%e/%y %f')",
-		Expected: []sql.Row{{time.Date(1999, time.January, 2, 0, 0, 0, 314000, time.UTC)}},
+		Expected: []sql.Row{{time.Date(1999, time.January, 2, 0, 0, 0, 314000000, time.UTC)}},
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('01/02/99 0', '%m/%e/%y %f')",

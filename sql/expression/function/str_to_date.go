@@ -2,6 +2,7 @@ package function
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
@@ -129,13 +130,27 @@ func (s *StrToDate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	goTime, err := dateparse.ParseDateWithFormat(dateStr, formatStr)
+	parsed, err := dateparse.ParseDateWithFormat(dateStr, formatStr)
 	if err != nil {
 		ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
 		return nil, nil
 	}
 
-	// zero dates '0000-00-00' and '2010-00-13' are allowed,
-	// but depends on strict sql_mode with NO_ZERO_DATE or NO_ZERO_IN_DATE modes enabled.
-	return goTime, nil
+	hasDate, hasTime, err := dateparse.HasDateOrTime(formatStr)
+	isTimeOnly := err == nil && !hasDate && hasTime
+	if !isTimeOnly && (parsed.Year == 0 || parsed.Month == 0 || parsed.Day == 0) {
+		ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
+		return nil, nil
+	}
+
+	return time.Date(
+		parsed.Year,
+		time.Month(parsed.Month),
+		parsed.Day,
+		parsed.Hour,
+		parsed.Minute,
+		parsed.Second,
+		parsed.Microsecond*1000,
+		time.UTC,
+	), nil
 }

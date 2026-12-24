@@ -27,8 +27,13 @@ func TestStrToDate(t *testing.T) {
 		{"ymd", "20240001", "%Y%m%d", nil},
 		{"ymd-with-time", "2024010203:04:05", "%Y%m%d%T", time.Date(2024, time.January, 2, 3, 4, 5, 0, time.UTC)},
 		{"ymd-with-time", "202408122:03:04", "%Y%m%d%T", time.Date(2024, time.August, 12, 2, 3, 4, 0, time.UTC)},
-		// TODO: It shoud be nil, but returns "2024-02-31"
-		// {"ymd", "20240231", "%Y%m%d", nil},
+		{"ymd-invalid-feb", "20240231", "%Y%m%d", nil},
+		{"microseconds-right-pad", "2003-01-02 10:11:12.5", "%Y-%m-%d %H:%i:%s.%f", time.Date(2003, time.January, 2, 10, 11, 12, 500000000, time.UTC)},
+		{"microseconds-truncate", "2003-01-02 10:11:12.123456789", "%Y-%m-%d %H:%i:%s.%f", time.Date(2003, time.January, 2, 10, 11, 12, 123456000, time.UTC)},
+		{"compact-datetime", "20030102101112", "%Y%m%d%H%i%s", time.Date(2003, time.January, 2, 10, 11, 12, 0, time.UTC)},
+		{"short-input", "2003-01-02", "%Y-%m-%d %H:%i:%s", time.Date(2003, time.January, 2, 0, 0, 0, 0, time.UTC)},
+		{"partial-date-year-month", "200910", "%Y%m", nil},
+		{"partial-date-month-day", "Jan 3", "%b %e", nil},
 	}
 
 	for _, tt := range testCases {
