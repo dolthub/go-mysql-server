@@ -57,7 +57,7 @@ go get github.com/dolthub/go-mysql-server@latest
 ```
 
 To implement ICU-compatible regexes, `go-mysql-server` has a dependency on
-[go-icu-regex](github.com/dolthub/go-icu-regex), which has a Cgo dependency on
+[go-icu-regex](https://github.com/dolthub/go-icu-regex), which has a Cgo dependency on
 [ICU4C](https://unicode-org.github.io/icu/userguide/icu4c/). To build a project
 which depends on `go-mysql-server`, you should have a C/C++ toolchain, you
 should build with Cgo enabled, and you should have libicu-dev, or the
