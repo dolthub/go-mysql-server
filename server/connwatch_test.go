@@ -216,6 +216,9 @@ func TestConnWatcherScanMultiple(t *testing.T) {
 // parks when idle, wakes on a new query, promotes after the delay, then parks
 // again because the watch is event-driven.
 func TestConnWatcherSweeperQuiescence(t *testing.T) {
+	// The clock moves only when the test moves it, so the query stays pending, and
+	// the sweeper awake, for as long as the test needs to see it.
+	var now atomic.Int64
 	fw := &fakeWatcher{}
 	w := &connWatcher{
 		delay:      20 * time.Millisecond,
@@ -224,7 +227,7 @@ func TestConnWatcherSweeperQuiescence(t *testing.T) {
 		wakeCh:     make(chan struct{}, 1),
 		closeCh:    make(chan struct{}),
 		doneCh:     make(chan struct{}),
-		nowNanos:   func() int64 { return time.Now().UnixNano() },
+		nowNanos:   now.Load,
 		startWatch: fw.start,
 	}
 	w.start()
@@ -242,6 +245,7 @@ func TestConnWatcherSweeperQuiescence(t *testing.T) {
 	assert.Eventually(t, func() bool { return w.awake.Load() }, time.Second, time.Millisecond,
 		"a new query should wake the sweeper")
 	// ...which promotes it once it outlives the delay...
+	now.Add(int64(w.delay))
 	assert.Eventually(t, func() bool { return fw.count() == 1 }, time.Second, time.Millisecond,
 		"the long-running query should be watched")
 	// ...and then parks again, since the watch is event-driven, not polled.
