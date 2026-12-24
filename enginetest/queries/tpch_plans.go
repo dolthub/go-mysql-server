@@ -63,7 +63,7 @@ order by
 			"         ├─ select: AVG(lineitem.l_discount), AVG(lineitem.l_extendedprice), AVG(lineitem.l_quantity), COUNT(1), SUM(((lineitem.l_extendedprice * (1 - lineitem.l_discount)) * (1 + lineitem.l_tax))), SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), SUM(lineitem.l_extendedprice), SUM(lineitem.l_quantity), lineitem.l_returnflag, lineitem.l_linestatus\n" +
 			"         ├─ group: lineitem.l_returnflag, lineitem.l_linestatus\n" +
 			"         └─ Filter\n" +
-			"             ├─ (lineitem.l_shipdate <= '1998-09-02 00:00:00')\n" +
+			"             ├─ (lineitem.l_shipdate <= TIMESTAMP'1998-09-02 00:00:00')\n" +
 			"             └─ Table\n" +
 			"                 ├─ name: lineitem\n" +
 			"                 └─ columns: [l_quantity l_extendedprice l_discount l_tax l_returnflag l_linestatus l_shipdate]\n" +
@@ -75,7 +75,7 @@ order by
 			"         ├─ select: AVG(lineitem.l_discount), AVG(lineitem.l_extendedprice), AVG(lineitem.l_quantity), COUNT(1), SUM(((lineitem.l_extendedprice * (1 - lineitem.l_discount)) * (1 + lineitem.l_tax))), SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), SUM(lineitem.l_extendedprice), SUM(lineitem.l_quantity), lineitem.l_returnflag, lineitem.l_linestatus\n" +
 			"         ├─ group: lineitem.l_returnflag, lineitem.l_linestatus\n" +
 			"         └─ Filter\n" +
-			"             ├─ (lineitem.l_shipdate <= '1998-09-02 00:00:00')\n" +
+			"             ├─ (lineitem.l_shipdate <= TIMESTAMP'1998-09-02 00:00:00')\n" +
 			"             └─ Table\n" +
 			"                 ├─ name: lineitem\n" +
 			"                 └─ columns: [l_quantity l_extendedprice l_discount l_tax l_returnflag l_linestatus l_shipdate]\n" +
@@ -573,7 +573,7 @@ order by
 			"             └─ MergeJoin (estimated cost=1725.500 rows=850)\n" +
 			"                 ├─ cmp: (orders.o_orderkey = lineitem.l_orderkey)\n" +
 			"                 ├─ Filter\n" +
-			"                 │   ├─ ((orders.o_orderdate >= '1993-07-01') AND (orders.o_orderdate < '1993-10-01 00:00:00'))\n" +
+			"                 │   ├─ ((orders.o_orderdate >= '1993-07-01') AND (orders.o_orderdate < TIMESTAMP'1993-10-01 00:00:00'))\n" +
 			"                 │   └─ IndexedTableAccess(orders)\n" +
 			"                 │       ├─ index: [orders.O_ORDERKEY]\n" +
 			"                 │       └─ filters: [{[NULL, ∞)}]\n" +
@@ -598,7 +598,7 @@ order by
 			"             └─ MergeJoin (estimated cost=1725.500 rows=850) (actual rows=0 loops=1)\n" +
 			"                 ├─ cmp: (orders.o_orderkey = lineitem.l_orderkey)\n" +
 			"                 ├─ Filter\n" +
-			"                 │   ├─ ((orders.o_orderdate >= '1993-07-01') AND (orders.o_orderdate < '1993-10-01 00:00:00'))\n" +
+			"                 │   ├─ ((orders.o_orderdate >= '1993-07-01') AND (orders.o_orderdate < TIMESTAMP'1993-10-01 00:00:00'))\n" +
 			"                 │   └─ IndexedTableAccess(orders)\n" +
 			"                 │       ├─ index: [orders.O_ORDERKEY]\n" +
 			"                 │       └─ filters: [{[NULL, ∞)}]\n" +
@@ -732,7 +732,7 @@ order by
 			"                 │   │   ├─ LookupJoin (estimated cost=2834.358 rows=850)\n" +
 			"                 │   │   │   ├─ LookupJoin (estimated cost=2834.358 rows=850)\n" +
 			"                 │   │   │   │   ├─ Filter\n" +
-			"                 │   │   │   │   │   ├─ ((orders.o_orderdate >= '1994-01-01') AND (orders.o_orderdate < '1995-01-01 00:00:00'))\n" +
+			"                 │   │   │   │   │   ├─ ((orders.o_orderdate >= '1994-01-01') AND (orders.o_orderdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"                 │   │   │   │   │   └─ Table\n" +
 			"                 │   │   │   │   │       ├─ name: orders\n" +
 			"                 │   │   │   │   │       └─ columns: [o_orderkey o_custkey o_orderdate]\n" +
@@ -774,7 +774,7 @@ order by
 			"                 │   │   ├─ LookupJoin (estimated cost=2834.358 rows=850) (actual rows=0 loops=1)\n" +
 			"                 │   │   │   ├─ LookupJoin (estimated cost=2834.358 rows=850) (actual rows=0 loops=1)\n" +
 			"                 │   │   │   │   ├─ Filter\n" +
-			"                 │   │   │   │   │   ├─ ((orders.o_orderdate >= '1994-01-01') AND (orders.o_orderdate < '1995-01-01 00:00:00'))\n" +
+			"                 │   │   │   │   │   ├─ ((orders.o_orderdate >= '1994-01-01') AND (orders.o_orderdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"                 │   │   │   │   │   └─ Table\n" +
 			"                 │   │   │   │   │       ├─ name: orders\n" +
 			"                 │   │   │   │   │       └─ columns: [o_orderkey o_custkey o_orderdate]\n" +
@@ -850,7 +850,7 @@ where
 			"     ├─ select: SUM((lineitem.l_extendedprice * lineitem.l_discount))\n" +
 			"     ├─ group: \n" +
 			"     └─ Filter\n" +
-			"         ├─ (((((lineitem.l_shipdate >= '1994-01-01') AND (lineitem.l_shipdate < '1995-01-01 00:00:00')) AND (lineitem.l_discount >= 0.05)) AND (lineitem.l_discount <= 0.07)) AND (lineitem.l_quantity < 24))\n" +
+			"         ├─ (((((lineitem.l_shipdate >= '1994-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1995-01-01 00:00:00')) AND (lineitem.l_discount >= 0.05)) AND (lineitem.l_discount <= 0.07)) AND (lineitem.l_quantity < 24))\n" +
 			"         └─ Table\n" +
 			"             ├─ name: lineitem\n" +
 			"             └─ columns: [l_quantity l_extendedprice l_discount l_shipdate]\n" +
@@ -861,7 +861,7 @@ where
 			"     ├─ select: SUM((lineitem.l_extendedprice * lineitem.l_discount))\n" +
 			"     ├─ group: \n" +
 			"     └─ Filter\n" +
-			"         ├─ (((((lineitem.l_shipdate >= '1994-01-01') AND (lineitem.l_shipdate < '1995-01-01 00:00:00')) AND (lineitem.l_discount >= 0.05)) AND (lineitem.l_discount <= 0.07)) AND (lineitem.l_quantity < 24))\n" +
+			"         ├─ (((((lineitem.l_shipdate >= '1994-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1995-01-01 00:00:00')) AND (lineitem.l_discount >= 0.05)) AND (lineitem.l_discount <= 0.07)) AND (lineitem.l_quantity < 24))\n" +
 			"         └─ Table\n" +
 			"             ├─ name: lineitem\n" +
 			"             └─ columns: [l_quantity l_extendedprice l_discount l_shipdate]\n" +
@@ -1725,7 +1725,7 @@ order by
 			"                 │   ├─ MergeJoin (estimated cost=1725.500 rows=850)\n" +
 			"                 │   │   ├─ cmp: (orders.o_orderkey = lineitem.l_orderkey)\n" +
 			"                 │   │   ├─ Filter\n" +
-			"                 │   │   │   ├─ ((orders.o_orderdate >= '1993-10-01') AND (orders.o_orderdate < '1994-01-01 00:00:00'))\n" +
+			"                 │   │   │   ├─ ((orders.o_orderdate >= '1993-10-01') AND (orders.o_orderdate < TIMESTAMP'1994-01-01 00:00:00'))\n" +
 			"                 │   │   │   └─ IndexedTableAccess(orders)\n" +
 			"                 │   │   │       ├─ index: [orders.O_ORDERKEY]\n" +
 			"                 │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
@@ -1758,7 +1758,7 @@ order by
 			"                 │   ├─ MergeJoin (estimated cost=1725.500 rows=850) (actual rows=0 loops=1)\n" +
 			"                 │   │   ├─ cmp: (orders.o_orderkey = lineitem.l_orderkey)\n" +
 			"                 │   │   ├─ Filter\n" +
-			"                 │   │   │   ├─ ((orders.o_orderdate >= '1993-10-01') AND (orders.o_orderdate < '1994-01-01 00:00:00'))\n" +
+			"                 │   │   │   ├─ ((orders.o_orderdate >= '1993-10-01') AND (orders.o_orderdate < TIMESTAMP'1994-01-01 00:00:00'))\n" +
 			"                 │   │   │   └─ IndexedTableAccess(orders)\n" +
 			"                 │   │   │       ├─ index: [orders.O_ORDERKEY]\n" +
 			"                 │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
@@ -2034,7 +2034,7 @@ order by
 			"             │   ├─ filters: [{[NULL, ∞)}]\n" +
 			"             │   └─ columns: [o_orderkey o_orderpriority]\n" +
 			"             └─ Filter\n" +
-			"                 ├─ (((((lineitem.l_shipmode HASH IN ('MAIL', 'SHIP')) AND (lineitem.l_commitdate < lineitem.l_receiptdate)) AND (lineitem.l_shipdate < lineitem.l_commitdate)) AND (lineitem.l_receiptdate >= '1994-01-01')) AND (lineitem.l_receiptdate < '1995-01-01 00:00:00'))\n" +
+			"                 ├─ (((((lineitem.l_shipmode HASH IN ('MAIL', 'SHIP')) AND (lineitem.l_commitdate < lineitem.l_receiptdate)) AND (lineitem.l_shipdate < lineitem.l_commitdate)) AND (lineitem.l_receiptdate >= '1994-01-01')) AND (lineitem.l_receiptdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"                 └─ IndexedTableAccess(lineitem)\n" +
 			"                     ├─ index: [lineitem.L_ORDERKEY,lineitem.L_LINENUMBER]\n" +
 			"                     ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
@@ -2053,7 +2053,7 @@ order by
 			"             │   ├─ filters: [{[NULL, ∞)}]\n" +
 			"             │   └─ columns: [o_orderkey o_orderpriority]\n" +
 			"             └─ Filter\n" +
-			"                 ├─ (((((lineitem.l_shipmode HASH IN ('MAIL', 'SHIP')) AND (lineitem.l_commitdate < lineitem.l_receiptdate)) AND (lineitem.l_shipdate < lineitem.l_commitdate)) AND (lineitem.l_receiptdate >= '1994-01-01')) AND (lineitem.l_receiptdate < '1995-01-01 00:00:00'))\n" +
+			"                 ├─ (((((lineitem.l_shipmode HASH IN ('MAIL', 'SHIP')) AND (lineitem.l_commitdate < lineitem.l_receiptdate)) AND (lineitem.l_shipdate < lineitem.l_commitdate)) AND (lineitem.l_receiptdate >= '1994-01-01')) AND (lineitem.l_receiptdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"                 └─ IndexedTableAccess(lineitem)\n" +
 			"                     ├─ index: [lineitem.L_ORDERKEY,lineitem.L_LINENUMBER]\n" +
 			"                     ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
@@ -2230,7 +2230,7 @@ where
 			"     ├─ group: \n" +
 			"     └─ LookupJoin (estimated cost=2834.358 rows=850)\n" +
 			"         ├─ Filter\n" +
-			"         │   ├─ ((lineitem.l_shipdate >= '1995-09-01') AND (lineitem.l_shipdate < '1995-10-01 00:00:00'))\n" +
+			"         │   ├─ ((lineitem.l_shipdate >= '1995-09-01') AND (lineitem.l_shipdate < TIMESTAMP'1995-10-01 00:00:00'))\n" +
 			"         │   └─ Table\n" +
 			"         │       ├─ name: lineitem\n" +
 			"         │       └─ columns: [l_partkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2246,7 +2246,7 @@ where
 			"     ├─ group: \n" +
 			"     └─ LookupJoin (estimated cost=2834.358 rows=850) (actual rows=0 loops=1)\n" +
 			"         ├─ Filter\n" +
-			"         │   ├─ ((lineitem.l_shipdate >= '1995-09-01') AND (lineitem.l_shipdate < '1995-10-01 00:00:00'))\n" +
+			"         │   ├─ ((lineitem.l_shipdate >= '1995-09-01') AND (lineitem.l_shipdate < TIMESTAMP'1995-10-01 00:00:00'))\n" +
 			"         │   └─ Table\n" +
 			"         │       ├─ name: lineitem\n" +
 			"         │       └─ columns: [l_partkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2387,7 +2387,7 @@ order by
 			"         │                       ├─ select: SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), lineitem.l_suppkey\n" +
 			"         │                       ├─ group: lineitem.l_suppkey\n" +
 			"         │                       └─ Filter\n" +
-			"         │                           ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < '1996-04-01 00:00:00'))\n" +
+			"         │                           ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1996-04-01 00:00:00'))\n" +
 			"         │                           └─ Table\n" +
 			"         │                               ├─ name: lineitem\n" +
 			"         │                               └─ columns: [l_suppkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2406,7 +2406,7 @@ order by
 			"             │           ├─ select: SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), lineitem.l_suppkey\n" +
 			"             │           ├─ group: lineitem.l_suppkey\n" +
 			"             │           └─ Filter\n" +
-			"             │               ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < '1996-04-01 00:00:00'))\n" +
+			"             │               ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1996-04-01 00:00:00'))\n" +
 			"             │               └─ Table\n" +
 			"             │                   ├─ name: lineitem\n" +
 			"             │                   └─ columns: [l_suppkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2438,7 +2438,7 @@ order by
 			"         │                       ├─ select: SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), lineitem.l_suppkey\n" +
 			"         │                       ├─ group: lineitem.l_suppkey\n" +
 			"         │                       └─ Filter\n" +
-			"         │                           ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < '1996-04-01 00:00:00'))\n" +
+			"         │                           ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1996-04-01 00:00:00'))\n" +
 			"         │                           └─ Table\n" +
 			"         │                               ├─ name: lineitem\n" +
 			"         │                               └─ columns: [l_suppkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2457,7 +2457,7 @@ order by
 			"             │           ├─ select: SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), lineitem.l_suppkey\n" +
 			"             │           ├─ group: lineitem.l_suppkey\n" +
 			"             │           └─ Filter\n" +
-			"             │               ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < '1996-04-01 00:00:00'))\n" +
+			"             │               ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1996-04-01 00:00:00'))\n" +
 			"             │               └─ Table\n" +
 			"             │                   ├─ name: lineitem\n" +
 			"             │                   └─ columns: [l_suppkey l_extendedprice l_discount l_shipdate]\n" +
@@ -3271,7 +3271,7 @@ order by
 			"         │   │           │           ├─ select: SUM(lineitem.l_quantity)\n" +
 			"         │   │           │           ├─ group: \n" +
 			"         │   │           │           └─ Filter\n" +
-			"         │   │           │               ├─ ((((lineitem.l_partkey = partsupp.ps_partkey) AND (lineitem.l_suppkey = partsupp.ps_suppkey)) AND (lineitem.l_shipdate >= '1994-01-01')) AND (lineitem.l_shipdate < '1995-01-01 00:00:00'))\n" +
+			"         │   │           │               ├─ ((((lineitem.l_partkey = partsupp.ps_partkey) AND (lineitem.l_suppkey = partsupp.ps_suppkey)) AND (lineitem.l_shipdate >= '1994-01-01')) AND (lineitem.l_shipdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"         │   │           │               └─ Table\n" +
 			"         │   │           │                   ├─ name: lineitem\n" +
 			"         │   │           │                   └─ columns: [l_partkey l_suppkey l_quantity l_shipdate]\n" +
@@ -3317,7 +3317,7 @@ order by
 			"         │   │           │           ├─ select: SUM(lineitem.l_quantity)\n" +
 			"         │   │           │           ├─ group: \n" +
 			"         │   │           │           └─ Filter\n" +
-			"         │   │           │               ├─ ((((lineitem.l_partkey = partsupp.ps_partkey) AND (lineitem.l_suppkey = partsupp.ps_suppkey)) AND (lineitem.l_shipdate >= '1994-01-01')) AND (lineitem.l_shipdate < '1995-01-01 00:00:00'))\n" +
+			"         │   │           │               ├─ ((((lineitem.l_partkey = partsupp.ps_partkey) AND (lineitem.l_suppkey = partsupp.ps_suppkey)) AND (lineitem.l_shipdate >= '1994-01-01')) AND (lineitem.l_shipdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"         │   │           │               └─ Table\n" +
 			"         │   │           │                   ├─ name: lineitem\n" +
 			"         │   │           │                   └─ columns: [l_partkey l_suppkey l_quantity l_shipdate]\n" +
