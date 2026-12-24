@@ -1746,6 +1746,30 @@ where x.k = b.ts / 10 order by 1, 2, 3`,
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/12915
+		Name: "range join keeps a filter on the indexed side of the join",
+		SetUpScript: []string{
+			"CREATE TABLE t0 (c0 INT PRIMARY KEY, c1 INT);",
+			"CREATE TABLE t1 (c1 INT, c2 INT);",
+			"INSERT INTO t0 VALUES (1, 0), (2, 1), (3, 1);",
+			"INSERT INTO t1 VALUES (2, 0);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT t0.c0 FROM t1 INNER JOIN t0 ON ((t0.c0 BETWEEN t1.c2 AND t1.c1) AND (t0.c1 = 1)) ORDER BY 1;",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "SELECT t0.c0 FROM t1 INNER JOIN t0 ON ((t0.c0 BETWEEN t1.c2 AND t1.c1) AND (t0.c1 = 5)) ORDER BY 1;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT t0.c0 FROM t1 INNER JOIN t0 ON (t0.c0 BETWEEN t1.c2 AND t1.c1) ORDER BY 1;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+		},
+	},
 }
 
 var LateralJoinScriptTests = []ScriptTest{
