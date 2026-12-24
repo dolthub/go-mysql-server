@@ -1,8 +1,11 @@
 package function
 
 import (
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/dolthub/vitess/go/mysql"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
@@ -174,16 +177,25 @@ func (s *StrToDate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	parsed, err := dateparse.ParseDateWithFormat(dateStr, formatStr)
 	if err != nil {
-		ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
+		var pe *dateparse.ParseError
+		if errors.As(err, &pe) {
+			ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect %s value: '%s' for function %s", pe.ValueKind, pe.Input, s.FunctionName())
+		} else {
+			ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect datetime value: '%s' for function %s", dateStr, s.FunctionName())
+		}
 		return nil, nil
 	}
 
+	resType := s.Type(ctx)
 	sqlMode := sql.LoadSqlMode(ctx)
-	if types.IsTimespan(s.Type(ctx)) {
+	if types.IsTimespan(resType) {
 		noZeroInDate := sqlMode.ModeEnabled(sql.NO_ZERO_IN_DATE) || sqlMode.ModeEnabled(sql.TRADITIONAL)
 		if noZeroInDate && parsed.Day != 0 && (parsed.Year == 0 || parsed.Month == 0) {
-			ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
+			ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect datetime value: '%s' for function %s", dateStr, s.FunctionName())
 			return nil, nil
+		}
+		if parsed.HasTrailing {
+			ctx.WarnStrict(mysql.ERTruncatedWrongValue, "Truncated incorrect time value: '%s'", dateStr)
 		}
 		hours := int64(parsed.Day)*24 + int64(parsed.Hour)
 		totalMicros := hours*types.MicrosPerHour +
@@ -197,19 +209,26 @@ func (s *StrToDate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	allZeroDate := parsed.Year == 0 && parsed.Month == 0 && parsed.Day == 0
 	if allZeroDate {
 		if noZeroDate {
-			ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
+			ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect datetime value: '%s' for function %s", dateStr, s.FunctionName())
 			return nil, nil
+		}
+		if parsed.HasTrailing {
+			warnStrToDateTruncated(ctx, resType, dateStr)
 		}
 		return time.Date(0, 0, 0, parsed.Hour, parsed.Minute, parsed.Second, parsed.Microsecond*1000, time.UTC), nil
 	}
 	if parsed.Month == 0 || parsed.Day == 0 {
 		// time.Time cannot represent partial dates with zero month or zero day.
-		ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
+		ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect datetime value: '%s' for function %s", dateStr, s.FunctionName())
 		return nil, nil
 	}
 	if parsed.Year == 0 && noZeroDate {
-		ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
+		ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect datetime value: '%s' for function %s", dateStr, s.FunctionName())
 		return nil, nil
+	}
+
+	if parsed.HasTrailing {
+		warnStrToDateTruncated(ctx, resType, dateStr)
 	}
 
 	return time.Date(
@@ -222,4 +241,14 @@ func (s *StrToDate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		parsed.Microsecond*1000,
 		time.UTC,
 	), nil
+}
+
+func warnStrToDateTruncated(ctx *sql.Context, resType sql.Type, dateStr string) {
+	kind := "datetime"
+	if types.IsDateType(resType) {
+		kind = "date"
+	} else if types.IsTimespan(resType) {
+		kind = "time"
+	}
+	ctx.WarnStrict(mysql.ERTruncatedWrongValue, "Truncated incorrect %s value: '%s'", kind, dateStr)
 }

@@ -17,6 +17,7 @@ package rowexec
 import (
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/dolthub/vitess/go/vt/proto/query"
@@ -40,12 +41,21 @@ type updateIter struct {
 }
 
 func (u *updateIter) Next(ctx *sql.Context) (sql.Row, error) {
+	prevWarningCount := ctx.Session.WarningCount()
 	oldAndNewRow, err := u.childIter.Next(ctx)
 	if err != nil {
 		if go_errors.Is(err, sql.ErrRowEditCanceled) {
 			return u.Next(ctx)
 		}
+		if err == io.EOF {
+			if warnErr := strictDmlWarningError(ctx, prevWarningCount, u.ignore); warnErr != nil {
+				return nil, warnErr
+			}
+		}
 		return nil, err
+	}
+	if warnErr := strictDmlWarningError(ctx, prevWarningCount, u.ignore); warnErr != nil {
+		return nil, warnErr
 	}
 
 	oldRow, newRow := oldAndNewRow[:len(oldAndNewRow)/2], oldAndNewRow[len(oldAndNewRow)/2:]
@@ -122,7 +132,7 @@ func (mysqlUpdateExpressionApplier) ApplyRowUpdate(ctx *sql.Context, updateExprs
 			return nil, plan.ErrUpdateUnexpectedSetResult.New(val)
 		}
 	}
-	if err := packetOverflowError(ctx, prevWarningCount, ignore); err != nil {
+	if err := strictDmlWarningError(ctx, prevWarningCount, ignore); err != nil {
 		return nil, err
 	}
 

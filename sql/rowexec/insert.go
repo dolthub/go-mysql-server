@@ -270,6 +270,9 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 	prevWarningCount := ctx.Session.WarningCount()
 	row, err := i.rowSource.Next(ctx)
 	if err == io.EOF {
+		if warnErr := strictDmlWarningError(ctx, prevWarningCount, i.ignore); warnErr != nil {
+			return nil, false, i.ignoreOrClose(ctx, row, warnErr)
+		}
 		return nil, false, err
 	}
 
@@ -279,7 +282,7 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 		}
 		return nil, false, i.ignoreOrClose(ctx, row, err)
 	}
-	if err = packetOverflowError(ctx, prevWarningCount, i.ignore); err != nil {
+	if err = strictDmlWarningError(ctx, prevWarningCount, i.ignore); err != nil {
 		return nil, false, i.ignoreOrClose(ctx, row, err)
 	}
 
@@ -500,7 +503,7 @@ func applyInsertUpdates(ctx *sql.Context, schema sql.Schema, ignore bool, update
 		}
 		updateAccumulator = val.(sql.Row)
 	}
-	if err := packetOverflowError(ctx, prevWarningCount, ignore); err != nil {
+	if err := strictDmlWarningError(ctx, prevWarningCount, ignore); err != nil {
 		return nil, err
 	}
 	return updateAccumulator, nil

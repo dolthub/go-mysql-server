@@ -16,6 +16,7 @@ package rowexec
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
 	"gopkg.in/src-d/go-errors.v1"
@@ -75,13 +76,22 @@ type deleteIter struct {
 }
 
 func (d *deleteIter) Next(ctx *sql.Context) (sql.Row, error) {
+	prevWarningCount := ctx.Session.WarningCount()
 	row, err := d.childIter.Next(ctx)
 
 	if err != nil {
 		if errors.Is(err, sql.ErrRowEditCanceled) {
 			return d.Next(ctx)
 		}
+		if err == io.EOF {
+			if warnErr := strictDmlWarningError(ctx, prevWarningCount, false); warnErr != nil {
+				return nil, warnErr
+			}
+		}
 		return nil, err
+	}
+	if warnErr := strictDmlWarningError(ctx, prevWarningCount, false); warnErr != nil {
+		return nil, warnErr
 	}
 	select {
 	case <-ctx.Done():

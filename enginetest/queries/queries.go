@@ -26,6 +26,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/analyzer/analyzererrors"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -10983,6 +10984,109 @@ var DateParseScripts = []ScriptTest{
 			{
 				Query:    "SELECT STR_TO_DATE('02 10', '%d %H')",
 				Expected: []sql.Row{{types.Timespan(58 * types.MicrosPerHour)}},
+			},
+		},
+	},
+	{
+		Name: "STR_TO_DATE warnings and strict DML",
+		SetUpScript: []string{
+			"CREATE TABLE z (id INT PRIMARY KEY, d DATETIME(6))",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                           "SELECT STR_TO_DATE('2003-01-02 junk', '%Y-%m-%d')",
+				Expected:                        []sql.Row{{time.Date(2003, time.January, 2, 0, 0, 0, 0, time.UTC)}},
+				ExpectedWarning:                 1292,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Truncated incorrect date value: '2003-01-02 junk'",
+			},
+			{
+				Query:                           "SELECT STR_TO_DATE('2003-01-02 10:11:12.123456789', '%Y-%m-%d %H:%i:%s.%f')",
+				Expected:                        []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 12, 123456000, time.UTC)}},
+				ExpectedWarning:                 1292,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Truncated incorrect datetime value: '2003-01-02 10:11:12.123456789'",
+			},
+			{
+				Query:                           "SELECT STR_TO_DATE('abc', 'abc')",
+				Expected:                        []sql.Row{{nil}},
+				ExpectedWarning:                 1411,
+				ExpectedWarningsCount:           1,
+				ExpectedWarningMessageSubstring: "Incorrect datetime value: 'abc' for function str_to_date",
+			},
+			{
+				Query:          "INSERT INTO z VALUES (1, STR_TO_DATE('2003-02-31', '%Y-%m-%d'))",
+				ExpectedErrStr: "Incorrect datetime value: '2003-02-31' for function str_to_date (errno 1411) (sqlstate HY000)",
+			},
+			{
+				Query:          "INSERT INTO z VALUES (2, STR_TO_DATE('2003-01-02 25:99:99', '%Y-%m-%d %H:%i:%s'))",
+				ExpectedErrStr: "Incorrect datetime value: '2003-01-02 25:99:99' for function str_to_date (errno 1411) (sqlstate HY000)",
+			},
+			{
+				Query:    "INSERT INTO z VALUES (3, STR_TO_DATE('20030102101112', '%Y%m%d%H%i%s'))",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "INSERT INTO z VALUES (4, STR_TO_DATE('03-01-02', '%Y-%m-%d'))",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:          "INSERT INTO z VALUES (5, STR_TO_DATE('2003-01-02 10:11:12.123456789', '%Y-%m-%d %H:%i:%s.%f'))",
+				ExpectedErrStr: "Truncated incorrect datetime value: '2003-01-02 10:11:12.123456789' (errno 1292) (sqlstate 22007)",
+			},
+			{
+				Query:          "INSERT INTO z VALUES (6, STR_TO_DATE('200910', '%Y%m'))",
+				ExpectedErrStr: "Incorrect datetime value: '200910' for function str_to_date (errno 1411) (sqlstate HY000)",
+			},
+			{
+				Query:          "UPDATE z SET d = STR_TO_DATE('2003-02-31', '%Y-%m-%d') WHERE id = 3",
+				ExpectedErrStr: "Incorrect datetime value: '2003-02-31' for function str_to_date (errno 1411) (sqlstate HY000)",
+			},
+			{
+				Query:          "UPDATE z SET d = STR_TO_DATE('2003-01-02 10:11:12.123456789', '%Y-%m-%d %H:%i:%s.%f') WHERE id = 3",
+				ExpectedErrStr: "Truncated incorrect datetime value: '2003-01-02 10:11:12.123456789' (errno 1292) (sqlstate 22007)",
+			},
+			{
+				Query:          "UPDATE z SET id = 99 WHERE d = STR_TO_DATE('2003-02-31', '%Y-%m-%d')",
+				ExpectedErrStr: "Incorrect datetime value: '2003-02-31' for function str_to_date (errno 1411) (sqlstate HY000)",
+			},
+			{
+				Query:          "DELETE FROM z WHERE d = STR_TO_DATE('2003-02-31', '%Y-%m-%d')",
+				ExpectedErrStr: "Incorrect datetime value: '2003-02-31' for function str_to_date (errno 1411) (sqlstate HY000)",
+			},
+			{
+				Query:                 "INSERT IGNORE INTO z VALUES (7, STR_TO_DATE('2003-02-31', '%Y-%m-%d'))",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       1411,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:                 "INSERT IGNORE INTO z VALUES (8, STR_TO_DATE('2003-01-02 10:11:12.123456789', '%Y-%m-%d %H:%i:%s.%f'))",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       1292,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:                 "UPDATE IGNORE z SET d = STR_TO_DATE('2003-02-31', '%Y-%m-%d') WHERE id = 4",
+				Expected:              []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+				ExpectedWarning:       1411,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "SET @@sql_mode = ''",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:                 "INSERT INTO z VALUES (9, STR_TO_DATE('2003-02-31', '%Y-%m-%d'))",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       1411,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:                 "INSERT INTO z VALUES (10, STR_TO_DATE('2003-01-02 10:11:12.123456789', '%Y-%m-%d %H:%i:%s.%f'))",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       1292,
+				ExpectedWarningsCount: 1,
 			},
 		},
 	},

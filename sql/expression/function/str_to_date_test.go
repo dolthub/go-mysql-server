@@ -220,6 +220,85 @@ func TestStrToDateZeroDates(t *testing.T) {
 	}
 }
 
+func TestStrToDateWarnings(t *testing.T) {
+	setupTimezone(t)
+
+	tests := []struct {
+		name        string
+		dateStr     string
+		fmtStr      string
+		wantCode    int
+		wantMessage string
+	}{
+		{
+			name:        "invalid_calendar_date",
+			dateStr:     "2003-02-31",
+			fmtStr:      "%Y-%m-%d",
+			wantCode:    1411,
+			wantMessage: "Incorrect datetime value: '2003-02-31' for function str_to_date",
+		},
+		{
+			name:        "invalid_in_T_specifier",
+			dateStr:     "2003-01-02 10:11:xx",
+			fmtStr:      "%Y-%m-%d %T",
+			wantCode:    1411,
+			wantMessage: "Incorrect time value: '10:11:xx' for function str_to_date",
+		},
+		{
+			name:        "invalid_in_r_specifier",
+			dateStr:     "2003-01-02 10:11:12 xx",
+			fmtStr:      "%Y-%m-%d %r",
+			wantCode:    1411,
+			wantMessage: "Incorrect time value: '10:11:12 xx' for function str_to_date",
+		},
+		{
+			name:        "no_specifiers_strict",
+			dateStr:     "abc",
+			fmtStr:      "abc",
+			wantCode:    1411,
+			wantMessage: "Incorrect datetime value: 'abc' for function str_to_date",
+		},
+		{
+			name:        "trailing_date",
+			dateStr:     "2003-01-02 junk",
+			fmtStr:      "%Y-%m-%d",
+			wantCode:    1292,
+			wantMessage: "Truncated incorrect date value: '2003-01-02 junk'",
+		},
+		{
+			name:        "trailing_datetime_microseconds",
+			dateStr:     "2003-01-02 10:11:12.123456789",
+			fmtStr:      "%Y-%m-%d %H:%i:%s.%f",
+			wantCode:    1292,
+			wantMessage: "Truncated incorrect datetime value: '2003-01-02 10:11:12.123456789'",
+		},
+		{
+			name:        "trailing_time",
+			dateStr:     "10:11:12 junk",
+			fmtStr:      "%H:%i:%s",
+			wantCode:    1292,
+			wantMessage: "Truncated incorrect time value: '10:11:12 junk'",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
+			f := NewStrToDate(
+				ctx,
+				expression.NewLiteral(tt.dateStr, types.Text),
+				expression.NewLiteral(tt.fmtStr, types.Text),
+			)
+			_, err := f.Eval(ctx, nil)
+			require.NoError(t, err)
+			warns := ctx.Session.Warnings()
+			require.Len(t, warns, 1)
+			require.Equal(t, tt.wantCode, warns[0].Code)
+			require.Equal(t, tt.wantMessage, warns[0].Message)
+		})
+	}
+}
+
 func TestStrToDateType(t *testing.T) {
 	ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
 	dateArg := expression.NewLiteral("2003-01-02", types.Text)

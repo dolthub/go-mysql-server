@@ -35,6 +35,17 @@ type ParsedDateTime struct {
 	HasTrailing bool
 }
 
+// ParseError reports a parse failure with the MySQL value kind ("datetime" or "time")
+// and input slice used in warning 1411.
+type ParseError struct {
+	ValueKind string
+	Input     string
+	Err       error
+}
+
+func (e *ParseError) Error() string { return e.Err.Error() }
+func (e *ParseError) Unwrap() error { return e.Err }
+
 // ParseDateWithFormat parses val according to MySQL STR_TO_DATE format rules.
 func ParseDateWithFormat(val, format string) (ParsedDateTime, error) {
 	var st parseState
@@ -186,9 +197,6 @@ func extractDateTime(st *parseState, val, format string) (string, error) {
 				if err != nil {
 					return "", err
 				}
-				if n > 23 {
-					return "", fmt.Errorf("hour %d out of range", n)
-				}
 				st.dt.Hour = n
 				val = val[consumed:]
 			case 'h', 'I', 'l':
@@ -196,9 +204,6 @@ func extractDateTime(st *parseState, val, format string) (string, error) {
 				n, consumed, err = parseUint(val, 2)
 				if err != nil {
 					return "", err
-				}
-				if n > 23 {
-					return "", fmt.Errorf("hour %d out of range", n)
 				}
 				st.dt.Hour = n
 				st.usaTime = true
@@ -209,9 +214,6 @@ func extractDateTime(st *parseState, val, format string) (string, error) {
 				if err != nil {
 					return "", err
 				}
-				if n > 59 {
-					return "", fmt.Errorf("minute %d out of range", n)
-				}
 				st.dt.Minute = n
 				val = val[consumed:]
 			case 's', 'S':
@@ -219,9 +221,6 @@ func extractDateTime(st *parseState, val, format string) (string, error) {
 				n, consumed, err = parseUint(val, 2)
 				if err != nil {
 					return "", err
-				}
-				if n > 59 {
-					return "", fmt.Errorf("second %d out of range", n)
 				}
 				st.dt.Second = n
 				val = val[consumed:]
@@ -374,14 +373,16 @@ func extractDateTime(st *parseState, val, format string) (string, error) {
 				st.yearday = n
 				val = val[consumed:]
 			case 'T':
+				subVal := val
 				val, err = extractDateTime(st, val, "%H:%i:%S")
 				if err != nil {
-					return "", err
+					return "", &ParseError{ValueKind: "time", Input: subVal, Err: err}
 				}
 			case 'r':
+				subVal := val
 				val, err = extractDateTime(st, val, "%I:%i:%S %p")
 				if err != nil {
-					return "", err
+					return "", &ParseError{ValueKind: "time", Input: subVal, Err: err}
 				}
 			default:
 				return "", fmt.Errorf("unsupported format specifier %q", spec)
