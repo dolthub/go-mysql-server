@@ -209,6 +209,48 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12603
+		Name: "comparing a spatial value with a JSON value does not depend on operand order",
+		SetUpScript: []string{
+			"CREATE TABLE g (id INT PRIMARY KEY, p POINT, ls LINESTRING, j JSON)",
+			`INSERT INTO g VALUES (1, ST_GeomFromText('POINT(1 2)'), ST_GeomFromText('LINESTRING(0 0,1 1)'), '{"a": 1}'), (2, NULL, NULL, NULL)`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT POINT(0, 0) = JSON_OBJECT('k', 1), JSON_OBJECT('k', 1) = POINT(0, 0)",
+				Expected: []sql.Row{{false, false}},
+			},
+			{
+				Query:    "SELECT POINT(0, 0) <=> JSON_OBJECT('k', 1), POINT(0, 0) = CAST('1' AS JSON), POINT(0, 0) = CAST('null' AS JSON)",
+				Expected: []sql.Row{{false, false, false}},
+			},
+			{
+				Query:    "SELECT ST_GeomFromText('POLYGON((0 0,1 0,1 1,0 0))') = JSON_OBJECT('k', 1)",
+				Expected: []sql.Row{{false}},
+			},
+			{
+				Query:    "SELECT NULLIF(POINT(0, 0), CAST('[1]' AS JSON))",
+				Expected: []sql.Row{{types.Point{X: 0, Y: 0}}},
+			},
+			{
+				Query:    "SELECT id, p = j, ls = j, CASE WHEN p = j THEN 1 ELSE 0 END FROM g ORDER BY id",
+				Expected: []sql.Row{{1, false, false, 0}, {2, nil, nil, 0}},
+			},
+			{
+				Query:    "SELECT id FROM g WHERE p = j",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT id FROM g WHERE p <> j",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT NULLIF(p, j) FROM g WHERE id = 1",
+				Expected: []sql.Row{{types.Point{X: 1, Y: 2}}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12649
 		Name: "an array index other than 0 on JSON null matches nothing",
 		Assertions: []ScriptTestAssertion{

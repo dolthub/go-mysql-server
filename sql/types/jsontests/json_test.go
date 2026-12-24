@@ -57,6 +57,14 @@ func TestJsonCompareNonJSON(t *testing.T) {
 		{"a", `"b"`, -1},
 		// A number has a lower precedence than a string.
 		{int64(1), `"1"`, -1},
+		// A spatial value never equals a JSON value.
+		{types.Point{X: 1, Y: 2}, `{"a": 1}`, -1},
+		{types.Point{X: 1, Y: 2}, `[1, 2]`, -1},
+		{types.Point{X: 1, Y: 2}, `"x"`, -1},
+		{types.Point{X: 1, Y: 2}, `1`, -1},
+		{types.Point{X: 1, Y: 2}, `true`, -1},
+		{types.Point{X: 1, Y: 2}, `null`, 1},
+		{types.LineString{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 1}}}, `{"a": 1}`, -1},
 	}
 	for _, test := range tests {
 		t.Run(fmt.Sprintf("%v_%s", test.value, test.json), func(t *testing.T) {
