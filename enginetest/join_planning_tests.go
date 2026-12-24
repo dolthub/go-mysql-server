@@ -767,7 +767,7 @@ FROM xy
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, uv_1) */ * from uv where v <=> (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemi},
+				types: []plan.JoinType{},
 				exp:   []sql.Row{{2, 2}, {3, 2}},
 			},
 		},
@@ -902,7 +902,7 @@ where u in (select * from rec);`,
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, uv_1) */ * from uv where v <=> (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemi},
+				types: []plan.JoinType{},
 				exp:   []sql.Row{{2, 2}, {3, 2}},
 			},
 		},

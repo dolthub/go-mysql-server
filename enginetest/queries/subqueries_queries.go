@@ -1106,6 +1106,37 @@ AND id NOT IN (SELECT item_id FROM tags WHERE tag = 'x')`,
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/13030
+		Name: "null-safe equality against a scalar subquery that returns no rows",
+		SetUpScript: []string{
+			"CREATE TABLE t0 (c0 INT);",
+			"CREATE TABLE t1 (c0 INT);",
+			"INSERT INTO t0 VALUES (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT c0 FROM t0 WHERE NULL <=> (SELECT c0 FROM t1);",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT c0 FROM t0 WHERE (SELECT c0 FROM t1) <=> NULL;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT c0 FROM t0 WHERE 1 <=> (SELECT c0 FROM t1);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT c0 FROM t0 WHERE NULL = (SELECT c0 FROM t1);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT c0 FROM t0 WHERE 1 <=> (SELECT c0 FROM t0);",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
 }
 
 // SQLLogicSubqueryTests is a list of all the logic tests that are run against the sql engine.
