@@ -2118,6 +2118,70 @@ from three_pk outer_table join lateral (
 // JoinsScriptTests contains self-contained joins script tests.
 var JoinsScriptTests = []ScriptTest{
 	{
+		Name:    "a hash join finds the rows its condition compares as equal",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE hl (pk INT PRIMARY KEY, name VARCHAR(60) COLLATE utf8mb4_0900_ai_ci, grp INT, code VARCHAR(12) COLLATE utf8mb4_0900_ai_ci, day VARCHAR(20) COLLATE utf8mb4_0900_ai_ci, size ENUM('s','m','l') COLLATE utf8mb4_0900_ai_ci)",
+			"CREATE TABLE hr (pk INT PRIMARY KEY, name VARCHAR(20) COLLATE utf8mb4_0900_ai_ci, grp INT, code INT, day DATE, size VARCHAR(5) COLLATE utf8mb4_0900_ai_ci, exact VARCHAR(20) COLLATE utf8mb4_0900_bin)",
+			"INSERT INTO hl VALUES (1,'ab1',1,'01','2026-1-1','s'),(2,'ab2',1,'2.0','2026-01-02','m'),(3,'zz',1,'7','2026-01-03','l'),(4,NULL,1,NULL,NULL,NULL)",
+			"INSERT INTO hr VALUES (1,'AB1',1,1,'2026-01-01','S','AB1'),(2,'AB2',1,2,'2026-01-02','M','ab2'),(3,'AB3',1,3,'2026-01-04','xl','ab3'),(4,NULL,1,NULL,NULL,NULL,NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT /*+ HASH_JOIN(l,r) */ l.pk, r.pk FROM hl l JOIN hr r ON l.name = r.name ORDER BY 1, 2",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(l,r) */ l.pk, r.pk FROM hl l JOIN hr r ON l.name = r.name AND l.grp = r.grp ORDER BY 1, 2",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(l,r) */ l.pk, r.pk FROM hl l JOIN hr r ON l.grp = r.grp AND r.name = l.name ORDER BY 1, 2",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(l,r) */ l.pk, r.pk FROM hl l JOIN hr r ON l.name = r.exact AND l.grp = r.grp ORDER BY 1, 2",
+				Expected: []sql.Row{{2, 2}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(l,r) */ l.pk, r.pk FROM hl l JOIN hr r ON l.code = r.code AND l.grp = r.grp ORDER BY 1, 2",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(l,r) */ l.pk, r.pk FROM hl l JOIN hr r ON l.day = r.day AND l.grp = r.grp ORDER BY 1, 2",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(l,r) */ l.pk, r.pk FROM hl l JOIN hr r ON l.size = r.size ORDER BY 1, 2",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(l,r) */ l.pk, r.pk FROM hl l JOIN hr r ON l.size = r.size AND l.grp = r.grp ORDER BY 1, 2",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(l,r) */ l.pk, r.pk FROM hr r JOIN hl l ON r.size = l.size AND l.grp = r.grp ORDER BY 1, 2",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT /*+ HASH_JOIN(l,r) */ l.pk, r.pk FROM hl l JOIN hr r ON l.name = r.name AND l.grp <=> r.grp ORDER BY 1, 2",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT /*+ LEFT_OUTER_HASH_JOIN(l,r) */ l.pk, r.pk FROM hl l LEFT JOIN hr r ON l.name = r.name AND l.grp = r.grp ORDER BY 1, 2",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, nil}, {4, nil}},
+			},
+			{
+				Query:    "SELECT pk FROM hl WHERE EXISTS (SELECT 1 FROM hr WHERE hr.name = hl.name AND hr.grp = hl.grp) ORDER BY 1",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT pk FROM hl WHERE NOT EXISTS (SELECT 1 FROM hr WHERE hr.name = hl.name AND hr.grp = hl.grp) ORDER BY 1",
+				Expected: []sql.Row{{3}, {4}},
+			},
+		},
+	},
+	{
 		Name: "outer join finish unmatched right side",
 		SetUpScript: []string{
 			`
