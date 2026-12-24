@@ -78,18 +78,21 @@ func (f *If) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	}
 
 	var eval interface{}
+	var branchType sql.Type
 	if asBool {
 		eval, err = f.ifTrue.Eval(ctx, row)
 		if err != nil {
 			return nil, err
 		}
+		branchType = f.ifTrue.Type(ctx)
 	} else {
 		eval, err = f.ifFalse.Eval(ctx, row)
 		if err != nil {
 			return nil, err
 		}
+		branchType = f.ifFalse.Type(ctx)
 	}
-	if ret, _, err := f.Type(ctx).Convert(ctx, eval); err == nil {
+	if ret, _, err := types.TypeAwareConversion(ctx, eval, branchType, f.Type(ctx)); err == nil {
 		return ret, nil
 	}
 	return eval, err

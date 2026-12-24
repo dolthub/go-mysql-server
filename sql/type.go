@@ -264,6 +264,18 @@ type TypeReencoder interface {
 	NewReencoder(dstType Type) (Reencoder, bool)
 }
 
+// ColumnDefaultFormatter formats an evaluated literal column default into its
+// unquoted display representation.
+//
+// Types implement this interface when their Go value representation cannot be
+// formatted directly with [fmt.Sprint] (for example, enum indexes, bit fields,
+// etc.).
+type ColumnDefaultFormatter interface {
+	// FormatColumnDefault formats an evaluated literal value |val| for display
+	// and reports whether |val| matches this type's representation.
+	FormatColumnDefault(val interface{}) (string, bool)
+}
+
 // SetType represents the SET type.
 // https://dev.mysql.com/doc/refman/8.0/en/set.html
 // The type of the returned value is uint64.
@@ -345,7 +357,6 @@ type DecimalType interface {
 // 5.45 rounded with scale of 1 = 5.5
 // 545 rounded with scale of -1 = 550
 func DecimalRound(val *apd.Decimal, scale int32) (*apd.Decimal, error) {
-	newVal := new(apd.Decimal)
 	// Must use decimal context with precision set to non-zero to use .Quantize() method.
 	// Instead of using MaxExponent, find the big enough precision
 	p := val.NumDigits()
@@ -355,6 +366,7 @@ func DecimalRound(val *apd.Decimal, scale int32) (*apd.Decimal, error) {
 	if scale > 0 {
 		p += int64(scale)
 	}
+	newVal := new(apd.Decimal)
 	_, err := DecimalCtx.WithPrecision(uint32(p)).Quantize(newVal, val, -scale)
 	return newVal, err
 }

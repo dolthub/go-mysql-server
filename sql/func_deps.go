@@ -132,6 +132,9 @@ type FuncDepSet struct {
 	// key we have seen so far, where strict > lax and shorter
 	// is better.
 	keys []Key
+	// repeats is set if rows can repeat even though the relation has keys. The columns of a table without a key determine
+	// each other, but its rows can still repeat, as can those of a join with it.
+	repeats bool
 }
 
 // StrictKey returns a set of columns that act as a row identifier.
@@ -198,12 +201,18 @@ func (f *FuncDepSet) CopyKeys() []Key {
 	return ret
 }
 
+// canRepeat returns whether the relation can have identical rows.
+func (f *FuncDepSet) canRepeat() bool {
+	return len(f.keys) == 0 || f.repeats
+}
+
 func (f *FuncDepSet) HasMax1Row() bool {
-	if len(f.keys) == 0 {
+	if f.canRepeat() {
 		return false
 	}
 	key := f.keys[0]
-	return key.strict && key.Empty()
+	// A key of only some of the columns, such as one side of a join, limits only those columns to one row.
+	return key.strict && key.Empty() && f.all.SubsetOf(key.allCols)
 }
 
 func (f *FuncDepSet) String() string {
@@ -486,7 +495,7 @@ func NewTablescanFDs(all ColSet, strict []ColSet, lax []ColSet, notNull ColSet) 
 // NewCrossJoinFDs makes functional dependencies for a cross join
 // between two relations.
 func NewCrossJoinFDs(left, right *FuncDepSet) *FuncDepSet {
-	ret := &FuncDepSet{all: left.all.Union(right.all)}
+	ret := &FuncDepSet{all: left.all.Union(right.all), repeats: left.canRepeat() || right.canRepeat()}
 	ret.AddNotNullable(left.notNull)
 	ret.AddNotNullable(right.notNull)
 	ret.AddConstants(left.consts)
@@ -509,7 +518,7 @@ func NewCrossJoinFDs(left, right *FuncDepSet) *FuncDepSet {
 // NewInnerJoinFDs makes functional dependencies for an inner join
 // between two relations.
 func NewInnerJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet {
-	ret := &FuncDepSet{all: left.all.Union(right.all)}
+	ret := &FuncDepSet{all: left.all.Union(right.all), repeats: left.canRepeat() || right.canRepeat()}
 	ret.AddNotNullable(left.notNull)
 	ret.AddNotNullable(right.notNull)
 	if left.HasMax1Row() {
@@ -551,17 +560,36 @@ func NewInnerJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet
 }
 
 func NewFilterFDs(fds *FuncDepSet, notNull ColSet, constant ColSet, equiv [][2]ColumnId) *FuncDepSet {
-	ret := &FuncDepSet{all: fds.All()}
+	ret := &FuncDepSet{all: fds.All(), repeats: fds.repeats}
 	ret.AddNotNullable(fds.notNull.Union(notNull))
 	ret.AddConstants(fds.Constants().Union(constant))
 	ret.AddEquivSets(fds)
 	for _, e := range equiv {
 		ret.AddEquiv(e[0], e[1])
 	}
+	var partial []Key
 	for _, k := range fds.keys {
-		ret.AddKey(k)
+		if ret.all.SubsetOf(k.allCols) {
+			ret.AddKey(k)
+		} else {
+			partial = append(partial, k)
+		}
 	}
+	ret.addPartialKeys(partial)
 	return ret
+}
+
+// addPartialKeys appends |keys|, which each determine only some of the columns of |f|, such as the keys of one side of a
+// join, after the keys of all columns. AddKey would make them keys of all columns. They are dropped if |f| has no key of
+// all columns, since the first key is taken to be a key of all columns.
+func (f *FuncDepSet) addPartialKeys(keys []Key) {
+	if len(f.keys) == 0 {
+		return
+	}
+	for _, k := range keys {
+		k.allCols = k.allCols.Intersection(f.all)
+		f.keys = append(f.keys, k)
+	}
 }
 
 func NewLookupFDs(fds *FuncDepSet, idxCols ColSet, notNull ColSet, constants ColSet, joinFds *FuncDepSet) *FuncDepSet {
@@ -579,7 +607,7 @@ func NewLookupFDs(fds *FuncDepSet, idxCols ColSet, notNull ColSet, constants Col
 // NewProjectFDs returns a new functional dependency set projecting
 // a subset of cols.
 func NewProjectFDs(fds *FuncDepSet, cols ColSet, distinct bool) *FuncDepSet {
-	ret := &FuncDepSet{all: cols}
+	ret := &FuncDepSet{all: cols, repeats: fds.repeats && !distinct}
 	ret.AddNotNullable(fds.notNull.Intersection(cols))
 
 	if keptConst := fds.consts.Intersection(cols); !keptConst.Empty() {
@@ -615,26 +643,34 @@ func NewProjectFDs(fds *FuncDepSet, cols ColSet, distinct bool) *FuncDepSet {
 		}
 	}
 
+	var partial []Key
 	for _, key := range fds.keys {
-		if key.cols.SubsetOf(cols) {
-			ret.AddKey(key)
-			continue
-		}
-		toRemove := key.cols.Difference(cols)
-		newKey := key.cols.Intersection(cols)
-		allOk := true
-		var replace ColumnId
-		for i, ok := toRemove.Next(1); ok; i, ok = toRemove.Next(i + 1) {
-			replace, allOk = equivMapping[i]
-			if !allOk {
-				break
+		newKey := key.cols
+		if !key.cols.SubsetOf(cols) {
+			toRemove := key.cols.Difference(cols)
+			newKey = key.cols.Intersection(cols)
+			allOk := true
+			var replace ColumnId
+			for i, ok := toRemove.Next(1); ok; i, ok = toRemove.Next(i + 1) {
+				replace, allOk = equivMapping[i]
+				if !allOk {
+					break
+				}
+				newKey.Add(replace)
 			}
-			newKey.Add(replace)
+			if !allOk {
+				continue
+			}
 		}
-		if allOk {
+		// A key of only some of the columns, such as one side of a join, stays a key of only those columns. Their
+		// rows can repeat, as in a cross join, so it is not a key of a projection that keeps only those columns.
+		if fds.all.SubsetOf(key.allCols) {
 			ret.AddKey(Key{strict: key.strict, allCols: ret.all, cols: newKey})
+		} else {
+			partial = append(partial, Key{strict: key.strict, allCols: key.allCols, cols: newKey})
 		}
 	}
+	ret.addPartialKeys(partial)
 
 	return ret
 }
@@ -656,28 +692,16 @@ func NewLeftJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet 
 
 	leftKeys := left.CopyKeys()
 	rightKeys := right.CopyKeys()
-	var lKey, rKey Key
 	if len(leftKeys) > 0 {
-		lKey = leftKeys[0]
 		leftKeys = leftKeys[1:]
 	}
 	if len(rightKeys) > 0 {
-		rKey = rightKeys[0]
 		rightKeys = rightKeys[1:]
 	}
-	var jKey Key
-	if lKey.Empty() && rKey.Empty() {
-		jKey = lKey
-	} else if lKey.Empty() {
-		jKey = rKey
-	} else if rKey.Empty() {
-		jKey = lKey
-	} else {
-		jKey.cols = lKey.cols.Union(rKey.cols)
-		jKey.strict = lKey.strict && rKey.strict
-	}
+	lKey := left.BestKey()
+	rKey := right.BestKey()
 
-	ret := &FuncDepSet{all: left.all.Union(right.all)}
+	ret := &FuncDepSet{all: left.all.Union(right.all), repeats: left.canRepeat() || right.canRepeat()}
 	// left constants and equiv are safe
 	ret.AddNotNullable(left.notNull)
 	ret.AddConstants(left.consts)
@@ -705,7 +729,11 @@ func NewLeftJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet 
 			ret.keys = append(ret.keys, rKey)
 		}
 	} else {
-		ret.keys = append(ret.keys, jKey)
+		ret.keys = append(ret.keys, Key{
+			strict:  lKey.strict && rKey.strict,
+			allCols: ret.all,
+			cols:    lKey.cols.Union(rKey.cols),
+		})
 	}
 
 	// no filter equivs are valid

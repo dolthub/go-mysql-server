@@ -105,12 +105,17 @@ func (j *JsonValue) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	}
 
 	path, err := j.Path.Eval(ctx, row)
+	if err != nil || path == nil {
+		return nil, err
+	}
+
+	pathStr, _, err := types.ConvertToString(ctx, path, types.LongText, nil)
 	if err != nil {
 		return nil, err
 	}
 
 	var res interface{}
-	res, err = types.LookupJSONValue(ctx, searchable, path.(string))
+	res, err = types.LookupJSONValue(ctx, searchable, pathStr)
 	if err != nil || res == nil {
 		return nil, err
 	}

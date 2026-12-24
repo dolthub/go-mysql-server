@@ -39,55 +39,84 @@ var _ fmt.Stringer = (*enabledEvent)(nil)
 // with ENABLE status might NOT be created if the event SCHEDULE is ended/expired. If the event is expired,
 // then this function either updates its status in the database or drops it from the database.
 func newEnabledEvent(ctx *sql.Context, edb sql.EventDatabase, event sql.EventDefinition, curTime time.Time) (*enabledEvent, bool, error) {
-	if event.Status == sql.EventStatus_Enable.String() {
-		nextExecution, eventEnded, err := event.GetNextExecutionTime(curTime)
-		if err != nil {
-			return nil, false, err
-		} else if !eventEnded {
-			username, address, err := getUsernameAndAddressFromDefiner(event.Definer)
-			if err != nil {
-				return nil, false, err
-			}
-			return &enabledEvent{
-				edb:             edb,
-				event:           event,
-				nextExecutionAt: nextExecution,
-				username:        username,
-				address:         address,
-			}, true, nil
-		} else {
-			if event.OnCompletionPreserve {
-				event.Status = sql.EventStatus_Disable.String()
-				_, err = edb.UpdateEvent(ctx, event.Name, event)
-				if err != nil {
-					return nil, false, err
-				}
-			} else {
-				err = edb.DropEvent(ctx, event.Name)
-				if err != nil {
-					return nil, false, err
-				}
-			}
-		}
+	if event.Status != sql.EventStatus_Enable.String() {
+		return nil, false, nil
 	}
-	return nil, false, nil
+	nextExecTime, eventEnded, overflowed, err := event.NextExecutionTime(curTime)
+	if err != nil {
+		return nil, false, err
+	}
+	if eventEnded {
+		if event.OnCompletionPreserve {
+			event.Status = sql.EventStatus_Disable.String()
+			_, err = edb.UpdateEvent(ctx, event.Name, event)
+		} else {
+			err = edb.DropEvent(ctx, event.Name)
+		}
+		return nil, false, err
+	}
+	if overflowed {
+		event.Status = sql.EventStatus_Disable.String()
+		_, err = edb.UpdateEvent(ctx, event.Name, event)
+		return nil, false, err
+	}
+	username, address, err := getUsernameAndAddressFromDefiner(event.Definer)
+	if err != nil {
+		return nil, false, err
+	}
+	return &enabledEvent{
+		edb:             edb,
+		event:           event,
+		nextExecutionAt: nextExecTime,
+		username:        username,
+		address:         address,
+	}, true, nil
+
 }
 
 // getUsernameAndAddressFromDefiner returns username and address parsed from given definer value of an EventDefinition.
+// The definer is an account name such as `user`@`host`, where each part may be quoted with backticks or single quotes
+// (with the quote character doubled inside) or unquoted. Quoted parts may contain '@'.
 func getUsernameAndAddressFromDefiner(definer string) (string, string, error) {
-	// make sure definer has username and address information here
-	ua := strings.Split(definer, "@")
-	if len(ua) != 2 {
+	username, rest, ok := parseDefinerPart(definer)
+	if !ok || !strings.HasPrefix(rest, "@") {
 		return "", "", fmt.Errorf("invalid definer for the event")
 	}
-
-	username := strings.TrimSuffix(strings.TrimPrefix(ua[0], "`"), "`")
-	username = strings.TrimSuffix(strings.TrimPrefix(username, "'"), "'")
-
-	address := strings.TrimSuffix(strings.TrimPrefix(ua[1], "`"), "`")
-	address = strings.TrimSuffix(strings.TrimPrefix(address, "'"), "'")
-
+	address, rest, ok := parseDefinerPart(rest[1:])
+	if !ok || rest != "" {
+		return "", "", fmt.Errorf("invalid definer for the event")
+	}
 	return username, address, nil
+}
+
+// parseDefinerPart parses one part of an account name from the start of |s|, and returns it unquoted together with the
+// remainder of |s|.
+func parseDefinerPart(s string) (part string, rest string, ok bool) {
+	if s == "" {
+		return "", "", false
+	}
+	quote := s[0]
+	if quote != '`' && quote != '\'' {
+		i := strings.IndexByte(s, '@')
+		if i < 0 {
+			return s, "", true
+		}
+		return s[:i], s[i:], true
+	}
+	var sb strings.Builder
+	for i := 1; i < len(s); i++ {
+		if s[i] != quote {
+			sb.WriteByte(s[i])
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == quote {
+			sb.WriteByte(quote)
+			i++
+			continue
+		}
+		return sb.String(), s[i+1:], true
+	}
+	return "", "", false
 }
 
 // String implements the fmt.Stringer interface
@@ -105,18 +134,19 @@ func (e *enabledEvent) name() string {
 // execution time. If expired, it updates the event's metadata in the database or drop the event from the database.
 func (e *enabledEvent) updateEventAfterExecution(ctx *sql.Context, edb sql.EventDatabase, executionTime time.Time) (bool, error) {
 	var nextExecutionAt time.Time
-	var ended bool
+	var ended, overflowed bool
 	var err error
+	// The next run is scheduled from this execution, not the previous one.
+	e.event.LastExecuted = executionTime
 	if e.event.HasExecuteAt {
 		// one-time event is ended after one execution
 		ended = true
 	} else {
-		nextExecutionAt, ended, err = e.event.GetNextExecutionTime(time.Now())
+		nextExecutionAt, ended, overflowed, err = e.event.NextExecutionTime(time.Now())
 		if err != nil {
 			return ended, err
 		}
 	}
-
 	if ended {
 		if e.event.OnCompletionPreserve {
 			e.event.Status = sql.EventStatus_Disable.String()
@@ -127,11 +157,12 @@ func (e *enabledEvent) updateEventAfterExecution(ctx *sql.Context, edb sql.Event
 			}
 			return true, nil
 		}
+	} else if overflowed {
+		e.event.Status = sql.EventStatus_Disable.String()
 	} else {
 		e.nextExecutionAt = nextExecutionAt
 	}
 
-	e.event.LastExecuted = executionTime
 	// update the database stored event with LastExecuted and Status metadata update if applicable.
 	_, err = edb.UpdateEvent(ctx, e.event.Name, e.event)
 	if err != nil {

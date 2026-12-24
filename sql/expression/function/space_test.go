@@ -180,3 +180,9 @@ func TestSpaceBoundedAllocations(t *testing.T) {
 	// A linear construction should not allocate once per output byte.
 	require.Less(t, allocations, float64(count)/100)
 }
+
+func TestSpaceIsNullable(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	f := NewSpace(ctx, expression.NewGetField(0, types.Int64, "n", false))
+	require.True(t, f.IsNullable(ctx))
+}

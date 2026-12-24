@@ -23,6 +23,278 @@ import (
 // SubqueriesScriptTests contains self-contained subqueries script tests.
 var SubqueriesScriptTests = []ScriptTest{
 	{
+		// Aliases keep their column id when their child is replaced, which must not let IN and NOT IN subqueries that
+		// project an alias be unnested into joins that cannot reference the alias.
+		Name: "IN and NOT IN subqueries projecting an alias",
+		SetUpScript: []string{
+			"CREATE TABLE in_alias_a (pk INT PRIMARY KEY, v INT);",
+			"CREATE TABLE in_alias_b (pk INT PRIMARY KEY, v INT);",
+			"INSERT INTO in_alias_a VALUES (0, 0), (1, 1), (2, 2), (3, 3), (4, NULL);",
+			"INSERT INTO in_alias_b VALUES (0, 0), (1, 1), (2, 1), (3, NULL);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT v + 1 AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk NOT IN (SELECT v + 1 AS x FROM in_alias_b WHERE v IS NOT NULL) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {3}, {4}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT (SELECT MAX(v) FROM in_alias_b b2) AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk NOT IN (SELECT (SELECT MAX(v) FROM in_alias_b b2) AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {2}, {3}, {4}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT (SELECT b2.v FROM in_alias_b b2 WHERE b2.pk = in_alias_b.pk) AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT MAX(v) AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT SUM(v) AS x FROM in_alias_b GROUP BY pk) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE (pk, v) IN (SELECT v + 1 AS u, v + 1 AS w FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				// ORMs alias columns to their own names
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT in_alias_b.pk AS pk FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk NOT IN (SELECT in_alias_b.pk AS pk FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{4}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT b1.v + b2.v AS x FROM in_alias_b b1 JOIN in_alias_b b2 ON b1.pk = b2.pk) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {2}},
+			},
+			{
+				// the subquery returns a NULL, so NOT IN matches no row
+				Query:    "SELECT pk FROM in_alias_a WHERE pk NOT IN (SELECT b1.v + b2.v AS x FROM in_alias_b b1 JOIN in_alias_b b2 ON b1.pk = b2.pk) ORDER BY pk;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT 1 AS x FROM in_alias_b) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				// The subquery cross joins in_alias_b with one row of in_alias_a, which must not make the join planner treat
+				// the subquery as returning at most one row and leave out the Distinct that keeps outer rows from repeating.
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT b.v AS x FROM in_alias_b b, in_alias_a a2 WHERE a2.pk = 3) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT b.v AS v FROM in_alias_b b, in_alias_a a2 WHERE a2.pk = 3) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT b.v FROM in_alias_b b, in_alias_a a2 WHERE a2.pk = 3) ORDER BY pk;",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT 1 + 0 * b.v AS x FROM in_alias_b b, in_alias_a a2 WHERE a2.pk = 3) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT a2.v + 0 AS x FROM in_alias_a a2, in_alias_b b WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT a2.v FROM in_alias_a a2, in_alias_b b WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_alias_a WHERE pk IN (SELECT a2.v FROM in_alias_a a2, in_alias_b b WHERE a2.pk = 1 AND b.v > a2.v - 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
+		// The rows of a table without a key can repeat, so a join with one must not be treated as having a key, which
+		// would leave out the Distinct that keeps outer rows from repeating.
+		Name: "IN subqueries joining a table without a key",
+		SetUpScript: []string{
+			"CREATE TABLE in_keyless_a (pk INT PRIMARY KEY, v INT);",
+			"CREATE TABLE in_keyless_b (x INT, y INT);",
+			"CREATE TABLE in_keyless_c (x INT);",
+			// in_keyless_a needs enough rows for the planner to look up its rows from the subquery's
+			"INSERT INTO in_keyless_a VALUES (0, 0), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1), (8, 1), (9, 1), (10, 1), (11, 1);",
+			"INSERT INTO in_keyless_b VALUES (1, 1), (1, 1), (2, 1), (NULL, NULL);",
+			"INSERT INTO in_keyless_c VALUES (1), (1), (2), (NULL);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT b1.x FROM in_keyless_b b1 LEFT JOIN in_keyless_b b2 ON b1.x = b2.x) ORDER BY pk;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT b1.x AS x FROM in_keyless_b b1 LEFT JOIN in_keyless_b b2 ON b1.y = b2.y) ORDER BY pk;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT a2.v FROM in_keyless_a a2 LEFT JOIN in_keyless_b b ON a2.v = b.x WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT a2.v AS x FROM in_keyless_a a2 LEFT JOIN in_keyless_b b ON a2.v = b.x WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT a2.v FROM in_keyless_a a2 JOIN in_keyless_c c ON a2.v = c.x WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT a2.pk + 1 AS x FROM in_keyless_a a2 JOIN in_keyless_c c ON a2.pk = c.x WHERE a2.pk = 1) ORDER BY pk;",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT c.x FROM in_keyless_a a2 CROSS JOIN in_keyless_c c WHERE a2.pk = 2 AND c.x = 1) ORDER BY pk;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT pk FROM in_keyless_a WHERE pk IN (SELECT c.x + 1 AS x FROM in_keyless_a a2 CROSS JOIN in_keyless_c c WHERE a2.pk = 2 AND c.x = 1) ORDER BY pk;",
+				Expected: []sql.Row{{2}},
+			},
+		},
+	},
+	{
+		// Inlining an outer alias into a subquery copies the alias's column id, so the outer query and the subquery can
+		// both have a column with that id. References resolve to the column closest to their scope.
+		Name: "subqueries that reference an outer alias",
+		SetUpScript: []string{
+			"CREATE TABLE outer_alias_a (pk INT PRIMARY KEY, v INT);",
+			"CREATE TABLE outer_alias_b (pk INT PRIMARY KEY, v INT);",
+			"INSERT INTO outer_alias_a VALUES (0, 10), (1, 11), (2, 12);",
+			"INSERT INTO outer_alias_b VALUES (0, 0), (1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT pk + 1 AS z, (SELECT z FROM outer_alias_b ORDER BY z LIMIT 1) FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, 3}},
+			},
+			{
+				Query:    "SELECT pk + 1 AS z, (SELECT DISTINCT z FROM outer_alias_b) AS q FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, 3}},
+			},
+			{
+				Query:    "SELECT pk + 1 AS z, (SELECT z2 FROM (SELECT z AS z2 FROM outer_alias_b) s LIMIT 1) AS q FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, 3}},
+			},
+			{
+				Query:    "SELECT pk + 1 AS z, (SELECT z FROM outer_alias_b UNION SELECT z FROM outer_alias_b) AS q FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, 3}},
+			},
+			{
+				Query:    "SELECT pk + 1 AS z, v AS w, (SELECT w + z FROM outer_alias_b WHERE outer_alias_b.pk = 0) AS q FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 10, 11}, {2, 11, 13}, {3, 12, 15}},
+			},
+			{
+				Query:    "SELECT COUNT(*) AS c, (SELECT c FROM outer_alias_b LIMIT 1) FROM outer_alias_a;",
+				Expected: []sql.Row{{3, 3}},
+			},
+			{
+				// TODO: inlining only replaces references in the subquery's projections, so the TopN still references
+				//  the outer alias, which is not in the subquery's scope
+				Skip:     true,
+				Query:    "SELECT pk + 1 AS z, (SELECT z FROM outer_alias_b ORDER BY z LIMIT 1) AS q FROM outer_alias_a ORDER BY 1;",
+				Expected: []sql.Row{{1, 1}, {2, 2}, {3, 3}},
+			},
+		},
+	},
+	{
+		// Expressions without an alias, such as COUNT(*), get an unreferencable alias, which must stay unreferencable
+		// after rules such as replaceCountStar rewrite its child.
+		Name: "unaliased expressions rewritten by analyzer rules",
+		SetUpScript: []string{
+			"CREATE TABLE unaliased_a (pk INT PRIMARY KEY, v INT);",
+			"CREATE TABLE unaliased_b (pk INT PRIMARY KEY, v INT);",
+			"INSERT INTO unaliased_a VALUES (0, 0), (1, 1), (2, 1);",
+			"INSERT INTO unaliased_b VALUES (0, 0), (1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COUNT(*), (SELECT COUNT(*) FROM unaliased_b) FROM unaliased_a;",
+				Expected: []sql.Row{{3, 2}},
+			},
+			{
+				Query:    "SELECT COUNT(*), (SELECT COUNT(*) FROM unaliased_b WHERE unaliased_b.pk < 1) FROM unaliased_a;",
+				Expected: []sql.Row{{3, 1}},
+			},
+			{
+				Query:    "SELECT pk, (SELECT COUNT(*) FROM unaliased_b WHERE unaliased_b.v = unaliased_a.v) FROM unaliased_a ORDER BY pk;",
+				Expected: []sql.Row{{0, 1}, {1, 1}, {2, 1}},
+			},
+			{
+				Query:    "SELECT COUNT(*) FROM unaliased_a HAVING COUNT(*) > (SELECT COUNT(*) FROM unaliased_b);",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				Query:    "SELECT v, COUNT(*) FROM unaliased_a GROUP BY v HAVING COUNT(*) = (SELECT COUNT(*) FROM unaliased_b) ORDER BY v;",
+				Expected: []sql.Row{{1, 2}},
+			},
+			{
+				Query:    "WITH RECURSIVE cte (n, d) AS (SELECT 0, 0 UNION ALL SELECT n + 1, d + 2 FROM cte WHERE n < 3) SELECT n, d, (SELECT COUNT(*) FROM unaliased_b WHERE unaliased_b.pk < cte.n) FROM cte ORDER BY n;",
+				Expected: []sql.Row{{0, 0, 0}, {1, 2, 1}, {2, 4, 2}, {3, 6, 2}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/doltgresql/issues/4170
+		Name: "lateral derived table projecting outer columns with EXISTS and NOT EXISTS",
+		SetUpScript: []string{
+			"CREATE TABLE empty_t (id INT PRIMARY KEY);",
+			"CREATE TABLE full_t (id INT PRIMARY KEY);",
+			"INSERT INTO full_t VALUES (1);",
+			"CREATE TABLE o (id INT PRIMARY KEY, v VARCHAR(10));",
+			"INSERT INTO o VALUES (1, 'one'), (2, 'two');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT q0.val0, q2.val_filtered, q2.val_filtered - 0
+FROM ((SELECT 0 AS val0) AS q0
+  LEFT JOIN (SELECT 5 AS val) AS q1 ON TRUE)
+  LEFT JOIN LATERAL (
+    SELECT q1.val AS val_filtered WHERE NOT EXISTS (SELECT 1 FROM empty_t)
+  ) AS q2 ON TRUE;`,
+				Expected: []sql.Row{{0, 5, 5}},
+			},
+			{
+				Query:    "SELECT o.id, q.a, q.b FROM o LEFT JOIN LATERAL (SELECT o.v AS a, o.id + 10 AS b WHERE NOT EXISTS (SELECT 1 FROM empty_t)) AS q ON TRUE ORDER BY o.id;",
+				Expected: []sql.Row{{1, "one", 11}, {2, "two", 12}},
+			},
+			{
+				Query:    "SELECT o.id, q.a, q.b FROM o LEFT JOIN LATERAL (SELECT o.v AS a, o.id + 10 AS b WHERE NOT EXISTS (SELECT 1 FROM full_t)) AS q ON TRUE ORDER BY o.id;",
+				Expected: []sql.Row{{1, nil, nil}, {2, nil, nil}},
+			},
+			{
+				Query:    "SELECT o.id, q.a FROM o LEFT JOIN LATERAL (SELECT o.v AS a WHERE NOT EXISTS (SELECT 1 FROM full_t WHERE full_t.id = o.id)) AS q ON TRUE ORDER BY o.id;",
+				Expected: []sql.Row{{1, nil}, {2, "two"}},
+			},
+			{
+				Query:    "SELECT o.id, q.a FROM o LEFT JOIN LATERAL (SELECT o.v AS a WHERE EXISTS (SELECT 1 FROM full_t WHERE full_t.id = o.id)) AS q ON TRUE ORDER BY o.id;",
+				Expected: []sql.Row{{1, "one"}, {2, nil}},
+			},
+			{
+				Query:    "SELECT q.a, q.b FROM (SELECT v AS a, id + 10 AS b FROM o WHERE id = 1) AS q WHERE EXISTS (SELECT 1 FROM full_t WHERE full_t.id = q.b - 10);",
+				Expected: []sql.Row{{"one", 11}},
+			},
+			{
+				Query:    "SELECT o.id, q.a FROM o LEFT JOIN LATERAL (SELECT o.v AS a WHERE EXISTS (SELECT 1 FROM full_t)) AS q ON TRUE ORDER BY o.id;",
+				Expected: []sql.Row{{1, "one"}, {2, "two"}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11552
 		Name: "lateral derived table with a filter on the outer row",
 		SetUpScript: []string{
@@ -801,6 +1073,36 @@ AND id NOT IN (SELECT item_id FROM tags WHERE tag = 'x')`,
 			{
 				Query:    "SELECT DISTINCT * FROM (WITH source AS (SELECT * FROM mytable) SELECT * FROM source) AS model_limit_subq;",
 				Expected: []sql.Row{{1, "tim"}, {2, "tom"}, {3, "tim"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name: "ORDER BY with DISTINCT on scalar subqueries and derived tables",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, a INT);",
+			"INSERT INTO t VALUES (1, 1), (2, 2), (3, 4), (4, 3), (5, 1), (6, 7), (7, 2), (8, 0);",
+			"CREATE TABLE w (id INT PRIMARY KEY, g INT NOT NULL, k INT NOT NULL);",
+			"INSERT INTO w VALUES (1, 0, 0), (2, 0, 1), (3, 0, 2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Dialect:  "mysql",
+				Query:    "SELECT DISTINCT (SELECT MAX(k) FROM w WHERE w.g = t.a) FROM t ORDER BY 1;",
+				Expected: []sql.Row{{nil}, {2}},
+			},
+			{
+				Dialect:  "mysql",
+				Query:    "SELECT DISTINCT (SELECT MAX(k) FROM w WHERE w.g = t.a) AS mk FROM t ORDER BY 1;",
+				Expected: []sql.Row{{nil}, {2}},
+			},
+			{
+				Query:    "SELECT d.id AS x FROM (SELECT id FROM t) d ORDER BY 1 LIMIT 3;",
+				Expected: []sql.Row{{1}, {2}, {3}},
+			},
+			{
+				Query:    "SELECT DISTINCT d.id AS x FROM (SELECT id FROM t) d ORDER BY d.id LIMIT 3;",
+				Expected: []sql.Row{{1}, {2}, {3}},
 			},
 		},
 	},

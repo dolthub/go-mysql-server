@@ -25,12 +25,14 @@ import (
 	"github.com/dolthub/go-mysql-server/memory"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/memo"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 type JoinOpTests struct {
-	Query    string
-	Expected []sql.Row
-	Skip     bool
+	Query           string
+	Expected        []sql.Row
+	ExpectedColumns sql.Schema
+	Skip            bool
 }
 
 var biasedCosters = map[string]memo.Coster{
@@ -80,7 +82,7 @@ func TestJoinOps(t *testing.T, harness Harness, tests []joinOpTest) {
 			for _, k := range biasedCosterNames() {
 				e.EngineAnalyzer().Coster = biasedCosters[k]
 				for _, tt := range tt.tests {
-					evalJoinCorrectness(t, harness, e, fmt.Sprintf("%s join: %s", k, tt.Query), tt.Query, tt.Expected, tt.Skip)
+					evalJoinCorrectness(t, harness, e, fmt.Sprintf("%s join: %s", k, tt.Query), tt.Query, tt.Expected, tt.ExpectedColumns, tt.Skip)
 				}
 			}
 		})
@@ -111,6 +113,22 @@ var EngineOnlyJoinOpTests = []joinOpTest{
 			{
 				Query:    "select * from xy left join required_lookup_table('s', 2) on x = s",
 				Expected: []sql.Row{{0, 2, 0}, {1, 0, 1}, {2, 1, nil}, {3, 3, nil}},
+			},
+			{
+				Query:    "select * from required_lookup_table('s', 2) where s = (select y from xy where x = 5)",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "select * from required_lookup_table('s', 4) where (select y from xy where x = 5) = s",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "select * from required_lookup_table('s', 2) where s = (select y from xy where x = 1)",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:    "select t.* from required_lookup_table('s', 2) as t where t.s = (select y from xy where x = 1)",
+				Expected: []sql.Row{{0}},
 			},
 		},
 	},
@@ -876,7 +894,8 @@ SELECT SUM(x) FROM xy WHERE x IN (
     )
   ) AND
   x = 2;`,
-				Expected: []sql.Row{{float64(2)}},
+				ExpectedColumns: sql.Schema{{Name: "SUM(x)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"2"}},
 			},
 			{
 				Query:    "select * from ab left join uv on a = u where exists (select * from uv where false)",
@@ -1723,11 +1742,12 @@ SELECT SUM(x) FROM xy WHERE x IN (
 				},
 			},
 			{
-				Query: "select sum(x.i) + y.i from mytable as x, mytable as y where x.i = y.i GROUP BY x.i",
+				Query:           "select sum(x.i) + y.i from mytable as x, mytable as y where x.i = y.i GROUP BY x.i",
+				ExpectedColumns: sql.Schema{{Name: "sum(x.i) + y.i", Type: types.MustCreateColumnDecimalType(41, 0)}},
 				Expected: []sql.Row{
-					{float64(2)},
-					{float64(4)},
-					{float64(6)},
+					{"2"},
+					{"4"},
+					{"6"},
 				},
 			},
 			{

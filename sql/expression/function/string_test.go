@@ -17,6 +17,7 @@ package function
 import (
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/sql/variables"
 )
 
 func TestAsciiFunc(t *testing.T) {
@@ -73,10 +75,10 @@ func TestHexFunc(t *testing.T) {
 	tf.AddSignedVariations("FFFFFFFFFFFFFE00", -512)
 	tf.AddFloatVariations("FFFFFFFFFFFFFFFF", -0.5)
 	tf.AddFloatVariations("FFFFFFFFFFFFFFFF", -1.4)
-	tf.AddSucceeding("323032302D30322D30342031343A31303A33322E35", time.Date(2020, 2, 4, 14, 10, 32, 500000000, time.UTC))
-	tf.AddSucceeding("323032302D30322D30342031343A31303A33322E30303035", time.Date(2020, 2, 4, 14, 10, 32, 500000, time.UTC))
+	tf.AddSucceeding("323032302D30322D30342031343A31303A33322E353030303030", time.Date(2020, 2, 4, 14, 10, 32, 500000000, time.UTC))
+	tf.AddSucceeding("323032302D30322D30342031343A31303A33322E303030353030", time.Date(2020, 2, 4, 14, 10, 32, 500000, time.UTC))
 	tf.AddSucceeding("323032302D30322D30342031343A31303A33322E303030303035", time.Date(2020, 2, 4, 14, 10, 32, 5000, time.UTC))
-	tf.AddSucceeding("323032302D30322D30342031343A31303A3332", time.Date(2020, 2, 4, 14, 10, 32, 500, time.UTC))
+	tf.AddSucceeding("323032302D30322D30342031343A31303A33322E303030303030", time.Date(2020, 2, 4, 14, 10, 32, 500, time.UTC))
 
 	tf.Test(t, nil, nil)
 }
@@ -156,6 +158,7 @@ func TestBitLength(t *testing.T) {
 }
 
 func TestQuote(t *testing.T) {
+	ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
 	f := sql.Function1{Name: "quote", Fn: NewQuote}
 	tf := NewTestFactory(f.Fn)
 	tf.AddSucceeding(nil, nil)
@@ -164,5 +167,53 @@ func TestQuote(t *testing.T) {
 	tf.AddSucceeding("'1'", true)
 	tf.AddSucceeding("'12345'", 12345)
 	tf.AddSucceeding("'\\\\, \\', \\0, \\\032'", "\\, ', \000, \032")
-	tf.Test(t, nil, nil)
+	tf.Test(t, ctx, nil)
+}
+
+func TestQuoteMaxAllowedPacket(t *testing.T) {
+	const maxPacket = 1024
+	emptyCtx := sql.NewEmptyContext()
+	require.True(t, NewQuote(emptyCtx, expression.NewGetField(0, types.LongText, "s", false)).IsNullable(emptyCtx))
+
+	testCases := []struct {
+		name      string
+		input     string
+		expectLen int
+		warn      bool
+	}{
+		{"plain string at limit", strings.Repeat("a", 1022), 1024, false},
+		{"plain string over limit", strings.Repeat("a", 1023), -1, true},
+		{"single quotes at limit", strings.Repeat("'", 511), 1024, false},
+		{"single quotes over limit", strings.Repeat("'", 512), -1, true},
+		{"backslashes at limit", strings.Repeat("\\", 511), 1024, false},
+		{"backslashes over limit", strings.Repeat("\\", 512), -1, true},
+		{"null bytes at limit", strings.Repeat("\x00", 511), 1024, false},
+		{"null bytes over limit", strings.Repeat("\x00", 512), -1, true},
+		{"ctrl-z at limit", strings.Repeat("\032", 511), 1024, false},
+		{"ctrl-z over limit", strings.Repeat("\032", 512), -1, true},
+	}
+
+	for _, tt := range testCases {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
+			require.NoError(ctx.SetSessionVariable(ctx, sql.MaxAllowedPacketSessionVar, int64(maxPacket)))
+
+			f := NewQuote(ctx, expression.NewLiteral(tt.input, types.LongText))
+			v, err := f.Eval(ctx, nil)
+			require.NoError(err)
+
+			if tt.warn {
+				require.Nil(v)
+				require.Len(ctx.Warnings(), 1)
+				require.Equal(1301, ctx.Warnings()[0].Code)
+				require.Equal("Result of quote() was larger than max_allowed_packet (1024) - truncated", ctx.Warnings()[0].Message)
+			} else {
+				require.Empty(ctx.Warnings())
+				str, ok := v.(string)
+				require.True(ok)
+				require.Len(str, tt.expectLen)
+			}
+		})
+	}
 }

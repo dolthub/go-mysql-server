@@ -15,6 +15,7 @@
 package function
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/sql/variables"
 )
 
 func TestInsert(t *testing.T) {
@@ -32,6 +34,7 @@ func TestInsert(t *testing.T) {
 		expression.NewGetField(2, types.Int64, "", false),
 		expression.NewGetField(3, types.LongText, "", false),
 	)
+	require.True(t, f.IsNullable(sql.NewEmptyContext()))
 
 	testCases := []struct {
 		name     string
@@ -71,7 +74,7 @@ func TestInsert(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Helper()
 			require := require.New(t)
-			ctx := sql.NewEmptyContext()
+			ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
 
 			v, err := f.Eval(ctx, tt.row)
 			if tt.err {
@@ -79,6 +82,57 @@ func TestInsert(t *testing.T) {
 			} else {
 				require.NoError(err)
 				require.Equal(tt.expected, v)
+			}
+		})
+	}
+}
+
+func TestInsertMaxAllowedPacket(t *testing.T) {
+	const maxPacket = 1024
+	testCases := []struct {
+		name     string
+		str      string
+		pos      int64
+		length   int64
+		newStr   string
+		expected interface{}
+		warn     bool
+	}{
+		{"exactly at limit", strings.Repeat("a", 512), 1, 0, strings.Repeat("b", 512), strings.Repeat("b", 512) + strings.Repeat("a", 512), false},
+		{"over limit by one byte", strings.Repeat("a", 512), 1, 0, strings.Repeat("b", 513), nil, true},
+		{"replace slice at limit", strings.Repeat("a", 600), 1, 100, strings.Repeat("b", 524), strings.Repeat("b", 524) + strings.Repeat("a", 500), false},
+		{"replace slice over limit", strings.Repeat("a", 600), 1, 100, strings.Repeat("b", 525), nil, true},
+		{"negative length at limit", strings.Repeat("a", 600), 100, -1, strings.Repeat("b", 925), strings.Repeat("a", 99) + strings.Repeat("b", 925), false},
+		{"negative length over limit", strings.Repeat("a", 600), 100, -1, strings.Repeat("b", 926), nil, true},
+		{"position out of bounds does not warn", strings.Repeat("a", 600), 999, 0, strings.Repeat("b", 600), strings.Repeat("a", 600), false},
+		{"position zero does not warn", strings.Repeat("a", 600), 0, 0, strings.Repeat("b", 600), strings.Repeat("a", 600), false},
+		{"multibyte at limit", strings.Repeat("a", 512), 1, 0, strings.Repeat("\xc3\xa9", 256), strings.Repeat("\xc3\xa9", 256) + strings.Repeat("a", 512), false},
+		{"multibyte over limit", strings.Repeat("a", 512), 1, 0, strings.Repeat("\xc3\xa9", 257), nil, true},
+	}
+
+	for _, tt := range testCases {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
+			require.NoError(ctx.SetSessionVariable(ctx, sql.MaxAllowedPacketSessionVar, int64(maxPacket)))
+
+			f := NewInsert(
+				ctx,
+				expression.NewLiteral(tt.str, types.LongText),
+				expression.NewLiteral(tt.pos, types.Int64),
+				expression.NewLiteral(tt.length, types.Int64),
+				expression.NewLiteral(tt.newStr, types.LongText),
+			)
+			v, err := f.Eval(ctx, nil)
+			require.NoError(err)
+			require.Equal(tt.expected, v)
+
+			if tt.warn {
+				require.Len(ctx.Warnings(), 1)
+				require.Equal(1301, ctx.Warnings()[0].Code)
+				require.Equal("Result of insert() was larger than max_allowed_packet (1024) - truncated", ctx.Warnings()[0].Message)
+			} else {
+				require.Empty(ctx.Warnings())
 			}
 		})
 	}

@@ -49,8 +49,11 @@ func (c *ConvertUsing) String() string {
 func (c *ConvertUsing) Type(ctx *sql.Context) sql.Type {
 	typ := c.Child.Type(ctx)
 	if collatedType, ok := typ.(sql.TypeWithCollation); ok {
-		newTyp, _ := collatedType.WithNewCollation(c.TargetCharSet.DefaultCollation())
-		return newTyp
+		// This fails for a character set that is not implemented yet. The result header needs a type even then,
+		// and Eval returns the error.
+		if newTyp, err := collatedType.WithNewCollation(c.TargetCharSet.DefaultCollation()); err == nil {
+			return newTyp
+		}
 	}
 	return typ
 }
@@ -81,7 +84,13 @@ func (c *ConvertUsing) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) 
 		return nil, nil
 	}
 
-	newString := c.TargetCharSet.Encoder().EncodeReplaceUnknown(valBytes)
+	// Some character sets can be named in a query but have no encoder yet.
+	encoder := c.TargetCharSet.Encoder()
+	if encoder == nil {
+		return nil, sql.ErrCharSetNotYetImplementedTemp.New(c.TargetCharSet.Name())
+	}
+
+	newString := encoder.EncodeReplaceUnknown(valBytes)
 	return encodings.BytesToString(newString), nil
 }
 

@@ -258,7 +258,16 @@ func (t DecimalType_) ConvertToDecimal(v interface{}) (*apd.Decimal, error) {
 	case []uint8:
 		return t.ConvertToDecimal(string(value))
 	case time.Time:
+		if ZeroTime.Equal(value) {
+			return t.ConvertToDecimal(apd.New(0, 0))
+		}
 		return t.ConvertToDecimal(DateTimeToNumber(value))
+	case Timespan:
+		dec, err := TimeMaxPrecision.ToDecimal(value)
+		if err != nil {
+			return nil, err
+		}
+		return t.ConvertToDecimal(dec)
 	case JSONDocument:
 		return t.ConvertToDecimal(value.Val)
 	}
@@ -605,6 +614,20 @@ func DecimalMod(a, b *apd.Decimal) (*apd.Decimal, error) {
 	return res, err
 }
 
+// DecimalPadToScale returns |val| with at least |scale| digits after the decimal point, adding trailing zeros. It
+// returns |val| itself when it already has that many.
+func DecimalPadToScale(val *apd.Decimal, scale int32) *apd.Decimal {
+	if val.Exponent <= -scale {
+		return val
+	}
+	padded := new(apd.Decimal)
+	ctx := apd.BaseContext.WithPrecision(uint32(val.NumDigits()) + uint32(scale) + 1)
+	if _, err := ctx.Quantize(padded, val, -scale); err != nil {
+		return val
+	}
+	return padded
+}
+
 // DecimalTruncate truncates the decimal to given scale. It rounds down.
 // 5.45 truncated with scale of 1 = 5.40
 // 545 truncated with scale of -1 = 540
@@ -630,6 +653,14 @@ func DecimalTruncate(val *apd.Decimal, scale int32) *apd.Decimal {
 	return val
 }
 
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (DecimalType_) FormatColumnDefault(val interface{}) (string, bool) {
+	if d, ok := val.(*apd.Decimal); ok {
+		return d.Text('f'), true
+	}
+	return "", false
+}
+
 func DateToNumber(t time.Time) (res int) {
 	y, m, d := t.Date()
 	res += y * 100 * 100
@@ -648,6 +679,9 @@ func TimeToNumber(t time.Time) (res float64) {
 }
 
 func DateTimeToNumber(t time.Time) (res float64) {
+	if ZeroTime.Equal(t) {
+		return 0
+	}
 	date := DateToNumber(t)
 	time := TimeToNumber(t)
 

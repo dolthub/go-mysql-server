@@ -171,10 +171,12 @@ func (j *jsonObjectBuffer) Update(ctx *sql.Context, row sql.Row) error {
 		if err != nil {
 			return err
 		}
+	} else {
+		val = types.FormatTemporalForJSON(val, j.joa.value.Type(ctx))
 	}
 
 	// Update the map.
-	convertedKey, _, err := types.LongText.Convert(ctx, key)
+	convertedKey, _, err := types.TypeAwareConversion(ctx, key, j.joa.key.Type(ctx), types.LongText)
 	if err != nil {
 		return nil
 	}

@@ -80,7 +80,7 @@ func (g *GeomColl) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 		gv, err := types.UnwrapGeometry(ctx, val)
 		if err != nil {
-			return nil, sql.ErrIllegalGISValue.New(val)
+			return nil, newIllegalGISValueError(val)
 		}
 		geoms[i] = gv
 	}

@@ -172,18 +172,16 @@ var PreparedScriptTests = []ScriptTest{
 			{
 				Query: "execute s using @d;",
 				Expected: []sql.Row{
-					{time.Date(2001, time.February, 3, 0, 0, 0, 0, time.UTC)},
+					{"2001-02-03"},
 				},
 			},
 			{
 				Query: "execute s using @dt;",
 				Expected: []sql.Row{
-					{time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC)},
+					{"2001-02-03 12:34:56"},
 				},
 			},
 			{
-				// types.Timespan not supported as bindvar
-				Skip:  true,
 				Query: "execute s using @t;",
 				Expected: []sql.Row{
 					{"12:34:56"},
@@ -192,7 +190,7 @@ var PreparedScriptTests = []ScriptTest{
 			{
 				Query: "execute s using @ts;",
 				Expected: []sql.Row{
-					{time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC)},
+					{"2001-02-03 12:34:56"},
 				},
 			},
 			{
@@ -210,8 +208,6 @@ var PreparedScriptTests = []ScriptTest{
 				},
 			},
 			{
-				// types.Timespan not supported as bindvar
-				Skip:                          true,
 				SkipResultCheckOnServerEngine: true,
 				Query:                         "execute st using @t;",
 				Expected: []sql.Row{
@@ -226,12 +222,12 @@ var PreparedScriptTests = []ScriptTest{
 				},
 			},
 			{
-				// TODO: should also select t when we fix that
-				Query: "select d, dt, ts from t",
+				Query: "select d, dt, t, ts from t",
 				Expected: []sql.Row{
-					{time.Date(2001, time.February, 3, 0, 0, 0, 0, time.UTC), nil, nil},
-					{nil, time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC), nil},
-					{nil, nil, time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC)},
+					{time.Date(2001, time.February, 3, 0, 0, 0, 0, time.UTC), nil, nil, nil},
+					{nil, time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC), nil, nil},
+					{nil, nil, types.Timespan(45296_000000), nil},
+					{nil, nil, nil, time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC)},
 				},
 			},
 		},
@@ -1392,6 +1388,73 @@ end`,
 			{
 				Query:    "EXECUTE stmt USING @val;",
 				Expected: []sql.Row{{1}, {2}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12794
+		Name:    "SHOW INDEX with WHERE clause and prepared parameter",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE k (id INT PRIMARY KEY, a INT, KEY ka (a));",
+			"CREATE TABLE k16 (c1 INT PRIMARY KEY, c2 INT, c3 INT, c4 INT, c5 INT, c6 INT, c7 INT, c8 INT, c9 INT, c10 INT, c11 INT, c12 INT, c13 INT, c14 INT, c15 INT, c16 INT, KEY ka (c2));",
+			"CREATE TABLE names (k VARCHAR(50));",
+			"INSERT INTO names VALUES ('ka');",
+			"SET @k1 = 'ka';",
+			"SET @k2 = 'missing';",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "PREPARE stmt FROM 'SHOW INDEX FROM k WHERE key_name = ?';",
+				Expected: []sql.Row{{types.OkResult{Info: plan.PrepareInfo{}}}},
+			},
+			{
+				Query: "EXECUTE stmt USING @k1;",
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query:    "EXECUTE stmt USING @k2;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE key_name = ?",
+				Bindings: map[string]sqlparser.Expr{
+					"v1": sqlparser.NewStrVal([]byte("KA")),
+				},
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE key_name = ?",
+				Bindings: map[string]sqlparser.Expr{
+					"v1": sqlparser.NewStrVal([]byte("missing")),
+				},
+				Expected: []sql.Row{},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE Key_name IN (SELECT k FROM names)",
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k16 WHERE Key_name IN (SELECT k FROM names)",
+				Expected: []sql.Row{
+					{"k16", 1, "ka", 1, "c2", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query: "SHOW INDEX FROM k WHERE EXISTS (SELECT 1 FROM names WHERE names.k = Key_name)",
+				Expected: []sql.Row{
+					{"k", 1, "ka", 1, "a", "A", 0, nil, nil, "YES", "BTREE", "", "", "YES", nil},
+				},
+			},
+			{
+				Query:       "SHOW INDEX FROM k WHERE bogus = 1",
+				ExpectedErr: sql.ErrColumnNotFound,
 			},
 		},
 	},

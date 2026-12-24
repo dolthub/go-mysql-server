@@ -111,7 +111,7 @@ func (b *Builder) parseStatement(ctx *sql.Context, query string, multi, storedTr
 func (b *Builder) TriggerTarget(query string) (table, event string, isTrigger bool, err error) {
 	stmt, _, _, err := b.parseStatement(b.ctx, query, false, true)
 	if err != nil {
-		return "", "", false, err
+		return "", "", false, sql.ErrSyntaxError.New(err.Error())
 	}
 	ddl, ok := stmt.(*ast.DDL)
 	if !ok || ddl.TriggerSpec == nil || strings.ToLower(ddl.Action) != ast.CreateStr {

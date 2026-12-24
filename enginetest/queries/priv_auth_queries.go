@@ -38,12 +38,13 @@ type UserPrivilegeTest struct {
 
 // UserPrivilegeTestAssertion is within a UserPrivilegeTest to assert functionality.
 type UserPrivilegeTestAssertion struct {
-	User           string
-	Host           string
-	Query          string
-	Expected       []sql.Row
-	ExpectedErr    *errors.Kind
-	ExpectedErrStr string
+	User            string
+	Host            string
+	Query           string
+	Expected        []sql.Row
+	ExpectedColumns sql.Schema
+	ExpectedErr     *errors.Kind
+	ExpectedErrStr  string
 }
 
 // QuickPrivilegeTest specifically tests privileges on a predefined user (tester@localhost) using predefined tables and
@@ -103,11 +104,269 @@ type ServerAuthenticationTestAssertion struct {
 	ExpectedErrKind    *errors.Kind
 	ExpectedErrStr     string
 	ExpectedAuthPlugin string
+	// Expected holds the rows that Query returns, and is not compared when nil.
+	Expected []sql.Row
 }
 
 // UserPrivTests test the user and privilege systems. These tests always have the root account available, and the root
 // account is used with any queries in the SetUpScript.
 var UserPrivTests = []UserPrivilegeTest{
+	{
+		// A multi-table UPDATE or DELETE needs the UPDATE or DELETE privilege only on the tables it writes, and the SELECT
+		// privilege on the tables it only reads.
+		Name: "Multi-table UPDATE and DELETE need only SELECT on tables that are read",
+		SetUpScript: []string{
+			"CREATE TABLE w (id INT PRIMARY KEY, v VARCHAR(20));",
+			"CREATE TABLE p (id INT PRIMARY KEY, secretish VARCHAR(20));",
+			"INSERT INTO w VALUES (1, 'w1'), (2, 'w2'), (3, 'w3');",
+			"INSERT INTO p VALUES (1, 'p1'), (2, 'p2'), (3, 'p3');",
+			"CREATE USER rw@localhost;",
+			"GRANT SELECT ON mydb.* TO rw@localhost;",
+			"GRANT UPDATE, DELETE ON mydb.w TO rw@localhost;",
+			"CREATE USER nosel@localhost;",
+			"GRANT SELECT, UPDATE, DELETE ON mydb.w TO nosel@localhost;",
+			"CREATE USER delonly@localhost;",
+			"GRANT DELETE ON mydb.w TO delonly@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "UPDATE w a JOIN p b ON a.id = b.id SET a.v = b.secretish WHERE a.id = 1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "UPDATE p b JOIN w a ON a.id = b.id SET a.v = 'x2' WHERE b.id = 2;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "UPDATE w AS p JOIN p AS w ON p.id = w.id SET p.v = 'x3' WHERE w.id = 3;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "UPDATE w a, p b SET a.v = 'y1' WHERE a.id = b.id AND b.id = 1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN p b ON a.id = b.id SET b.secretish = 'z';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "UPDATE w AS p JOIN p AS w ON p.id = w.id SET w.secretish = 'z';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN p b ON a.id = b.id SET a.v = 'z', b.secretish = 'z';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "DELETE b FROM w a JOIN p b ON a.id = b.id;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "DELETE w, p FROM w JOIN p ON w.id = p.id;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "rw",
+				Host:        "localhost",
+				Query:       "DELETE FROM p USING w JOIN p ON w.id = p.id;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "DELETE a FROM w a JOIN p b ON a.id = b.id WHERE b.id = 3;",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				User:     "rw",
+				Host:     "localhost",
+				Query:    "DELETE FROM w USING w JOIN p ON w.id = p.id WHERE p.id = 2;",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				// SELECT is still needed on a table that is only read
+				User:        "nosel",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN p b ON a.id = b.id SET a.v = 'n';",
+				ExpectedErr: sql.ErrTableAccessDeniedForUser,
+			},
+			{
+				User:        "nosel",
+				Host:        "localhost",
+				Query:       "DELETE a FROM w a JOIN p b ON a.id = b.id;",
+				ExpectedErr: sql.ErrTableAccessDeniedForUser,
+			},
+			{
+				// A DELETE that names its targets reads them, even when it names a single table
+				User:        "delonly",
+				Host:        "localhost",
+				Query:       "DELETE w FROM w WHERE id = 1;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "nosel",
+				Host:     "localhost",
+				Query:    "UPDATE w SET v = 'n1' WHERE id = 1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM w;",
+				Expected: []sql.Row{{1, "n1"}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM p;",
+				Expected: []sql.Row{{1, "p1"}, {2, "p2"}, {3, "p3"}},
+			},
+		},
+	},
+	{
+		// A derived table or CTE that selects every column of a table must not let a user write that table without the
+		// UPDATE privilege on it.
+		Name: "UPDATE through a derived table or CTE does not bypass table privileges",
+		SetUpScript: []string{
+			"CREATE DATABASE o;",
+			"CREATE TABLE w (id INT PRIMARY KEY, v VARCHAR(20));",
+			"CREATE TABLE p (id INT PRIMARY KEY, secretish VARCHAR(20));",
+			"CREATE TABLE o.p (id INT PRIMARY KEY, secretish VARCHAR(20));",
+			"INSERT INTO w VALUES (1, 'w0');",
+			"INSERT INTO p VALUES (1, 'p0');",
+			"INSERT INTO o.p VALUES (1, 'op0');",
+			"CREATE VIEW vp AS SELECT * FROM p;",
+			"CREATE USER r_user@localhost;",
+			"GRANT SELECT ON mydb.* TO r_user@localhost;",
+			"GRANT SELECT ON o.* TO r_user@localhost;",
+			"GRANT INSERT, UPDATE, DELETE ON mydb.w TO r_user@localhost;",
+			"CREATE USER ro_user@localhost;",
+			"GRANT SELECT ON mydb.* TO ro_user@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE p SET secretish = 'x' WHERE id = 1;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'j';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a, (SELECT * FROM p) AS p SET p.secretish = 'c' WHERE p.id = 1;",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "WITH w2 AS (SELECT * FROM p) UPDATE w a JOIN w2 AS p ON TRUE SET p.secretish = 't';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN LATERAL (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'l';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM (SELECT * FROM p) AS p) AS p ON TRUE SET p.secretish = 'n';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM o.p) AS p ON TRUE SET p.secretish = 'o';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				// The derived table's alias shadows w, which r_user may update.
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM p) AS w ON TRUE SET w.secretish = 'V1';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN vp AS p ON TRUE SET p.secretish = 'VW1';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM vp) AS p ON TRUE SET p.secretish = 'VW2';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "r_user",
+				Host:        "localhost",
+				Query:       "DELETE p FROM w a JOIN (SELECT * FROM p) AS p ON TRUE;",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "ro_user",
+				Host:        "localhost",
+				Query:       "UPDATE w SET v = 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "ro_user",
+				Host:        "localhost",
+				Query:       "UPDATE w a JOIN (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'r';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:        "ro_user",
+				Host:        "localhost",
+				Query:       "UPDATE (SELECT * FROM w) AS w JOIN (SELECT * FROM p) AS p ON TRUE SET p.secretish = 'b';",
+				ExpectedErr: sql.ErrNonUpdatableTable,
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM w;",
+				Expected: []sql.Row{{1, "w0"}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM p;",
+				Expected: []sql.Row{{1, "p0"}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM o.p;",
+				Expected: []sql.Row{{1, "op0"}},
+			},
+		},
+	},
 	// https://github.com/dolthub/dolt/issues/10083
 	{
 		Name: "Selecting a view only needs SELECT grants",
@@ -128,6 +387,148 @@ var UserPrivTests = []UserPrivilegeTest{
 					{int64(1), "a"},
 					{int64(2), "b"},
 				},
+			},
+		},
+	},
+	{
+		// No assertion here opens a file: either the privilege check rejects the statement, the file to read does
+		// not exist, or the file to write ("." is used) already exists.
+		Name: "Reading or writing server files requires the FILE privilege",
+		SetUpScript: []string{
+			"CREATE TABLE file_t (pk INT PRIMARY KEY);",
+			"CREATE USER usage_only@localhost;",
+			"CREATE USER all_on_db@localhost;",
+			"GRANT ALL ON mydb.* TO all_on_db@localhost;",
+			"CREATE USER file_user@localhost;",
+			"GRANT FILE ON *.* TO file_user@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "usage_only",
+				Host:        "localhost",
+				Query:       "SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "SELECT pk FROM mydb.file_t WHERE pk IN (SELECT LENGTH(LOAD_FILE('/nonexistent/file_priv_test')));",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CREATE VIEW mydb.file_v AS SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "PREPARE file_stmt FROM 'SELECT LOAD_FILE(?)';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CREATE TABLE mydb.file_default (pk INT PRIMARY KEY, b LONGBLOB DEFAULT (LOAD_FILE('/nonexistent/file_priv_test')));",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CREATE TABLE mydb.file_generated (pk INT PRIMARY KEY, b LONGBLOB AS (LOAD_FILE('/nonexistent/file_priv_test')));",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER mydb.file_trigger BEFORE INSERT ON mydb.file_t FOR EACH ROW SET @file_priv_var = LOAD_FILE('/nonexistent/file_priv_test');",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CREATE EVENT mydb.file_event ON SCHEDULE EVERY 1 HOUR DO SET @file_priv_var = LOAD_FILE('/nonexistent/file_priv_test');",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				// Procedure bodies are checked when called, against the caller's privileges.
+				User:     "all_on_db",
+				Host:     "localhost",
+				Query:    "CREATE PROCEDURE mydb.file_proc() SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "CALL mydb.file_proc();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "file_user",
+				Host:     "localhost",
+				Query:    "SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT LOAD_FILE('/nonexistent/file_priv_test');",
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				User:        "usage_only",
+				Host:        "localhost",
+				Query:       "SELECT 1 INTO OUTFILE '.';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "SELECT * FROM mydb.file_t INTO OUTFILE '.';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "SELECT * FROM mydb.file_t INTO DUMPFILE '.';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "file_user",
+				Host:        "localhost",
+				Query:       "SELECT 1 INTO OUTFILE '.';",
+				ExpectedErr: sql.ErrFileExists,
+			},
+			{
+				User:        "file_user",
+				Host:        "localhost",
+				Query:       "SELECT 1 INTO DUMPFILE '.';",
+				ExpectedErr: sql.ErrFileExists,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "SELECT 1 INTO OUTFILE '.';",
+				ExpectedErr: sql.ErrFileExists,
+			},
+			{
+				User:     "all_on_db",
+				Host:     "localhost",
+				Query:    "SELECT 1 INTO @file_priv_var;",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				User:        "all_on_db",
+				Host:        "localhost",
+				Query:       "LOAD DATA INFILE '/nonexistent/file_priv_test' INTO TABLE mydb.file_t;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
 			},
 		},
 	},
@@ -1006,6 +1407,36 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
+		Name: "external procedure qualified with another database does not run on the current database",
+		SetUpScript: []string{
+			"CREATE DATABASE otherdb",
+			"CREATE USER dml@localhost",
+			"GRANT SELECT, INSERT, UPDATE, DELETE ON mydb.* TO dml@localhost",
+			"GRANT ALL ON otherdb.* TO dml@localhost",
+			"GRANT EXECUTE ON PROCEDURE otherdb.memory_admin_only TO dml@localhost",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:           "dml",
+				Host:           "localhost",
+				Query:          "CALL memory_variadic_add(3,2)",
+				ExpectedErrStr: "command denied to user 'dml'@'localhost'",
+			},
+			{
+				User:        "dml",
+				Host:        "localhost",
+				Query:       "CALL otherdb.memory_variadic_add(3,2)", // would run against mydb, the current database
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
+			},
+			{
+				User:        "dml",
+				Host:        "localhost",
+				Query:       "CALL otherdb.memory_admin_only(1,2)",
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
+			},
+		},
+	},
+	{
 		Name: "Valid users without privileges may use the dual table",
 		SetUpScript: []string{
 			"CREATE USER tester@localhost;",
@@ -1252,28 +1683,34 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
-		Name: "GRANT function privileges errors",
+		Name: "GRANT function privileges",
 		SetUpScript: []string{
 			"CREATE USER tester1@localhost;",
 		},
 		Assertions: []UserPrivilegeTestAssertion{
 			{
-				User:           "root",
-				Host:           "localhost",
-				Query:          "GRANT GRANT OPTION ON FUNCTION mydb.func1 TO tester1@localhost;",
-				ExpectedErrStr: "fine grain function permissions currently unsupported",
+				User:     "root",
+				Host:     "localhost",
+				Query:    "GRANT EXECUTE ON FUNCTION mydb.func1 TO tester1@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
-				User:           "root",
-				Host:           "localhost",
-				Query:          "GRANT EXECUTE ON FUNCTION mydb.func1 TO tester1@localhost;",
-				ExpectedErrStr: "fine grain function permissions currently unsupported",
+				User:     "root",
+				Host:     "localhost",
+				Query:    "GRANT ALTER ROUTINE, GRANT OPTION ON FUNCTION mydb.func1 TO tester1@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
-				User:           "root",
-				Host:           "localhost",
-				Query:          "GRANT ALTER ROUTINE ON FUNCTION mydb.func1 TO tester1@localhost;",
-				ExpectedErrStr: "fine grain function permissions currently unsupported",
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT Routine_name, Routine_type, proc_priv FROM mysql.procs_priv WHERE User = 'tester1'",
+				Expected: []sql.Row{{"func1", "FUNCTION", "Grant,Execute,Alter Routine"}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "REVOKE EXECUTE ON FUNCTION mydb.func1 FROM tester1@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 		},
 	},
@@ -2537,10 +2974,11 @@ var UserPrivTests = []UserPrivilegeTest{
 				Expected: []sql.Row{},
 			},
 			{
-				User:     "testadmin",
-				Host:     "%",
-				Query:    `SELECT SUM(found) FROM ((SELECT 1 as found FROM information_schema.tables) UNION (SELECT 1 as found FROM information_schema.events)) as all_found;`,
-				Expected: []sql.Row{{1.0}},
+				User:            "testadmin",
+				Host:            "%",
+				Query:           `SELECT SUM(found) FROM ((SELECT 1 as found FROM information_schema.tables) UNION (SELECT 1 as found FROM information_schema.events)) as all_found;`,
+				ExpectedColumns: sql.Schema{{Name: "SUM(found)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"1"}},
 			},
 			{
 				User:     "testadmin",
@@ -2549,10 +2987,11 @@ var UserPrivTests = []UserPrivilegeTest{
 				Expected: []sql.Row{{1}},
 			},
 			{
-				User:     "testadmin",
-				Host:     "%",
-				Query:    `SELECT SUM(found) FROM ((SELECT 1 as found FROM dual) UNION (SELECT 1 as found FROM dual)) as all_found;`,
-				Expected: []sql.Row{{1.0}},
+				User:            "testadmin",
+				Host:            "%",
+				Query:           `SELECT SUM(found) FROM ((SELECT 1 as found FROM dual) UNION (SELECT 1 as found FROM dual)) as all_found;`,
+				ExpectedColumns: sql.Schema{{Name: "SUM(found)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"1"}},
 			},
 			{
 				User: "testadmin",
@@ -2662,6 +3101,33 @@ FROM ((SELECT 1 as found FROM information_schema.tables WHERE table_schema = 'te
 		},
 	},
 	{
+		Name: "default event DEFINER escapes backticks in the account name",
+		SetUpScript: []string{
+			"CREATE USER 'a`b'@localhost;",
+			"GRANT ALL ON mydb.* TO 'a`b'@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "a`b",
+				Host:     "localhost",
+				Query:    "CREATE EVENT mydb.e ON SCHEDULE AT '2037-01-01 00:00:00' DISABLE DO SELECT 1;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT event_name, definer FROM information_schema.events;",
+				Expected: []sql.Row{{"e", "`a``b`@`localhost`"}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SHOW CREATE EVENT mydb.e;",
+				Expected: []sql.Row{{"e", "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION", "SYSTEM", "CREATE DEFINER = `a``b`@`localhost` EVENT `e` ON SCHEDULE AT '2037-01-01 00:00:00' ON COMPLETION NOT PRESERVE DISABLE DO SELECT 1", "utf8mb4", "utf8mb4_0900_bin", "utf8mb4_0900_bin"}},
+			},
+		},
+	},
+	{
 		Name: "CREATE and ALTER EVENT require SUPER to name another account as DEFINER",
 		SetUpScript: []string{
 			"CREATE USER tester@localhost;",
@@ -2753,6 +3219,80 @@ FROM ((SELECT 1 as found FROM information_schema.tables WHERE table_schema = 'te
 				Host:     "localhost",
 				Query:    "SET @probe_user_var = 1;",
 				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "ALTER USER without privileges only changes the password of the session's own account",
+		SetUpScript: []string{
+			"CREATE USER user1@'%' IDENTIFIED BY 'pw';",
+			"CREATE USER user1@'10.9.9.%' IDENTIFIED BY 'other';",
+			"GRANT ALL ON *.* TO user1@'10.9.9.%';",
+			"GRANT CREATE ROUTINE, EXECUTE ON mydb.* TO user1@'%';",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "ALTER USER user1@'10.9.9.%' IDENTIFIED BY 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "ALTER USER user1@'%' IDENTIFIED WITH caching_sha2_password BY 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "ALTER USER user1@'%' IDENTIFIED BY 'x' WITH MAX_QUERIES_PER_HOUR 0;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "user1",
+				Host:     "%",
+				Query:    "CREATE PROCEDURE mydb.alter_other_account() ALTER USER user1@'10.9.9.%' IDENTIFIED BY 'x';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "CALL mydb.alter_other_account();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				Query:    "SELECT user, host, plugin, authentication_string = CONCAT('*', UPPER(SHA1(UNHEX(SHA1(IF(host = '%', 'pw', 'other')))))) FROM mysql.user WHERE user = 'user1' ORDER BY host;",
+				Expected: []sql.Row{{"user1", "%", "mysql_native_password", true}, {"user1", "10.9.9.%", "mysql_native_password", true}},
+			},
+			{
+				User:     "user1",
+				Host:     "%",
+				Query:    "ALTER USER user1 IDENTIFIED BY 'x';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "ALTER USER without privileges on another host is denied after the session's own password changes",
+		SetUpScript: []string{
+			"CREATE USER user1@'127.0.0.1' IDENTIFIED BY 'pw';",
+			"CREATE USER user1@'%' IDENTIFIED BY 'other';",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "user1",
+				Host:     "127.0.0.1",
+				Query:    "ALTER USER user1@'127.0.0.1' IDENTIFIED BY 'x';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "user1",
+				Host:        "127.0.0.1",
+				Query:       "ALTER USER user1@'%' IDENTIFIED BY 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
 			},
 		},
 	},
@@ -2923,10 +3463,10 @@ var ServerAuthTests = []ServerAuthenticationTest{
 
 			// Accounts CANNOT change another account's password (without the CREATE USER or UPDATE privilege)
 			{
-				Username:    "user1",
-				Password:    "password2",
-				Query:       "ALTER USER `user2`@`localhost` IDENTIFIED BY 'password5';",
-				ExpectedErr: true,
+				Username:       "user1",
+				Password:       "password4",
+				Query:          "ALTER USER `user2`@`localhost` IDENTIFIED BY 'password5';",
+				ExpectedErrStr: "Error 1142 (42000): command denied to user 'user1'@'localhost'",
 			},
 		},
 	},
@@ -3210,6 +3750,73 @@ var ServerAuthTests = []ServerAuthenticationTest{
 				Password:    "the_pass",
 				Query:       "SELECT * FROM mysql.user;",
 				ExpectedErr: false,
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "CURRENT_USER() returns the account that the client authenticated as",
+		SetUpScript: []string{
+			"CREATE USER nopass@'%' IDENTIFIED WITH caching_sha2_password;",
+			"CREATE USER jwtuser@'%' IDENTIFIED WITH authentication_dolt_jwt AS 'sub=jwtuser';",
+		},
+		SetUpFunc: func(ctx *sql.Context, t *testing.T, engine *sqle.Engine) {
+			plugins := map[string]mysql_db.PlaintextAuthPlugin{"authentication_dolt_jwt": &NoopPlaintextPlugin{}}
+			engine.EngineAnalyzer().Catalog.MySQLDb.SetPlugins(plugins)
+		},
+		Assertions: []ServerAuthenticationTestAssertion{
+			{
+				Username: "nopass",
+				Query:    "SELECT CURRENT_USER();",
+				Expected: []sql.Row{{"nopass@%"}},
+			},
+			{
+				Username: "jwtuser",
+				Password: "right-password",
+				Query:    "SELECT CURRENT_USER();",
+				Expected: []sql.Row{{"jwtuser@%"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "ALTER USER by an anonymous user requires privileges for the anonymous account",
+		SetUpScript: []string{
+			"CREATE USER ''@'%' IDENTIFIED BY 'pw';",
+		},
+		Assertions: []ServerAuthenticationTestAssertion{
+			{
+				Username:       "guest",
+				Password:       "pw",
+				Query:          "ALTER USER ''@'%' IDENTIFIED BY 'x';",
+				ExpectedErrStr: "Error 1142 (42000): command denied to user ''@'%'",
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "Authentication plugin logins enforce account locking and REQUIRE",
+		SetUpScript: []string{
+			"CREATE USER user1@'%' IDENTIFIED WITH authentication_dolt_jwt AS 'sub=user1' REQUIRE X509;",
+			"CREATE USER user2@'%' IDENTIFIED WITH authentication_dolt_jwt AS 'sub=user2';",
+			"UPDATE mysql.user SET account_locked = 'Y' WHERE user = 'user2';",
+		},
+		SetUpFunc: func(ctx *sql.Context, t *testing.T, engine *sqle.Engine) {
+			plugins := map[string]mysql_db.PlaintextAuthPlugin{"authentication_dolt_jwt": &NoopPlaintextPlugin{}}
+			engine.EngineAnalyzer().Catalog.MySQLDb.SetPlugins(plugins)
+		},
+		Assertions: []ServerAuthenticationTestAssertion{
+			{
+				Username:       "user1",
+				Password:       "right-password",
+				Query:          "SELECT 1;",
+				ExpectedErrStr: "Error 1045 (28000): Access denied for user 'user1'",
+			},
+			{
+				Username:       "user2",
+				Password:       "right-password",
+				Query:          "SELECT 2;",
+				ExpectedErrStr: "Error 1045 (28000): Access denied for user 'user2'",
 			},
 		},
 	},
@@ -3609,11 +4216,50 @@ var QuickPrivTests = []QuickPrivilegeTest{
 		ExpectingErr: true,
 	},
 	{
+		// A multi-table DELETE also reads the tables it deletes from
 		Queries: []string{
 			"GRANT DELETE ON mydb.test TO tester@localhost",
 			"GRANT DELETE ON mydb.test2 TO tester@localhost",
 			"DELETE test, test2 FROM mydb.test join mydb.test2 where test.pk=test2.pk",
 		},
+		ExpectingErr: true,
+	},
+	{
+		Queries: []string{
+			"GRANT SELECT, DELETE ON mydb.test TO tester@localhost",
+			"GRANT SELECT, DELETE ON mydb.test2 TO tester@localhost",
+			"DELETE test, test2 FROM mydb.test join mydb.test2 where test.pk=test2.pk",
+		},
+	},
+	{
+		Queries: []string{
+			"GRANT SELECT ON mydb.test TO tester@localhost",
+			"GRANT SELECT, DELETE ON mydb.test2 TO tester@localhost",
+			"DELETE test2 FROM mydb.test join mydb.test2 where test.pk=test2.pk",
+		},
+	},
+	{
+		Queries: []string{
+			"GRANT SELECT ON mydb.test TO tester@localhost",
+			"GRANT SELECT, DELETE ON mydb.test2 TO tester@localhost",
+			"DELETE test, test2 FROM mydb.test join mydb.test2 where test.pk=test2.pk",
+		},
+		ExpectingErr: true,
+	},
+	{
+		Queries: []string{
+			"GRANT SELECT, UPDATE ON mydb.test TO tester@localhost",
+			"GRANT SELECT ON mydb.test2 TO tester@localhost",
+			"UPDATE mydb.test join mydb.test2 on test.pk=test2.pk SET test.pk = test.pk + 10",
+		},
+	},
+	{
+		Queries: []string{
+			"GRANT SELECT, UPDATE ON mydb.test TO tester@localhost",
+			"GRANT SELECT ON mydb.test2 TO tester@localhost",
+			"UPDATE mydb.test join mydb.test2 on test.pk=test2.pk SET test2.pk = test2.pk + 10",
+		},
+		ExpectingErr: true,
 	},
 	{
 		Queries: []string{
@@ -3957,5 +4603,81 @@ var QuickPrivTests = []QuickPrivilegeTest{
 			"WITH a AS (SELECT pk FROM mydb.test), b AS (SELECT * FROM a) SELECT COUNT(*) FROM b",
 		},
 		Expected: []sql.Row{{2}},
+	},
+}
+
+var StoredFunctionPrivTests = []UserPrivilegeTest{
+	{
+		Name: "Stored function EXECUTE privilege enforcement",
+		SetUpScript: []string{
+			"CREATE TABLE secret_tbl (id INT PRIMARY KEY, val VARCHAR(20));",
+			"INSERT INTO secret_tbl VALUES (1, 'top-secret');",
+			"CREATE USER owner@localhost;",
+			"CREATE USER tester1@localhost;",
+			"CREATE USER tester2@localhost;",
+			"GRANT CREATE ROUTINE, SELECT ON mydb.* TO owner@localhost;",
+			"GRANT EXECUTE ON FUNCTION mydb.func1 TO tester1@localhost;",
+			"GRANT EXECUTE ON mydb.* TO tester2@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "owner",
+				Host:     "localhost",
+				Query:    "CREATE FUNCTION mydb.func1() RETURNS INT DETERMINISTIC RETURN 42;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "owner",
+				Host:     "localhost",
+				Query:    "CREATE FUNCTION mydb.func2() RETURNS VARCHAR(20) READS SQL DATA BEGIN DECLARE v VARCHAR(20); SELECT val INTO v FROM secret_tbl WHERE id = 1; RETURN v; END;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT Routine_name, Routine_type, proc_priv FROM mysql.procs_priv WHERE User = 'tester1'",
+				Expected: []sql.Row{{"func1", "FUNCTION", "Execute"}},
+			},
+			{
+				// tester1 has EXECUTE on func1.
+				User:     "tester1",
+				Host:     "localhost",
+				Query:    "SELECT mydb.func1();",
+				Expected: []sql.Row{{int32(42)}},
+			},
+			{
+				// tester1 lacks EXECUTE on func2.
+				User:        "tester1",
+				Host:        "localhost",
+				Query:       "SELECT mydb.func2();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				// tester2 has EXECUTE on mydb.*, so scalar func1 succeeds.
+				User:     "tester2",
+				Host:     "localhost",
+				Query:    "SELECT mydb.func1();",
+				Expected: []sql.Row{{int32(42)}},
+			},
+			{
+				// Stored functions execute with caller privileges (like stored procedures), so tester2 lacks SELECT on secret_tbl.
+				User:        "tester2",
+				Host:        "localhost",
+				Query:       "SELECT mydb.func2();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "REVOKE EXECUTE ON FUNCTION mydb.func1 FROM tester1@localhost;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "tester1",
+				Host:        "localhost",
+				Query:       "SELECT mydb.func1();",
+				ExpectedErr: sql.ErrDatabaseAccessDeniedForUser,
+			},
+		},
 	},
 }

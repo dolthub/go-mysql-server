@@ -15,6 +15,8 @@
 package queries
 
 import (
+	"time"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -2383,9 +2385,10 @@ END;`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query: "CALL computeSummary('i am not used');",
+				Query:           "CALL computeSummary('i am not used');",
+				ExpectedColumns: sql.Schema{{Name: "(sum(t.correct) / count(1))", Type: types.MustCreateColumnDecimalType(29, 4)}, {Name: "row_num", Type: types.Int64}},
 				Expected: []sql.Row{
-					{float64(0.5), 4},
+					{"0.5000", 4},
 				},
 			},
 		},
@@ -3021,11 +3024,11 @@ END`,
 			},
 			{
 				Query:    "CALL add_month('2001-09-11')",
-				Expected: []sql.Row{{"2001-10-11 00:00:00"}},
+				Expected: []sql.Row{{time.Date(2001, 10, 11, 0, 0, 0, 0, time.UTC)}},
 			},
 			{
 				Query:    "CALL add_month('2025-01-01')",
-				Expected: []sql.Row{{"2025-02-01 00:00:00"}},
+				Expected: []sql.Row{{time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC)}},
 			},
 		},
 	},

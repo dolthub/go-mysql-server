@@ -98,6 +98,8 @@ func (b *BaseBuilder) buildNodeExecNoAnalyze(ctx *sql.Context, n sql.Node, row s
 		return b.buildCreateTable(ctx, n, row)
 	case *plan.CreateProcedure:
 		return b.buildCreateProcedure(ctx, n, row)
+	case *plan.CreateFunction:
+		return b.buildCreateFunction(ctx, n, row)
 	case *plan.CreateTrigger:
 		return b.buildCreateTrigger(ctx, n, row)
 	case *plan.IfConditional:
@@ -170,12 +172,16 @@ func (b *BaseBuilder) buildNodeExecNoAnalyze(ctx *sql.Context, n sql.Node, row s
 		return b.buildDeclareHandler(ctx, n, row)
 	case *plan.DropProcedure:
 		return b.buildDropProcedure(ctx, n, row)
+	case *plan.DropFunction:
+		return b.buildDropFunction(ctx, n, row)
 	case *plan.ChangeReplicationSource:
 		return b.buildChangeReplicationSource(ctx, n, row)
 	case *plan.Max1Row:
 		return b.buildMax1Row(ctx, n, row)
 	case *plan.Rollback:
 		return b.buildRollback(ctx, n, row)
+	case *plan.RandomSample:
+		return b.buildRandomSample(ctx, n, row)
 	case *plan.Limit:
 		return b.buildLimit(ctx, n, row)
 	case *plan.RecursiveCte:
@@ -266,6 +272,8 @@ func (b *BaseBuilder) buildNodeExecNoAnalyze(ctx *sql.Context, n sql.Node, row s
 		return b.buildRenameUser(ctx, n, row)
 	case *plan.ShowCreateProcedure:
 		return b.buildShowCreateProcedure(ctx, n, row)
+	case *plan.ShowCreateFunction:
+		return b.buildShowCreateFunction(ctx, n, row)
 	case *plan.Commit:
 		return b.buildCommit(ctx, n, row)
 	case *plan.DeferredFilteredTable:

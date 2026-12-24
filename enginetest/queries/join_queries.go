@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dolthub/vitess/go/sqltypes"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -1878,6 +1880,35 @@ var LateralJoinScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/doltgresql/issues/4171
+		Name: "lateral join with a non-lateral derived table as the right child",
+		SetUpScript: []string{
+			"create table b (f1 int);",
+			"insert into b values (7), (8);",
+			"create view v as select f1 as vc0 from b;",
+			"create table g (c0 int);",
+			"insert into g values (1), (2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select q0.vc0, q1.c0 from v as q0 right join lateral (select c0 from g) as q1 on true order by q1.c0, q0.vc0",
+				Expected: []sql.Row{{7, 1}, {8, 1}, {7, 2}, {8, 2}},
+			},
+			{
+				Query:    "select q0.vc0, q1.c0 from (select f1 + 1 as vc0 from b where f1 > 7) as q0 right join lateral (select c0 from g) as q1 on true order by q1.c0",
+				Expected: []sql.Row{{9, 1}, {9, 2}},
+			},
+			{
+				Query:    "select q0.vc0, q1.c0 from v as q0 right join lateral (select c0 from g) as q1 on q0.vc0 = q1.c0 + 6 order by q1.c0",
+				Expected: []sql.Row{{7, 1}, {8, 2}},
+			},
+			{
+				Query:    "select min(q0.vc0), max(q0.vc0) from v as q0 right join lateral (select c0 from g) as q1 on true",
+				Expected: []sql.Row{{7, 8}},
+			},
+		},
+	},
+	{
 		Name: "multiple lateral joins with references to left tables",
 		SetUpScript: []string{
 			"create table students (id int primary key, name varchar(50), major int);",
@@ -2106,12 +2137,14 @@ CREATE TABLE teams (
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    "SELECT  team,  sum(value) FROM traces FULL OUTER JOIN teams ON teams.namespace = traces.namespace GROUP BY team;",
-				Expected: []sql.Row{{"sam", nil}, {"janos", float64(400)}, {nil, float64(500)}},
+				Query:           "SELECT  team,  sum(value) FROM traces FULL OUTER JOIN teams ON teams.namespace = traces.namespace GROUP BY team;",
+				ExpectedColumns: sql.Schema{{Name: "team", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 100)}, {Name: "sum(value)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"sam", nil}, {"janos", "400"}, {nil, "500"}},
 			},
 			{
-				Query:    "SELECT  team,  sum(value) FROM teams FULL OUTER JOIN traces ON teams.namespace = traces.namespace GROUP BY team;",
-				Expected: []sql.Row{{"sam", nil}, {"janos", float64(400)}, {nil, float64(500)}},
+				Query:           "SELECT  team,  sum(value) FROM teams FULL OUTER JOIN traces ON teams.namespace = traces.namespace GROUP BY team;",
+				ExpectedColumns: sql.Schema{{Name: "team", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 100)}, {Name: "sum(value)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"sam", nil}, {"janos", "400"}, {nil, "500"}},
 			},
 		},
 	},
@@ -2751,6 +2784,55 @@ WHERE (NOT EXISTS (
 			},
 		},
 	},
+	{
+		// Rewriting this many semi joins creates more than 65,535 memo groups.
+		// 12 is the fewest subqueries that do: 11 make about 36,000 groups and
+		// 12 make about 78,000, enough to wrap the uint16 group ids memo used to
+		// have and panic. 14 (about 360,000 groups) stays past the limit if
+		// planning changes make the memo somewhat smaller.
+		Name: "many IN and EXISTS subqueries",
+		SetUpScript: []string{
+			"CREATE TABLE e (a INT PRIMARY KEY);",
+			"CREATE TABLE p (a INT PRIMARY KEY);",
+			"CREATE TABLE q (a INT PRIMARY KEY);",
+			"INSERT INTO p VALUES (1), (2), (3), (4);",
+			"INSERT INTO q VALUES (2), (3), (4), (5);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    inSubqueriesQuery("e", "e", 12),
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    inSubqueriesQuery("e", "e", 14),
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    inSubqueriesQuery("p", "q", 12),
+				Expected: []sql.Row{{2}, {3}, {4}},
+			},
+			{
+				Query:    inSubqueriesQuery("p", "q", 14),
+				Expected: []sql.Row{{2}, {3}, {4}},
+			},
+			{
+				Query:    existsSubqueriesQuery("e", "e", 12),
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    existsSubqueriesQuery("p", "q", 12),
+				Expected: []sql.Row{{2}, {3}, {4}},
+			},
+			{
+				Query:    existsSubqueriesQuery("p", "q", 14),
+				Expected: []sql.Row{{2}, {3}, {4}},
+			},
+			{
+				Query:            "EXPLAIN " + inSubqueriesQuery("p", "q", 12),
+				SkipResultsCheck: true,
+			},
+		},
+	},
 }
 
 func chainedJoinQuery(n int) string {
@@ -2768,5 +2850,35 @@ func commaJoinQuery(n int) string {
 	for i := 1; i < n; i++ {
 		fmt.Fprintf(&b, ", t t%d", i)
 	}
+	return b.String()
+}
+
+// inSubqueriesQuery and existsSubqueriesQuery build queries with n semi-join
+// subqueries. Each subquery excludes a different negative value, which no
+// test row has, so the subqueries differ: an optimizer that merged duplicate
+// filters could otherwise collapse them into one and plan a much smaller memo.
+func inSubqueriesQuery(outer, inner string, n int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "SELECT a FROM %s WHERE", outer)
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			b.WriteString(" AND")
+		}
+		fmt.Fprintf(&b, " a IN (SELECT a FROM %s WHERE a <> %d)", inner, -(i + 1))
+	}
+	b.WriteString(" ORDER BY a")
+	return b.String()
+}
+
+func existsSubqueriesQuery(outer, inner string, n int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "SELECT x.a FROM %s x WHERE", outer)
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			b.WriteString(" AND")
+		}
+		fmt.Fprintf(&b, " EXISTS (SELECT 1 FROM %s y%d WHERE y%d.a = x.a AND y%d.a <> %d)", inner, i, i, i, -(i + 1))
+	}
+	b.WriteString(" ORDER BY x.a")
 	return b.String()
 }

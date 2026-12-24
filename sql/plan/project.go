@@ -34,9 +34,10 @@ type Project struct {
 	ctx       *sql.Context
 	// Projections are the expressions to be projected on the row returned by the child node
 	Projections []sql.Expression
-	// CanDefer is true when the projection evaluation can be deferred to row spooling, which allows us to avoid a
-	// separate iterator for the project node.
-	CanDefer bool
+	// colIds stores each projected expression's output column ID from binding.
+	colIds []sql.ColumnId
+	// deferAllowed is true when the planbuilder allows the projection evaluation to be deferred; see CanDefer.
+	deferAllowed bool
 	// IncludesNestedIters is true when the projection includes nested iterators because of expressions that return
 	// a RowIter.
 	IncludesNestedIters bool
@@ -215,10 +216,34 @@ func (p *Project) WithExpressions(ctx *sql.Context, exprs ...sql.Expression) (sq
 	return &np, nil
 }
 
-// WithCanDefer returns a new Project with the CanDefer field set to the given value.
+// IsColumnProjection returns whether every expression in |projections| is a column of the input row, possibly aliased.
+// Such a projection only selects and reorders the values of each row: it evaluates nothing and doesn't use the
+// session, so it can be deferred to the goroutine that converts result rows to wire format.
+func IsColumnProjection(projections []sql.Expression) bool {
+	for _, e := range projections {
+		if a, ok := e.(*expression.Alias); ok {
+			e = a.Child
+		}
+		if _, ok := e.(*expression.GetField); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// CanDefer returns whether the projection evaluation can be deferred to row spooling, which allows us to avoid a
+// separate iterator for the project node. That requires the planbuilder to have allowed it with WithCanDefer, and
+// the projection to select only columns, since rows are spooled on a different goroutine than the one running the
+// query; see IsColumnProjection.
+func (p *Project) CanDefer() bool {
+	return p.deferAllowed && IsColumnProjection(p.Projections)
+}
+
+// WithCanDefer returns a new Project that allows its evaluation to be deferred to row spooling if |canDefer| is true.
+// CanDefer reports whether it can be.
 func (p *Project) WithCanDefer(canDefer bool) *Project {
 	np := *p
-	np.CanDefer = canDefer
+	np.deferAllowed = canDefer
 	return &np
 }
 
@@ -226,7 +251,7 @@ func (p *Project) WithCanDefer(canDefer bool) *Project {
 func (p *Project) WithIncludesNestedIters(includesNestedIters bool) *Project {
 	np := *p
 	np.IncludesNestedIters = includesNestedIters
-	np.CanDefer = false
+	np.deferAllowed = false
 	return &np
 }
 
@@ -235,5 +260,27 @@ func (p *Project) WithIncludesNestedIters(includesNestedIters bool) *Project {
 func (p *Project) WithAliasDeps(aliasDeps map[string]bool) *Project {
 	np := *p
 	np.AliasDeps = aliasDeps
+	return &np
+}
+
+// ColId returns the output [sql.ColumnId] for projected expression |i|,
+// preferring the expression's own [sql.IdExpression] ID and falling back to
+// the binding ID recorded on |p|.
+func (p *Project) ColId(i int) sql.ColumnId {
+	if i < len(p.Projections) {
+		if ide, ok := p.Projections[i].(sql.IdExpression); ok && ide.Id() != 0 {
+			return ide.Id()
+		}
+	}
+	if i < len(p.colIds) {
+		return p.colIds[i]
+	}
+	return 0
+}
+
+// WithColIds returns a copy of |p| with output column IDs set to |ids|.
+func (p *Project) WithColIds(ids []sql.ColumnId) *Project {
+	np := *p
+	np.colIds = ids
 	return &np
 }

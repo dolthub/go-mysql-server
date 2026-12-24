@@ -16,14 +16,10 @@ package information_schema
 
 import (
 	"bytes"
-	"encoding/hex"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 
-	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/sqltypes"
 	"github.com/dolthub/vitess/go/vt/proto/query"
 
@@ -230,14 +226,16 @@ func columnsRowIter(ctx *sql.Context, catalog sql.Catalog, allColsWithDefaultVal
 		return nil, err
 	}
 
+	schemaFormatter := sql.GetSchemaFormatter(catalog.Overrides())
+
 	for _, db := range databases {
-		rs, err := getRowsFromDatabase(ctx, db, privSet, globalPrivSetMap, allColsWithDefaultValue)
+		rs, err := getRowsFromDatabase(ctx, db, privSet, globalPrivSetMap, allColsWithDefaultValue, schemaFormatter)
 		if err != nil {
 			return nil, err
 		}
 		rows = append(rows, rs...)
 
-		rs, err = getRowsFromViews(ctx, catalog, db, privSet, globalPrivSetMap)
+		rs, err = getRowsFromViews(ctx, catalog, db, privSet, globalPrivSetMap, schemaFormatter)
 		if err != nil {
 			return nil, err
 		}
@@ -249,7 +247,7 @@ func columnsRowIter(ctx *sql.Context, catalog sql.Catalog, allColsWithDefaultVal
 // getRowFromColumn returns a single row for given column. The arguments passed are used to define all row values.
 // These include the current ordinal position, so this column will get the next position number, sql.Column object,
 // database name, table name, column key and column privileges information through privileges set for the table.
-func getRowFromColumn(ctx *sql.Context, curOrdPos int, col *sql.Column, catName, schName, tblName, columnKey string, privSetTbl sql.PrivilegeSetTable, privSetMap map[string]struct{}) sql.Row {
+func getRowFromColumn(ctx *sql.Context, curOrdPos int, col *sql.Column, catName, schName, tblName, columnKey string, privSetTbl sql.PrivilegeSetTable, privSetMap map[string]struct{}, schemaFormatter sql.SchemaFormatter) sql.Row {
 	var (
 		ordinalPos        = uint32(curOrdPos + 1)
 		nullable          = "NO"
@@ -279,13 +277,20 @@ func getRowFromColumn(ctx *sql.Context, curOrdPos int, col *sql.Column, catName,
 		datetimePrecision = typ.(sql.DatetimeType).Precision()
 	}
 
-	columnDefault := GetColumnDefault(ctx, col.Default)
+	var columnDefault interface{}
+	if formatted, ok := schemaFormatter.FormatColumnDefault(ctx, col.Default); ok {
+		columnDefault = formatted
+	}
 
 	extra := sql.FormatColumnExtra(col)
 
 	var generationExpression interface{} = ""
 	if col.Generated != nil {
-		generationExpression = GetColumnDefault(ctx, col.Generated) // Always returns either nil or a string
+		if formatted, ok := schemaFormatter.FormatColumnDefault(ctx, col.Generated); ok {
+			generationExpression = formatted
+		} else {
+			generationExpression = nil
+		}
 		if col.Virtual {
 			extra = "VIRTUAL GENERATED"
 		} else {
@@ -336,7 +341,7 @@ func getRowFromColumn(ctx *sql.Context, curOrdPos int, col *sql.Column, catName,
 }
 
 // getRowsFromTable returns array of rows for all accessible columns of the given table.
-func getRowsFromTable(ctx *sql.Context, db DbWithNames, t sql.Table, privSetDb sql.PrivilegeSetDatabase, privSetMap map[string]struct{}, allColsWithDefaultValue sql.Schema) ([]sql.Row, error) {
+func getRowsFromTable(ctx *sql.Context, db DbWithNames, t sql.Table, privSetDb sql.PrivilegeSetDatabase, privSetMap map[string]struct{}, allColsWithDefaultValue sql.Schema, schemaFormatter sql.SchemaFormatter) ([]sql.Row, error) {
 	var rows []sql.Row
 
 	privSetTbl := privSetDb.Table(t.Name())
@@ -367,7 +372,7 @@ func getRowsFromTable(ctx *sql.Context, db DbWithNames, t sql.Table, privSetDb s
 			}
 		}
 
-		r := getRowFromColumn(ctx, i, col, db.CatalogName, db.SchemaName, tblName, columnKey, privSetTbl, curPrivSetMap)
+		r := getRowFromColumn(ctx, i, col, db.CatalogName, db.SchemaName, tblName, columnKey, privSetTbl, curPrivSetMap, schemaFormatter)
 		if r != nil {
 			rows = append(rows, r)
 		}
@@ -377,7 +382,7 @@ func getRowsFromTable(ctx *sql.Context, db DbWithNames, t sql.Table, privSetDb s
 }
 
 // getRowsFromViews returns array or rows for columns for all views for given database.
-func getRowsFromViews(ctx *sql.Context, catalog sql.Catalog, db DbWithNames, privSet sql.PrivilegeSet, privSetMap map[string]struct{}) ([]sql.Row, error) {
+func getRowsFromViews(ctx *sql.Context, catalog sql.Catalog, db DbWithNames, privSet sql.PrivilegeSet, privSetMap map[string]struct{}, schemaFormatter sql.SchemaFormatter) ([]sql.Row, error) {
 	var rows []sql.Row
 	views, err := ViewsInDatabase(ctx, db.Database)
 	if err != nil {
@@ -398,7 +403,7 @@ func getRowsFromViews(ctx *sql.Context, catalog sql.Catalog, db DbWithNames, pri
 		privSetTbl := privSetDb.Table(view.Name)
 		curPrivSetMap := getCurrentPrivSetMapForColumn(privSetDb.ToSlice(), privSetMap)
 		for i, col := range createViewNode.TargetSchema() {
-			r := getRowFromColumn(ctx, i, col, db.CatalogName, db.SchemaName, view.Name, "", privSetTbl, curPrivSetMap)
+			r := getRowFromColumn(ctx, i, col, db.CatalogName, db.SchemaName, view.Name, "", privSetTbl, curPrivSetMap, schemaFormatter)
 			if r != nil {
 				rows = append(rows, r)
 			}
@@ -409,7 +414,7 @@ func getRowsFromViews(ctx *sql.Context, catalog sql.Catalog, db DbWithNames, pri
 }
 
 // getRowsFromDatabase returns array of rows for all accessible columns of accessible table of the given database.
-func getRowsFromDatabase(ctx *sql.Context, db DbWithNames, privSet sql.PrivilegeSet, privSetMap map[string]struct{}, allColsWithDefaultValue sql.Schema) ([]sql.Row, error) {
+func getRowsFromDatabase(ctx *sql.Context, db DbWithNames, privSet sql.PrivilegeSet, privSetMap map[string]struct{}, allColsWithDefaultValue sql.Schema, schemaFormatter sql.SchemaFormatter) ([]sql.Row, error) {
 	var rows []sql.Row
 	dbName := db.Database.Name()
 
@@ -420,7 +425,7 @@ func getRowsFromDatabase(ctx *sql.Context, db DbWithNames, privSet sql.Privilege
 	}
 
 	err := sql.DBTableIter(ctx, db.Database, func(t sql.Table) (cont bool, err error) {
-		rs, err := getRowsFromTable(ctx, db, t, privSetDb, curPrivSetMap, allColsWithDefaultValue)
+		rs, err := getRowsFromTable(ctx, db, t, privSetDb, curPrivSetMap, allColsWithDefaultValue, schemaFormatter)
 		if err != nil {
 			return false, err
 		}
@@ -490,57 +495,6 @@ func getIndexKeyInfo(ctx *sql.Context, t sql.Table) (map[string]string, bool, er
 	}
 
 	return columnKeyMap, hasPK, nil
-}
-
-// GetColumnDefault returns the column default value for given sql.ColumnDefaultValue
-func GetColumnDefault(ctx *sql.Context, cd *sql.ColumnDefaultValue) interface{} {
-	if cd == nil {
-		return nil
-	}
-
-	defStr := cd.String()
-	if defStr == "NULL" {
-		return nil
-	}
-
-	if !cd.IsLiteral() {
-		if strings.HasPrefix(defStr, "(") && strings.HasSuffix(defStr, ")") {
-			defStr = strings.TrimSuffix(strings.TrimPrefix(defStr, "("), ")")
-		}
-		if types.IsTime(cd.Type(ctx)) && (strings.HasPrefix(defStr, "NOW") || strings.HasPrefix(defStr, "CURRENT_TIMESTAMP")) {
-			defStr = strings.Replace(defStr, "NOW", "CURRENT_TIMESTAMP", -1)
-			defStr = strings.TrimSuffix(defStr, "()")
-		}
-		return fmt.Sprint(defStr)
-	}
-
-	if types.IsEnum(cd.Type(ctx)) || types.IsSet(cd.Type(ctx)) {
-		return strings.Trim(defStr, "'")
-	}
-
-	v, err := cd.Eval(ctx, nil)
-	if err != nil {
-		return ""
-	}
-
-	switch l := v.(type) {
-	case time.Time:
-		v = l.Format("2006-01-02 15:04:05")
-	case []uint8:
-		hexStr := hex.EncodeToString(l)
-		v = fmt.Sprintf("0x%s", hexStr)
-	case *apd.Decimal:
-		v = l.Text('f')
-	}
-
-	if types.IsBit(cd.Type(ctx)) {
-		if i, ok := v.(uint64); ok {
-			bitStr := strconv.FormatUint(i, 2)
-			v = fmt.Sprintf("b'%s'", bitStr)
-		}
-	}
-
-	return fmt.Sprint(v)
 }
 
 func SchemaForTable(t sql.Table, db sql.Database, allColsWithDefaultValue sql.Schema) sql.Schema {

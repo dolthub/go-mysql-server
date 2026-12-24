@@ -27,6 +27,10 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/transform"
 )
 
+// SubqueryEvaluator runs a scalar subquery on its own before the query containing it has been built.
+// The subquery must not use any columns from the query containing it.
+type SubqueryEvaluator func(ctx *sql.Context, sq *plan.Subquery, qFlags *sql.QueryFlags) (interface{}, error)
+
 type Builder struct {
 	overrides sql.BuilderOverrides
 	// EventScheduler is used to communicate with the event scheduler
@@ -36,6 +40,7 @@ type Builder struct {
 	parser          sql.Parser
 	currentDatabase sql.Database
 	cat             sql.Catalog
+	subqueryEval    SubqueryEvaluator
 
 	qFlags     *sql.QueryFlags
 	f          *factory
@@ -54,6 +59,11 @@ type Builder struct {
 	// virtualTables tracks the tables whose generated columns are currently being resolved by buildVirtualTableScan,
 	// so that a generated column expression that references its own table errors instead of recursing forever.
 	virtualTables map[string]struct{}
+
+	// readSourceAuthType is the auth type, UPDATE or DELETE, that the parser gives every table named in the FROM of the
+	// multi-table UPDATE or DELETE being built. Those tables are checked for SELECT instead, and the tables written are
+	// checked once the targets are resolved.
+	readSourceAuthType string
 
 	// windowClause tracks whether we are currently building an expression
 	// inside a window clause (e.g. "window order by") or empty otherwise.
@@ -203,8 +213,42 @@ func (b *Builder) SetParserOptions(opts ast.ParserOptions) {
 	b.parserOpts = opts
 }
 
+func (b *Builder) SetSubqueryEvaluator(eval SubqueryEvaluator) {
+	b.subqueryEval = eval
+}
+
 func (b *Builder) BindCtx() *BindvarContext {
 	return b.bindCtx
+}
+
+// SetCurrentDatabase makes |db| the database that unqualified names resolve in, in place of the session's current
+// database, until the next Reset.
+func (b *Builder) SetCurrentDatabase(db sql.Database) {
+	b.currentDatabase = db
+	b.ViewCtx().DbName = db.Name()
+}
+
+// defaultDbName returns the name of the database that unqualified names resolve in: that of the view or trigger being
+// bound, or else the session's current database, which may be empty.
+func (b *Builder) defaultDbName() string {
+	if dbName := b.ViewCtx().DbName; dbName != "" {
+		return dbName
+	}
+	return b.ctx.GetCurrentDatabase()
+}
+
+// resolveFunction returns the function |name|. An unqualified name is a built-in function if there is one, or else a
+// stored function of the default database. An overriding FunctionProvider resolves unqualified names itself.
+func (b *Builder) resolveFunction(schemaName, name string) (sql.Function, bool) {
+	f, ok := b.cat.Function(b.ctx, schemaName, name)
+	if ok || schemaName != "" || b.overrides.FunctionProvider != nil {
+		return f, ok
+	}
+	dbName := b.defaultDbName()
+	if dbName == "" {
+		return nil, false
+	}
+	return b.cat.Function(b.ctx, dbName, name)
 }
 
 func (b *Builder) ViewCtx() *ViewContext {
@@ -276,6 +320,7 @@ func (b *Builder) Reset() {
 	b.triggerCtx = nil
 	b.viewCtx = nil
 	b.nesting = 0
+	b.readSourceAuthType = ""
 	b.virtualTables = nil
 	b.skipVirtualColumnScans = false
 	b.qFlags = &sql.QueryFlags{}
@@ -550,7 +595,7 @@ func (b *Builder) buildVirtualTableScan(db string, tab sql.Table) *plan.VirtualC
 	// Unlike other kinds of nodes, the projection on this table wrapper is invisible to the analyzer, so we need to
 	// get the column indexes correct here, they won't be fixed later like other kinds of expressions.
 	for i, p := range projections {
-		projections[i] = assignColumnIndexes(b.ctx, p, schema)
+		projections[i] = transform.AssignColumnIndexes(b.ctx, p, schema)
 	}
 
 	return plan.NewVirtualColumnTable(tab, projections)
@@ -583,18 +628,6 @@ func (b *Builder) buildInjectedStatement(inScope *scope, n ast.InjectedStatement
 	}
 	b.handleErr(fmt.Errorf("Injected statement does not resolve to a valid node"))
 	return nil
-}
-
-// assignColumnIndexes fixes the column indexes in the expression to match the schema given
-func assignColumnIndexes(ctx *sql.Context, e sql.Expression, schema sql.Schema) sql.Expression {
-	e, _, _ = transform.Expr(ctx, e, func(ctx *sql.Context, e sql.Expression) (sql.Expression, transform.TreeIdentity, error) {
-		if gf, ok := e.(*expression.GetField); ok {
-			idx := schema.IndexOfColName(gf.Name())
-			return gf.WithIndex(idx), transform.NewTree, nil
-		}
-		return e, transform.SameTree, nil
-	})
-	return e
 }
 
 // Below methods are used in Doltgres. TODO: maybe find way to not expose these methods

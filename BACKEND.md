@@ -9,7 +9,7 @@ To create your own data source implementation you need to implement
 the following interfaces:
 
 - `sql.DatabaseProvider`. This interface allows the engine to find
-  available databases. You can also unlock addtional functionality by
+  available databases. You can also unlock additional functionality by
   optionally implementing additional interfaces:
   - `sql.MutableDatabaseProvider` to support creating and dropping
     databases.

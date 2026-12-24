@@ -27,6 +27,10 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/plan"
 )
 
+// authTypeExecuteFunction is an internal authorization type used to check EXECUTE privileges
+// on resolved user-defined stored functions.
+const authTypeExecuteFunction = "EXECUTE_FUNCTION"
+
 // defaultAuthorizationQueryState contains query-specific state for defaultAuthorizationHandler.
 type defaultAuthorizationQueryState struct {
 	privSet mysql_db.PrivilegeSet
@@ -131,16 +135,33 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 	case ast.AuthType_ALTER_USER:
 		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{Database: "mysql"}, sql.PrivilegeType_Update)) ||
 			state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{}, sql.PrivilegeType_CreateUser)) ||
-			state.user.User == auth.TargetNames[0]
+			h.changesOwnPassword(ctx, auth)
 	case ast.AuthType_BINLOG:
 		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{}, sql.PrivilegeType_Super)) ||
 			state.db.UserHasPrivileges(ctx, sql.NewDynamicPrivilegedOperation(plan.DynamicPrivilege_BinlogAdmin)) ||
 			state.db.UserHasPrivileges(ctx, sql.NewDynamicPrivilegedOperation(plan.DynamicPrivilege_ReplicationApplier))
+	case sql.AuthType_CONNECTION_ADMIN:
+		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewDynamicPrivilegedOperation(plan.DynamicPrivilege_ConnectionAdmin))
 	case ast.AuthType_CALL:
 		hasPrivileges, err = h.call(ctx, state, auth)
 		if err != nil {
 			return err
 		}
+	case authTypeExecuteFunction:
+		if len(auth.TargetNames) != 2 {
+			return fmt.Errorf("EXECUTE_FUNCTION expected 2 TargetNames")
+		}
+		dbName := h.authDatabaseName(ctx, auth.TargetNames[0])
+		fnName := auth.TargetNames[1]
+		if err = h.authCheckDatabaseTableNames(ctx, state, dbName, ""); err != nil {
+			return err
+		}
+		subject := sql.PrivilegeCheckSubject{
+			Database:    dbName,
+			Routine:     fnName,
+			IsProcedure: false,
+		}
+		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(subject, sql.PrivilegeType_Execute))
 	case ast.AuthType_CREATE:
 		privilegeTypes = []sql.PrivilegeType{sql.PrivilegeType_Create}
 	case ast.AuthType_CREATE_ROLE:
@@ -206,7 +227,7 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 		privilegeTypes = []sql.PrivilegeType{sql.PrivilegeType_Select}
 	case ast.AuthType_SHOW:
 		// This a placeholder for some of the SHOW commands, as we don't yet know what permissions they should have
-	case ast.AuthType_SHOW_CREATE_PROCEDURE:
+	case ast.AuthType_SHOW_CREATE_PROCEDURE, ast.AuthType_SHOW_CREATE_FUNCTION:
 		subject := sql.PrivilegeCheckSubject{
 			Database: h.authDatabaseName(ctx, auth.TargetNames[0]),
 		}
@@ -414,6 +435,23 @@ func (h defaultAuthorizationHandler) call(ctx *sql.Context, state defaultAuthori
 		IsProcedure: true,
 	}
 	return state.db.RoutineAdminCheck(ctx, sql.NewPrivilegedOperation(subject, sql.PrivilegeType_Execute)), nil
+}
+
+// changesOwnPassword reports whether the ALTER USER statement in |auth| only
+// changes the password of the account that the session authenticated as.
+//
+// A nonanonymous account [needs no privileges] for that change. The host is
+// compared exactly, as [mysql_db.UserPrimaryKey] is case-sensitive.
+//
+// [needs no privileges]: https://dev.mysql.com/doc/refman/8.4/en/alter-user.html
+func (h defaultAuthorizationHandler) changesOwnPassword(ctx *sql.Context, auth ast.AuthInformation) bool {
+	alterUser, ok := auth.Extra.(*plan.AlterUser)
+	if !ok || !alterUser.PasswordOnly {
+		return false
+	}
+	account := alterUser.User.UserName
+	client := ctx.Session.Client()
+	return account.Name != "" && account.Name == client.User && account.Host == client.Address
 }
 
 // grantAndRevoke handles the GRANT and REVOKE types.

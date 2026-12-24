@@ -487,6 +487,10 @@ func TestOrderByGroupBy(t *testing.T) {
 	enginetest.TestOrderByGroupBy(t, enginetest.NewDefaultMemoryHarness())
 }
 
+func TestOrderByGroupByPrepared(t *testing.T) {
+	enginetest.TestOrderByGroupByPrepared(t, enginetest.NewDefaultMemoryHarness())
+}
+
 // TestHavingAggregateInputs verifies HAVING references to grouping columns used as aggregate inputs.
 func TestHavingAggregateInputs(t *testing.T) {
 	// TODO: Move these fixtures to queries.AggregationScriptTests in enginetest/queries/aggregation_script_queries.go
@@ -512,8 +516,9 @@ func TestHavingAggregateInputs(t *testing.T) {
 					Expected: []sql.Row{},
 				},
 				{
-					Query:    "select sum(col1) from tab0 group by col1, col2 having col1 < count(*);",
-					Expected: []sql.Row{{float64(0)}},
+					Query:           "select sum(col1) from tab0 group by col1, col2 having col1 < count(*);",
+					ExpectedColumns: sql.Schema{{Name: "sum(col1)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+					Expected:        []sql.Row{{"0"}},
 				},
 			},
 		},
@@ -540,16 +545,19 @@ func TestHavingAggregateInputs(t *testing.T) {
 			},
 			Assertions: []queries.ScriptTestAssertion{
 				{
-					Query:    "select sum(col1), sum(col2) from tab0 group by col1, col2 having col1 >= count(*) order by col1, col2;",
-					Expected: []sql.Row{{float64(4), float64(40)}, {float64(3), float64(30)}},
+					Query:           "select sum(col1), sum(col2) from tab0 group by col1, col2 having col1 >= count(*) order by col1, col2;",
+					ExpectedColumns: sql.Schema{{Name: "sum(col1)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "sum(col2)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+					Expected:        []sql.Row{{"4", "40"}, {"3", "30"}},
 				},
 				{
-					Query:    "select sum(col1), sum(col2) from tab0 group by col1, col2 having col1 < count(*) order by col1, col2;",
-					Expected: []sql.Row{{float64(0), float64(10)}},
+					Query:           "select sum(col1), sum(col2) from tab0 group by col1, col2 having col1 < count(*) order by col1, col2;",
+					ExpectedColumns: sql.Schema{{Name: "sum(col1)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "sum(col2)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+					Expected:        []sql.Row{{"0", "10"}},
 				},
 				{
-					Query:    "select sum(col1), sum(col2) from tab0 group by col1, col2 having col1 is null;",
-					Expected: []sql.Row{{nil, float64(40)}},
+					Query:           "select sum(col1), sum(col2) from tab0 group by col1, col2 having col1 is null;",
+					ExpectedColumns: sql.Schema{{Name: "sum(col1)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "sum(col2)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+					Expected:        []sql.Row{{nil, "40"}},
 				},
 			},
 		},
@@ -819,6 +827,10 @@ func TestStoredProcedures(t *testing.T) {
 	enginetest.TestStoredProcedures(t, enginetest.NewDefaultMemoryHarness())
 }
 
+func TestStoredFunctions(t *testing.T) {
+	enginetest.TestStoredFunctions(t, enginetest.NewDefaultMemoryHarness())
+}
+
 func TestEvents(t *testing.T) {
 	enginetest.TestEvents(t, enginetest.NewDefaultMemoryHarness())
 }
@@ -976,6 +988,10 @@ func TestNaturalJoin(t *testing.T) {
 
 func TestWindowFunctions(t *testing.T) {
 	enginetest.TestWindowFunctions(t, enginetest.NewDefaultMemoryHarness())
+}
+
+func TestWindowRowFrames(t *testing.T) {
+	enginetest.TestWindowRowFrames(t, enginetest.NewDefaultMemoryHarness())
 }
 
 func TestWindowRangeFrames(t *testing.T) {

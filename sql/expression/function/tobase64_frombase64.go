@@ -27,6 +27,10 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 )
 
+// base64MaxLineLen is the line-wrap width used by MySQL TO_BASE64, which
+// inserts a '\n' after every 76 encoded characters.
+const base64MaxLineLen = 76
+
 // ToBase64 is a function to encode a string to the Base64 format
 // using the same dialect that MySQL's TO_BASE64 uses
 type ToBase64 struct {
@@ -77,7 +81,7 @@ func (t *ToBase64) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 		strBytes = encodedBytes
 	} else {
-		val, _, err = types.LongBlob.Convert(ctx, val)
+		val, _, err = types.TypeAwareConversion(ctx, val, t.Child.Type(ctx), types.LongBlob)
 		if err != nil {
 			return nil, sql.ErrInvalidType.New(reflect.TypeOf(val))
 		}
@@ -87,21 +91,30 @@ func (t *ToBase64) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 	}
 
+	if len(strBytes) == 0 {
+		return "", nil
+	}
+
+	encodedLen := int64(base64.StdEncoding.EncodedLen(len(strBytes)))
+	newlines := (encodedLen - 1) / base64MaxLineLen
+	if exceeded, err := sql.WarnIfMaxPacketSizeExceeded(ctx, t.FunctionName(), encodedLen+newlines, 0, 1); err != nil || exceeded {
+		return nil, err
+	}
+
 	encoded := base64.StdEncoding.EncodeToString(strBytes)
 
 	lenEncoded := len(encoded)
-	if lenEncoded <= 76 {
+	if lenEncoded <= base64MaxLineLen {
 		return encoded, nil
 	}
 
-	// Split into max 76 chars lines
 	var out strings.Builder
 	start := 0
-	end := 76
+	end := base64MaxLineLen
 	for {
 		out.WriteString(encoded[start:end] + "\n")
-		start += 76
-		end += 76
+		start += base64MaxLineLen
+		end += base64MaxLineLen
 		if end >= lenEncoded {
 			out.WriteString(encoded[start:lenEncoded])
 			break
@@ -116,9 +129,10 @@ func (t *ToBase64) String() string {
 	return fmt.Sprintf("%s(%s)", t.FunctionName(), t.Child)
 }
 
-// IsNullable implements the Expression interface.
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when the argument is not.
 func (t *ToBase64) IsNullable(ctx *sql.Context) bool {
-	return t.Child.IsNullable(ctx)
+	return true
 }
 
 // WithChildren implements the Expression interface.

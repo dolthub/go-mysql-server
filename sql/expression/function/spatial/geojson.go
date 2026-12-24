@@ -334,7 +334,7 @@ func (g *AsGeoJSON) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	}
 	flag := f.(int)
 	if flag < 0 || flag > 7 {
-		return nil, sql.ErrInvalidArgumentDetails.New(g.FunctionName(), flag)
+		return nil, sql.ErrWrongValueForFunction.New("options", flag, g.FunctionName())
 	}
 	// TODO: the flags do very different things for when the SRID is GeoSpatial
 	switch flag {
@@ -714,7 +714,7 @@ func (g *GeomFromGeoJSON) Eval(ctx *sql.Context, row sql.Row) (interface{}, erro
 	}
 	flag := f.(int)
 	if flag < 1 || flag > 4 {
-		return nil, sql.ErrInvalidArgumentDetails.New(g.FunctionName(), flag)
+		return nil, sql.ErrWrongValueForFunction.New("option", flag, g.FunctionName())
 	}
 	// reject higher dimensions; otherwise, higher dimensions are already stripped off
 	if flag == 1 {

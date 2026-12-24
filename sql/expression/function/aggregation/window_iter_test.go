@@ -87,15 +87,15 @@ func TestWindowIter(t *testing.T) {
 			},
 			OutputOrdinals: [][]int{{0, 1}, {2}},
 			Expected: []sql.Row{
-				{"forest", float64(4), "wildflower"},
-				{"forest", float64(8), "wildflower"},
-				{"forest", float64(14), "wildflower"},
-				{"forest", float64(17), "wildflower"},
-				{"forest", float64(27), "wildflower"},
-				{"desert", float64(4), "mummy"},
-				{"desert", float64(10), "mummy"},
-				{"desert", float64(18), "mummy"},
-				{"desert", float64(23), "mummy"},
+				{"forest", "4", "wildflower"},
+				{"forest", "8", "wildflower"},
+				{"forest", "14", "wildflower"},
+				{"forest", "17", "wildflower"},
+				{"forest", "27", "wildflower"},
+				{"desert", "4", "mummy"},
+				{"desert", "10", "mummy"},
+				{"desert", "18", "mummy"},
+				{"desert", "23", "mummy"},
 			},
 		},
 	}
@@ -109,7 +109,7 @@ func TestWindowIter(t *testing.T) {
 			i := NewWindowIter(tt.PartitionIters, tt.OutputOrdinals, mustNewRowIter(t, db, ctx))
 			res, err := sql.RowIterToRows(ctx, i)
 			require.NoError(t, err)
-			require.Equal(t, tt.Expected, res)
+			require.Equal(t, tt.Expected, decimalsAsStrings(res))
 		})
 	}
 }

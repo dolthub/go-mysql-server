@@ -178,6 +178,12 @@ func NewDefault(pro sql.DatabaseProvider) *Engine {
 	return New(analyzer.NewDefault(pro), nil)
 }
 
+func (e *Engine) newBinder(ctx *sql.Context) *planbuilder.Builder {
+	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
+	binder.SetSubqueryEvaluator(e.Analyzer.EvalSubquery)
+	return binder
+}
+
 // AnalyzeQuery analyzes a query and returns its sql.Node
 func (e *Engine) AnalyzeQuery(
 	ctx *sql.Context,
@@ -186,7 +192,7 @@ func (e *Engine) AnalyzeQuery(
 	if err := e.checkVariableOwnership(ctx); err != nil {
 		return nil, err
 	}
-	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
+	binder := e.newBinder(ctx)
 	parsed, _, _, qFlags, err := binder.Parse(query, nil, false)
 	if err != nil {
 		return nil, err
@@ -223,7 +229,7 @@ func (e *Engine) PrepareParsedQuery(
 	// Make sure there is an active transaction if one hasn't been started yet
 	e.beginTransaction(ctx)
 
-	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
+	binder := e.newBinder(ctx)
 	node, _, err := binder.BindOnly(stmt, query, nil)
 	if err != nil {
 		return nil, err
@@ -503,7 +509,7 @@ func (e *Engine) BoundQueryPlan(ctx *sql.Context, query string, parsed sqlparser
 
 	query = sql.RemoveSpaceAndDelimiter(query, ';')
 
-	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
+	binder := e.newBinder(ctx)
 	binder.SetBindings(bindings)
 
 	// Begin a transaction if necessary (no-op if one is in flight)
@@ -547,7 +553,7 @@ func (e *Engine) preparedStatement(ctx *sql.Context, query string, parsed sqlpar
 		preparedAst, _, preparedDataFound = ctx.Session.GetPreparedQuery(query)
 	}
 
-	binder := planbuilder.New(ctx, e.Analyzer.Catalog, e.EventScheduler)
+	binder := e.newBinder(ctx)
 	if preparedDataFound {
 		parsed = preparedAst
 		binder.SetBindings(bindings)
@@ -818,7 +824,27 @@ func (e *Engine) InitializeEventScheduler(ctxGetterFunc func() (*sql.Context, er
 	if err != nil {
 		return err
 	}
+	switch status {
+	case eventscheduler.SchedulerOn, eventscheduler.SchedulerOff, eventscheduler.SchedulerDisabled:
+		e.bindEventSchedulerVariable(status)
+	}
 	return nil
+}
+
+// bindEventSchedulerVariable replaces this engine's `event_scheduler` system variable with one whose value is the
+// EventScheduler's |status| and whose changes set the EventScheduler's status. Like a persisted value, |status| is also
+// the definition's default.
+func (e *Engine) bindEventSchedulerVariable(status eventscheduler.SchedulerStatus) {
+	es := e.EventScheduler
+	e.variables.System.AddSystemVariables([]sql.SystemVariable{
+		variables.NewEventSchedulerSystemVariable(string(status), func(_ *sql.Context, _ sql.SystemVariableScope, v sql.SystemVarValue) error {
+			s, ok := v.Val.(string)
+			if !ok {
+				return sql.ErrInvalidSystemVariableValue.New("event_scheduler", v.Val)
+			}
+			return es.SetStatus(eventscheduler.SchedulerStatus(strings.ToUpper(s)))
+		}),
+	})
 }
 
 // executeEvent executes an event with this Engine. The event is executed against the |dbName| database, and by the

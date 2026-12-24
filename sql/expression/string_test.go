@@ -163,6 +163,14 @@ func TestColumnDefaultValueString(t *testing.T) {
 	parsed := statement.(*sqlparser.Select).SelectExprs[0].(*sqlparser.AliasedExpr).Expr
 	require.IsType(t, &sqlparser.NullVal{}, parsed)
 	require.Equal(t, "NULL", explicitNull.Expr.(sql.UnresolvedColumnDefault).ExprString)
+
+	// UnresolvedColumnDefault already stores the serialized form read from storage and must not be
+	// wrapped in another set of parentheses.
+	unresolvedLiteral := sql.NewUnresolvedColumnDefaultValue("'filled'")
+	require.Equal(t, "'filled'", unresolvedLiteral.String())
+
+	unresolvedExpr := sql.NewUnresolvedColumnDefaultValue("((lower(n)))")
+	require.Equal(t, "((lower(n)))", unresolvedExpr.String())
 }
 
 func TestCountDistinctString(t *testing.T) {
@@ -436,10 +444,11 @@ func TestLiteralStringRoundTrips(t *testing.T) {
 		literal  *expression.Literal
 		expected string
 	}{
+		{"string with quote and backslash", expression.NewLiteral(`it's a\b`, types.Text), `'it''s a\\b'`},
 		{"binary string", expression.NewLiteral("a\x00", types.MustCreateBinary(query.Type_VARBINARY, 2)), "0x6100"},
-		{"date", expression.NewLiteral(time.Date(2026, time.September, 4, 0, 0, 0, 0, time.UTC), types.Date), "'2026-09-04'"},
-		{"datetime", expression.NewLiteral(time.Date(2026, time.September, 4, 1, 2, 3, 456000000, time.UTC), types.DatetimeMaxPrecision), "'2026-09-04 01:02:03.456'"},
-		{"time", expression.NewLiteral(types.Timespan(45_296_123_456), types.TimeMaxPrecision), "'12:34:56.123456'"},
+		{"date", expression.NewLiteral(time.Date(2026, time.September, 4, 0, 0, 0, 0, time.UTC), types.Date), "DATE'2026-09-04'"},
+		{"datetime", expression.NewLiteral(time.Date(2026, time.September, 4, 1, 2, 3, 456000000, time.UTC), types.DatetimeMaxPrecision), "TIMESTAMP'2026-09-04 01:02:03.456000'"},
+		{"time", expression.NewLiteral(types.Timespan(45_296_123_456), types.TimeMaxPrecision), "TIME'12:34:56.123456'"},
 		{"json", expression.NewLiteral(types.MustJSON(`{"a": 1}`), types.JSON), `CAST('{"a": 1}' AS JSON)`},
 		{"geometry", expression.NewLiteral(types.Point{SRID: 4326, X: 1, Y: 2}, types.PointType{}), "ST_GeomFromWKB(0x0101000000000000000000F03F0000000000000040, 4326)"},
 	}
@@ -450,6 +459,14 @@ func TestLiteralStringRoundTrips(t *testing.T) {
 			assertLiteralRoundTrip(t, tt.literal)
 		})
 	}
+}
+
+func TestLiteralStringWithReplacedQuoting(t *testing.T) {
+	defer func(original func(string) string) { expression.QuoteStringLiteral = original }(expression.QuoteStringLiteral)
+	expression.QuoteStringLiteral = func(value string) string {
+		return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+	}
+	require.Equal(t, `'it''s a\b'`, expression.NewLiteral(`it's a\b`, types.Text).String())
 }
 
 func TestMaxString(t *testing.T) {
@@ -505,6 +522,39 @@ func TestNTileString(t *testing.T) {
 	require.Equal(t, strings.ToLower(expr.(sql.FunctionExpression).FunctionName()), parsed.Name.Lowered())
 	require.Len(t, parsed.Exprs, 1)
 	assertExpressionValue(t, requireFunctionArgument(t, parsed, 0), buckets)
+	require.NotNil(t, parsed.Over)
+	require.Empty(t, parsed.Over.PartitionBy)
+	require.Empty(t, parsed.Over.OrderBy)
+	require.Nil(t, parsed.Over.Frame)
+}
+
+func TestCumeDistString(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	expr := window.NewCumeDist(ctx)
+	expr = expr.(sql.WindowAdaptableExpression).WithWindow(ctx, sql.NewWindowDefinition(nil, nil, nil, "", ""))
+	require.Equal(t, "cume_dist() over ()", expr.String())
+	parsed := requireFunction(t, parseExpression(t, expr))
+	require.Equal(t, strings.ToLower(expr.(sql.FunctionExpression).FunctionName()), parsed.Name.Lowered())
+	require.Empty(t, parsed.Exprs)
+	require.NotNil(t, parsed.Over)
+	require.Empty(t, parsed.Over.PartitionBy)
+	require.Empty(t, parsed.Over.OrderBy)
+	require.Nil(t, parsed.Over.Frame)
+}
+
+func TestNthValueString(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	col := expression.NewUnresolvedColumn("a")
+	n := expression.NewLiteral(2, types.Int64)
+	expr, err := window.NewNthValue(ctx, col, n)
+	require.NoError(t, err)
+	expr = expr.(sql.WindowAdaptableExpression).WithWindow(ctx, sql.NewWindowDefinition(nil, nil, nil, "", ""))
+	require.Equal(t, "nth_value(a, 2) over ()", expr.String())
+	parsed := requireFunction(t, parseExpression(t, expr))
+	require.Equal(t, strings.ToLower(expr.(sql.FunctionExpression).FunctionName()), parsed.Name.Lowered())
+	require.Len(t, parsed.Exprs, 2)
+	assertExpressionValue(t, requireFunctionArgument(t, parsed, 0), col)
+	assertExpressionValue(t, requireFunctionArgument(t, parsed, 1), n)
 	require.NotNil(t, parsed.Over)
 	require.Empty(t, parsed.Over.PartitionBy)
 	require.Empty(t, parsed.Over.OrderBy)
@@ -881,7 +931,9 @@ func assertLiteralRoundTrip(t testing.TB, original sql.Expression) {
 	}
 	switch value := value.(type) {
 	case time.Time, types.Timespan:
-		actual := requireSQLValue(t, parsed, sqlparser.StrVal)
+		actual, ok := parsed.(*sqlparser.SQLVal)
+		require.Truef(t, ok, "expected SQLVal, found %T", parsed)
+		require.Contains(t, []sqlparser.ValType{sqlparser.StrVal, sqlparser.DateVal, sqlparser.TimeVal, sqlparser.TimestampVal}, actual.Type)
 		converted, _, err := typ.Convert(context.Background(), string(actual.Val))
 		require.NoError(t, err)
 		comparison, err := typ.Compare(context.Background(), value, converted)

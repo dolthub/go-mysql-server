@@ -25,6 +25,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/sqltypes"
@@ -124,6 +125,8 @@ func (t JsonType) Convert(c context.Context, v interface{}) (interface{}, sql.Co
 		return JSONDocument{Val: v}, sql.InRange, nil
 	case *apd.Decimal:
 		return JSONDocument{Val: v}, sql.InRange, nil
+	case time.Time, Timespan:
+		return nil, sql.InRange, sql.ErrInvalidJson{Message: "Invalid value."}
 	default:
 		return convertJSONValue(v)
 	}
@@ -197,9 +200,7 @@ func (t JsonType) ValueType() reflect.Type {
 
 // Zero implements Type interface.
 func (t JsonType) Zero() interface{} {
-	// MySQL throws an error for INSERT IGNORE, UPDATE IGNORE, etc. when bad json is encountered:
-	// ERROR 3140 (22032): Invalid JSON text: "Invalid value." at position 0 in value for column 'table.column'.
-	return nil
+	return JSONDocument{Val: nil}
 }
 
 // CollationCoercibility implements sql.CollationCoercible interface.

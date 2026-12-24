@@ -343,7 +343,7 @@ var InsertIgnoreScripts = []ScriptTest{
 			},
 			{
 				Query:       "INSERT INTO l VALUES (UNHEX('E9E9E9'))",
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				Query:                 "INSERT IGNORE INTO l VALUES (UNHEX('E9E9E9'))",
@@ -408,7 +408,7 @@ var InsertIgnoreScripts = []ScriptTest{
 			},
 			{
 				Query:       "INSERT INTO l VALUES (REPEAT('é', 256))",
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				Query:                 "INSERT IGNORE INTO l VALUES (REPEAT('é', 256))",
@@ -426,7 +426,7 @@ var InsertIgnoreScripts = []ScriptTest{
 			},
 			{
 				Query:       "INSERT INTO u16 VALUES (REPEAT('a', 128))",
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				Query:                 "INSERT IGNORE INTO u16 VALUES (REPEAT('a', 200))",
@@ -493,7 +493,7 @@ var InsertIgnoreScripts = []ScriptTest{
 			{
 				// abcd, bad byte
 				Query:       "INSERT INTO a VALUES (UNHEX('61626364FF'))",
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				// a, bad byte, bcd
@@ -529,7 +529,7 @@ var InsertIgnoreScripts = []ScriptTest{
 			{
 				// abcd, unpaired surrogate
 				Query:       "INSERT INTO u VALUES (UNHEX('006100620063D800'))",
-				ExpectedErr: types.ErrLengthBeyondLimit,
+				ExpectedErr: sql.ErrDataTooLongForColumn,
 			},
 			{
 				// a, unpaired surrogate, b
@@ -551,6 +551,54 @@ var InsertIgnoreScripts = []ScriptTest{
 			{
 				Query:    "SELECT HEX(b) FROM u ORDER BY 1",
 				Expected: []sql.Row{{"0061"}, {"00610062"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12847
+		Name:    "INSERT IGNORE and UPDATE IGNORE of NULL into JSON NOT NULL column",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, j JSON NOT NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                 "INSERT IGNORE INTO t VALUES (1, NULL)",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarningsCount: 1,
+				ExpectedWarning:       mysql.ERBadNullError,
+			},
+			{
+				Query:                 "INSERT IGNORE INTO t (id) VALUES (2)",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarningsCount: 1,
+				ExpectedWarning:       mysql.ERBadNullError,
+			},
+			{
+				Query:    `INSERT INTO t VALUES (3, '{"a": 1}')`,
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:                 "UPDATE IGNORE t SET j = NULL WHERE id = 3",
+				Expected:              []sql.Row{{NewUpdateResult(1, 1)}},
+				ExpectedWarningsCount: 1,
+				ExpectedWarning:       mysql.ERBadNullError,
+			},
+			{
+				Query: "SELECT id, j, j IS NULL, JSON_TYPE(j) FROM t ORDER BY id",
+				Expected: []sql.Row{
+					{1, types.MustJSON("null"), false, "NULL"},
+					{2, types.MustJSON("null"), false, "NULL"},
+					{3, types.MustJSON("null"), false, "NULL"},
+				},
+			},
+			{
+				Query:          "UPDATE IGNORE t SET j = 'invalid' WHERE id = 1",
+				ExpectedErrStr: `Invalid JSON text: "invalid"`,
+			},
+			{
+				Query:          "INSERT IGNORE INTO t VALUES (1, '{}') ON DUPLICATE KEY UPDATE j = 'invalid'",
+				ExpectedErrStr: `Invalid JSON text: "invalid"`,
 			},
 		},
 	},

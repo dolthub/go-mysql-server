@@ -356,13 +356,13 @@ var DeleteErrorTests = []ScriptTest{
 			},
 			{
 				// targets table function alias
-				Query:          "DELETE jt FROM mytable join tabletest on mytable.i=tabletest.i join JSON_TABLE('[{\"x\": 1},{\"x\": 2}]', '$[*]' COLUMNS (x INT PATH '$.x')) as jt on jt.x=mytable.i;",
-				ExpectedErrStr: "target table jt of the DELETE is not updatable",
+				Query:       "DELETE jt FROM mytable join tabletest on mytable.i=tabletest.i join JSON_TABLE('[{\"x\": 1},{\"x\": 2}]', '$[*]' COLUMNS (x INT PATH '$.x')) as jt on jt.x=mytable.i;",
+				ExpectedErr: sql.ErrNonUpdatableTable,
 			},
 			{
 				// targets valid table and table function alias
-				Query:          "DELETE mytable, jt FROM mytable join tabletest on mytable.i=tabletest.i join JSON_TABLE('[{\"x\": 1},{\"x\": 2}]', '$[*]' COLUMNS (x INT PATH '$.x')) as jt on jt.x=mytable.i;",
-				ExpectedErrStr: "target table jt of the DELETE is not updatable",
+				Query:       "DELETE mytable, jt FROM mytable join tabletest on mytable.i=tabletest.i join JSON_TABLE('[{\"x\": 1},{\"x\": 2}]', '$[*]' COLUMNS (x INT PATH '$.x')) as jt on jt.x=mytable.i;",
+				ExpectedErr: sql.ErrNonUpdatableTable,
 			},
 		},
 	},
@@ -456,6 +456,70 @@ var DeleteScriptTests = []ScriptTest{
 			},
 			{
 				Query:    "SELECT * FROM a where x = 0",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
+		Dialect:      "mysql",
+		SkipPrepared: true,
+		Name:         "delete from when current database is null",
+		SetUpScript: []string{
+			"create database test;",
+			"create table test.t (i int);",
+			"insert into test.t values (1), (2);",
+
+			// drop current database to set current database to null
+			"create database tmp;",
+			"use tmp;",
+			"drop database tmp;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "select database();",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "select * from test.t;",
+				Expected: []sql.Row{
+					{1},
+					{2},
+				},
+			},
+			{
+				Query: "delete from test.t;",
+				Expected: []sql.Row{
+					{types.NewOkResult(2)},
+				},
+			},
+		},
+	},
+	{
+		Name:    "DELETE join - alias reuses the name of another table",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE w (id INT PRIMARY KEY, v VARCHAR(20))",
+			"CREATE TABLE p (id INT PRIMARY KEY, secretish VARCHAR(20))",
+			"INSERT INTO w VALUES (1, 'w0'), (2, 'w1')",
+			"INSERT INTO p VALUES (1, 'p0'), (2, 'p1')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "DELETE w FROM w AS a JOIN p AS w ON a.id = w.id WHERE w.id = 1",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "DELETE W FROM w AS a JOIN p AS W ON a.id = W.id",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "SELECT * FROM w",
+				Expected: []sql.Row{{1, "w0"}, {2, "w1"}},
+			},
+			{
+				Query:    "SELECT * FROM p",
 				Expected: []sql.Row{},
 			},
 		},

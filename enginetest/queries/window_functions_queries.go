@@ -15,6 +15,8 @@
 package queries
 
 import (
+	"github.com/dolthub/vitess/go/sqltypes"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/aggregation"
@@ -25,6 +27,46 @@ import (
 // WindowFunctionsScriptTests tests window function queries such as rank, dense_rank, percent_rank,
 // first_value, last_value, lead, lag, and the bitwise aggregate functions.
 var WindowFunctionsScriptTests = []ScriptTest{
+	{
+		Name: "window SUM over a DECIMAL column is exact",
+		SetUpScript: []string{
+			"CREATE TABLE decimal_windows (id int primary key, d decimal(6,2))",
+			"INSERT INTO decimal_windows VALUES (1, 0.10), (2, 0.20), (3, NULL), (4, 0.30), (5, NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, SUM(d) OVER (ORDER BY id) FROM decimal_windows ORDER BY id",
+				Expected: []sql.Row{
+					{1, "0.10"},
+					{2, "0.30"},
+					{3, "0.30"},
+					{4, "0.60"},
+					{5, "0.60"},
+				},
+			},
+			{
+				Query: "SELECT id, SUM(d) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM decimal_windows ORDER BY id",
+				Expected: []sql.Row{
+					{1, "0.30"},
+					{2, "0.30"},
+					{3, "0.50"},
+					{4, "0.30"},
+					{5, "0.30"},
+				},
+			},
+			{
+				// Frames holding only NULLs, or no rows at all, still sum to NULL.
+				Query: "SELECT id, SUM(d) OVER (ORDER BY id ROWS BETWEEN 2 FOLLOWING AND 3 FOLLOWING) FROM decimal_windows ORDER BY id",
+				Expected: []sql.Row{
+					{1, "0.30"},
+					{2, "0.30"},
+					{3, nil},
+					{4, nil},
+					{5, nil},
+				},
+			},
+		},
+	},
 	{
 		Name: "nondeterministic window expressions are evaluated independently",
 		SetUpScript: []string{
@@ -57,19 +99,21 @@ var WindowFunctionsScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query: "SELECT g, SUM(CASE WHEN REGEXP_LIKE(s, 'a') THEN v ELSE 0 END) OVER (PARTITION BY g) AS total FROM regexp_windows ORDER BY g",
+				Query:           "SELECT g, SUM(CASE WHEN REGEXP_LIKE(s, 'a') THEN v ELSE 0 END) OVER (PARTITION BY g) AS total FROM regexp_windows ORDER BY g",
+				ExpectedColumns: sql.Schema{{Name: "g", Type: types.Int32}, {Name: "total", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{0, float64(10)},
-					{1, float64(50)},
-					{2, float64(0)},
+					{0, "10"},
+					{1, "50"},
+					{2, "0"},
 				},
 			},
 			{
-				Query: "SELECT g, SUM(REGEXP_INSTR(s, 'a')) OVER (PARTITION BY g) AS pos FROM regexp_windows ORDER BY g",
+				Query:           "SELECT g, SUM(REGEXP_INSTR(s, 'a')) OVER (PARTITION BY g) AS pos FROM regexp_windows ORDER BY g",
+				ExpectedColumns: sql.Schema{{Name: "g", Type: types.Int32}, {Name: "pos", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{0, float64(1)},
-					{1, float64(1)},
-					{2, float64(0)},
+					{0, "1"},
+					{1, "1"},
+					{2, "0"},
 				},
 			},
 			{
@@ -118,6 +162,35 @@ var WindowFunctionsScriptTests = []ScriptTest{
 			{
 				Query:    "SELECT g, ROW_NUMBER() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING g = 1 ORDER BY g",
 				Expected: []sql.Row{{1, int64(1)}},
+			},
+			{
+				Query:    "SELECT g, ROW_NUMBER() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING COUNT(*) = 2 ORDER BY g",
+				Expected: []sql.Row{{0, int64(1)}},
+			},
+			{
+				// https://github.com/dolthub/dolt/issues/12283
+				Query:       "SELECT COUNT(*), v, LAG(v) OVER (ORDER BY id) AS prev FROM grouped_window HAVING prev IS NULL",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, COUNT(*) AS n, LAG(g) OVER (ORDER BY g) AS prev FROM grouped_window GROUP BY g HAVING prev IS NOT NULL",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, ROW_NUMBER() OVER (ORDER BY g) + 1 AS r FROM grouped_window GROUP BY g HAVING r > 1",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, RANK() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING COUNT(*) > 1 AND r > 1",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, SUM(v) AS s, SUM(SUM(v)) OVER (ORDER BY g) AS running FROM grouped_window GROUP BY g HAVING running > 30",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
+			},
+			{
+				Query:       "SELECT g, ROW_NUMBER() OVER (ORDER BY g) AS r FROM grouped_window GROUP BY g HAVING (SELECT r) > 1",
+				ExpectedErr: sql.ErrWindowAliasInHaving,
 			},
 			{
 				Query:    "SELECT g, COUNT(*) AS n, ROW_NUMBER() OVER (PARTITION BY g ORDER BY g) AS r FROM grouped_window GROUP BY g ORDER BY g",
@@ -174,8 +247,9 @@ var WindowFunctionsScriptTests = []ScriptTest{
 				Expected: []sql.Row{{int64(3)}, {int64(3)}, {int64(3)}},
 			},
 			{
-				Query:    "SELECT SUM(1) OVER () FROM literal_windows",
-				Expected: []sql.Row{{float64(3)}, {float64(3)}, {float64(3)}},
+				Query:           "SELECT SUM(1) OVER () FROM literal_windows",
+				ExpectedColumns: sql.Schema{{Name: "SUM(1) OVER ()", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"3"}, {"3"}, {"3"}},
 			},
 			{
 				Query:    "SELECT COUNT(0) OVER (PARTITION BY 1 + 0) FROM literal_windows",
@@ -288,11 +362,12 @@ ORDER BY id;`,
 				},
 			},
 			{
-				Query: "SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS rn, (SELECT SUM(t2.c1) FROM window_correlated t2 WHERE t2.c0 = t.c0) AS s FROM window_correlated t ORDER BY id",
+				Query:           "SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS rn, (SELECT SUM(t2.c1) FROM window_correlated t2 WHERE t2.c0 = t.c0) AS s FROM window_correlated t ORDER BY id",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "rn", Type: types.Int64}, {Name: "s", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{1, int64(1), float64(300)},
-					{2, int64(2), float64(300)},
-					{3, int64(3), float64(300)},
+					{1, int64(1), "300"},
+					{2, int64(2), "300"},
+					{3, int64(3), "300"},
 				},
 			},
 		},
@@ -1125,13 +1200,18 @@ ORDER BY id;`,
 			"CREATE TABLE distinct_window_frames (id INT PRIMARY KEY, g INT, v INT NOT NULL)",
 			"INSERT INTO distinct_window_frames VALUES (1, 0, 10), (2, 0, 20)",
 		},
-		Query: `SELECT id,
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT id,
 			SUM(v) OVER (PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING),
 			SUM(v) OVER (PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
 			FROM distinct_window_frames ORDER BY id`,
-		Expected: []sql.Row{
-			{1, float64(30), float64(10)},
-			{2, float64(30), float64(30)},
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "SUM(v) OVER (PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "SUM(v) OVER (PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected: []sql.Row{
+					{1, "30", "10"},
+					{2, "30", "30"},
+				},
+			},
 		},
 	},
 	{
@@ -1143,7 +1223,9 @@ ORDER BY id;`,
 			"INSERT INTO window_correlated_order VALUES (1, 0, 10), (2, 0, 20)",
 			"INSERT INTO window_correlated_delta VALUES (0, 7)",
 		},
-		Query: `SELECT t.id,
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT t.id,
 			SUM(t.v) OVER (
 				PARTITION BY t.g
 				ORDER BY (SELECT d.delta FROM window_correlated_delta d WHERE d.g = t.g), t.id
@@ -1151,7 +1233,10 @@ ORDER BY id;`,
 			) AS wf
 			FROM window_correlated_order t
 			ORDER BY t.id`,
-		Expected: []sql.Row{{1, float64(10)}, {2, float64(30)}},
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "wf", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{1, "10"}, {2, "30"}},
+			},
+		},
 	},
 	{
 		// https://github.com/dolthub/dolt/issues/11392
@@ -1160,8 +1245,8 @@ ORDER BY id;`,
 		Dialect: "mysql",
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:          "SELECT COUNT(DISTINCT *) OVER () FROM (SELECT 1 AS v) t",
-				ExpectedErrStr: "You have an error in your SQL syntax (errno 1064) (sqlstate 42000)",
+				Query:       "SELECT COUNT(DISTINCT *) OVER () FROM (SELECT 1 AS v) t",
+				ExpectedErr: sql.ErrSyntaxError,
 			},
 			{
 				Query:          "SELECT COUNT(DISTINCT v) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM (SELECT 1 AS id, 1 AS v UNION ALL SELECT 2, 1 UNION ALL SELECT 3, 2) t",
@@ -1196,7 +1281,9 @@ ORDER BY id;`,
 			"CREATE TABLE t(id INT PRIMARY KEY, g INT, v INT NOT NULL)",
 			"INSERT INTO t VALUES (1, 0, 10), (2, 0, 20)",
 		},
-		Query: `SELECT id,
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT id,
 			SUM(v) OVER (
 				PARTITION BY g ORDER BY id
 				ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
@@ -1207,7 +1294,10 @@ ORDER BY id;`,
 			) AS running_v
 			FROM t
 			ORDER BY id`,
-		Expected: []sql.Row{{1, float64(30), float64(10)}, {2, float64(30), float64(30)}},
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "full_v", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "running_v", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{1, "30", "10"}, {2, "30", "30"}},
+			},
+		},
 	},
 	{
 		Name:    "LIKE escape characters in window expressions",
@@ -1290,22 +1380,25 @@ ORDER BY id;`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    "SELECT SUM(b) OVER (PARTITION BY a ORDER BY b) FROM t ORDER BY 1;",
-				Expected: []sql.Row{{float64(1)}, {float64(3)}, {float64(4)}, {float64(6)}, {float64(9)}, {float64(15)}},
+				Query:           "SELECT SUM(b) OVER (PARTITION BY a ORDER BY b) FROM t ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(b) OVER (PARTITION BY a ORDER BY b)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"1"}, {"3"}, {"4"}, {"6"}, {"9"}, {"15"}},
 			},
 			{
-				Query:    "SELECT SUM(b) OVER (ORDER BY b) FROM t ORDER BY 1;",
-				Expected: []sql.Row{{float64(1)}, {float64(3)}, {float64(6)}, {float64(10)}, {float64(15)}, {float64(21)}},
+				Query:           "SELECT SUM(b) OVER (ORDER BY b) FROM t ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(b) OVER (ORDER BY b)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"1"}, {"3"}, {"6"}, {"10"}, {"15"}, {"21"}},
 			},
 			{
-				Query: "SELECT SUM(b) OVER (PARTITION BY a ORDER BY b), SUM(b) OVER (ORDER BY b) FROM t ORDER BY 1;",
+				Query:           "SELECT SUM(b) OVER (PARTITION BY a ORDER BY b), SUM(b) OVER (ORDER BY b) FROM t ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(b) OVER (PARTITION BY a ORDER BY b)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "SUM(b) OVER (ORDER BY b)", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{float64(1), float64(1)},
-					{float64(3), float64(3)},
-					{float64(4), float64(10)},
-					{float64(6), float64(6)},
-					{float64(9), float64(15)},
-					{float64(15), float64(21)},
+					{"1", "1"},
+					{"3", "3"},
+					{"4", "10"},
+					{"6", "6"},
+					{"9", "15"},
+					{"15", "21"},
 				},
 			},
 		},
@@ -1626,38 +1719,42 @@ ORDER BY id;`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query: "SELECT grp, ord, SUM(SUM(val)) OVER (PARTITION BY grp ORDER BY ord ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_sum FROM grouped_window_values GROUP BY grp, ord ORDER BY grp, ord",
+				Query:           "SELECT grp, ord, SUM(SUM(val)) OVER (PARTITION BY grp ORDER BY ord ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_sum FROM grouped_window_values GROUP BY grp, ord ORDER BY grp, ord",
+				ExpectedColumns: sql.Schema{{Name: "grp", Type: types.Int32}, {Name: "ord", Type: types.Int32}, {Name: "running_sum", Type: types.MustCreateColumnDecimalType(54, 0)}},
 				Expected: []sql.Row{
-					{1, 1, float64(15)},
-					{1, 2, float64(22)},
-					{2, 1, float64(3)},
-					{2, 2, float64(7)},
+					{1, 1, "15"},
+					{1, 2, "22"},
+					{2, 1, "3"},
+					{2, 2, "7"},
 				},
 			},
 			{
-				Query: "SELECT grp, ord, SUM(SUM(val)) OVER (PARTITION BY grp ORDER BY ord ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_sum, ROW_NUMBER() OVER (PARTITION BY grp ORDER BY ord) AS row_num FROM grouped_window_values GROUP BY grp, ord ORDER BY grp, ord",
+				Query:           "SELECT grp, ord, SUM(SUM(val)) OVER (PARTITION BY grp ORDER BY ord ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_sum, ROW_NUMBER() OVER (PARTITION BY grp ORDER BY ord) AS row_num FROM grouped_window_values GROUP BY grp, ord ORDER BY grp, ord",
+				ExpectedColumns: sql.Schema{{Name: "grp", Type: types.Int32}, {Name: "ord", Type: types.Int32}, {Name: "running_sum", Type: types.MustCreateColumnDecimalType(54, 0)}, {Name: "row_num", Type: types.Int64}},
 				Expected: []sql.Row{
-					{1, 1, float64(15), int64(1)},
-					{1, 2, float64(22), int64(2)},
-					{2, 1, float64(3), int64(1)},
-					{2, 2, float64(7), int64(2)},
+					{1, 1, "15", int64(1)},
+					{1, 2, "22", int64(2)},
+					{2, 1, "3", int64(1)},
+					{2, 2, "7", int64(2)},
 				},
 			},
 			{
-				Query: "SELECT grp, ord, ROW_NUMBER() OVER (PARTITION BY grp ORDER BY ord) AS row_num, SUM(SUM(val)) OVER (PARTITION BY grp ORDER BY ord ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_sum FROM grouped_window_values GROUP BY grp, ord ORDER BY grp, ord",
+				Query:           "SELECT grp, ord, ROW_NUMBER() OVER (PARTITION BY grp ORDER BY ord) AS row_num, SUM(SUM(val)) OVER (PARTITION BY grp ORDER BY ord ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_sum FROM grouped_window_values GROUP BY grp, ord ORDER BY grp, ord",
+				ExpectedColumns: sql.Schema{{Name: "grp", Type: types.Int32}, {Name: "ord", Type: types.Int32}, {Name: "row_num", Type: types.Int64}, {Name: "running_sum", Type: types.MustCreateColumnDecimalType(54, 0)}},
 				Expected: []sql.Row{
-					{1, 1, int64(1), float64(15)},
-					{1, 2, int64(2), float64(22)},
-					{2, 1, int64(1), float64(3)},
-					{2, 2, int64(2), float64(7)},
+					{1, 1, int64(1), "15"},
+					{1, 2, int64(2), "22"},
+					{2, 1, int64(1), "3"},
+					{2, 2, int64(2), "7"},
 				},
 			},
 			{
-				Query: "SELECT grp, ord, SUM(SUM(val)) OVER (PARTITION BY grp ORDER BY ord ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_sum FROM grouped_window_values GROUP BY grp, ord HAVING SUM(val) <> 3 ORDER BY grp, ord",
+				Query:           "SELECT grp, ord, SUM(SUM(val)) OVER (PARTITION BY grp ORDER BY ord ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_sum FROM grouped_window_values GROUP BY grp, ord HAVING SUM(val) <> 3 ORDER BY grp, ord",
+				ExpectedColumns: sql.Schema{{Name: "grp", Type: types.Int32}, {Name: "ord", Type: types.Int32}, {Name: "running_sum", Type: types.MustCreateColumnDecimalType(54, 0)}},
 				Expected: []sql.Row{
-					{1, 1, float64(15)},
-					{1, 2, float64(22)},
-					{2, 2, float64(4)},
+					{1, 1, "15"},
+					{1, 2, "22"},
+					{2, 2, "4"},
 				},
 			},
 		},
@@ -1701,37 +1798,43 @@ ORDER BY id;`,
 				Query: `SELECT id, SUM(v) OVER (
 					ORDER BY id ROWS BETWEEN CURRENT ROW AND CURRENT ROW
 				) FROM window_sum_intervals ORDER BY id`,
-				Expected: []sql.Row{{1, nil}, {2, nil}, {3, float64(5)}, {4, nil}, {5, nil}},
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "SUM(v) OVER (\n\t\t\t\t\tORDER BY id ROWS BETWEEN CURRENT ROW AND CURRENT ROW\n\t\t\t\t)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{1, nil}, {2, nil}, {3, "5"}, {4, nil}, {5, nil}},
 			},
 			{
 				Query: `SELECT id, SUM(v) OVER (
 					ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW
 				) FROM window_sum_intervals ORDER BY id`,
-				Expected: []sql.Row{{1, nil}, {2, nil}, {3, float64(5)}, {4, float64(5)}, {5, nil}},
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "SUM(v) OVER (\n\t\t\t\t\tORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW\n\t\t\t\t)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{1, nil}, {2, nil}, {3, "5"}, {4, "5"}, {5, nil}},
 			},
 			{
 				Query: `SELECT id, SUM(v) OVER (
 					ORDER BY id ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING
 				) FROM window_sum_intervals ORDER BY id`,
-				Expected: []sql.Row{{1, nil}, {2, float64(5)}, {3, float64(5)}, {4, nil}, {5, nil}},
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "SUM(v) OVER (\n\t\t\t\t\tORDER BY id ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING\n\t\t\t\t)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{1, nil}, {2, "5"}, {3, "5"}, {4, nil}, {5, nil}},
 			},
 			{
 				Query: `SELECT id, SUM(v) OVER (
 					ORDER BY id ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING
 				) FROM window_sum_intervals ORDER BY id`,
-				Expected: []sql.Row{{1, float64(5)}, {2, float64(5)}, {3, nil}, {4, nil}, {5, nil}},
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "SUM(v) OVER (\n\t\t\t\t\tORDER BY id ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING\n\t\t\t\t)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{1, "5"}, {2, "5"}, {3, nil}, {4, nil}, {5, nil}},
 			},
 			{
 				Query: `SELECT id, SUM(v) OVER (
 					ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
 				) FROM window_sum_intervals ORDER BY id`,
-				Expected: []sql.Row{{1, float64(5)}, {2, float64(5)}, {3, float64(5)}, {4, float64(5)}, {5, float64(5)}},
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "SUM(v) OVER (\n\t\t\t\t\tORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING\n\t\t\t\t)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{1, "5"}, {2, "5"}, {3, "5"}, {4, "5"}, {5, "5"}},
 			},
 			{
 				Query: `SELECT id, SUM(v) OVER (
 					PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
 				) FROM window_sum_intervals ORDER BY id`,
-				Expected: []sql.Row{{1, nil}, {2, nil}, {3, float64(5)}, {4, float64(5)}, {5, nil}},
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "SUM(v) OVER (\n\t\t\t\t\tPARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n\t\t\t\t)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{1, nil}, {2, nil}, {3, "5"}, {4, "5"}, {5, nil}},
 			},
 		},
 	},
@@ -1751,10 +1854,11 @@ ORDER BY id;`,
 					FROM nullable_window_intervals
 					WINDOW w AS (ORDER BY id ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
 					ORDER BY id`,
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "AVG(v) OVER w", Type: types.MustCreateColumnDecimalType(14, 4)}, {Name: "MIN(v) OVER w", Type: types.Int32}, {Name: "MAX(v) OVER w", Type: types.Int32}, {Name: "STDDEV_POP(v) OVER w", Type: types.Float64}, {Name: "STDDEV_SAMP(v) OVER w", Type: types.Float64}, {Name: "VAR_POP(v) OVER w", Type: types.Float64}, {Name: "VAR_SAMP(v) OVER w", Type: types.Float64}, {Name: "COUNT(v) OVER w", Type: types.Int64}},
 				Expected: []sql.Row{
 					{1, nil, nil, nil, nil, nil, nil, nil, int64(0)},
 					{2, nil, nil, nil, nil, nil, nil, nil, int64(0)},
-					{3, float64(5), 5, 5, float64(0), nil, float64(0), nil, int64(1)},
+					{3, "5.0000", 5, 5, float64(0), nil, float64(0), nil, int64(1)},
 					{4, nil, nil, nil, nil, nil, nil, nil, int64(0)},
 					{5, nil, nil, nil, nil, nil, nil, nil, int64(0)},
 				},
@@ -1767,11 +1871,12 @@ ORDER BY id;`,
 					FROM nullable_window_intervals
 					WINDOW w AS (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
 					ORDER BY id`,
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "AVG(v) OVER w", Type: types.MustCreateColumnDecimalType(14, 4)}, {Name: "MIN(v) OVER w", Type: types.Int32}, {Name: "MAX(v) OVER w", Type: types.Int32}, {Name: "STDDEV_POP(v) OVER w", Type: types.Float64}, {Name: "STDDEV_SAMP(v) OVER w", Type: types.Float64}, {Name: "VAR_POP(v) OVER w", Type: types.Float64}, {Name: "VAR_SAMP(v) OVER w", Type: types.Float64}, {Name: "COUNT(v) OVER w", Type: types.Int64}},
 				Expected: []sql.Row{
 					{1, nil, nil, nil, nil, nil, nil, nil, int64(0)},
 					{2, nil, nil, nil, nil, nil, nil, nil, int64(0)},
-					{3, float64(5), 5, 5, float64(0), nil, float64(0), nil, int64(1)},
-					{4, float64(5), 5, 5, float64(0), nil, float64(0), nil, int64(1)},
+					{3, "5.0000", 5, 5, float64(0), nil, float64(0), nil, int64(1)},
+					{4, "5.0000", 5, 5, float64(0), nil, float64(0), nil, int64(1)},
 					{5, nil, nil, nil, nil, nil, nil, nil, int64(0)},
 				},
 			},
@@ -1783,10 +1888,11 @@ ORDER BY id;`,
 					FROM nullable_window_intervals
 					WINDOW w AS (ORDER BY id ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING)
 					ORDER BY id`,
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "AVG(v) OVER w", Type: types.MustCreateColumnDecimalType(14, 4)}, {Name: "MIN(v) OVER w", Type: types.Int32}, {Name: "MAX(v) OVER w", Type: types.Int32}, {Name: "STDDEV_POP(v) OVER w", Type: types.Float64}, {Name: "STDDEV_SAMP(v) OVER w", Type: types.Float64}, {Name: "VAR_POP(v) OVER w", Type: types.Float64}, {Name: "VAR_SAMP(v) OVER w", Type: types.Float64}, {Name: "COUNT(v) OVER w", Type: types.Int64}},
 				Expected: []sql.Row{
 					{1, nil, nil, nil, nil, nil, nil, nil, int64(0)},
-					{2, float64(5), 5, 5, float64(0), nil, float64(0), nil, int64(1)},
-					{3, float64(5), 5, 5, float64(0), nil, float64(0), nil, int64(1)},
+					{2, "5.0000", 5, 5, float64(0), nil, float64(0), nil, int64(1)},
+					{3, "5.0000", 5, 5, float64(0), nil, float64(0), nil, int64(1)},
 					{4, nil, nil, nil, nil, nil, nil, nil, int64(0)},
 					{5, nil, nil, nil, nil, nil, nil, nil, int64(0)},
 				},
@@ -1804,19 +1910,21 @@ ORDER BY id;`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query: "SELECT id, SUM(id)  OVER (ORDER BY name) FROM t ORDER BY id;",
+				Query:           "SELECT id, SUM(id)  OVER (ORDER BY name) FROM t ORDER BY id;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int64}, {Name: "SUM(id)  OVER (ORDER BY name)", Type: types.MustCreateColumnDecimalType(41, 0)}},
 				Expected: []sql.Row{
-					{1, 6.0},
-					{2, 6.0},
-					{3, 6.0},
+					{1, "6"},
+					{2, "6"},
+					{3, "6"},
 				},
 			},
 			{
-				Query: "SELECT id, AVG(id)  OVER (ORDER BY name) FROM t ORDER BY id;",
+				Query:           "SELECT id, AVG(id)  OVER (ORDER BY name) FROM t ORDER BY id;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int64}, {Name: "AVG(id)  OVER (ORDER BY name)", Type: types.MustCreateColumnDecimalType(23, 4)}},
 				Expected: []sql.Row{
-					{1, 2.0},
-					{2, 2.0},
-					{3, 2.0},
+					{1, "2.0000"},
+					{2, "2.0000"},
+					{3, "2.0000"},
 				},
 			},
 			{
@@ -2152,24 +2260,27 @@ FROM (
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query: "SELECT t.id, SUM(t.`a.b`) OVER () AS s1, SUM(`t.a`.b) OVER () AS s2 FROM t JOIN u AS `t.a` ON t.id = `t.a`.id ORDER BY t.id;",
+				Query:           "SELECT t.id, SUM(t.`a.b`) OVER () AS s1, SUM(`t.a`.b) OVER () AS s2 FROM t JOIN u AS `t.a` ON t.id = `t.a`.id ORDER BY t.id;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "s1", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "s2", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{1, float64(20), float64(300)},
-					{2, float64(20), float64(300)},
+					{1, "20", "300"},
+					{2, "20", "300"},
 				},
 			},
 			{
-				Query: "SELECT t.id, SUM(t.id) OVER (PARTITION BY t.`a.b`) AS s1, SUM(t.id) OVER (PARTITION BY `t.a`.b) AS s2 FROM t JOIN u AS `t.a` ON t.id = `t.a`.id ORDER BY t.id;",
+				Query:           "SELECT t.id, SUM(t.id) OVER (PARTITION BY t.`a.b`) AS s1, SUM(t.id) OVER (PARTITION BY `t.a`.b) AS s2 FROM t JOIN u AS `t.a` ON t.id = `t.a`.id ORDER BY t.id;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "s1", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "s2", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{1, float64(3), float64(1)},
-					{2, float64(3), float64(2)},
+					{1, "3", "1"},
+					{2, "3", "2"},
 				},
 			},
 			{
-				Query: "SELECT t.id, SUM(t.id) OVER (ORDER BY t.`a.b`) AS s1, SUM(t.id) OVER (ORDER BY `t.a`.b) AS s2 FROM t JOIN u AS `t.a` ON t.id = `t.a`.id ORDER BY t.id;",
+				Query:           "SELECT t.id, SUM(t.id) OVER (ORDER BY t.`a.b`) AS s1, SUM(t.id) OVER (ORDER BY `t.a`.b) AS s2 FROM t JOIN u AS `t.a` ON t.id = `t.a`.id ORDER BY t.id;",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "s1", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "s2", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{1, float64(3), float64(1)},
-					{2, float64(3), float64(3)},
+					{1, "3", "1"},
+					{2, "3", "3"},
 				},
 			},
 		},
@@ -2209,18 +2320,20 @@ ORDER BY id;`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query: "SELECT id, c, COUNT(*) OVER (PARTITION BY c) AS pc, SUM(v) OVER (PARTITION BY c) AS sv FROM t ORDER BY id",
+				Query:           "SELECT id, c, COUNT(*) OVER (PARTITION BY c) AS pc, SUM(v) OVER (PARTITION BY c) AS sv FROM t ORDER BY id",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "c", Type: types.MustCreateStringWithDefaults(sqltypes.Char, 3)}, {Name: "pc", Type: types.Int64}, {Name: "sv", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{int32(1), "a", int64(2), float64(30)},
-					{int32(2), "a", int64(2), float64(30)},
-					{int32(3), "b", int64(1), float64(30)},
+					{int32(1), "a", int64(2), "30"},
+					{int32(2), "a", int64(2), "30"},
+					{int32(3), "b", int64(1), "30"},
 				},
 			},
 			{
-				Query: "SELECT c, COUNT(*), SUM(v) FROM t GROUP BY c ORDER BY c",
+				Query:           "SELECT c, COUNT(*), SUM(v) FROM t GROUP BY c ORDER BY c",
+				ExpectedColumns: sql.Schema{{Name: "c", Type: types.MustCreateStringWithDefaults(sqltypes.Char, 3)}, {Name: "COUNT(*)", Type: types.Int64}, {Name: "SUM(v)", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{"a", int64(2), float64(30)},
-					{"b", int64(1), float64(30)},
+					{"a", int64(2), "30"},
+					{"b", int64(1), "30"},
 				},
 			},
 			{
@@ -2258,9 +2371,10 @@ ORDER BY SUM(v) OVER (
            PARTITION BY g ORDER BY id ASC
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
          ), id;`,
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "g", Type: types.Int32}, {Name: "wf", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{2, int64(0), float64(8)},
-					{1, int64(0), float64(10)},
+					{2, int64(0), "8"},
+					{1, int64(0), "10"},
 				},
 			},
 			{
@@ -2377,6 +2491,762 @@ WHERE total <> fourcount + twosum;`,
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/11504
+		Name: "ORDER BY ordinal with DISTINCT over window functions",
+		SetUpScript: []string{
+			"CREATE TABLE w (id INT PRIMARY KEY, g INT NOT NULL, k INT NOT NULL);",
+			"INSERT INTO w VALUES (1, 0, 0), (2, 0, 1), (3, 0, 2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT DISTINCT g, DENSE_RANK() OVER (PARTITION BY g ORDER BY k DESC) FROM w ORDER BY g, 2 DESC;",
+				Expected: []sql.Row{{0, uint64(3)}, {0, uint64(2)}, {0, uint64(1)}},
+			},
+			{
+				Query:    "SELECT DISTINCT g, RANK() OVER (PARTITION BY g ORDER BY k ASC) AS r FROM w ORDER BY g, 2;",
+				Expected: []sql.Row{{0, uint64(1)}, {0, uint64(2)}, {0, uint64(3)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12684
+		Name:    "star arguments in window functions",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (i int primary key);",
+			"insert into t values (1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "SELECT MAX(*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT ROW_NUMBER(*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       "SELECT COUNT(t.*) OVER () FROM t",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:    "SELECT COUNT(*) OVER () FROM t",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
+		Name: "cume_dist window function",
+		SetUpScript: []string{
+			"CREATE TABLE t1 (a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)",
+			"INSERT INTO t1 VALUES (0,0,0), (1,1,1), (2,2,0), (3,0,0), (4,1,0), (5,3,0)",
+			"CREATE TABLE t_one (a INTEGER PRIMARY KEY)",
+			"INSERT INTO t_one VALUES (1)",
+			"CREATE TABLE t_empty (a INTEGER PRIMARY KEY)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6)},
+					{1, float64(4) / float64(6)},
+					{2, float64(5) / float64(6)},
+					{3, float64(2) / float64(6)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1)},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b DESC) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(1)},
+					{1, float64(4) / float64(6)},
+					{2, float64(2) / float64(6)},
+					{3, float64(1)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1) / float64(6)},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (PARTITION BY c ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0.4},
+					{1, 1.0},
+					{2, 0.8},
+					{3, 0.4},
+					{4, 0.6},
+					{5, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (PARTITION BY b ORDER BY c) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 1.0},
+					{2, 1.0},
+					{3, 1.0},
+					{4, 0.5},
+					{5, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (PARTITION BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 1.0},
+					{2, 1.0},
+					{3, 1.0},
+					{4, 1.0},
+					{5, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER () FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1.0},
+					{1, 1.0},
+					{2, 1.0},
+					{3, 1.0},
+					{4, 1.0},
+					{5, 1.0},
+				},
+			},
+			{
+				// Explicit frames are ignored for CUME_DIST().
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6)},
+					{1, float64(4) / float64(6)},
+					{2, float64(5) / float64(6)},
+					{3, float64(2) / float64(6)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1)},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b ROWS BETWEEN CURRENT ROW AND CURRENT ROW) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6)},
+					{1, float64(4) / float64(6)},
+					{2, float64(5) / float64(6)},
+					{3, float64(2) / float64(6)},
+					{4, float64(4) / float64(6)},
+					{5, float64(1)},
+				},
+			},
+			{
+				Query:    `SELECT a, cume_dist() OVER (ORDER BY a) FROM t_one`,
+				Expected: []sql.Row{{1, 1.0}},
+			},
+			{
+				Query:    `SELECT a, cume_dist() OVER () FROM t_one`,
+				Expected: []sql.Row{{1, 1.0}},
+			},
+			{
+				Query:    `SELECT a, cume_dist() OVER (ORDER BY a) FROM t_empty`,
+				Expected: []sql.Row{},
+			},
+			{
+				Query: `SELECT a, b, cume_dist() OVER w FROM t1 WINDOW w AS (ORDER BY b) ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0, float64(2) / float64(6)},
+					{1, 1, float64(4) / float64(6)},
+					{2, 2, float64(5) / float64(6)},
+					{3, 0, float64(2) / float64(6)},
+					{4, 1, float64(4) / float64(6)},
+					{5, 3, float64(1)},
+				},
+			},
+			{
+				Query: `SELECT a, b, cume_dist() OVER (w ORDER BY b) FROM t1 WINDOW w AS (PARTITION BY c) ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0, 0.4},
+					{1, 1, 1.0},
+					{2, 2, 0.8},
+					{3, 0, 0.4},
+					{4, 1, 0.6},
+					{5, 3, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, cume_dist() OVER (ORDER BY b), percent_rank() OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, float64(2) / float64(6), 0.0},
+					{1, float64(4) / float64(6), 0.4},
+					{2, float64(5) / float64(6), 0.8},
+					{3, float64(2) / float64(6), 0.0},
+					{4, float64(4) / float64(6), 0.4},
+					{5, float64(1), 1.0},
+				},
+			},
+			{
+				Query:       `SELECT cume_dist(1) OVER () FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       `SELECT cume_dist() FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+			{
+				Query:       `SELECT cume_dist(DISTINCT a) OVER () FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+		},
+	},
+	{
+		Name:    "cume_dist window function (mysql)",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t1 (a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)",
+			"INSERT INTO t1 VALUES (0,0,0), (1,1,1), (2,2,0), (3,0,0), (4,1,0), (5,3,0)",
+			"CREATE TABLE t_null (a INTEGER PRIMARY KEY, b INTEGER)",
+			"INSERT INTO t_null VALUES (1, NULL), (2, NULL), (3, 1), (4, 2), (5, 2)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT a, b, cume_dist() OVER (ORDER BY b) FROM t_null ORDER BY a`,
+				Expected: []sql.Row{
+					{1, nil, 0.4},
+					{2, nil, 0.4},
+					{3, 1, 0.6},
+					{4, 2, 1.0},
+					{5, 2, 1.0},
+				},
+			},
+			{
+				Query: `SELECT a, b, cume_dist() OVER (ORDER BY b DESC) FROM t_null ORDER BY a`,
+				Expected: []sql.Row{
+					{1, nil, 1.0},
+					{2, nil, 1.0},
+					{3, 1, 0.6},
+					{4, 2, 0.4},
+					{5, 2, 0.4},
+				},
+			},
+			{
+				Query: `SELECT a, ROUND(cume_dist() OVER (ORDER BY b), 4) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0.3333},
+					{1, 0.6667},
+					{2, 0.8333},
+					{3, 0.3333},
+					{4, 0.6667},
+					{5, 1.0},
+				},
+			},
+		},
+	},
+	{
+		Name:    "cume_dist CTAS type and nullability",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE cd_in (a INT PRIMARY KEY, b INT)",
+			"INSERT INTO cd_in VALUES (0, 0), (1, 1)",
+			"CREATE TABLE cd_out AS SELECT a, cume_dist() OVER (ORDER BY b) AS cd FROM cd_in",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT a, cd FROM cd_out ORDER BY a",
+				Expected: []sql.Row{{0, 0.5}, {1, 1.0}},
+			},
+			{
+				Query: "SHOW COLUMNS FROM cd_out WHERE Field = 'cd'",
+				Expected: []sql.Row{
+					{"cd", "double", "NO", "", nil, ""},
+				},
+			},
+		},
+	},
+	{
+		Name: "nth_value window function",
+		SetUpScript: []string{
+			"CREATE TABLE t1 (a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)",
+			"INSERT INTO t1 VALUES (0,0,0), (1,1,1), (2,2,0), (3,0,0), (4,1,0), (5,3,0)",
+			"CREATE TABLE t_null (a INTEGER PRIMARY KEY, b INTEGER)",
+			"INSERT INTO t_null VALUES (1, NULL), (2, NULL), (3, 1), (4, 2), (5, 2)",
+			"CREATE TABLE t_empty (a INTEGER PRIMARY KEY)",
+			"CREATE TABLE t_str (id INTEGER PRIMARY KEY, s VARCHAR(20))",
+			"INSERT INTO t_str VALUES (1, 'alpha'), (2, 'beta'), (3, 'gamma')",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 1) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0},
+					{1, 0},
+					{2, 0},
+					{3, 0},
+					{4, 0},
+					{5, 0},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a DESC) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 4},
+					{1, 4},
+					{2, 4},
+					{3, 4},
+					{4, 4},
+					{5, nil},
+				},
+			},
+			{
+				// Default frame with ORDER BY extends through all peers of the current row.
+				Query: `SELECT a, nth_value(b, 2) OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0},
+					{1, 0},
+					{2, 0},
+					{3, 0},
+					{4, 0},
+					{5, 0},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(b, 3) OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, nil},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 3},
+					{1, 3},
+					{2, 3},
+					{3, 3},
+					{4, 3},
+					{5, 3},
+				},
+			},
+			{
+				// Without ORDER BY the default frame is the entire partition.
+				Query: `SELECT a, nth_value(a, 2) OVER () FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (PARTITION BY b) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 3},
+					{1, 4},
+					{2, nil},
+					{3, 3},
+					{4, 4},
+					{5, nil},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (PARTITION BY c ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, 2},
+					{3, 2},
+					{4, 2},
+					{5, 2},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1},
+					{1, 1},
+					{2, 2},
+					{3, 3},
+					{4, 4},
+					{5, 5},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 2},
+					{1, 3},
+					{2, 4},
+					{3, 5},
+					{4, nil},
+					{5, nil},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, 1},
+					{3, 2},
+					{4, 3},
+					{5, 4},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (ORDER BY a RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 1},
+					{1, 1},
+					{2, 2},
+					{3, 3},
+					{4, 4},
+					{5, 5},
+				},
+			},
+			{
+				Query: `SELECT a, b,
+					nth_value(b, 1) OVER (ORDER BY b RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING),
+					nth_value(b, 3) OVER (ORDER BY b RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING),
+					nth_value(b, 5) OVER (ORDER BY b RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING)
+				FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0, 0, 1, nil},
+					{1, 1, 0, 1, 2},
+					{2, 2, 1, 2, nil},
+					{3, 0, 0, 1, nil},
+					{4, 1, 0, 1, 2},
+					{5, 3, 2, nil, nil},
+				},
+			},
+			{
+				// Multiple sibling NTH_VALUE calls with different N on the same window must not collide.
+				Query: `SELECT a, nth_value(a, 1) OVER (ORDER BY a), nth_value(a, 2) OVER (ORDER BY a), nth_value(a, 3) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0, nil, nil},
+					{1, 0, 1, nil},
+					{2, 0, 1, 2},
+					{3, 0, 1, 2},
+					{4, 0, 1, 2},
+					{5, 0, 1, 2},
+				},
+			},
+			{
+				Query: `SELECT a, b, nth_value(b, 1) OVER (ORDER BY a), nth_value(b, 2) OVER (ORDER BY a), nth_value(b, 3) OVER (ORDER BY a) FROM t_null ORDER BY a`,
+				Expected: []sql.Row{
+					{1, nil, nil, nil, nil},
+					{2, nil, nil, nil, nil},
+					{3, 1, nil, nil, 1},
+					{4, 2, nil, nil, 1},
+					{5, 2, nil, nil, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a + 10, 2) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 11},
+					{2, 11},
+					{3, 11},
+					{4, 11},
+					{5, 11},
+				},
+			},
+			{
+				Query: `SELECT id, nth_value(s, 2) OVER (ORDER BY id) FROM t_str ORDER BY id`,
+				Expected: []sql.Row{
+					{1, nil},
+					{2, "beta"},
+					{3, "beta"},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER w FROM t1 WINDOW w AS (ORDER BY a) ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 2) OVER (w ORDER BY a) FROM t1 WINDOW w AS (PARTITION BY c) ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, 2},
+					{3, 2},
+					{4, 2},
+					{5, 2},
+				},
+			},
+			{
+				Query:    `SELECT a, nth_value(a, 1) OVER (ORDER BY a) FROM t_empty`,
+				Expected: []sql.Row{},
+			},
+			{
+				Query: `SELECT a, nth_value(a, +2) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, (2)) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, (1 + 1)) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 1) FROM t1`,
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+		},
+	},
+	{
+		Name:    "nth_value window function (mysql)",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t1 (a INTEGER PRIMARY KEY, b INTEGER, c INTEGER)",
+			"INSERT INTO t1 VALUES (0,0,0), (1,1,1), (2,2,0), (3,0,0), (4,1,0), (5,3,0)",
+			"CREATE TABLE t_empty (a INTEGER PRIMARY KEY)",
+			"SET @n_pos = 2",
+			"SET @n_zero = 0",
+			"SET @n_neg = -1",
+			"SET @n_null = NULL",
+			"SET @n_str = '2'",
+			"SET @n_dec = 2.5",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT a, nth_value(a, TRUE) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, 0},
+					{1, 0},
+					{2, 0},
+					{3, 0},
+					{4, 0},
+					{5, 0},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, CAST(2 AS UNSIGNED)) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, CAST(2 AS SIGNED)) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, @n_pos) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, (SELECT 2)) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, 1},
+					{2, 1},
+					{3, 1},
+					{4, 1},
+					{5, 1},
+				},
+			},
+			{
+				Query: `SELECT a, nth_value(a, 9223372036854775807) OVER (ORDER BY a) FROM t1 ORDER BY a`,
+				Expected: []sql.Row{
+					{0, nil},
+					{1, nil},
+					{2, nil},
+					{3, nil},
+					{4, nil},
+					{5, nil},
+				},
+			},
+			{
+				Query:       `SELECT a, nth_value(a, (SELECT a)) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 0) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 0) OVER (ORDER BY a) FROM t_empty`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, -1) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, NULL) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 1.5) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 1.0) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 1e0) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, '2') OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 'abc') OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, FALSE) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, a) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 9223372036854775808) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 18446744073709551615) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 9999999999999999999999) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, RAND()) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, @n_zero) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, @n_neg) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, @n_null) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, @n_str) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, @n_dec) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrWrongArguments,
+			},
+			{
+				Query:       `SELECT a, nth_value(a) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrInvalidArgumentNumber,
+			},
+			{
+				Query:       `SELECT a, nth_value(a, 1, 2) OVER (ORDER BY a) FROM t1`,
+				ExpectedErr: sql.ErrInvalidArgumentNumber,
+			},
+		},
+	},
+	{
+		Name:    "nth_value CTAS nullability",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE nv_in (id INT PRIMARY KEY, v INT NOT NULL, s VARCHAR(20) NOT NULL)",
+			"INSERT INTO nv_in VALUES (1, 10, 'abc'), (2, 20, 'def')",
+			"CREATE TABLE nv_out AS SELECT id, nth_value(v, 2) OVER (ORDER BY id) AS nv_int, nth_value(s, 2) OVER (ORDER BY id) AS nv_str FROM nv_in",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, nv_int, nv_str FROM nv_out ORDER BY id",
+				Expected: []sql.Row{
+					{1, nil, nil},
+					{2, 20, "def"},
+				},
+			},
+			{
+				Query: "SHOW COLUMNS FROM nv_out WHERE Field IN ('nv_int', 'nv_str')",
+				Expected: []sql.Row{
+					{"nv_int", "int", "YES", "", nil, ""},
+					{"nv_str", "varchar(20)", "YES", "", nil, ""},
+				},
+			},
+		},
+	},
 }
 
 // WindowRowFramesScriptTests tests window functions using ROWS frame specifications.
@@ -2389,52 +3259,64 @@ var WindowRowFramesScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows unbounded preceding) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(3)}, {float64(3)}, {float64(4)}, {float64(7)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows unbounded preceding) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows unbounded preceding)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"3"}, {"3"}, {"4"}, {"7"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows current row) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(2)}, {float64(0)}, {float64(1)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows current row) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows current row)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"2"}, {"0"}, {"1"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows 2 preceding) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(3)}, {float64(3)}, {float64(3)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows 2 preceding) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows 2 preceding)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"3"}, {"3"}, {"3"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows between current row and 1 following) FROM a order by x`,
-				Expected: []sql.Row{{float64(1)}, {float64(3)}, {float64(2)}, {float64(1)}, {float64(4)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows between current row and 1 following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows between current row and 1 following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"1"}, {"3"}, {"2"}, {"1"}, {"4"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows between 1 preceding and current row) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(3)}, {float64(2)}, {float64(1)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows between 1 preceding and current row) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows between 1 preceding and current row)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"3"}, {"2"}, {"1"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows between current row and 2 following) FROM a order by x`,
-				Expected: []sql.Row{{float64(3)}, {float64(3)}, {float64(3)}, {float64(4)}, {float64(4)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows between current row and 2 following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows between current row and 2 following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"3"}, {"3"}, {"3"}, {"4"}, {"4"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows between current row and current row) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(2)}, {float64(0)}, {float64(1)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows between current row and current row) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows between current row and current row)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"2"}, {"0"}, {"1"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows between current row and unbounded following) FROM a order by x`,
-				Expected: []sql.Row{{float64(7)}, {float64(7)}, {float64(6)}, {float64(4)}, {float64(4)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows between current row and unbounded following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows between current row and unbounded following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"7"}, {"6"}, {"4"}, {"4"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows between 1 preceding and 1 following) FROM a order by x`,
-				Expected: []sql.Row{{float64(1)}, {float64(3)}, {float64(3)}, {float64(3)}, {float64(4)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows between 1 preceding and 1 following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows between 1 preceding and 1 following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"1"}, {"3"}, {"3"}, {"3"}, {"4"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows between 1 preceding and unbounded following) FROM a order by x`,
-				Expected: []sql.Row{{float64(7)}, {float64(7)}, {float64(7)}, {float64(6)}, {float64(4)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows between 1 preceding and unbounded following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows between 1 preceding and unbounded following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"7"}, {"7"}, {"6"}, {"4"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows between unbounded preceding and unbounded following) FROM a order by x`,
-				Expected: []sql.Row{{float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows between unbounded preceding and unbounded following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows between unbounded preceding and unbounded following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"7"}, {"7"}, {"7"}, {"7"}, {"7"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x rows between 2 preceding and 1 preceding) FROM a order by x`,
-				Expected: []sql.Row{{nil}, {float64(0)}, {float64(1)}, {float64(3)}, {float64(2)}, {float64(1)}},
+				Query:           `SELECT sum(y) over (partition by z order by x rows between 2 preceding and 1 preceding) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x rows between 2 preceding and 1 preceding)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{nil}, {"0"}, {"1"}, {"3"}, {"2"}, {"1"}},
 			},
 		},
 	},
@@ -2451,69 +3333,85 @@ var WindowRangeFramesScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range unbounded preceding) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(3)}, {float64(3)}, {float64(4)}, {float64(7)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range unbounded preceding) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range unbounded preceding)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"3"}, {"3"}, {"4"}, {"7"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range current row) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(2)}, {float64(0)}, {float64(1)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range current row) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range current row)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"2"}, {"0"}, {"1"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range 2 preceding) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(3)}, {float64(3)}, {float64(3)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range 2 preceding) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range 2 preceding)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"3"}, {"3"}, {"3"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range between current row and 1 following) FROM a order by x`,
-				Expected: []sql.Row{{float64(1)}, {float64(3)}, {float64(2)}, {float64(1)}, {float64(4)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range between current row and 1 following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range between current row and 1 following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"1"}, {"3"}, {"2"}, {"1"}, {"4"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range between 1 preceding and current row) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(3)}, {float64(2)}, {float64(1)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range between 1 preceding and current row) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range between 1 preceding and current row)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"3"}, {"2"}, {"1"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range between current row and 2 following) FROM a order by x`,
-				Expected: []sql.Row{{float64(3)}, {float64(3)}, {float64(3)}, {float64(4)}, {float64(4)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range between current row and 2 following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range between current row and 2 following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"3"}, {"3"}, {"3"}, {"4"}, {"4"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range between current row and current row) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(2)}, {float64(0)}, {float64(1)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range between current row and current row) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range between current row and current row)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"2"}, {"0"}, {"1"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range between current row and unbounded following) FROM a order by x`,
-				Expected: []sql.Row{{float64(7)}, {float64(7)}, {float64(6)}, {float64(4)}, {float64(4)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range between current row and unbounded following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range between current row and unbounded following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"7"}, {"6"}, {"4"}, {"4"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range between 1 preceding and 1 following) FROM a order by x`,
-				Expected: []sql.Row{{float64(1)}, {float64(3)}, {float64(3)}, {float64(3)}, {float64(4)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range between 1 preceding and 1 following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range between 1 preceding and 1 following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"1"}, {"3"}, {"3"}, {"3"}, {"4"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range between 1 preceding and unbounded following) FROM a order by x`,
-				Expected: []sql.Row{{float64(7)}, {float64(7)}, {float64(7)}, {float64(6)}, {float64(4)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range between 1 preceding and unbounded following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range between 1 preceding and unbounded following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"7"}, {"7"}, {"6"}, {"4"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range between unbounded preceding and unbounded following) FROM a order by x`,
-				Expected: []sql.Row{{float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range between unbounded preceding and unbounded following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range between unbounded preceding and unbounded following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"7"}, {"7"}, {"7"}, {"7"}, {"7"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by x range between 2 preceding and 1 preceding) FROM a order by x`,
-				Expected: []sql.Row{{nil}, {float64(0)}, {float64(1)}, {float64(3)}, {float64(2)}, {float64(1)}},
+				Query:           `SELECT sum(y) over (partition by z order by x range between 2 preceding and 1 preceding) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by x range between 2 preceding and 1 preceding)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{nil}, {"0"}, {"1"}, {"3"}, {"2"}, {"1"}},
 			},
 			// range framing without an order by clause
 			{
-				Query:    `SELECT sum(y) over (partition by y range between unbounded preceding and unbounded following) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(2)}, {float64(2)}, {float64(0)}, {float64(2)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by y range between unbounded preceding and unbounded following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by y range between unbounded preceding and unbounded following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"2"}, {"2"}, {"0"}, {"2"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by y range between unbounded preceding and current row) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(2)}, {float64(2)}, {float64(0)}, {float64(2)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by y range between unbounded preceding and current row) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by y range between unbounded preceding and current row)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"2"}, {"2"}, {"0"}, {"2"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by y range between current row and unbounded following) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(2)}, {float64(2)}, {float64(0)}, {float64(2)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by y range between current row and unbounded following) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by y range between current row and unbounded following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"2"}, {"2"}, {"0"}, {"2"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by y range between current row and current row) FROM a order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(2)}, {float64(2)}, {float64(0)}, {float64(2)}, {float64(3)}},
+				Query:           `SELECT sum(y) over (partition by y range between current row and current row) FROM a order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by y range between current row and current row)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"2"}, {"2"}, {"0"}, {"2"}, {"3"}},
 			},
 		},
 	},
@@ -2533,12 +3431,13 @@ var WindowRangeFramesScriptTests = []ScriptTest{
 					) AS total
 					FROM nullable_range_bounds
 					ORDER BY id`,
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "k", Type: types.Int32}, {Name: "total", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{1, nil, float64(30)},
-					{2, nil, float64(30)},
-					{3, 1, float64(30)},
-					{4, 2, float64(70)},
-					{5, 4, float64(50)},
+					{1, nil, "30"},
+					{2, nil, "30"},
+					{3, 1, "30"},
+					{4, 2, "70"},
+					{5, 4, "50"},
 				},
 			},
 			{
@@ -2549,12 +3448,13 @@ var WindowRangeFramesScriptTests = []ScriptTest{
 					) AS total
 					FROM nullable_range_bounds
 					ORDER BY id`,
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "k", Type: types.Int32}, {Name: "total", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{1, nil, float64(30)},
-					{2, nil, float64(30)},
-					{3, 1, float64(70)},
-					{4, 2, float64(40)},
-					{5, 4, float64(50)},
+					{1, nil, "30"},
+					{2, nil, "30"},
+					{3, 1, "70"},
+					{4, 2, "40"},
+					{5, 4, "50"},
 				},
 			},
 		},
@@ -2571,32 +3471,39 @@ var WindowRangeFramesScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range between interval 2 DAY preceding and interval 1 DAY preceding) FROM b order by x`,
-				Expected: []sql.Row{{nil}, {float64(0)}, {float64(0)}, {float64(0)}, {float64(1)}, {float64(2)}},
+				Query:           `SELECT sum(y) over (partition by z order by date range between interval 2 DAY preceding and interval 1 DAY preceding) FROM b order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range between interval 2 DAY preceding and interval 1 DAY preceding)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{nil}, {"0"}, {"0"}, {"0"}, {"1"}, {"2"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range between interval 1 DAY preceding and interval 1 DAY following) FROM b order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(0)}, {float64(1)}, {float64(2)}, {float64(5)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by date range between interval 1 DAY preceding and interval 1 DAY following) FROM b order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range between interval 1 DAY preceding and interval 1 DAY following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"0"}, {"1"}, {"2"}, {"5"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range between interval 1 DAY following and interval 2 DAY following) FROM b order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(2)}, {float64(4)}, {float64(3)}, {nil}},
+				Query:           `SELECT sum(y) over (partition by z order by date range between interval 1 DAY following and interval 2 DAY following) FROM b order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range between interval 1 DAY following and interval 2 DAY following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"2"}, {"4"}, {"3"}, {nil}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range interval 1 DAY preceding) FROM b order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(0)}, {float64(0)}, {float64(1)}, {float64(2)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by date range interval 1 DAY preceding) FROM b order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range interval 1 DAY preceding)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"0"}, {"0"}, {"1"}, {"2"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range between interval 1 DAY preceding and current row) FROM b order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(0)}, {float64(0)}, {float64(1)}, {float64(2)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by date range between interval 1 DAY preceding and current row) FROM b order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range between interval 1 DAY preceding and current row)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"0"}, {"0"}, {"1"}, {"2"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range between interval 1 DAY preceding and unbounded following) FROM b order by x`,
-				Expected: []sql.Row{{float64(5)}, {float64(5)}, {float64(5)}, {float64(5)}, {float64(5)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (partition by z order by date range between interval 1 DAY preceding and unbounded following) FROM b order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range between interval 1 DAY preceding and unbounded following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"5"}, {"5"}, {"5"}, {"5"}, {"5"}, {"4"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range between unbounded preceding and interval 1 DAY following) FROM b order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(0)}, {float64(1)}, {float64(2)}, {float64(5)}, {float64(5)}},
+				Query:           `SELECT sum(y) over (partition by z order by date range between unbounded preceding and interval 1 DAY following) FROM b order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range between unbounded preceding and interval 1 DAY following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"0"}, {"1"}, {"2"}, {"5"}, {"5"}},
 			},
 		},
 	},
@@ -2609,24 +3516,29 @@ var WindowRangeFramesScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range between interval '2' DAY preceding and interval '1' DAY preceding) FROM c order by x`,
-				Expected: []sql.Row{{nil}, {nil}, {nil}, {float64(0)}, {float64(1)}, {float64(1)}, {nil}, {nil}, {float64(1)}, {float64(1)}},
+				Query:           `SELECT sum(y) over (partition by z order by date range between interval '2' DAY preceding and interval '1' DAY preceding) FROM c order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range between interval '2' DAY preceding and interval '1' DAY preceding)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{nil}, {nil}, {nil}, {"0"}, {"1"}, {"1"}, {nil}, {nil}, {"1"}, {"1"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range between interval '1' DAY preceding and interval '1' DAY following) FROM c order by x`,
-				Expected: []sql.Row{{float64(1)}, {float64(1)}, {float64(1)}, {float64(1)}, {float64(4)}, {float64(4)}, {float64(5)}, {float64(5)}, {float64(5)}, {float64(5)}},
+				Query:           `SELECT sum(y) over (partition by z order by date range between interval '1' DAY preceding and interval '1' DAY following) FROM c order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range between interval '1' DAY preceding and interval '1' DAY following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"1"}, {"1"}, {"1"}, {"1"}, {"4"}, {"4"}, {"5"}, {"5"}, {"5"}, {"5"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range between interval '1' DAY preceding and current row) FROM c order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(0)}, {float64(0)}, {float64(1)}, {float64(1)}, {float64(4)}, {float64(1)}, {float64(1)}, {float64(5)}, {float64(5)}},
+				Query:           `SELECT sum(y) over (partition by z order by date range between interval '1' DAY preceding and current row) FROM c order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range between interval '1' DAY preceding and current row)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"0"}, {"0"}, {"1"}, {"1"}, {"4"}, {"1"}, {"1"}, {"5"}, {"5"}},
 			},
 			{
-				Query:    `SELECT avg(y) over (partition by z order by date range between interval '1' DAY preceding and unbounded following) FROM c order by x`,
-				Expected: []sql.Row{{float64(1)}, {float64(1)}, {float64(1)}, {float64(1)}, {float64(3) / float64(2)}, {float64(3) / float64(2)}, {float64(5) / float64(4)}, {float64(5) / float64(4)}, {float64(5) / float64(4)}, {float64(5) / float64(4)}},
+				Query:           `SELECT avg(y) over (partition by z order by date range between interval '1' DAY preceding and unbounded following) FROM c order by x`,
+				ExpectedColumns: sql.Schema{{Name: "avg(y) over (partition by z order by date range between interval '1' DAY preceding and unbounded following)", Type: types.MustCreateColumnDecimalType(14, 4)}},
+				Expected:        []sql.Row{{"1.0000"}, {"1.0000"}, {"1.0000"}, {"1.0000"}, {"1.5000"}, {"1.5000"}, {"1.2500"}, {"1.2500"}, {"1.2500"}, {"1.2500"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (partition by z order by date range between unbounded preceding and interval '1' DAY following) FROM c order by x`,
-				Expected: []sql.Row{{float64(1)}, {float64(1)}, {float64(1)}, {float64(1)}, {float64(5)}, {float64(5)}, {float64(10)}, {float64(10)}, {float64(10)}, {float64(10)}},
+				Query:           `SELECT sum(y) over (partition by z order by date range between unbounded preceding and interval '1' DAY following) FROM c order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range between unbounded preceding and interval '1' DAY following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"1"}, {"1"}, {"1"}, {"1"}, {"5"}, {"5"}, {"10"}, {"10"}, {"10"}, {"10"}},
 			},
 			{
 				Query:    `SELECT count(y) over (partition by z order by date range between interval '1' DAY following and interval '2' DAY following) FROM c order by x`,
@@ -2637,8 +3549,9 @@ var WindowRangeFramesScriptTests = []ScriptTest{
 				Expected: []sql.Row{{4}, {4}, {4}, {5}, {2}, {2}, {4}, {4}, {4}, {4}},
 			},
 			{
-				Query:    "SELECT sum(y) over (partition by z order by date range interval 'e' DAY preceding) FROM c order by x",
-				Expected: []sql.Row{{float64(0)}, {float64(0)}, {float64(0)}, {float64(1)}, {float64(1)}, {float64(3)}, {float64(1)}, {float64(1)}, {float64(4)}, {float64(4)}},
+				Query:           "SELECT sum(y) over (partition by z order by date range interval 'e' DAY preceding) FROM c order by x",
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (partition by z order by date range interval 'e' DAY preceding)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"0"}, {"0"}, {"1"}, {"1"}, {"3"}, {"1"}, {"1"}, {"4"}, {"4"}},
 			},
 			{
 				Query:       "SELECT sum(y) over (partition by z range between unbounded preceding and interval '1' DAY following) FROM c order by x",
@@ -2658,8 +3571,9 @@ var WindowRangeFramesScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    `SELECT sum(v) over (partition by g order by s range between current row and 1 following) FROM d order by id`,
-				Expected: []sql.Row{{float64(10)}, {float64(20)}},
+				Query:           `SELECT sum(v) over (partition by g order by s range between current row and 1 following) FROM d order by id`,
+				ExpectedColumns: sql.Schema{{Name: "sum(v) over (partition by g order by s range between current row and 1 following)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"10"}, {"20"}},
 			},
 		},
 	},
@@ -2680,10 +3594,11 @@ var WindowRangeFramesScriptTests = []ScriptTest{
        ) AS wf
 FROM t
 ORDER BY id;`,
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "wf", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{1, float64(30)},
-					{2, float64(30)},
-					{3, float64(30)},
+					{1, "30"},
+					{2, "30"},
+					{3, "30"},
 				},
 			},
 		},
@@ -2696,22 +3611,25 @@ ORDER BY id;`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    "SELECT SUM(b) OVER (PARTITION BY a) FROM t ORDER BY 1;",
-				Expected: []sql.Row{{float64(6)}, {float64(6)}, {float64(6)}, {float64(15)}, {float64(15)}, {float64(15)}},
+				Query:           "SELECT SUM(b) OVER (PARTITION BY a) FROM t ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(b) OVER (PARTITION BY a)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"6"}, {"6"}, {"6"}, {"15"}, {"15"}, {"15"}},
 			},
 			{
-				Query:    "SELECT SUM(b) OVER () FROM t ORDER BY 1;",
-				Expected: []sql.Row{{float64(21)}, {float64(21)}, {float64(21)}, {float64(21)}, {float64(21)}, {float64(21)}},
+				Query:           "SELECT SUM(b) OVER () FROM t ORDER BY 1;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(b) OVER ()", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"21"}, {"21"}, {"21"}, {"21"}, {"21"}, {"21"}},
 			},
 			{
-				Query: "SELECT SUM(b) OVER (PARTITION BY a), SUM(b) OVER () FROM t;",
+				Query:           "SELECT SUM(b) OVER (PARTITION BY a), SUM(b) OVER () FROM t;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(b) OVER (PARTITION BY a)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "SUM(b) OVER ()", Type: types.MustCreateColumnDecimalType(32, 0)}},
 				Expected: []sql.Row{
-					{float64(6), float64(21)},
-					{float64(6), float64(21)},
-					{float64(6), float64(21)},
-					{float64(15), float64(21)},
-					{float64(15), float64(21)},
-					{float64(15), float64(21)},
+					{"6", "21"},
+					{"6", "21"},
+					{"6", "21"},
+					{"15", "21"},
+					{"15", "21"},
+					{"15", "21"},
 				},
 			},
 		},
@@ -2728,37 +3646,44 @@ var NamedWindowsScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    `SELECT sum(y) over (w1) FROM a WINDOW w1 as (order by z) order by x`,
-				Expected: []sql.Row{{float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}},
+				Query:           `SELECT sum(y) over (w1) FROM a WINDOW w1 as (order by z) order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (w1)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"7"}, {"7"}, {"7"}, {"7"}, {"7"}},
 			},
 			{
 				// window names should not be case-sensitive
-				Query:    `SELECT sum(y) over (w1) FROM a WINDOW W1 as (order by z) order by x`,
-				Expected: []sql.Row{{float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}},
+				Query:           `SELECT sum(y) over (w1) FROM a WINDOW W1 as (order by z) order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (w1)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"7"}, {"7"}, {"7"}, {"7"}, {"7"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (w1) FROM a WINDOW w1 as (partition by z) order by x`,
-				Expected: []sql.Row{{float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}, {float64(7)}},
+				Query:           `SELECT sum(y) over (w1) FROM a WINDOW w1 as (partition by z) order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (w1)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"7"}, {"7"}, {"7"}, {"7"}, {"7"}, {"7"}},
 			},
 			{
 				// A named window with an ORDER BY but no explicit frame must default to a running (cumulative)
 				// frame, same as an equivalent inline OVER (...) clause -- not the full-partition frame. The
 				// default-frame inference has to run against the referenced window's merged ORDER BY, not the
 				// (possibly empty) ORDER BY on the OVER w reference itself.
-				Query:    `SELECT sum(y) over w1 FROM a WINDOW w1 as (partition by z order by x) order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(3)}, {float64(3)}, {float64(4)}, {float64(7)}},
+				Query:           `SELECT sum(y) over w1 FROM a WINDOW w1 as (partition by z order by x) order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over w1", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"3"}, {"3"}, {"4"}, {"7"}},
 			},
 			{
-				Query:    `SELECT sum(y) over w FROM a WINDOW w as (partition by z order by x rows unbounded preceding) order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(3)}, {float64(3)}, {float64(4)}, {float64(7)}},
+				Query:           `SELECT sum(y) over w FROM a WINDOW w as (partition by z order by x rows unbounded preceding) order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over w", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"3"}, {"3"}, {"4"}, {"7"}},
 			},
 			{
-				Query:    `SELECT sum(y) over w FROM a WINDOW w as (partition by z order by x rows current row) order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(2)}, {float64(0)}, {float64(1)}, {float64(3)}},
+				Query:           `SELECT sum(y) over w FROM a WINDOW w as (partition by z order by x rows current row) order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over w", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"2"}, {"0"}, {"1"}, {"3"}},
 			},
 			{
-				Query:    `SELECT sum(y) over (w) FROM a WINDOW w as (partition by z order by x rows 2 preceding) order by x`,
-				Expected: []sql.Row{{float64(0)}, {float64(1)}, {float64(3)}, {float64(3)}, {float64(3)}, {float64(4)}},
+				Query:           `SELECT sum(y) over (w) FROM a WINDOW w as (partition by z order by x rows 2 preceding) order by x`,
+				ExpectedColumns: sql.Schema{{Name: "sum(y) over (w)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"0"}, {"1"}, {"3"}, {"3"}, {"3"}, {"4"}},
 			},
 			{
 				Query:    `SELECT row_number() over (w3) FROM a WINDOW w3 as (w2), w2 as (w1), w1 as (partition by z order by x) order by x`,
@@ -2809,12 +3734,14 @@ var NamedWindowsScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    `SELECT sum(amt) over w2 FROM b WINDOW w1 as (partition by grp), w2 as (w1 order by id) order by id`,
-				Expected: []sql.Row{{float64(10)}, {float64(30)}, {float64(60)}, {float64(5)}, {float64(20)}},
+				Query:           `SELECT sum(amt) over w2 FROM b WINDOW w1 as (partition by grp), w2 as (w1 order by id) order by id`,
+				ExpectedColumns: sql.Schema{{Name: "sum(amt) over w2", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"10"}, {"30"}, {"60"}, {"5"}, {"20"}},
 			},
 			{
-				Query:    `SELECT sum(amt) over (w1 order by id) FROM b WINDOW w1 as (partition by grp) order by id`,
-				Expected: []sql.Row{{float64(10)}, {float64(30)}, {float64(60)}, {float64(5)}, {float64(20)}},
+				Query:           `SELECT sum(amt) over (w1 order by id) FROM b WINDOW w1 as (partition by grp) order by id`,
+				ExpectedColumns: sql.Schema{{Name: "sum(amt) over (w1 order by id)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"10"}, {"30"}, {"60"}, {"5"}, {"20"}},
 			},
 		},
 	},
@@ -2824,7 +3751,9 @@ var NamedWindowsScriptTests = []ScriptTest{
 			"CREATE TABLE t (id INT PRIMARY KEY, a INT, ab INT, bc INT, c INT, v INT)",
 			"INSERT INTO t VALUES (1,0,0,2,0,10), (2,0,1,1,1,20), (3,1,0,1,0,30), (4,1,1,2,1,40)",
 		},
-		Query: `SELECT id,
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT id,
        SUM(v) OVER (
          PARTITION BY a
          ORDER BY bc, id
@@ -2837,11 +3766,14 @@ var NamedWindowsScriptTests = []ScriptTest{
        ) AS w2
 FROM t
 ORDER BY id`,
-		Expected: []sql.Row{
-			{int32(1), float64(30), float64(10)},
-			{int32(2), float64(20), float64(20)},
-			{int32(3), float64(30), float64(40)},
-			{int32(4), float64(70), float64(60)},
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "w1", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "w2", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected: []sql.Row{
+					{int32(1), "30", "10"},
+					{int32(2), "20", "20"},
+					{int32(3), "30", "40"},
+					{int32(4), "70", "60"},
+				},
+			},
 		},
 	},
 	{
@@ -2854,16 +3786,19 @@ ORDER BY id`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    "select id, sum(any_value(id)) over (order by id) from members order by 1 limit 2",
-				Expected: []sql.Row{{3, float64(3)}, {4, float64(7)}},
+				Query:           "select id, sum(any_value(id)) over (order by id) from members order by 1 limit 2",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int64}, {Name: "sum(any_value(id)) over (order by id)", Type: types.MustCreateColumnDecimalType(41, 0)}},
+				Expected:        []sql.Row{{3, "3"}, {4, "7"}},
 			},
 			{
-				Query:    "select id, any_value(sum(id) over (order by id)) from members order by 1 limit 2",
-				Expected: []sql.Row{{3, float64(3)}, {4, float64(7)}},
+				Query:           "select id, any_value(sum(id) over (order by id)) from members order by 1 limit 2",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int64}, {Name: "any_value(sum(id) over (order by id))", Type: types.MustCreateColumnDecimalType(41, 0)}},
+				Expected:        []sql.Row{{3, "3"}, {4, "7"}},
 			},
 			{
-				Query:    "select any_value(sum(id) over ()) from members order by 1 limit 2",
-				Expected: []sql.Row{{float64(33)}, {float64(33)}},
+				Query:           "select any_value(sum(id) over ()) from members order by 1 limit 2",
+				ExpectedColumns: sql.Schema{{Name: "any_value(sum(id) over ())", Type: types.MustCreateColumnDecimalType(41, 0)}},
+				Expected:        []sql.Row{{"33"}, {"33"}},
 			},
 		},
 	},

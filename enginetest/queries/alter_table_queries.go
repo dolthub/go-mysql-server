@@ -1781,10 +1781,11 @@ var AlterTableScripts = []ScriptTest{
 				Expected: []sql.Row{{types.NewOkResult(0)}},
 			},
 			{
+				// MySQL computes generated columns before BEFORE triggers run and again after them, warning both times.
 				Query:                           "insert into t_trunc_gen (id, s) values (4, 'b');",
 				Expected:                        []sql.Row{{types.NewOkResult(1)}},
 				ExpectedWarning:                 1265,
-				ExpectedWarningsCount:           1,
+				ExpectedWarningsCount:           2,
 				ExpectedWarningMessageSubstring: "Data truncated for column 'g2'",
 			},
 			{
@@ -2068,7 +2069,7 @@ var AddColumnScripts = []ScriptTest{
 			{
 				Query: "SHOW FULL COLUMNS FROM mytable",
 				Expected: []sql.Row{
-					{"s3", "varchar(25)", "utf8mb4_0900_bin", "YES", "", "'yay'", "", "", "hello"},
+					{"s3", "varchar(25)", "utf8mb4_0900_bin", "YES", "", "yay", "", "", "hello"},
 					{"i", "bigint", nil, "NO", "PRI", nil, "", "", ""},
 					{"s2", "text", "utf8mb4_0900_bin", "YES", "", nil, "", "", "hello"},
 					{"s", "varchar(20)", "utf8mb4_0900_bin", "NO", "UNI", nil, "", "", "column s"},
@@ -2096,7 +2097,7 @@ var AddColumnScripts = []ScriptTest{
 			{
 				Query: "SHOW FULL COLUMNS FROM mytable",
 				Expected: []sql.Row{
-					{"s3", "varchar(25)", "utf8mb4_0900_bin", "YES", "", "'yay'", "", "", "hello"},
+					{"s3", "varchar(25)", "utf8mb4_0900_bin", "YES", "", "yay", "", "", "hello"},
 					{"s4", "varchar(1)", "utf8mb4_0900_bin", "NO", "", nil, "", "", ""},
 					{"i", "bigint", nil, "NO", "PRI", nil, "", "", ""},
 					{"s2", "text", "utf8mb4_0900_bin", "YES", "", nil, "", "", "hello"},
@@ -2125,7 +2126,7 @@ var AddColumnScripts = []ScriptTest{
 			{
 				Query: "SHOW FULL COLUMNS FROM mytable",
 				Expected: []sql.Row{
-					{"s3", "varchar(25)", "utf8mb4_0900_bin", "YES", "", "'yay'", "", "", "hello"},
+					{"s3", "varchar(25)", "utf8mb4_0900_bin", "YES", "", "yay", "", "", "hello"},
 					{"s4", "varchar(1)", "utf8mb4_0900_bin", "NO", "", nil, "", "", ""},
 					{"i", "bigint", nil, "NO", "PRI", nil, "", "", ""},
 					{"s2", "text", "utf8mb4_0900_bin", "YES", "", nil, "", "", "hello"},

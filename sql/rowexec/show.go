@@ -111,7 +111,12 @@ func (b *BaseBuilder) buildShowWarnings(ctx *sql.Context, n plan.ShowWarnings, r
 }
 
 func (b *BaseBuilder) buildShowProcessList(ctx *sql.Context, n *plan.ShowProcessList, row sql.Row) (sql.RowIter, error) {
-	processes := ctx.ProcessList.Processes()
+	var processes []sql.Process
+	for _, proc := range ctx.ProcessList.Processes() {
+		if n.ShowAll || sql.ProcessOwnedBy(ctx, proc) {
+			processes = append(processes, proc)
+		}
+	}
 	var rows = make([]sql.Row, len(processes))
 
 	for i, proc := range processes {
@@ -302,6 +307,43 @@ func (b *BaseBuilder) buildShowCreateProcedure(ctx *sql.Context, n *plan.ShowCre
 	}
 }
 
+func (b *BaseBuilder) buildShowCreateFunction(ctx *sql.Context, n *plan.ShowCreateFunction, row sql.Row) (sql.RowIter, error) {
+	characterSetClient, err := ctx.GetSessionVariable(ctx, "character_set_client")
+	if err != nil {
+		return nil, err
+	}
+	collationConnection, err := ctx.GetSessionVariable(ctx, "collation_connection")
+	if err != nil {
+		return nil, err
+	}
+	collationServer, err := ctx.GetSessionVariable(ctx, "collation_server")
+	if err != nil {
+		return nil, err
+	}
+
+	funcDb, ok := n.Database().(sql.StoredFunctionDatabase)
+	if !ok {
+		return nil, sql.ErrStoredFunctionsNotSupported.New(n.Database().Name())
+	}
+
+	fn, found, err := funcDb.GetStoredFunction(ctx, n.FunctionName)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, sql.ErrStoredFunctionDoesNotExist.New(fmt.Sprintf("%s.%s", n.Database().Name(), n.FunctionName))
+	}
+
+	return sql.RowsToRowIter(sql.Row{
+		fn.Name,             // Function
+		fn.SqlMode,          // sql_mode
+		fn.CreateStatement,  // Create Function
+		characterSetClient,  // character_set_client
+		collationConnection, // collation_connection
+		collationServer,     // Database Collation
+	}), nil
+}
+
 func (b *BaseBuilder) buildShowCreateDatabase(ctx *sql.Context, n *plan.ShowCreateDatabase, row sql.Row) (sql.RowIter, error) {
 	var name = n.Database().Name()
 
@@ -440,6 +482,12 @@ func (b *BaseBuilder) buildShowCreateTrigger(ctx *sql.Context, n *plan.ShowCreat
 	return nil, sql.ErrTriggerDoesNotExist.New(n.TriggerName)
 }
 
+// buildShowColumns constructs the column-metadata iterator for SHOW COLUMNS,
+// SHOW FULL COLUMNS, and DESCRIBE statements.
+//
+// Column defaults and EXTRA flags delegate to [sql.SchemaFormatter] and
+// [sql.FormatColumnExtra] so dialect-specific display rules stay aligned with
+// catalog metadata tables.
 func (b *BaseBuilder) buildShowColumns(ctx *sql.Context, n *plan.ShowColumns, row sql.Row) (sql.RowIter, error) {
 	span, _ := ctx.Span("plan.ShowColumns")
 
@@ -482,13 +530,8 @@ func (b *BaseBuilder) buildShowColumns(ctx *sql.Context, n *plan.ShowColumns, ro
 		}
 
 		var defaultVal interface{}
-		if col.Default != nil {
-			defaultVal = b.schemaFormatter.FormatExpression(ctx, col.Default)
-		} else {
-			// From: https://dev.mysql.com/doc/refman/8.0/en/show-columns.html
-			// The default value for the column. This is NULL if the column has an explicit default of NULL,
-			// or if the column definition includes no DEFAULT clause.
-			defaultVal = nil
+		if formatted, ok := b.schemaFormatter.FormatColumnDefault(ctx, col.Default); ok {
+			defaultVal = formatted
 		}
 
 		extra := sql.FormatColumnExtra(col)
@@ -534,16 +577,11 @@ func (b *BaseBuilder) buildShowVariables(ctx *sql.Context, n *plan.ShowVariables
 
 	for k, v := range sysVars {
 		if n.Filter != nil {
-			res, err := n.Filter.Eval(ctx, sql.Row{strings.ToLower(k)})
+			res, err := sql.EvaluateCondition(ctx, n.Filter, sql.Row{strings.ToLower(k)})
 			if err != nil {
 				return nil, err
 			}
-			res, _, err = types.Boolean.Convert(ctx, res)
-			if err != nil {
-				ctx.Warn(1292, "%s", err.Error())
-				continue
-			}
-			if res.(int8) == 0 {
+			if !sql.IsTrue(res) {
 				continue
 			}
 		}

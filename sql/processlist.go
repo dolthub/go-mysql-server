@@ -113,6 +113,11 @@ func (p *Process) Seconds() uint64 {
 	return uint64(time.Since(p.StartedAt) / time.Second)
 }
 
+// ProcessOwnedBy reports whether |p| belongs to the session's user. As in MySQL, only the user name is compared.
+func ProcessOwnedBy(ctx *Context, p Process) bool {
+	return p.User == ctx.Session.Client().User
+}
+
 // Progress between done items and total items
 type Progress struct {
 	Name  string

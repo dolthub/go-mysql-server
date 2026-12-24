@@ -742,10 +742,13 @@ func prepareBindingArgs(ctx *sql.Context, bindings map[string]sqlparser.Expr) ([
 		// TODO: `go-sql-driver` cannot handle `*apd.Decimal` value
 		//  but `database/sql` allows decimalDecompose interface which `*apd.Decimal` implements
 		//  This need fix on one of these libraries.
-		if dec, ok := val.(*apd.Decimal); ok {
-			args[i] = dec.Text('f')
-		} else {
-			args[i] = lit.Value()
+		switch v := val.(type) {
+		case *apd.Decimal:
+			args[i] = v.Text('f')
+		case types.Timespan:
+			args[i] = v.String()
+		default:
+			args[i] = val
 		}
 	}
 	return args, nil

@@ -214,7 +214,7 @@ func (r *RegexpReplace) Eval(ctx *sql.Context, row sql.Row) (val interface{}, er
 	if text == nil {
 		return nil, nil
 	}
-	text, _, err = types.LongText.Convert(ctx, text)
+	text, _, err = types.TypeAwareConversion(ctx, text, r.Text.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +230,7 @@ func (r *RegexpReplace) Eval(ctx *sql.Context, row sql.Row) (val interface{}, er
 	if rText == nil {
 		return nil, nil
 	}
-	rText, _, err = types.LongText.Convert(ctx, rText)
+	rText, _, err = types.TypeAwareConversion(ctx, rText, r.RText.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -273,12 +273,12 @@ func (r *RegexpReplace) Eval(ctx *sql.Context, row sql.Row) (val interface{}, er
 
 	err = r.re.SetMatchString(ctx, text.(string))
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 
 	result, err := r.re.Replace(ctx, rText.(string), int(pos.(int32)), int(occurrence.(int32)))
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 
 	return result, nil

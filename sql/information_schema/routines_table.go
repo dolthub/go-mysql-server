@@ -18,10 +18,13 @@ import (
 	"bytes"
 	"fmt"
 
+	ast "github.com/dolthub/vitess/go/vt/sqlparser"
+
 	. "github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
+	"github.com/dolthub/go-mysql-server/sql/procedures"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -30,7 +33,8 @@ const defaultRoutinesTableRowCount = 10
 type routineTable struct {
 	catalog    Catalog
 	procedures map[string][]*plan.Procedure
-	rowIter    func(*Context, Catalog, map[string][]*plan.Procedure) (RowIter, error)
+	functions  map[string][]*procedures.CompiledStoredFunction
+	rowIter    func(*Context, Catalog, map[string][]*plan.Procedure, map[string][]*procedures.CompiledStoredFunction) (RowIter, error)
 	name       string
 	schema     Schema
 }
@@ -47,9 +51,15 @@ func (r *routineTable) AssignCatalog(cat Catalog) Table {
 }
 
 func (r *routineTable) AssignProcedures(p map[string][]*plan.Procedure) Table {
-	// TODO: should also assign functions
-	r.procedures = p
-	return r
+	cp := *r
+	cp.procedures = p
+	return &cp
+}
+
+func (r *routineTable) AssignFunctions(f map[string][]*procedures.CompiledStoredFunction) Table {
+	cp := *r
+	cp.functions = f
+	return &cp
 }
 
 // Database implements the sql.Databaseable interface.
@@ -106,11 +116,11 @@ func (r *routineTable) PartitionRows(context *Context, partition Partition) (Row
 		return nil, fmt.Errorf("nil catalog for info schema table %s", r.name)
 	}
 
-	return r.rowIter(context, r.catalog, r.procedures)
+	return r.rowIter(context, r.catalog, r.procedures, r.functions)
 }
 
 // routinesRowIter implements the sql.RowIter for the information_schema.ROUTINES table.
-func routinesRowIter(ctx *Context, c Catalog, p map[string][]*plan.Procedure) (RowIter, error) {
+func routinesRowIter(ctx *Context, c Catalog, p map[string][]*plan.Procedure, f map[string][]*procedures.CompiledStoredFunction) (RowIter, error) {
 	var rows []Row
 	var (
 		securityType    string
@@ -238,13 +248,99 @@ func routinesRowIter(ctx *Context, c Catalog, p map[string][]*plan.Procedure) (R
 		}
 	}
 
-	// TODO: need to add FUNCTIONS routine_type
+	for dbName, funcs := range f {
+		if !hasRoutinePrivsOnDB(privSet, dbName) {
+			continue
+		}
+		db, err := c.Database(ctx, dbName)
+		if err != nil {
+			return nil, err
+		}
+		dbCollation := plan.GetDatabaseCollation(ctx, db)
+		for _, fn := range funcs {
+			definer := removeBackticks(fn.Definer)
+
+			securityType = "DEFINER"
+			if fn.SecurityInvoker {
+				securityType = "INVOKER"
+			}
+			isDeterministic = "NO"
+			if fn.IsDeterministic {
+				isDeterministic = "YES"
+			}
+			sqlDataAccess = "CONTAINS SQL"
+			for _, ch := range fn.Characteristics {
+				switch ch.Type {
+				case ast.CharacteristicValue_ContainsSql:
+					sqlDataAccess = "CONTAINS SQL"
+				case ast.CharacteristicValue_NoSql:
+					sqlDataAccess = "NO SQL"
+				case ast.CharacteristicValue_ReadsSqlData:
+					sqlDataAccess = "READS SQL DATA"
+				case ast.CharacteristicValue_ModifiesSqlData:
+					sqlDataAccess = "MODIFIES SQL DATA"
+				}
+			}
+
+			dtdId, dataType := getDtdIdAndDataType(fn.ReturnType)
+			charName, collName, charMaxLen, charOctetLen := getCharAndCollNamesAndCharMaxAndOctetLens(ctx, fn.ReturnType)
+			numericPrecision, numericScale := getColumnPrecisionAndScale(fn.ReturnType)
+			if IsNumberType(fn.ReturnType) {
+				numericScale = 0
+			}
+			var datetimePrecision interface{}
+			if types.IsDatetimeType(fn.ReturnType) || types.IsTimestampType(fn.ReturnType) {
+				datetimePrecision = 0
+			} else if types.IsTimespan(fn.ReturnType) {
+				datetimePrecision = 6
+			}
+
+			fnSqlMode := fn.SqlMode
+			if fnSqlMode == "" {
+				fnSqlMode = sqlMode
+			}
+
+			rows = append(rows, Row{
+				fn.Name,              // specific_name NOT NULL
+				"def",                // routine_catalog
+				dbName,               // routine_schema
+				fn.Name,              // routine_name NOT NULL
+				"FUNCTION",           // routine_type NOT NULL
+				dataType,             // data_type
+				charMaxLen,           // character_maximum_length
+				charOctetLen,         // character_octet_length
+				numericPrecision,     // numeric_precision
+				numericScale,         // numeric_scale
+				datetimePrecision,    // datetime_precision
+				charName,             // character_set_name
+				collName,             // collation_name
+				dtdId,                // dtd_identifier
+				"SQL",                // routine_body NOT NULL
+				fn.BodyString,        // routine_definition
+				nil,                  // external_name
+				"SQL",                // external_language NOT NULL
+				"SQL",                // parameter_style NOT NULL
+				isDeterministic,      // is_deterministic NOT NULL
+				sqlDataAccess,        // sql_data_access NOT NULL
+				nil,                  // sql_path
+				securityType,         // security_type NOT NULL
+				fn.CreatedAt.UTC(),   // created NOT NULL
+				fn.ModifiedAt.UTC(),  // last_altered NOT NULL
+				fnSqlMode,            // sql_mode NOT NULL
+				fn.Comment,           // routine_comment NOT NULL
+				definer,              // definer NOT NULL
+				characterSetClient,   // character_set_client NOT NULL
+				collationConnection,  // collation_connection NOT NULL
+				dbCollation.String(), // database_collation NOT NULL
+			})
+		}
+	}
 
 	return RowsToRowIter(rows...), nil
 }
 
 // parametersRowIter implements the sql.RowIter for the information_schema.PARAMETERS table.
-func parametersRowIter(ctx *Context, c Catalog, p map[string][]*plan.Procedure) (RowIter, error) {
+func parametersRowIter(ctx *Context, c Catalog, p map[string][]*plan.Procedure, f map[string][]*procedures.CompiledStoredFunction) (RowIter, error) {
 	var rows []Row
 
 	showExternalProcedures, err := ctx.GetSessionVariable(ctx, "show_external_procedures")
@@ -317,7 +413,53 @@ func parametersRowIter(ctx *Context, c Catalog, p map[string][]*plan.Procedure) 
 			}
 		}
 	}
-	// TODO: need to add FUNCTIONS routine_type
+
+	for dbName, funcs := range f {
+		if !hasRoutinePrivsOnDB(privSet, dbName) {
+			continue
+		}
+		for _, fn := range funcs {
+			appendParamRow := func(ordinalPos uint64, mode interface{}, paramName interface{}, typ Type) {
+				dtdId, dataType := getDtdIdAndDataType(typ)
+				charName, collName, charMaxLen, charOctetLen := getCharAndCollNamesAndCharMaxAndOctetLens(ctx, typ)
+				numericPrecision, numericScale := getColumnPrecisionAndScale(typ)
+				if IsNumberType(typ) {
+					numericScale = 0
+				}
+				var datetimePrecision interface{}
+				if types.IsDatetimeType(typ) || types.IsTimestampType(typ) {
+					datetimePrecision = 0
+				} else if types.IsTimespan(typ) {
+					datetimePrecision = 6
+				}
+
+				rows = append(rows, Row{
+					"def",             // specific_catalog
+					dbName,            // specific_schema
+					fn.Name,           // specific_name
+					ordinalPos,        // ordinal_position - 0 for return type
+					mode,              // parameter_mode   - NULL for return type
+					paramName,         // parameter_name   - NULL for return type
+					dataType,          // data_type
+					charMaxLen,        // character_maximum_length
+					charOctetLen,      // character_octet_length
+					numericPrecision,  // numeric_precision
+					numericScale,      // numeric_scale
+					datetimePrecision, // datetime_precision
+					charName,          // character_set_name
+					collName,          // collation_name
+					dtdId,             // dtd_identifier
+					"FUNCTION",        // routine_type
+				})
+			}
+
+			// Ordinal position 0 represents the function's return type.
+			appendParamRow(0, nil, nil, fn.ReturnType)
+			for i, param := range fn.Params {
+				appendParamRow(uint64(i+1), "IN", param.Name, param.Type)
+			}
+		}
+	}
 
 	return RowsToRowIter(rows...), nil
 }

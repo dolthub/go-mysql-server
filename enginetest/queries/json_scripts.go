@@ -170,6 +170,60 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12647
+		Name:    "comparing a non-JSON value with a JSON value does not depend on operand order",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, n INT, j JSON)",
+			`INSERT INTO t VALUES (1, 1, '{"a": 1}'), (2, 2, '{"a": 2}')`,
+			"CREATE TABLE s (id INT PRIMARY KEY, v VARCHAR(10))",
+			`INSERT INTO s VALUES (1, 'x')`,
+			"CREATE TABLE sj (id INT PRIMARY KEY, j JSON)",
+			`INSERT INTO sj VALUES (1, '{"a": "x"}')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT id, j->'$.a' = n, n = j->'$.a' FROM t ORDER BY id",
+				Expected: []sql.Row{{1, true, true}, {2, true, true}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE n IN (SELECT j->'$.a' FROM t) ORDER BY id",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT 1 = CAST('1' AS JSON), CAST('1' AS JSON) = 1",
+				Expected: []sql.Row{{true, true}},
+			},
+			{
+				Query:    "SELECT t1.id, t2.id FROM t t1 JOIN t t2 ON t1.n = t2.j->'$.a' ORDER BY t1.id",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+			{
+				Query:    "SELECT s.id FROM s JOIN sj ON s.v = sj.j->'$.a'",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT s.id FROM s JOIN sj ON sj.j->'$.a' = s.v",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12649
+		Name: "an array index other than 0 on JSON null matches nothing",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: `SELECT JSON_EXTRACT('{"a": null}', '$.a[0]'), JSON_EXTRACT('{"a": null}', '$.a[1]'),
+       JSON_EXTRACT('{"a": null}', '$.a[1]') IS NULL, JSON_EXTRACT('{"a": 5}', '$.a[1]')`,
+				Expected: []sql.Row{{types.MustJSON("null"), nil, true, nil}},
+			},
+			{
+				Query:    `SELECT JSON_CONTAINS_PATH('{"a": null}', 'one', '$.a[1]'), JSON_CONTAINS_PATH('{"a": null}', 'one', '$.a[0]')`,
+				Expected: []sql.Row{{false, true}},
+			},
+		},
+	},
+	{
 		Name: "json_object works on text values from tables",
 		Assertions: []ScriptTestAssertion{
 			{
@@ -388,6 +442,92 @@ var JsonScripts = []ScriptTest{
 		},
 	},
 	{
+		Name:    "JSON update and merge functions leave their arguments unchanged",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE json_args (pk int primary key, a json)",
+			"INSERT INTO json_args VALUES (1, '[1, 2, 3]'), (2, '[1, 2, 3]')",
+			"SET @j = JSON_ARRAY(1, 2, 3)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2, 3) a) SELECT JSON_SET('[]', '$', a, '$[0]', 42), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[42, 2, 3]"), types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2) a) SELECT JSON_SET('{}', '$.x', a, '$.y', a, '$.x[0]', 7, '$.y[1]', 8), a FROM c",
+				Expected: []sql.Row{{types.MustJSON(`{"x": [7, 2], "y": [1, 8]}`), types.MustJSON("[1, 2]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2, 3) a) SELECT JSON_REPLACE('[]', '$', a, '$[0]', 42), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[42, 2, 3]"), types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2, 3) a) SELECT JSON_INSERT('1', '$[1]', a, '$[1][2][1]', 7), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[1, [1, 2, [3, 7]]]"), types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2, 3) a) SELECT JSON_ARRAY_APPEND('[]', '$', a, '$[0][0]', 7), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[[[1, 7], 2, 3]]"), types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(JSON_ARRAY(1), 2) a) SELECT JSON_ARRAY_INSERT('[42]', '$[0]', a, '$[0][0][0]', 7), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[[[7, 1], 2], 42]"), types.MustJSON("[[1], 2]")}},
+			},
+			{
+				Query:    "WITH c AS (SELECT JSON_ARRAY(1, 2, 3) a) SELECT JSON_SET(a, '$[0]', 42), JSON_REMOVE(a, '$[1]'), a FROM c",
+				Expected: []sql.Row{{types.MustJSON("[42, 2, 3]"), types.MustJSON("[1, 3]"), types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query: "SELECT pk, JSON_SET('[]', '$', a, '$[0]', 42), JSON_ARRAY_APPEND(a, '$', pk) FROM json_args ORDER BY pk",
+				Expected: []sql.Row{
+					{1, types.MustJSON("[42, 2, 3]"), types.MustJSON("[1, 2, 3, 1]")},
+					{2, types.MustJSON("[42, 2, 3]"), types.MustJSON("[1, 2, 3, 2]")},
+				},
+			},
+			{
+				Query: "SELECT pk, a FROM json_args ORDER BY pk",
+				Expected: []sql.Row{
+					{1, types.MustJSON("[1, 2, 3]")},
+					{2, types.MustJSON("[1, 2, 3]")},
+				},
+			},
+			{
+				Query:    "SELECT JSON_SET('[]', '$', CAST(@j AS JSON), '$[0]', 42)",
+				Expected: []sql.Row{{types.MustJSON("[42, 2, 3]")}},
+			},
+			{
+				Query:    "SELECT CAST(@j AS JSON)",
+				Expected: []sql.Row{{types.MustJSON("[1, 2, 3]")}},
+			},
+			{
+				Query:    `WITH c AS (SELECT JSON_OBJECT('a', JSON_OBJECT('b', 1)) m) SELECT JSON_MERGE_PATCH('{}', m, '{"a": {"c": 2}}'), m FROM c`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {"b": 1, "c": 2}}`), types.MustJSON(`{"a": {"b": 1}}`)}},
+			},
+			{
+				Query:    `WITH c AS (SELECT JSON_OBJECT('a', JSON_OBJECT('b', 1)) m) SELECT JSON_MERGE_PATCH(m, '{"a": {"b": null}}'), m FROM c`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {}}`), types.MustJSON(`{"a": {"b": 1}}`)}},
+			},
+			{
+				Query:    `WITH c AS (SELECT JSON_OBJECT('a', JSON_OBJECT('b', 1)) m) SELECT JSON_MERGE_PRESERVE('{}', m, '{"a": {"c": 2}}'), m FROM c`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {"b": 1, "c": 2}}`), types.MustJSON(`{"a": {"b": 1}}`)}},
+			},
+			{
+				Query:    `WITH c AS (SELECT JSON_OBJECT('a', JSON_ARRAY(1)) m) SELECT JSON_MERGE_PRESERVE('{}', m, m, '{"a": [2]}'), m FROM c`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": [1, 1, 2]}`), types.MustJSON(`{"a": [1]}`)}},
+			},
+			{
+				Query:    `WITH c AS (SELECT JSON_OBJECT('a', JSON_OBJECT('b', 1)) m) SELECT JSON_MERGE('{}', m, '{"a": {"c": 2}}'), m FROM c`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": {"b": 1, "c": 2}}`), types.MustJSON(`{"a": {"b": 1}}`)}},
+			},
+			{
+				// The first document isn't copied, so the values in it keep their types.
+				Query:    `SELECT CAST(JSON_SET(JSON_OBJECT('a', CAST(1.5 AS DECIMAL(2,1))), '$.b', 1) AS CHAR), CAST(JSON_MERGE_PATCH(JSON_OBJECT('a', CAST(1.5 AS DECIMAL(2,1))), '{"b": 1}') AS CHAR), CAST(JSON_MERGE_PRESERVE(JSON_OBJECT('a', CAST(1.5 AS DECIMAL(2,1))), '{"b": 1}') AS CHAR)`,
+				Expected: []sql.Row{{`{"a": 1.5, "b": 1}`, `{"a": 1.5, "b": 1}`, `{"a": 1.5, "b": 1}`}},
+			},
+		},
+	},
+	{
 		Name: "json_object preserves types",
 		Assertions: []ScriptTestAssertion{
 			{
@@ -439,6 +579,23 @@ var JsonScripts = []ScriptTest{
 					{types.MustJSON(`{"first row\n\\": "first row\n\\"}`)},
 					{types.MustJSON(`{"second row\"": "second row\""}`)},
 				},
+			},
+		},
+	},
+	{
+		Name: "json_value rejects an invalid coercion type",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          `select json_value('{"a": 1}', '$.a', 'bogus')`,
+				ExpectedErrStr: "invalid type for json_value: bogus",
+			},
+			{
+				Query:          `select json_value('{"a": 1}', '$.a', NULL)`,
+				ExpectedErrStr: "invalid type for json_value: NULL",
+			},
+			{
+				Query:          `select json_value(NULL, NULL, NULL)`,
+				ExpectedErrStr: "invalid type for json_value: NULL",
 			},
 		},
 	},
@@ -499,6 +656,32 @@ var JsonScripts = []ScriptTest{
 			//		{nil},
 			//	},
 			//},
+		},
+	},
+	{
+		Dialect: "mysql",
+		Name:    "left and right convert non-string arguments to text",
+		SetUpScript: []string{
+			"CREATE TABLE r (id INT PRIMARY KEY, t TINYINT, i INT, j JSON)",
+			`INSERT INTO r VALUES (1, 127, 2147483647, '{"a": 1}'), (2, -5, -5, '[10, 20]')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `select left(105, 2), right(105, 2), left(1.5, 2), right(-123, 3)`,
+				Expected: []sql.Row{{"10", "05", "1.", "123"}},
+			},
+			{
+				Query:    `select id, left(t, 2), right(i, 2) from r order by id`,
+				Expected: []sql.Row{{1, "12", "47"}, {2, "-5", "-5"}},
+			},
+			{
+				Query:    `select id, left(j, 2), right(j, 2) from r order by id`,
+				Expected: []sql.Row{{1, `{"`, "1}"}, {2, "[1", "0]"}},
+			},
+			{
+				Query:    `select left(json_object('a', 1), 3), right(json_object('a', 1), 3)`,
+				Expected: []sql.Row{{`{"a`, ` 1}`}},
+			},
 		},
 	},
 	{
@@ -1526,6 +1709,54 @@ var JsonScripts = []ScriptTest{
 			{
 				Query:          `select JSON_LENGTH('[1e1000]');`,
 				ExpectedErrStr: "Invalid JSON text in argument 1 to function json_length: \"Number too big to be stored in double.\"",
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12626
+		Name: "json_value and json_contains with null or non-string path",
+		SetUpScript: []string{
+			"create table t (id int primary key, p json, jp varchar(10));",
+			"insert into t values (1, '{\"a\":1}', null), (2, '{\"a\":2}', '$.a');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `select json_value('{"a":1}', null);`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `select id, json_value(p, jp) from t order by id;`,
+				Expected: []sql.Row{{1, nil}, {2, "2"}},
+			},
+			{
+				Query:          `select json_value('{"a":1}', 1);`,
+				ExpectedErrStr: "Invalid JSON path expression. Path must start with '$', but received: '1'",
+			},
+			{
+				Query:          `select json_value('{"a":1}', 1+1);`,
+				ExpectedErrStr: "Invalid JSON path expression. Path must start with '$', but received: '2'",
+			},
+			{
+				Query:    `select json_contains('{"a":1}', '1', null);`,
+				Expected: []sql.Row{{nil}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12648
+		Name: "JSON_ARRAY_INSERT with member path on non-object document",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_ARRAY_INSERT('{"a": 1}', '$.b[0]', -1) AS object_doc`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": 1}`)}},
+			},
+			{
+				Query:    `SELECT JSON_ARRAY_INSERT('[1]', '$.b[0]', -1) AS array_doc`,
+				Expected: []sql.Row{{types.MustJSON(`[1]`)}},
+			},
+			{
+				Query:    `SELECT JSON_ARRAY_INSERT('1', '$.b[0]', -1) AS scalar_doc`,
+				Expected: []sql.Row{{types.MustJSON(`1`)}},
 			},
 		},
 	},

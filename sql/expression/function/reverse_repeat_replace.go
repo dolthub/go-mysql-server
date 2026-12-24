@@ -18,8 +18,6 @@ import (
 	"fmt"
 	"strings"
 
-	"gopkg.in/src-d/go-errors.v1"
-
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -59,7 +57,7 @@ func (r *Reverse) Eval(
 		return nil, err
 	}
 
-	v, _, err = types.LongText.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, r.Child.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -95,15 +93,13 @@ func (r *Reverse) WithChildren(ctx *sql.Context, children ...sql.Expression) (sq
 
 // Type implements the Expression interface.
 func (r *Reverse) Type(ctx *sql.Context) sql.Type {
-	return r.Child.Type(ctx)
+	return types.LongTextForType(r.Child.Type(ctx))
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (r *Reverse) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
 	return sql.GetCoercibility(ctx, r.Child)
 }
-
-var ErrNegativeRepeatCount = errors.NewKind("negative Repeat count: %v")
 
 // Repeat is a function that returns the string repeated n times.
 type Repeat struct {
@@ -137,6 +133,12 @@ func (r *Repeat) Type(ctx *sql.Context) sql.Type {
 	return types.LongText
 }
 
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when no argument is.
+func (r *Repeat) IsNullable(ctx *sql.Context) bool {
+	return true
+}
+
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (r *Repeat) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
 	leftCollation, leftCoercibility := sql.GetCoercibility(ctx, r.LeftChild)
@@ -163,7 +165,7 @@ func (r *Repeat) Eval(
 		return nil, err
 	}
 
-	str, _, err = types.LongText.Convert(ctx, str)
+	str, _, err = types.TypeAwareConversion(ctx, str, r.LeftChild.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -183,13 +185,10 @@ func (r *Repeat) Eval(
 	if err != nil {
 		return nil, err
 	}
-	if count.(int32) < 0 {
-		return nil, ErrNegativeRepeatCount.New(count)
-	}
-
 	result := str.(string)
 	repeatCount := int(count.(int32))
-	if repeatCount == 0 || len(result) == 0 {
+	// MySQL returns an empty string when count is less than 1.
+	if repeatCount < 1 || len(result) == 0 {
 		return "", nil
 	}
 
@@ -235,9 +234,10 @@ func (r *Replace) Resolved() bool {
 	return r.str.Resolved() && r.fromStr.Resolved() && r.toStr.Resolved()
 }
 
-// IsNullable implements the Expression interface.
+// IsNullable implements the Expression interface. Results larger than
+// @@max_allowed_packet are NULL even when no argument is.
 func (r *Replace) IsNullable(ctx *sql.Context) bool {
-	return r.str.IsNullable(ctx) || r.fromStr.IsNullable(ctx) || r.toStr.IsNullable(ctx)
+	return true
 }
 
 func (r *Replace) String() string {
@@ -251,7 +251,7 @@ func (r *Replace) Type(ctx *sql.Context) sql.Type {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (r *Replace) CollationCoercibility(ctx *sql.Context) (sql.CollationID, byte) {
-	return sql.ResolveCoercibilityExpressions(ctx, r.str, r.fromStr, r.toStr)
+	return sql.ResolveCoercibilityExpressions(ctx, sql.CollationAllowNumericConv, r.str, r.fromStr, r.toStr)
 }
 
 // WithChildren implements the Expression interface.
@@ -273,7 +273,7 @@ func (r *Replace) Eval(
 		return nil, err
 	}
 
-	str, _, err = types.LongText.Convert(ctx, str)
+	str, _, err = types.TypeAwareConversion(ctx, str, r.str.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +283,7 @@ func (r *Replace) Eval(
 		return nil, err
 	}
 
-	fromStr, _, err = types.LongText.Convert(ctx, fromStr)
+	fromStr, _, err = types.TypeAwareConversion(ctx, fromStr, r.fromStr.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +293,7 @@ func (r *Replace) Eval(
 		return nil, err
 	}
 
-	toStr, _, err = types.LongText.Convert(ctx, toStr)
+	toStr, _, err = types.TypeAwareConversion(ctx, toStr, r.toStr.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -316,6 +316,22 @@ func (r *Replace) Eval(
 
 		if fromStr == "" {
 			return str, nil
+		}
+
+		count := int64(strings.Count(str, fromStr))
+		if count == 0 {
+			return str, nil
+		}
+
+		var exceeded bool
+		if len(toStr) > len(fromStr) {
+			exceeded, err = sql.WarnIfMaxPacketSizeExceeded(ctx, r.FunctionName(), int64(len(str)), count, int64(len(toStr)-len(fromStr)))
+		} else {
+			resultLen := int64(len(str)) - count*int64(len(fromStr)-len(toStr))
+			exceeded, err = sql.WarnIfMaxPacketSizeExceeded(ctx, r.FunctionName(), resultLen, 0, 1)
+		}
+		if err != nil || exceeded {
+			return nil, err
 		}
 
 		return strings.Replace(str, fromStr, toStr, -1), nil

@@ -66,6 +66,9 @@ type insertIter struct {
 	deferredDefaults sets.FastIntSet
 	checks           sql.CheckConstraints
 	schema           sql.Schema
+	sourceProject    *plan.Project
+	sourceValues     *plan.Values
+	sourceSchema     sql.Schema
 	returnSchema     sql.Schema
 	returnExprs      []sql.Expression
 	insertExprs      []sql.Expression
@@ -115,6 +118,7 @@ func (b *BaseBuilder) newInsertIter(
 	if vct, ok := findVirtualColumnTable(ii.Destination); ok && len(vct.Projections) == len(i.schema) {
 		i.virtualColumns = vct.Projections
 	}
+	i.initSourceTypes(ctx, ii.Source)
 
 	if ii.OnDup != nil {
 		i.duplicateKeyHandler = &directDuplicateKeyHandler{insertIter: i}
@@ -178,6 +182,76 @@ func getInsertExpressions(ctx *sql.Context, values sql.Node) []sql.Expression {
 	return exprs
 }
 
+func (i *insertIter) initSourceTypes(ctx *sql.Context, source sql.Node) {
+	if source == nil {
+		return
+	}
+	transform.InspectWithOpaque(ctx, source, func(ctx *sql.Context, node sql.Node) bool {
+		if proj, ok := node.(*plan.Project); ok {
+			i.sourceProject = proj
+			if vals, ok := proj.Child.(*plan.Values); ok {
+				i.sourceValues = vals
+			} else if proj.Child != nil {
+				i.sourceSchema = proj.Child.Schema(ctx)
+			}
+			return false
+		}
+		return true
+	})
+	if i.sourceProject == nil {
+		if vals, ok := source.(*plan.Values); ok {
+			i.sourceValues = vals
+		} else {
+			i.sourceSchema = source.Schema(ctx)
+		}
+	}
+}
+
+func unwrapExprType(ctx *sql.Context, e sql.Expression) sql.Type {
+	if w, ok := e.(*expression.Wrapper); ok {
+		e = w.Unwrap()
+	}
+	if cdv, ok := e.(*sql.ColumnDefaultValue); ok {
+		if cdv == nil {
+			return nil
+		}
+		if cdv.Expr != nil {
+			return cdv.Expr.Type(ctx)
+		}
+		return cdv.Type(ctx)
+	}
+	if e == nil {
+		return nil
+	}
+	return e.Type(ctx)
+}
+
+func (i *insertIter) sourceTypeAt(ctx *sql.Context, colIdx int) sql.Type {
+	rowIdx := int(i.rowNumber - 1)
+	if i.sourceProject != nil {
+		if colIdx < 0 || colIdx >= len(i.sourceProject.Projections) {
+			return nil
+		}
+		expr := i.sourceProject.Projections[colIdx]
+		gf, ok := expr.(*expression.GetField)
+		if !ok {
+			return unwrapExprType(ctx, expr)
+		}
+		colIdx = gf.Index()
+	}
+	if i.sourceValues != nil {
+		if rowIdx >= 0 && rowIdx < len(i.sourceValues.ExpressionTuples) &&
+			colIdx >= 0 && colIdx < len(i.sourceValues.ExpressionTuples[rowIdx]) {
+			return unwrapExprType(ctx, i.sourceValues.ExpressionTuples[rowIdx][colIdx])
+		}
+		return nil
+	}
+	if colIdx >= 0 && colIdx < len(i.sourceSchema) {
+		return i.sourceSchema[colIdx].Type
+	}
+	return nil
+}
+
 func (i *insertIter) Next(ctx *sql.Context) (returnRow sql.Row, returnErr error) {
 	for {
 		row, skipped, err := i.next(ctx)
@@ -230,7 +304,7 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 		}
 	}
 
-	err = i.validateNullability(ctx, i.schema, row)
+	err = i.validateNullability(ctx, row)
 	if err != nil {
 		return nil, false, i.ignoreOrClose(ctx, row, err)
 	}
@@ -254,14 +328,13 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 			ctxWithColumnInfo := ctx.WithContext(ctxWithValues)
 			val := row[idx]
 			// TODO: check mysql strict sql_mode
-			var converted any
-			var inRange sql.ConvertInRange
-			var cErr error
-			if typ, ok := col.Type.(sql.RoundingNumberType); ok {
-				converted, inRange, cErr = typ.ConvertRound(ctx, val)
-			} else {
-				converted, inRange, cErr = col.Type.Convert(ctxWithColumnInfo, val)
+			srcType := i.sourceTypeAt(ctx, idx)
+			// MySQL converts a DATE column in INSERT ... SELECT to a 14-digit YYYYMMDD000000 integer,
+			// whereas INSERT ... VALUES (DATE'...') converts to an 8-digit YYYYMMDD integer.
+			if types.IsDateType(srcType) && types.IsInteger(col.Type) && i.sourceValues == nil {
+				srcType = types.Datetime
 			}
+			converted, inRange, cErr := types.TypeAwareConversionRound(ctxWithColumnInfo, val, srcType, col.Type)
 			if cErr == nil && inRange != sql.InRange {
 				cErr = sql.ErrValueOutOfRangeForColumn.New(col.Name, i.rowNumber)
 			}
@@ -291,11 +364,15 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 						row = convertDataAndWarn(ctx, i.schema, row, idx, converted, cErr)
 					}
 					continue
+				} else if sql.ErrLengthBeyondLimit.Is(cErr) && !sql.LoadSqlMode(ctx).Strict() {
+					row[idx] = converted
+					ctx.Warn(mysql.ERWarnDataTruncated, "%s", types.ErrDataTruncatedForColumnAtRow.New(col.Name, i.rowNumber).Error())
+					continue
 				} else {
 					// Fill in error with information
 					switch {
-					case types.ErrLengthBeyondLimit.Is(cErr):
-						cErr = types.ErrLengthBeyondLimit.New(row[idx], col.Name)
+					case sql.ErrLengthBeyondLimit.Is(cErr):
+						cErr = sql.ErrDataTooLongForColumn.New(col.Name, i.rowNumber)
 					case sql.ErrNotMatchingSRID.Is(cErr):
 						cErr = sql.ErrNotMatchingSRIDWithColName.New(col.Name, cErr)
 					case types.ErrConvertingToEnum.Is(cErr), sql.ErrInvalidSetValue.Is(cErr), sql.ErrConvertingToSet.Is(cErr):
@@ -362,7 +439,7 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 					}
 
 					if i.onDupWhere != nil {
-						matches, err := i.onDupWhere.Eval(ctx, existing.Append(row))
+						matches, err := sql.EvaluateCondition(ctx, i.onDupWhere, existing.Append(row))
 						if err != nil {
 							return nil, false, err
 						}
@@ -415,7 +492,8 @@ func applyInsertUpdates(ctx *sql.Context, schema sql.Schema, ignore bool, update
 		val, err := updateExpr.Eval(ctx, updateAccumulator)
 		if err != nil {
 			wtce, ok := err.(sql.WrappedTypeConversionError)
-			if !ignore || !ok {
+			// MySQL always errors on invalid JSON text even under IGNORE rather than substituting a zero value.
+			if !ignore || !ok || schema[wtce.OffendingIdx].Type.Type() == query.Type_JSON {
 				return nil, err
 			}
 			val = convertDataAndWarn(ctx, schema, updateAccumulator.Copy(), wtce.OffendingIdx, wtce.OffendingVal, wtce.Err)
@@ -434,7 +512,7 @@ func (h *directDuplicateKeyHandler) update(ctx *sql.Context, oldRow, newRow sql.
 	i := h.insertIter
 	updateAcc, err := applyInsertUpdates(ctx, i.schema, i.ignore, i.onDup.UpdateExprs.ExplicitUpdateExprs(), append(oldRow, newRow...))
 	if err != nil {
-		return nil, err
+		return nil, withRowNumber(err, i.rowNumber)
 	}
 
 	evalRow := updateAcc[:len(oldRow)]
@@ -444,10 +522,16 @@ func (h *directDuplicateKeyHandler) update(ctx *sql.Context, oldRow, newRow sql.
 		} else if !same {
 			updateAcc, err = applyInsertUpdates(ctx, i.schema, i.ignore, i.onDup.UpdateExprs.DerivedUpdateExprs(), updateAcc)
 			if err != nil {
-				return nil, err
+				return nil, withRowNumber(err, i.rowNumber)
 			}
 			evalRow = updateAcc[:len(oldRow)]
 		}
+	}
+
+	// Deferred defaults only apply to the inserted row, not to an explicit NULL assignment.
+	err = validateNullability(ctx, i.schema, evalRow, i.ignore, sets.FastIntSet{})
+	if err != nil {
+		return nil, i.ignoreOrClose(ctx, newRow, err)
 	}
 
 	// TODO: we don't need to evaluate checks and perform the update if the oldRow and evalRow are the same. But doing
@@ -472,10 +556,13 @@ func (h *directDuplicateKeyHandler) update(ctx *sql.Context, oldRow, newRow sql.
 func (h *updateTriggerDuplicateKeyHandler) update(ctx *sql.Context, oldRow, proposedRow sql.Row) (sql.Row, error) {
 	h.source.row = oldRow.Append(proposedRow)
 	result, err := h.updateIter.Next(ctx)
-	if err == nil && len(h.insertIter.returnExprs) > 0 && !h.insertIter.hasAfterTrigger {
+	if err != nil {
+		return nil, withRowNumber(err, h.insertIter.rowNumber)
+	}
+	if len(h.insertIter.returnExprs) > 0 && !h.insertIter.hasAfterTrigger {
 		return h.insertIter.getReturningRow(ctx, result[len(oldRow):])
 	}
-	return result, err
+	return result, nil
 }
 
 // Close implements sql.Closer. The update path is shared by all duplicate rows
@@ -651,7 +738,7 @@ func (i *insertIter) rowsMatchTarget(ctx *sql.Context, row, existing sql.Row) bo
 func convertDataAndWarn(ctx *sql.Context, tableSchema sql.Schema, row sql.Row, columnIdx int, converted any, err error) sql.Row {
 	row[columnIdx] = converted
 	switch {
-	case types.ErrLengthBeyondLimit.Is(err):
+	case sql.ErrLengthBeyondLimit.Is(err):
 		ctx.Warn(mysql.ERWarnDataTruncated, "Data truncated for column '%s'", tableSchema[columnIdx].Name)
 	case types.ErrBadCharsetString.Is(err):
 		ctx.Warn(mysql.ERTruncatedWrongValueForField, "%s", err.Error())
@@ -710,21 +797,9 @@ func (i *insertIter) evaluateChecks(ctx *sql.Context, row sql.Row) error {
 	return nil
 }
 
-func (i *insertIter) validateNullability(ctx *sql.Context, dstSchema sql.Schema, row sql.Row) error {
-	for count, col := range dstSchema {
-		if !col.Nullable && row[count] == nil {
-			// In the case of an IGNORE we set the nil value to a default and add a warning
-			if !i.ignore || i.ignoreMode == sql.InsertIgnoreModeDuplicateKeysOnly {
-				if i.deferredDefaults.Contains(count) {
-					return sql.ErrFieldNoDefaultValue.New(col.Name)
-				}
-				return sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)
-			}
-			row[count] = col.Type.Zero()
-			_ = warnOnIgnorableError(ctx, row, sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)) // will always return nil
-		}
-	}
-	return nil
+func (i *insertIter) validateNullability(ctx *sql.Context, row sql.Row) error {
+	ignore := i.ignore && i.ignoreMode != sql.InsertIgnoreModeDuplicateKeysOnly
+	return validateNullability(ctx, i.schema, row, ignore, i.deferredDefaults)
 }
 
 // duplicateKeyUpdateBuilder supplies the iterator for one execution's duplicate

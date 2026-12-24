@@ -17,6 +17,7 @@ package eventscheduler
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -38,6 +39,16 @@ type eventExecutor struct {
 	tokenTracker        *tokenTracker
 	period              int
 	wake                chan struct{}
+
+	// reloadPending is true from the start of a load of all events until it succeeds. While it is true, the executor
+	// reloads on every check and doesn't quiesce, whatever the tracked tokens say. It is not guarded: it is only used
+	// by the executor goroutine, or while starting the executor, when no executor goroutine is running.
+	reloadPending bool
+
+	// runMu guards running. An event run starts only while running is true, so once setRunning(false) returns, no
+	// new event run starts.
+	runMu   sync.Mutex
+	running bool
 }
 
 // newEventExecutor returns a new eventExecutor instance with an empty enabled events list.
@@ -52,6 +63,7 @@ func newEventExecutor(bgt *sql.BackgroundThreads, ctxFunc func() (*sql.Context, 
 		tokenTracker:        newTokenTracker(),
 		period:              period,
 		wake:                make(chan struct{}, 1),
+		running:             true,
 	}
 }
 
@@ -78,7 +90,7 @@ func (ee *eventExecutor) start(ctx context.Context) {
 		// Determine how long to sleep before the next check. If all databases support
 		// quiescing and there are no events, we block indefinitely on the wake channel,
 		// only waking when an event is created or the executor is shut down.
-		if ee.list.len() == 0 && !pollAgain && ee.canQuiesce() {
+		if ee.list.len() == 0 && !pollAgain && !ee.reloadPending && ee.canQuiesce() {
 			logrus.Trace("eventExecutor quiescing (no events, all databases quiescable)")
 			select {
 			case <-ee.wake:
@@ -135,7 +147,7 @@ func (ee *eventExecutor) start(ctx context.Context) {
 			if err != nil {
 				lgr.Errorf("unable to determine if events need to be reloaded: %s", err)
 			}
-			if needsToReloadEvents {
+			if needsToReloadEvents || ee.reloadPending {
 				err := ee.loadAllEvents(sqlCtx)
 				if err != nil {
 					lgr.Errorf("unable to reload events: %s", err)
@@ -290,7 +302,10 @@ func (ee *eventExecutor) needsToReloadEvents(ctx *sql.Context) (bool, error) {
 
 // loadAllEvents reloads all events from all known EventDatabases. This is necessary when out-of-band
 // changes have modified event definitions without going through the CREATE EVENT, ALTER EVENT code paths.
+// If it fails, the events list is unchanged and reloadPending stays set, so that the executor tries again. The tracked
+// tokens aren't enough for that, since they may already match the stored events.
 func (ee *eventExecutor) loadAllEvents(ctx *sql.Context) error {
+	ee.reloadPending = true
 	ctx.GetLogger().Debug("Loading events")
 
 	enabledEvents := make([]*enabledEvent, 0)
@@ -322,6 +337,7 @@ func (ee *eventExecutor) loadAllEvents(ctx *sql.Context) error {
 	}
 
 	ee.list.reset(enabledEvents)
+	ee.reloadPending = false
 	return nil
 }
 
@@ -334,8 +350,8 @@ func (ee *eventExecutor) clear() {
 // executeEventAndUpdateList executes the given event and updates the event's last executed time in the database.
 // If the event is not ended, then it updates the enabled event and re-adds it back to the list.
 func (ee *eventExecutor) executeEventAndUpdateList(ctx *sql.Context, event *enabledEvent, executionTime time.Time) error {
-	reAdd, err := ee.executeEvent(event)
-	if err != nil {
+	reAdd, started, err := ee.executeEvent(event)
+	if err != nil || !started {
 		return err
 	}
 
@@ -350,10 +366,26 @@ func (ee *eventExecutor) executeEventAndUpdateList(ctx *sql.Context, event *enab
 	return nil
 }
 
+// setRunning sets whether event runs may start, which doesn't depend on whether the executor goroutine has started: a
+// new event that is due immediately is run by the statement that creates it. Once setRunning(false) returns, no new
+// event run starts.
+func (ee *eventExecutor) setRunning(running bool) {
+	ee.runMu.Lock()
+	defer ee.runMu.Unlock()
+	ee.running = running
+}
+
 // executeEvent executes given event by adding a thread to background threads to run the given event's definition.
-// This function returns whether the event needs to be added back into the enabled events list, as well as any
-// error if a background thread was not able to be started up to execute the event.
-func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
+// This function returns whether the event needs to be added back into the enabled events list, whether the run
+// started, and any error if a background thread was not able to be started up to execute the event. The run does not
+// start if the executor has been stopped.
+func (ee *eventExecutor) executeEvent(event *enabledEvent) (reAdd bool, started bool, err error) {
+	ee.runMu.Lock()
+	defer ee.runMu.Unlock()
+	if !ee.running {
+		return false, false, nil
+	}
+
 	ee.runningEventsStatus.update(event.name(), true, true)
 	defer ee.runningEventsStatus.remove(event.name())
 
@@ -367,7 +399,14 @@ func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
 		reAdd = false
 	}
 
-	taskName := fmt.Sprintf("executing %s", event.name())
+	// The scheduler updates |event| once this returns, while the run may still be going, so the run uses copies.
+	name := event.name()
+	dbName := event.edb.Name()
+	body := event.event.EventBody
+	stmt := event.event.CreateEventStatement()
+	username, address := event.username, event.address
+
+	taskName := fmt.Sprintf("executing %s", name)
 	addThreadErr := ee.bThreads.Add(taskName, func(ctx context.Context) {
 		logrus.Trace(taskName)
 		select {
@@ -378,7 +417,7 @@ func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
 			// get a new session sql.Context for each event definition execution
 			sqlCtx, err := ee.ctxGetterFunc()
 			if err != nil {
-				logrus.WithField("query", event.event.EventBody).Errorf("unable to get context for executed query: %v", err)
+				logrus.WithField("query", body).Errorf("unable to get context for executed query: %v", err)
 				return
 			}
 			defer sql.SessionEnd(sqlCtx.Session)
@@ -386,7 +425,7 @@ func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
 			defer sql.SessionCommandEnd(sqlCtx.Session)
 			err = beginTx(sqlCtx)
 			if err != nil {
-				logrus.WithField("query", event.event.EventBody).Errorf("unable to begin transaction on context for executed query: %v", err)
+				logrus.WithField("query", body).Errorf("unable to begin transaction on context for executed query: %v", err)
 				return
 			}
 
@@ -395,17 +434,17 @@ func (ee *eventExecutor) executeEvent(event *enabledEvent) (bool, error) {
 			// parse as a valid SQL statement on its own (e.g. when using a BEGIN/END block).
 			// The query execution pipeline commits the transaction via TransactionCommittingIter,
 			// so we do not call commitTx here.
-			logrus.WithField("query", event.event.EventBody).Debugf("executing event %s", event.name())
-			err = ee.queryRunFunc(sqlCtx, event.edb.Name(), event.event.CreateEventStatement(), event.username, event.address)
+			logrus.WithField("query", body).Debugf("executing event %s", name)
+			err = ee.queryRunFunc(sqlCtx, dbName, stmt, username, address)
 			if err != nil {
-				logrus.WithField("query", event.event.EventBody).Errorf("unable to execute query: %v", err)
+				logrus.WithField("query", body).Errorf("unable to execute query: %v", err)
 				rollbackTx(sqlCtx)
 				return
 			}
 		}
 	})
 
-	return reAdd, addThreadErr
+	return reAdd, addThreadErr == nil, addThreadErr
 }
 
 // reevaluateEvent evaluates an event from enabled events list, but its execution time passed the current time.
@@ -466,7 +505,7 @@ func (ee *eventExecutor) addEvent(ctx *sql.Context, edb sql.EventDatabase, event
 		} else {
 			firstExecutionTime = newEvent.Starts
 		}
-		if firstExecutionTime.Sub(newEvent.CreatedAt).Abs().Seconds() <= 1 {
+		if !firstExecutionTime.After(newEvent.CreatedAt) {
 			// after execution, the event is added to the list if applicable (if the event is not ended)
 			err = ee.executeEventAndUpdateList(ctx, enabledEvent, newEvent.CreatedAt)
 			if err != nil {

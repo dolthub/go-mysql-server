@@ -60,10 +60,9 @@ const (
 
 var (
 	// ErrLengthTooLarge is thrown when a string's length is too large given the other parameters.
-	ErrLengthTooLarge    = errors.NewKind("length is %v but max allowed is %v")
-	ErrLengthBeyondLimit = errors.NewKind("string '%v' is too large for column '%v'")
-	ErrBinaryCollation   = errors.NewKind("binary types must have the binary collation: %v")
-	ErrBadCharsetString  = errors.NewKind("Incorrect string value: '%v' for column '%s' at row %d")
+	ErrLengthTooLarge   = errors.NewKind("length is %v but max allowed is %v")
+	ErrBinaryCollation  = errors.NewKind("binary types must have the binary collation: %v")
+	ErrBadCharsetString = errors.NewKind("Incorrect string value: '%v' for column '%s' at row %d")
 
 	TinyText   = MustCreateStringWithDefaults(sqltypes.Text, TinyTextBlobMax)
 	Text       = MustCreateStringWithDefaults(sqltypes.Text, TextBlobMax)
@@ -498,7 +497,7 @@ func ConvertToBytes(ctx context.Context, v interface{}, t sql.StringType, dest [
 		}
 	}
 	if end != len(converted) {
-		return converted[:end], sql.Overflow, ErrLengthBeyondLimit.New(val, t.String())
+		return converted[:end], sql.Overflow, sql.ErrLengthBeyondLimit.New(val, t.String())
 	}
 
 	if t.Type() == sqltypes.Binary {
@@ -671,6 +670,26 @@ func ConvertToCollatedString(ctx context.Context, val interface{}, typ sql.Type)
 					return "", sql.Collation_Unspecified, err
 				}
 			}
+		}
+	} else if dtType, ok := typ.(sql.DatetimeType); ok {
+		collation = sql.Collation_Default
+		if tm, ok := val.(time.Time); ok {
+			content, err = dtType.ToString(tm)
+		} else {
+			content, err = convertToLongTextString(ctx, val)
+		}
+		if err != nil {
+			return "", sql.Collation_Unspecified, err
+		}
+	} else if timeType, ok := typ.(TimeType); ok {
+		collation = sql.Collation_Default
+		if ts, ok := val.(Timespan); ok {
+			content, err = timeType.ToString(ts)
+		} else {
+			content, err = convertToLongTextString(ctx, val)
+		}
+		if err != nil {
+			return "", sql.Collation_Unspecified, err
 		}
 	} else {
 		collation = sql.Collation_Default
@@ -927,6 +946,14 @@ func (t StringType) MaxByteLength() int64 {
 // IsStringType implements the sql.StringType interface.
 func (t StringType) IsStringType() bool {
 	return true
+}
+
+// FormatColumnDefault implements [sql.ColumnDefaultFormatter].
+func (StringType) FormatColumnDefault(val interface{}) (string, bool) {
+	if b, ok := val.([]uint8); ok {
+		return fmt.Sprintf("0x%x", b), true
+	}
+	return "", false
 }
 
 // TODO: move me

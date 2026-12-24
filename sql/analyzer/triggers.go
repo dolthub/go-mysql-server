@@ -16,6 +16,7 @@ package analyzer
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dolthub/vitess/go/vt/sqlparser"
@@ -237,22 +238,30 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 			sqlMode := sql.NewSqlModeFromString(trigger.SqlMode)
 			b.SetParserOptions(sqlMode.ParserOptions())
 			// Building a trigger resolves its table, which costs far more than parsing it, so the triggers of other
-			// tables and events are skipped on their parse trees. A trigger that doesn't parse is skipped, as the build
-			// below would skip it.
+			// tables and events are skipped on their parse trees. A trigger that doesn't parse might be on any table,
+			// so it fails every statement that might fire a trigger of this database.
 			table, event, isTrigger, err := b.TriggerTarget(trigger.CreateStatement)
-			if err != nil || isTrigger && (!stringContains(affectedTables, table) || !fires(event)) {
+			if err == nil && !isTrigger {
+				err = sql.ErrTriggerCreateStatementInvalid.New(trigger.CreateStatement)
+			}
+			if err != nil {
+				return nil, transform.SameTree, errorInTrigger(trigger, err)
+			}
+			if !stringContains(affectedTables, table) || !fires(event) {
 				continue
 			}
+			// A trigger is bound in its own database, whatever the session's current database is.
 			b.TriggerCtx().LoadOnly = true
+			b.SetCurrentDatabase(database)
 			parsedTrigger, _, _, _, err = b.Parse(trigger.CreateStatement, nil, false)
 			b.Reset()
 			if err != nil {
-				continue
+				return nil, transform.SameTree, errorInTrigger(trigger, err)
 			}
 
 			ct, ok := parsedTrigger.(*plan.CreateTrigger)
 			if !ok {
-				continue
+				return nil, transform.SameTree, errorInTrigger(trigger, sql.ErrTriggerCreateStatementInvalid.New(trigger.CreateStatement))
 			}
 
 			var triggerTable string
@@ -265,17 +274,18 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 				// first pass does not parse the trigger body and is only so we know whether trigger is relevant
 				b.SetParserOptions(sqlMode.ParserOptions())
 				b.TriggerCtx().Call = true
+				b.SetCurrentDatabase(database)
 				// TODO: We only need to parse the body here since the other info from the create trigger statement have
 				// already been parsed.
 				parsedTrigger, _, _, _, err = b.Parse(trigger.CreateStatement, nil, false)
 				b.Reset()
 				if err != nil {
-					return nil, transform.SameTree, err
+					return nil, transform.SameTree, errorInTrigger(trigger, err)
 				}
 
 				ct, ok := parsedTrigger.(*plan.CreateTrigger)
 				if !ok {
-					return nil, transform.SameTree, sql.ErrTriggerCreateStatementInvalid.New(trigger.CreateStatement)
+					return nil, transform.SameTree, errorInTrigger(trigger, sql.ErrTriggerCreateStatementInvalid.New(trigger.CreateStatement))
 				}
 
 				transform.InspectWithOpaque(ctx, ct.Body, func(ctx *sql.Context, n sql.Node) bool {
@@ -306,6 +316,16 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 
 	if len(affectedTriggers) == 0 {
 		return n, transform.SameTree, nil
+	}
+
+	for _, trigger := range affectedTriggers {
+		if trigger.TriggerOrder == nil {
+			continue
+		}
+		ref := trigger.TriggerOrder.OtherTriggerName
+		if !slices.ContainsFunc(affectedTriggers, func(t *plan.CreateTrigger) bool { return strings.EqualFold(t.TriggerName, ref) }) {
+			return nil, transform.SameTree, sql.ErrReferencedTriggerDoesNotExist.New(ref)
+		}
 	}
 
 	triggers := orderTriggersAndReverseAfter(affectedTriggers)
@@ -396,12 +416,12 @@ func applyTrigger(ctx *sql.Context, a *Analyzer, originalNode, n sql.Node, scope
 		}
 	}
 
-	return applyTriggerLogic(ctx, n, trigger, triggerLogic, qFlags)
+	return applyTriggerLogic(ctx, n, trigger, triggerLogic, qFlags, nil)
 }
 
 // applyTriggerLogic places the analyzed trigger body around its write operation.
 // Duplicate-key updates use the same Update wrapping as ordinary UPDATE queries.
-func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger, triggerLogic sql.Node, qFlags *sql.QueryFlags) (sql.Node, transform.TreeIdentity, error) {
+func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger, triggerLogic sql.Node, qFlags *sql.QueryFlags, targetSchema sql.Schema) (sql.Node, transform.TreeIdentity, error) {
 	canApplyTriggerExecutor := func(ctx *sql.Context, c transform.Context) bool {
 		// Don't double-apply trigger executors to the bodies of triggers. To avoid this, don't apply the trigger if the
 		// parent is a trigger body. Having this as a selector function will also prevent walking the child nodes in the
@@ -424,14 +444,18 @@ func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger
 					nn.OnDup = update.WithChecks(n.Checks())
 				}
 				var err error
-				nn.OnDup, _, err = applyTriggerLogic(ctx, nn.OnDup, trigger, triggerLogic, qFlags)
-				return &nn, transform.NewTree, err
+				nn.OnDup, _, err = applyTriggerLogic(ctx, nn.OnDup, trigger, triggerLogic, qFlags, n.Destination.Schema(ctx))
+				if err != nil {
+					return nil, transform.SameTree, err
+				}
+				return &nn, transform.NewTree, nil
 			}
 			if trigger.TriggerTime == sqlparser.BeforeStr {
-				triggerExecutor := plan.NewTriggerExecutor(n.Source, triggerLogic, plan.InsertTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
+				generated := generatedColumnExprs(ctx, n.Destination.Schema(ctx))
+				triggerExecutor := plan.NewTriggerExecutor(withoutGeneratedColumns(n.Source), triggerLogic, plan.InsertTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
 					Name:            trigger.TriggerName,
 					CreateStatement: trigger.CreateTriggerString,
-				})
+				}).WithGeneratedColumns(generated)
 				return n.WithSource(triggerExecutor), transform.NewTree, nil
 			} else {
 				n.HasAfterTrigger = true
@@ -443,10 +467,11 @@ func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger
 		case *plan.Update:
 			qFlags.Set(sql.QFlagTrigger)
 			if trigger.TriggerTime == sqlparser.BeforeStr {
-				triggerExecutor := plan.NewTriggerExecutor(n.Child, triggerLogic, plan.UpdateTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
+				generated := updateGeneratedColumnExprs(ctx, n, targetSchema)
+				triggerExecutor := plan.NewTriggerExecutor(withoutGeneratedColumns(n.Child), triggerLogic, plan.UpdateTrigger, plan.TriggerTime(trigger.TriggerTime), sql.TriggerDefinition{
 					Name:            trigger.TriggerName,
 					CreateStatement: trigger.CreateTriggerString,
-				})
+				}).WithGeneratedColumns(generated)
 				node, err := n.WithChildren(ctx, triggerExecutor)
 				return node, transform.NewTree, err
 			} else {
@@ -489,6 +514,86 @@ func applyTriggerLogic(ctx *sql.Context, n sql.Node, trigger *plan.CreateTrigger
 
 		return c.Node, transform.SameTree, nil
 	})
+}
+
+// generatedColumnExprs returns the expressions of the generated columns of |schema|, whose generated expressions must
+// be resolved, for plan.TriggerExecutor.GeneratedColumns: indexed by column position, with fields that index into a row
+// of |schema|. It returns nil if |schema| has no generated columns.
+func generatedColumnExprs(ctx *sql.Context, schema sql.Schema) []sql.Expression {
+	var exprs []sql.Expression
+	for i, col := range schema {
+		if col.Generated == nil {
+			continue
+		}
+		if exprs == nil {
+			exprs = make([]sql.Expression, len(schema))
+		}
+		exprs[i] = transform.AssignColumnIndexes(ctx, col.Generated, schema)
+	}
+	return exprs
+}
+
+// withoutGeneratedColumns returns |n| without the generated columns it would compute again, if it is a BEFORE trigger
+// executor. Like MySQL, generated columns are computed again once, after all BEFORE triggers ran, so only the outermost
+// BEFORE trigger executor computes them, after its own trigger ran, and every BEFORE trigger sees the values computed
+// before the triggers ran.
+func withoutGeneratedColumns(n sql.Node) sql.Node {
+	if executor, ok := n.(*plan.TriggerExecutor); ok && executor.TriggerTime == plan.BeforeTrigger && executor.GeneratedColumns != nil {
+		return executor.WithGeneratedColumns(nil)
+	}
+	return n
+}
+
+// updateGeneratedColumnExprs returns the generated columns of the table that the single-table UPDATE |n| updates, for
+// plan.TriggerExecutor.GeneratedColumns, or nil if there are none. When |n| already wraps a BEFORE trigger executor,
+// its generated columns are returned, to be moved to the executor that wraps it. When |targetSchema| is non-nil (for
+// ON DUPLICATE KEY UPDATE), its resolved generated columns are used directly; otherwise they are taken from the
+// UPDATE's derived assignments.
+func updateGeneratedColumnExprs(ctx *sql.Context, n *plan.Update, targetSchema sql.Schema) []sql.Expression {
+	if executor, ok := n.Child.(*plan.TriggerExecutor); ok && executor.TriggerTime == plan.BeforeTrigger {
+		return executor.GeneratedColumns
+	}
+	if targetSchema != nil {
+		return generatedColumnExprs(ctx, targetSchema)
+	}
+	source, ok := n.Child.(*plan.UpdateSource)
+	if !ok || n.IsJoin || source.UpdateExprs == nil {
+		return nil
+	}
+	table := getResolvedTable(ctx, source)
+	if table == nil {
+		return nil
+	}
+	tableSchema := table.Schema(ctx)
+	schema := tableSchema.Copy()
+	for _, col := range schema {
+		col.Generated = nil
+	}
+	found := false
+	for _, e := range source.UpdateExprs.DerivedUpdateExprs() {
+		sf, ok := e.(*expression.SetField)
+		if !ok {
+			continue
+		}
+		gf, ok := sf.LeftChild.(*expression.GetField)
+		if !ok {
+			continue
+		}
+		idx := schema.IndexOfColName(gf.Name())
+		if idx < 0 || tableSchema[idx].Generated == nil {
+			continue
+		}
+		generated, ok := sf.RightChild.(*sql.ColumnDefaultValue)
+		if !ok {
+			continue
+		}
+		schema[idx].Generated = generated
+		found = true
+	}
+	if !found {
+		return nil
+	}
+	return generatedColumnExprs(ctx, schema)
 }
 
 // getUpdateJoinSource looks for an UpdateJoin child in an Update node and get the UpdateSource and a map of table
@@ -614,6 +719,15 @@ func orderTriggersAndReverseAfter(triggers []*plan.CreateTrigger) []*plan.Create
 	}
 
 	return append(beforeTriggers, afterTriggers...)
+}
+
+// errorInTrigger returns |err|, which loading |trigger| returned, as an error that names the trigger. A trigger that
+// doesn't parse is error 1710; any other error keeps its own kind and code.
+func errorInTrigger(trigger sql.TriggerDefinition, err error) error {
+	if sql.ErrSyntaxError.Is(err) || sql.ErrTriggerCreateStatementInvalid.Is(err) {
+		return sql.ErrErrorInTriggerBody.New(trigger.Name, err.Error())
+	}
+	return sql.ErrInTrigger.Wrap(err, trigger.Name)
 }
 
 func triggerEventsMatch(event plan.TriggerEvent, event2 string) bool {
