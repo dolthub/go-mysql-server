@@ -283,7 +283,7 @@ func TestFormatTemporalForJSON(t *testing.T) {
 	}
 }
 
-func TestFormatTemporalForUserVar(t *testing.T) {
+func TestConvertToUserVar(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 	strType := CreateLongText(ctx.GetCollation())
 	d := time.Date(2020, 8, 1, 0, 0, 0, 0, time.UTC)
@@ -315,7 +315,7 @@ func TestFormatTemporalForUserVar(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			val, typ, err := FormatTemporalForUserVar(ctx, tc.val, tc.srcType, tc.fallbackType)
+			val, typ, err := ConvertToUserVar(ctx, tc.val, tc.srcType, tc.fallbackType)
 			require.NoError(t, err)
 			require.Equal(t, tc.expectedVal, val)
 			require.Equal(t, tc.expectedType, typ)

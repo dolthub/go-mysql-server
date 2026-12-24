@@ -334,7 +334,7 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 		for i := range selectInto.Variables {
 			intoVar := strings.ToLower(selectInto.Variables[i].String())
 			if strings.HasPrefix(intoVar, "@") {
-				val, varType, normErr := types.FormatTemporalForUserVar(ctx, row[i], schema[i].Type, schema[i].Type)
+				val, varType, normErr := types.ConvertToUserVar(ctx, row[i], schema[i].Type, schema[i].Type)
 				if normErr != nil {
 					return 0, nil, nil, nil, normErr
 				}
@@ -572,7 +572,7 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 		for i := range fetchCur.Variables {
 			varName := strings.ToLower(fetchCur.Variables[i])
 			if strings.HasPrefix(varName, "@") {
-				val, varType, normErr := types.FormatTemporalForUserVar(ctx, row[i], cursor.Schema[i].Type, cursor.Schema[i].Type)
+				val, varType, normErr := types.ConvertToUserVar(ctx, row[i], cursor.Schema[i].Type, cursor.Schema[i].Type)
 				if normErr != nil {
 					return 0, nil, nil, nil, normErr
 				}

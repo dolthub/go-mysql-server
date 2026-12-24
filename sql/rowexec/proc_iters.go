@@ -157,7 +157,7 @@ func (ci *callIter) Close(ctx *sql.Context) error {
 
 			switch callParam := ci.call.Params[i].(type) {
 			case *expression.UserVar:
-				val, typ, err = types.FormatTemporalForUserVar(ctx, val, typ, typ)
+				val, typ, err = types.ConvertToUserVar(ctx, val, typ, typ)
 				if err != nil {
 					return err
 				}

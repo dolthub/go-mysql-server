@@ -863,9 +863,10 @@ func temporalPrecision(t sql.Type) int {
 	return 0
 }
 
-// FormatTemporalForUserVar converts temporal values assigned to user variables
-// into their string representations, matching MySQL's user variable types.
-func FormatTemporalForUserVar(ctx *sql.Context, val any, srcType, fallbackType sql.Type) (any, sql.Type, error) {
+// ConvertToUserVar converts a value and its source type into the value and type
+// stored by a MySQL user variable. Temporal values are converted to strings;
+// other values pass through with fallbackType.
+func ConvertToUserVar(ctx *sql.Context, val any, srcType, fallbackType sql.Type) (any, sql.Type, error) {
 	switch v := val.(type) {
 	case time.Time:
 		typ := srcType
