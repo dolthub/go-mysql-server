@@ -78,6 +78,31 @@ func TestPathCannotMatch(t *testing.T) {
 	}
 }
 
+func TestContainsJSONNumberTypes(t *testing.T) {
+	// JSON_ARRAY and JSON_OBJECT keep the Go type of the column value, so a document
+	// can hold any integer or float type next to the float64 of parsed JSON text.
+	tests := []struct {
+		name      string
+		target    interface{}
+		candidate interface{}
+		want      bool
+	}{
+		{"int32 in object", JsonObject{"a": int32(1)}, JsonObject{"a": 1.0}, true},
+		{"int32 in object, other value", JsonObject{"a": int32(1)}, JsonObject{"a": 2.0}, false},
+		{"uint16 in array", JsonArray{int32(1), uint16(2)}, JsonArray{2.0}, true},
+		{"int8 scalar", int8(3), 3.0, true},
+		{"float32 scalar", float32(1.5), 1.5, true},
+		{"int scalar, string candidate", 1, "1", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := ContainsJSON(test.target, test.candidate)
+			require.NoError(t, err)
+			require.Equal(t, test.want, got)
+		})
+	}
+}
+
 func TestJsonZero(t *testing.T) {
 	v, ok := JSON.Zero().(JSONDocument)
 	require.True(t, ok)
