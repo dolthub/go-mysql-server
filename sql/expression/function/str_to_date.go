@@ -178,8 +178,8 @@ func (s *StrToDate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
+	sqlMode := sql.LoadSqlMode(ctx)
 	if types.IsTimespan(s.Type(ctx)) {
-		sqlMode := sql.LoadSqlMode(ctx)
 		noZeroInDate := sqlMode.ModeEnabled(sql.NO_ZERO_IN_DATE) || sqlMode.ModeEnabled(sql.TRADITIONAL)
 		if noZeroInDate && parsed.Day != 0 && (parsed.Year == 0 || parsed.Month == 0) {
 			ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
@@ -193,7 +193,21 @@ func (s *StrToDate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return types.Timespan(totalMicros), nil
 	}
 
-	if parsed.Year == 0 || parsed.Month == 0 || parsed.Day == 0 {
+	noZeroDate := sqlMode.ModeEnabled(sql.NO_ZERO_DATE) || sqlMode.ModeEnabled(sql.TRADITIONAL)
+	allZeroDate := parsed.Year == 0 && parsed.Month == 0 && parsed.Day == 0
+	if allZeroDate {
+		if noZeroDate {
+			ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
+			return nil, nil
+		}
+		return time.Date(0, 0, 0, parsed.Hour, parsed.Minute, parsed.Second, parsed.Microsecond*1000, time.UTC), nil
+	}
+	if parsed.Month == 0 || parsed.Day == 0 {
+		// time.Time cannot represent partial dates with zero month or zero day.
+		ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
+		return nil, nil
+	}
+	if parsed.Year == 0 && noZeroDate {
 		ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
 		return nil, nil
 	}

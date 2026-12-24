@@ -177,6 +177,49 @@ func TestStrToDateTimeOnly(t *testing.T) {
 	})
 }
 
+func TestStrToDateZeroDates(t *testing.T) {
+	setupTimezone(t)
+
+	testCases := []struct {
+		name     string
+		dateStr  string
+		fmtStr   string
+		sqlMode  string
+		expected interface{}
+	}{
+		{"all_zero_strict", "0000-00-00", "%Y-%m-%d", sql.DefaultSqlMode, nil},
+		{"all_zero_empty", "0000-00-00", "%Y-%m-%d", "", types.ZeroTime},
+		{"all_zero_no_zero_in_date_only", "0000-00-00", "%Y-%m-%d", sql.NO_ZERO_IN_DATE, types.ZeroTime},
+		{"all_zero_no_zero_date", "0000-00-00", "%Y-%m-%d", sql.NO_ZERO_DATE, nil},
+		{"year_zero_strict", "Jan 3", "%b %e", sql.DefaultSqlMode, nil},
+		{"year_zero_empty", "Jan 3", "%b %e", "", time.Date(0, time.January, 3, 0, 0, 0, 0, time.UTC)},
+		{"year_zero_ymd_empty", "0000-01-02", "%Y-%m-%d", "", time.Date(0, time.January, 2, 0, 0, 0, 0, time.UTC)},
+		{"year_zero_no_zero_date", "0000-01-02", "%Y-%m-%d", sql.NO_ZERO_DATE, nil},
+		{"partial_year_month_strict", "200910", "%Y%m", sql.DefaultSqlMode, nil},
+		{"partial_year_month_empty", "200910", "%Y%m", "", nil},
+		{"partial_year_only_empty", "2003", "%Y", "", nil},
+		{"partial_month_zero_empty", "2003-00-02", "%Y-%m-%d", "", nil},
+		{"partial_day_zero_empty", "2003-01-00", "%Y-%m-%d", "", nil},
+		{"no_specifiers_strict", "abc", "abc", sql.DefaultSqlMode, nil},
+		{"no_specifiers_empty", "abc", "abc", "", types.ZeroTime},
+	}
+
+	for _, tt := range testCases {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
+			require.NoError(t, ctx.Session.SetSessionVariable(ctx, sql.SqlModeSessionVar, tt.sqlMode))
+			f := NewStrToDate(
+				ctx,
+				expression.NewLiteral(tt.dateStr, types.Text),
+				expression.NewLiteral(tt.fmtStr, types.Text),
+			)
+			val, err := f.Eval(ctx, nil)
+			require.NoError(t, err)
+			require.Equal(t, tt.expected, val)
+		})
+	}
+}
+
 func TestStrToDateType(t *testing.T) {
 	ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
 	dateArg := expression.NewLiteral("2003-01-02", types.Text)

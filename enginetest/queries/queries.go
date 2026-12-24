@@ -10941,6 +10941,51 @@ var DateParseScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		Name: "STR_TO_DATE zero dates with sql_mode",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                 "SELECT STR_TO_DATE('0000-00-00', '%Y-%m-%d')",
+				Expected:              []sql.Row{{nil}},
+				ExpectedWarning:       1411,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:                 "SELECT STR_TO_DATE('Jan 3', '%b %e')",
+				Expected:              []sql.Row{{nil}},
+				ExpectedWarning:       1411,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "SET @@sql_mode = ''",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "SELECT STR_TO_DATE('0000-00-00', '%Y-%m-%d')",
+				Expected: []sql.Row{{types.ZeroTime}},
+			},
+			{
+				Query:    "SELECT STR_TO_DATE('Jan 3', '%b %e')",
+				Expected: []sql.Row{{time.Date(0, time.January, 3, 0, 0, 0, 0, time.UTC)}},
+			},
+			{
+				Query:                 "SELECT STR_TO_DATE('200910', '%Y%m')",
+				Expected:              []sql.Row{{nil}},
+				ExpectedWarning:       1411,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:                 "SELECT STR_TO_DATE('2003-01-00', '%Y-%m-%d')",
+				Expected:              []sql.Row{{nil}},
+				ExpectedWarning:       1411,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "SELECT STR_TO_DATE('02 10', '%d %H')",
+				Expected: []sql.Row{{types.Timespan(58 * types.MicrosPerHour)}},
+			},
+		},
+	},
 }
 
 type QueryErrorTest struct {
