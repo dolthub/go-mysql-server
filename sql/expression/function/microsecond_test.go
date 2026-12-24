@@ -50,7 +50,7 @@ func TestTime_Microsecond(t *testing.T) {
 		{"time with surrounding spaces", sql.NewRow(" 10:11:12 "), uint64(0), false, true},
 		{"truncated zero", sql.NewRow(" 00:00:00"), uint64(0), false, true},
 		{"date without time", sql.NewRow("2024-02-29"), uint64(0), false, true},
-		{"datetime with offset", sql.NewRow("2024-02-29 12:34:56+05:00"), uint64(0), false, true},
+		{"datetime with offset", sql.NewRow("2024-02-29 12:34:56+05:00"), uint64(0), false, false},
 		{"empty string", sql.NewRow(""), nil, false, true},
 		{"space only", sql.NewRow(" "), nil, false, true},
 		{"string wrapper", sql.NewRow(testutils.NewMockStringWrapper("13:04:05.5")), uint64(500000), false, false},
