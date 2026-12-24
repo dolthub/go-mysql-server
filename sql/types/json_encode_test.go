@@ -1,10 +1,12 @@
 package types
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/cockroachdb/apd/v3"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMarshalToMySqlString(t *testing.T) {
@@ -142,6 +144,35 @@ newlines
 			if actual != test.expected {
 				t.Errorf("expected %s, got %s", test.expected, actual)
 			}
+		})
+	}
+}
+
+func TestMarshallJsonDecimals(t *testing.T) {
+	newDecimal := func(str string) *apd.Decimal {
+		d, _, err := apd.NewFromString(str)
+		require.NoError(t, err)
+		return d
+	}
+	tests := []struct {
+		name     string
+		val      interface{}
+		expected string
+	}{
+		{"scalar", newDecimal("1.50"), `1.50`},
+		{"exponent", newDecimal("1E+3"), `1000`},
+		{"beyond float64 precision", newDecimal("12345678901234567890.123"), `12345678901234567890.123`},
+		{"object", JsonObject{"a": newDecimal("-1.5"), "b": "1.5"}, `{"a":-1.5,"b":"1.5"}`},
+		{"nested", JsonArray{JsonObject{"a": JsonArray{newDecimal("2.5"), nil}}, true}, `[{"a":[2.5,null]},true]`},
+		{"non-finite", newDecimal("NaN"), `"NaN"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			original := JSONDocument{Val: test.val}.String()
+			actual, err := MarshallJson(context.Background(), JSONDocument{Val: test.val})
+			require.NoError(t, err)
+			require.Equal(t, test.expected, string(actual))
+			require.Equal(t, original, JSONDocument{Val: test.val}.String())
 		})
 	}
 }
