@@ -163,7 +163,7 @@ func (e *ExportSet) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		if sepVal == nil {
 			return nil, nil
 		}
-		sepStr, _, err := types.LongText.Convert(ctx, sepVal)
+		sepStr, _, err := types.TypeAwareConversion(ctx, sepVal, e.separator.Type(ctx), types.LongText)
 		if err != nil {
 			return nil, err
 		}
@@ -204,7 +204,7 @@ func (e *ExportSet) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	onStr, _, err := types.LongText.Convert(ctx, onVal)
+	onStr, _, err := types.TypeAwareConversion(ctx, onVal, e.on.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +215,7 @@ func (e *ExportSet) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	offStr, _, err := types.LongText.Convert(ctx, offVal)
+	offStr, _, err := types.TypeAwareConversion(ctx, offVal, e.off.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
