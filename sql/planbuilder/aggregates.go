@@ -232,20 +232,22 @@ func (b *Builder) buildNameConst(fromScope *scope, f *ast.FuncExpr) sql.Expressi
 	}
 	value := b.selectExprToExpression(fromScope, f.Exprs[1])
 	vLit, ok := value.(*expression.Literal)
-	if !ok || types.IsTime(vLit.Type(b.ctx)) || types.IsTimespan(vLit.Type(b.ctx)) {
+	if !ok {
+		b.handleErr(sql.ErrWrongArguments.New("NAME_CONST"))
+	}
+	// MySQL rejects temporal literals as the value argument to NAME_CONST.
+	if types.IsTime(vLit.Type(b.ctx)) || types.IsTimespan(vLit.Type(b.ctx)) {
 		b.handleErr(sql.ErrWrongArguments.New("NAME_CONST"))
 	}
 	var aliasStr string
-	if types.IsText(aLit.Type(b.ctx)) {
-		aliasStr = strings.Trim(aLit.String(), "'")
-	} else if types.IsTime(aLit.Type(b.ctx)) || types.IsTimespan(aLit.Type(b.ctx)) {
+	if aLit.Value() == nil {
+		aliasStr = "NULL"
+	} else {
 		s, _, err := types.TypeAwareConversion(b.ctx, aLit.Value(), aLit.Type(b.ctx), types.LongText)
 		if err != nil {
 			b.handleErr(err)
 		}
 		aliasStr, _ = s.(string)
-	} else {
-		aliasStr = aLit.String()
 	}
 	return expression.NewAlias(b.ctx, aliasStr, vLit)
 }
