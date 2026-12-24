@@ -1143,4 +1143,53 @@ select * from t1 except (
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/doltgresql/issues/4125
+		Name: "set operations sort before applying offset",
+		SetUpScript: []string{
+			"create table t (a int primary key)",
+			"create table u (a int primary key)",
+			"insert into t values (1),(3),(5),(7)",
+			"insert into u values (2),(4),(6)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select a from t union select a from u order by a desc limit 2 offset 3",
+				Expected: []sql.Row{{4}, {3}},
+			},
+			{
+				Query:    "select a from t union all select a from u order by a limit 3 offset 1",
+				Expected: []sql.Row{{2}, {3}, {4}},
+			},
+			{
+				Query:    "select a from t union select a from u order by a desc limit 10 offset 5",
+				Expected: []sql.Row{{2}, {1}},
+			},
+			{
+				Query:    "select a from t union select a from u order by a desc limit 9223372036854775807 offset 5",
+				Expected: []sql.Row{{2}, {1}},
+			},
+			{
+				Dialect:  "mysql", // Postgres does not allow a limit of this size
+				Query:    "select a from t union select a from u order by a desc limit 18446744073709551615 offset 5",
+				Expected: []sql.Row{{2}, {1}},
+			},
+			{
+				Query:    "select a from t union select a from u order by a limit 2 offset 7",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "select a from t except select a from u where a > 5 order by a desc limit 2 offset 1",
+				Expected: []sql.Row{{5}, {3}},
+			},
+			{
+				Query:    "select a from t intersect select a from t order by a desc limit 1 offset 1",
+				Expected: []sql.Row{{5}},
+			},
+			{
+				Query:    "with cte as (select a from t union select a from u order by a desc limit 2 offset 1) select * from cte",
+				Expected: []sql.Row{{6}, {5}},
+			},
+		},
+	},
 }

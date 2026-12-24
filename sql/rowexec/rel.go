@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -943,29 +944,35 @@ func (b *BaseBuilder) buildSetOp(ctx *sql.Context, s *plan.SetOp, row sql.Row) (
 		s.AddDispose(dIter.DisposeFunc)
 		iter = dIter
 	}
+	var offset, limit int64
+	if s.Offset != nil {
+		offset, err = iters.GetInt64Value(ctx, s.Offset)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if s.Limit != nil {
+		limit, err = iters.GetInt64Value(ctx, s.Limit)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Sort must come before offset, so that the rows skipped are the first ones in sorted order. The rows to
+	// be skipped are part of the top rows. If limit+offset overflows, sort everything instead.
+	if len(s.SortConditions) > 0 {
+		if s.Limit != nil && limit <= math.MaxInt64-offset {
+			iter = iters.NewTopRowsIter(s.SortConditions, limit+offset, false, iter)
+		} else {
+			iter = iters.NewSortIter(s.SortConditions, iter)
+		}
+	}
 	// Limit must wrap offset, and not vice-versa, so that
 	// skipped rows don't count toward the returned row count.
 	if s.Offset != nil {
-		offset, err := iters.GetInt64Value(ctx, s.Offset)
-		if err != nil {
-			return nil, err
-		}
 		iter = &offsetIter{skip: offset, childIter: iter}
 	}
-	if s.Limit != nil && len(s.SortConditions) > 0 {
-		limit, err := iters.GetInt64Value(ctx, s.Limit)
-		if err != nil {
-			return nil, err
-		}
-		iter = iters.NewTopRowsIter(s.SortConditions, limit, false, iter)
-	} else if s.Limit != nil {
-		limit, err := iters.GetInt64Value(ctx, s.Limit)
-		if err != nil {
-			return nil, err
-		}
+	if s.Limit != nil {
 		iter = &iters.LimitIter{Limit: limit, ChildIter: iter}
-	} else if len(s.SortConditions) > 0 {
-		iter = iters.NewSortIter(s.SortConditions, iter)
 	}
 	return sql.NewSpanIter(span, iter), nil
 }
