@@ -19,6 +19,7 @@ import (
 	"sync"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/hash"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -33,13 +34,12 @@ import (
 // on the projected results. If cached results are not available, it
 // simply delegates to the child.
 func NewHashLookup(ctx *sql.Context, n sql.Node, rightEntryKey sql.Expression, leftProbeKey sql.Expression, joinType JoinType) *HashLookup {
-	leftKeySch := hash.ExprsToSchema(ctx, leftProbeKey)
 	var compareType sql.Type
 	if et, ok := leftProbeKey.Type(ctx).(sql.ExtendedType); ok {
 		// TODO: We must use Postgres functions for the comparison rather than a type!
 		compareType = sql.GetCommonExtendedType(ctx, et, rightEntryKey.Type(ctx).(sql.ExtendedType))
 	} else {
-		compareType = types.GetCompareType(leftProbeKey.Type(ctx), rightEntryKey.Type(ctx))
+		compareType = hashKeyCompareType(ctx, leftProbeKey, rightEntryKey)
 	}
 	return &HashLookup{
 		UnaryNode:     UnaryNode{n},
@@ -48,8 +48,72 @@ func NewHashLookup(ctx *sql.Context, n sql.Node, rightEntryKey sql.Expression, l
 		CompareType:   compareType,
 		Mutex:         new(sync.Mutex),
 		JoinType:      joinType,
-		leftKeySch:    leftKeySch,
+		keySch:        hashKeySchema(compareType),
 	}
+}
+
+// hashKeyCompareType returns the type that = compares left and right as, in
+// the collation it compares them under. For two tuples it is the tuple of
+// their elements' compare types. Converting both sides of a join to it before
+// hashing gives values that compare as equal the same hash.
+func hashKeyCompareType(ctx *sql.Context, left, right sql.Expression) sql.Type {
+	leftTuple, leftOk := left.(expression.Tuple)
+	rightTuple, rightOk := right.(expression.Tuple)
+	if leftOk && rightOk && len(leftTuple) == len(rightTuple) {
+		if len(leftTuple) == 1 {
+			return hashKeyCompareType(ctx, leftTuple[0], rightTuple[0])
+		}
+		tupleType := make(types.TupleType, len(leftTuple))
+		for i := range leftTuple {
+			leftType := leftTuple[i].Type(ctx)
+			if types.IsJSON(leftType) != types.IsJSON(rightTuple[i].Type(ctx)) {
+				// TODO: JSON compares a number or a string in ways that no
+				//  single type to convert both sides to reproduces.
+				tupleType[i] = leftType
+				continue
+			}
+			tupleType[i] = hashKeyCompareType(ctx, leftTuple[i], rightTuple[i])
+		}
+		return tupleType
+	}
+
+	leftType, rightType := left.Type(ctx), right.Type(ctx)
+	if _, ok := leftType.(sql.ExtendedType); ok {
+		return leftType
+	}
+	// A string or a number is compared with an ENUM or a SET as a member of it.
+	leftIsEnumOrSet, rightIsEnumOrSet := isEnumOrSet(leftType), isEnumOrSet(rightType)
+	if leftIsEnumOrSet && !rightIsEnumOrSet && (types.IsText(rightType) || types.IsNumber(rightType)) {
+		return leftType
+	}
+	if rightIsEnumOrSet && !leftIsEnumOrSet && (types.IsText(leftType) || types.IsNumber(leftType)) {
+		return rightType
+	}
+	compareType := types.GetCompareType(leftType, rightType)
+	if stringType, ok := compareType.(sql.StringType); ok && types.IsTextOnly(stringType) && !leftType.Equals(rightType) {
+		collation, _ := sql.ResolveCoercibilityExpressions(ctx, 0, left, right)
+		return types.MustCreateString(stringType.Type(), stringType.Length(), collation)
+	}
+	return compareType
+}
+
+func isEnumOrSet(typ sql.Type) bool {
+	return types.IsEnum(typ) || types.IsSet(typ)
+}
+
+// hashKeySchema returns the schema of a tuple key converted to compareType,
+// which hash.HashOf needs to hash strings by their collation, or nil if the
+// key is a single value.
+func hashKeySchema(compareType sql.Type) sql.Schema {
+	tupleType, ok := compareType.(types.TupleType)
+	if !ok {
+		return nil
+	}
+	sch := make(sql.Schema, len(tupleType))
+	for i, typ := range tupleType {
+		sch[i] = &sql.Column{Type: typ}
+	}
+	return sch
 }
 
 type HashLookup struct {
@@ -59,7 +123,7 @@ type HashLookup struct {
 	CompareType   sql.Type
 	Mutex         *sync.Mutex
 	Lookup        *map[interface{}][]sql.Row
-	leftKeySch    sql.Schema
+	keySch        sql.Schema
 	JoinType      JoinType
 }
 
@@ -83,7 +147,6 @@ func (n *HashLookup) WithExpressions(ctx *sql.Context, exprs ...sql.Expression) 
 	ret := *n
 	ret.RightEntryKey = exprs[0]
 	ret.LeftProbeKey = exprs[1]
-	ret.leftKeySch = hash.ExprsToSchema(ctx, ret.LeftProbeKey)
 	return &ret, nil
 }
 
@@ -134,6 +197,32 @@ func (n *HashLookup) CollationCoercibility(ctx *sql.Context) (collation sql.Coll
 	return sql.GetCoercibility(ctx, n.Child)
 }
 
+// convertHashKey converts key, a value of keyType, to compareType, element by
+// element if it is a tuple. The conversion knows keyType because the value
+// alone does not tell an ENUM or a SET from a number.
+func convertHashKey(ctx *sql.Context, key any, keyType, compareType sql.Type) (any, error) {
+	tuple, isTuple := key.([]any)
+	keyTypes, keyOk := keyType.(types.TupleType)
+	compareTypes, compareOk := compareType.(types.TupleType)
+	if !isTuple || !keyOk || !compareOk || len(keyTypes) != len(tuple) || len(compareTypes) != len(tuple) {
+		converted, _, err := types.TypeAwareConversion(ctx, key, keyType, compareType)
+		if err != nil && isEnumOrSet(compareType) {
+			// Not a member of the ENUM or SET, so equal to none of its values.
+			return nil, nil
+		}
+		return converted, err
+	}
+	converted := make([]any, len(tuple))
+	for i, v := range tuple {
+		var err error
+		converted[i], err = convertHashKey(ctx, v, keyTypes[i], compareTypes[i])
+		if err != nil && !sql.ErrTruncatedIncorrect.Is(err) {
+			return nil, err
+		}
+	}
+	return converted, nil
+}
+
 // GetHashKey converts a tuple expression returning []interface{} into something comparable.
 // Fast paths a few smaller slices into fixed size arrays, puts everything else
 // through string serialization and a hash for now. It is OK to hash lossy here
@@ -146,7 +235,7 @@ func (n *HashLookup) GetHashKey(ctx *sql.Context, e sql.Expression, row sql.Row)
 	if et, ok := e.Type(ctx).(sql.ExtendedType); ok {
 		key, _, err = n.CompareType.(sql.ExtendedType).ConvertToType(ctx, et, key, 'i')
 	} else {
-		key, _, err = n.CompareType.Convert(ctx, key)
+		key, err = convertHashKey(ctx, key, e.Type(ctx), n.CompareType)
 	}
 	if types.ErrValueNotNil.Is(err) {
 		// The LHS expression was NullType. This is allowed.
@@ -157,7 +246,7 @@ func (n *HashLookup) GetHashKey(ctx *sql.Context, e sql.Expression, row sql.Row)
 		return nil, sql.InRange, err
 	}
 	if s, ok := key.([]any); ok {
-		h, err := hash.HashOf(ctx, n.leftKeySch, s)
+		h, err := hash.HashOf(ctx, n.keySch, s)
 		return h, sql.InRange, err
 	}
 	// byte slices are not hashable
