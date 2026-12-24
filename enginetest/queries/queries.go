@@ -10895,6 +10895,146 @@ var DateParseQueries = []QueryTest{
 		Query:    "SELECT STR_TO_DATE(d, f) FROM (SELECT '10:11:12' d, '%H:%i:%s' f) t",
 		Expected: []sql.Row{{nil}},
 	},
+	{
+		Query:    "SELECT STR_TO_DATE('15th May 2001', '%D %b %Y')",
+		Expected: []sql.Row{{time.Date(2001, time.May, 15, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:                 "SELECT STR_TO_DATE('2003-01-32nd', '%Y-%m-%D')",
+		Expected:              []sql.Row{{nil}},
+		ExpectedWarning:       1411,
+		ExpectedWarningsCount: 1,
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('0601999', '%j%Y')",
+		Expected: []sql.Row{{time.Date(1999, time.March, 1, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003 366', '%Y %j')",
+		Expected: []sql.Row{{time.Date(2004, time.January, 1, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:                 "SELECT STR_TO_DATE('2003 0', '%Y %j')",
+		Expected:              []sql.Row{{nil}},
+		ExpectedWarning:       1411,
+		ExpectedWarningsCount: 1,
+	},
+	{
+		Query:                 "SELECT STR_TO_DATE('7 2003-01-02', '%w %Y-%m-%d')",
+		Expected:              []sql.Row{{nil}},
+		ExpectedWarning:       1411,
+		ExpectedWarningsCount: 1,
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('20031202', '%Y%c%e')",
+		Expected: []sql.Row{{time.Date(2003, time.December, 2, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:                 "SELECT STR_TO_DATE('2003-13-02', '%Y-%c-%d')",
+		Expected:              []sql.Row{{nil}},
+		ExpectedWarning:       1411,
+		ExpectedWarningsCount: 1,
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003-01-02 1:02 PM', '%Y-%m-%d %l:%i %p')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 13, 2, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003-01-02 01:02 PM', '%Y-%m-%d %I:%i %p')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 13, 2, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('Thu, Aug 5, 2021', '%a, %b %e, %Y')",
+		Expected: []sql.Row{{time.Date(2021, time.August, 5, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('200442 Tue', '%X%V %a')",
+		Expected: []sql.Row{{time.Date(2004, time.October, 19, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:                 "SELECT STR_TO_DATE('2003-01-02 10:60:00', '%Y-%m-%d %H:%i:%s')",
+		Expected:              []sql.Row{{nil}},
+		ExpectedWarning:       1411,
+		ExpectedWarningsCount: 1,
+	},
+	{
+		Query:                 "SELECT STR_TO_DATE('2003-01-02 10:00:60', '%Y-%m-%d %H:%i:%s')",
+		Expected:              []sql.Row{{nil}},
+		ExpectedWarning:       1411,
+		ExpectedWarningsCount: 1,
+	},
+	{
+		Query:                 "SELECT STR_TO_DATE('2003-01-02 10:61:59', '%Y-%m-%d %T')",
+		Expected:              []sql.Row{{nil}},
+		ExpectedWarning:       1411,
+		ExpectedWarningsCount: 1,
+	},
+	{
+		Query:                 "SELECT STR_TO_DATE('2003-01-02 24:00:00', '%Y-%m-%d %H:%i:%s')",
+		Expected:              []sql.Row{{nil}},
+		ExpectedWarning:       1411,
+		ExpectedWarningsCount: 1,
+	},
+	{
+		Query:                 "SELECT STR_TO_DATE('25:00:00', '%H:%i:%s')",
+		Expected:              []sql.Row{{nil}},
+		ExpectedWarning:       1411,
+		ExpectedWarningsCount: 1,
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003-01-02', '%Y-%m-%d %H:%i:%s')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003-01-02 10:11', '%Y-%m-%d %T')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003-01-02 10:11:12', '%Y-%m-%d %r')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 12, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('20030102101112', '%Y%m%d%H%i%s')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 12, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('1011', '%k%i')",
+		Expected: []sql.Row{{types.Timespan(10*types.MicrosPerHour + 11*types.MicrosPerMin)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('03-01-02', '%Y-%m-%d')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('70-01-02', '%Y-%m-%d')",
+		Expected: []sql.Row{{time.Date(1970, time.January, 2, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('0003-01-02', '%Y-%m-%d')",
+		Expected: []sql.Row{{time.Date(3, time.January, 2, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003-01-02 10:11:12.5', '%Y-%m-%d %H:%i:%s.%f')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 12, 500000000, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003-01-02 10:11:12.12345', '%Y-%m-%d %H:%i:%s.%f')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 12, 123450000, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003-01-02 10:11:12.123456', '%Y-%m-%d %H:%i:%s.%f')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 12, 123456000, time.UTC)}},
+	},
+	{
+		Query:                 "SELECT STR_TO_DATE('2003-01-02 10:11:12.123456789', '%Y-%m-%d %H:%i:%s.%f')",
+		Expected:              []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 12, 123456000, time.UTC)}},
+		ExpectedWarning:       1292,
+		ExpectedWarningsCount: 1,
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('2003-01-02 10:11:12.999999', '%Y-%m-%d %H:%i:%s.%f')",
+		Expected: []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 12, 999999000, time.UTC)}},
+	},
 }
 
 var DateParseScripts = []ScriptTest{
@@ -11087,6 +11227,61 @@ var DateParseScripts = []ScriptTest{
 				Expected:              []sql.Row{{types.NewOkResult(1)}},
 				ExpectedWarning:       1292,
 				ExpectedWarningsCount: 1,
+			},
+		},
+	},
+	{
+		Name: "STR_TO_DATE fractional seconds storage and CTAS",
+		SetUpScript: []string{
+			"CREATE TABLE frac_t (id INT PRIMARY KEY, x DATETIME(6))",
+			`INSERT INTO frac_t VALUES
+				(1, STR_TO_DATE('2003-01-02 10:11:12.5', '%Y-%m-%d %H:%i:%s.%f')),
+				(2, STR_TO_DATE('2003-01-02 10:11:12.12345', '%Y-%m-%d %H:%i:%s.%f')),
+				(3, STR_TO_DATE('2003-01-02 10:11:12.123456', '%Y-%m-%d %H:%i:%s.%f'))`,
+			`CREATE TABLE frac_ctas AS SELECT
+				STR_TO_DATE('2003-01-02 10:11:12.5', '%Y-%m-%d %H:%i:%s.%f') AS dt6,
+				STR_TO_DATE('10:11:12.5', '%H:%i:%s.%f') AS t6`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SELECT id, x FROM frac_t ORDER BY id",
+				Expected: []sql.Row{
+					{1, time.Date(2003, time.January, 2, 10, 11, 12, 500000000, time.UTC)},
+					{2, time.Date(2003, time.January, 2, 10, 11, 12, 123450000, time.UTC)},
+					{3, time.Date(2003, time.January, 2, 10, 11, 12, 123456000, time.UTC)},
+				},
+			},
+			{
+				Query: "DESCRIBE frac_ctas",
+				Expected: []sql.Row{
+					{"dt6", "datetime(6)", "YES", "", nil, ""},
+					{"t6", "time(6)", "YES", "", nil, ""},
+				},
+			},
+			{
+				Query: "SELECT dt6, t6 FROM frac_ctas",
+				Expected: []sql.Row{
+					{
+						time.Date(2003, time.January, 2, 10, 11, 12, 500000000, time.UTC),
+						types.Timespan(10*types.MicrosPerHour + 11*types.MicrosPerMin + 12*types.MicrosPerSec + 500000),
+					},
+				},
+			},
+			{
+				Query:          "INSERT INTO frac_t VALUES (4, STR_TO_DATE('2003-01-02 10:11:12.123456789', '%Y-%m-%d %H:%i:%s.%f'))",
+				ExpectedErrStr: "Truncated incorrect datetime value: '2003-01-02 10:11:12.123456789' (errno 1292) (sqlstate 22007)",
+			},
+			{
+				Query:                 "INSERT IGNORE INTO frac_t VALUES (4, STR_TO_DATE('2003-01-02 10:11:12.123456789', '%Y-%m-%d %H:%i:%s.%f'))",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       1292,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query: "SELECT x FROM frac_t WHERE id = 4",
+				Expected: []sql.Row{
+					{time.Date(2003, time.January, 2, 10, 11, 12, 123456000, time.UTC)},
+				},
 			},
 		},
 	},
