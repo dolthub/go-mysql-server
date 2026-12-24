@@ -176,6 +176,8 @@ func TestGeneralizeTypes(t *testing.T) {
 		{decimalType, Float64, Float64},
 		{decimalType, Int32, decimalType},
 		{Int64, decimalType, decimalType},
+		{MustCreateDecimalType(10, 2), Int32, MustCreateDecimalType(12, 2)},
+		{MustCreateDecimalType(32, 0), MustCreateDecimalType(3, 2), MustCreateDecimalType(34, 2)},
 		{Uint64, Int32, uint64DecimalType},
 		{Int24, Uint64, uint64DecimalType},
 		{Uint64, Uint8, Uint64},

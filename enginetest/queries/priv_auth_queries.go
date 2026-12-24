@@ -38,12 +38,13 @@ type UserPrivilegeTest struct {
 
 // UserPrivilegeTestAssertion is within a UserPrivilegeTest to assert functionality.
 type UserPrivilegeTestAssertion struct {
-	User           string
-	Host           string
-	Query          string
-	Expected       []sql.Row
-	ExpectedErr    *errors.Kind
-	ExpectedErrStr string
+	User            string
+	Host            string
+	Query           string
+	Expected        []sql.Row
+	ExpectedColumns sql.Schema
+	ExpectedErr     *errors.Kind
+	ExpectedErrStr  string
 }
 
 // QuickPrivilegeTest specifically tests privileges on a predefined user (tester@localhost) using predefined tables and
@@ -103,6 +104,8 @@ type ServerAuthenticationTestAssertion struct {
 	ExpectedErrKind    *errors.Kind
 	ExpectedErrStr     string
 	ExpectedAuthPlugin string
+	// Expected holds the rows that Query returns, and is not compared when nil.
+	Expected []sql.Row
 }
 
 // UserPrivTests test the user and privilege systems. These tests always have the root account available, and the root
@@ -2971,10 +2974,11 @@ var UserPrivTests = []UserPrivilegeTest{
 				Expected: []sql.Row{},
 			},
 			{
-				User:     "testadmin",
-				Host:     "%",
-				Query:    `SELECT SUM(found) FROM ((SELECT 1 as found FROM information_schema.tables) UNION (SELECT 1 as found FROM information_schema.events)) as all_found;`,
-				Expected: []sql.Row{{1.0}},
+				User:            "testadmin",
+				Host:            "%",
+				Query:           `SELECT SUM(found) FROM ((SELECT 1 as found FROM information_schema.tables) UNION (SELECT 1 as found FROM information_schema.events)) as all_found;`,
+				ExpectedColumns: sql.Schema{{Name: "SUM(found)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"1"}},
 			},
 			{
 				User:     "testadmin",
@@ -2983,10 +2987,11 @@ var UserPrivTests = []UserPrivilegeTest{
 				Expected: []sql.Row{{1}},
 			},
 			{
-				User:     "testadmin",
-				Host:     "%",
-				Query:    `SELECT SUM(found) FROM ((SELECT 1 as found FROM dual) UNION (SELECT 1 as found FROM dual)) as all_found;`,
-				Expected: []sql.Row{{1.0}},
+				User:            "testadmin",
+				Host:            "%",
+				Query:           `SELECT SUM(found) FROM ((SELECT 1 as found FROM dual) UNION (SELECT 1 as found FROM dual)) as all_found;`,
+				ExpectedColumns: sql.Schema{{Name: "SUM(found)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"1"}},
 			},
 			{
 				User: "testadmin",
@@ -3217,6 +3222,80 @@ FROM ((SELECT 1 as found FROM information_schema.tables WHERE table_schema = 'te
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "ALTER USER without privileges only changes the password of the session's own account",
+		SetUpScript: []string{
+			"CREATE USER user1@'%' IDENTIFIED BY 'pw';",
+			"CREATE USER user1@'10.9.9.%' IDENTIFIED BY 'other';",
+			"GRANT ALL ON *.* TO user1@'10.9.9.%';",
+			"GRANT CREATE ROUTINE, EXECUTE ON mydb.* TO user1@'%';",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "ALTER USER user1@'10.9.9.%' IDENTIFIED BY 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "ALTER USER user1@'%' IDENTIFIED WITH caching_sha2_password BY 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "ALTER USER user1@'%' IDENTIFIED BY 'x' WITH MAX_QUERIES_PER_HOUR 0;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "user1",
+				Host:     "%",
+				Query:    "CREATE PROCEDURE mydb.alter_other_account() ALTER USER user1@'10.9.9.%' IDENTIFIED BY 'x';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "user1",
+				Host:        "%",
+				Query:       "CALL mydb.alter_other_account();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				Query:    "SELECT user, host, plugin, authentication_string = CONCAT('*', UPPER(SHA1(UNHEX(SHA1(IF(host = '%', 'pw', 'other')))))) FROM mysql.user WHERE user = 'user1' ORDER BY host;",
+				Expected: []sql.Row{{"user1", "%", "mysql_native_password", true}, {"user1", "10.9.9.%", "mysql_native_password", true}},
+			},
+			{
+				User:     "user1",
+				Host:     "%",
+				Query:    "ALTER USER user1 IDENTIFIED BY 'x';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "ALTER USER without privileges on another host is denied after the session's own password changes",
+		SetUpScript: []string{
+			"CREATE USER user1@'127.0.0.1' IDENTIFIED BY 'pw';",
+			"CREATE USER user1@'%' IDENTIFIED BY 'other';",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "user1",
+				Host:     "127.0.0.1",
+				Query:    "ALTER USER user1@'127.0.0.1' IDENTIFIED BY 'x';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:        "user1",
+				Host:        "127.0.0.1",
+				Query:       "ALTER USER user1@'%' IDENTIFIED BY 'x';",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+		},
+	},
 }
 
 // NoopPlaintextPlugin is used to authenticate plaintext user plugins
@@ -3384,10 +3463,10 @@ var ServerAuthTests = []ServerAuthenticationTest{
 
 			// Accounts CANNOT change another account's password (without the CREATE USER or UPDATE privilege)
 			{
-				Username:    "user1",
-				Password:    "password2",
-				Query:       "ALTER USER `user2`@`localhost` IDENTIFIED BY 'password5';",
-				ExpectedErr: true,
+				Username:       "user1",
+				Password:       "password4",
+				Query:          "ALTER USER `user2`@`localhost` IDENTIFIED BY 'password5';",
+				ExpectedErrStr: "Error 1142 (42000): command denied to user 'user1'@'localhost'",
 			},
 		},
 	},
@@ -3671,6 +3750,73 @@ var ServerAuthTests = []ServerAuthenticationTest{
 				Password:    "the_pass",
 				Query:       "SELECT * FROM mysql.user;",
 				ExpectedErr: false,
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "CURRENT_USER() returns the account that the client authenticated as",
+		SetUpScript: []string{
+			"CREATE USER nopass@'%' IDENTIFIED WITH caching_sha2_password;",
+			"CREATE USER jwtuser@'%' IDENTIFIED WITH authentication_dolt_jwt AS 'sub=jwtuser';",
+		},
+		SetUpFunc: func(ctx *sql.Context, t *testing.T, engine *sqle.Engine) {
+			plugins := map[string]mysql_db.PlaintextAuthPlugin{"authentication_dolt_jwt": &NoopPlaintextPlugin{}}
+			engine.EngineAnalyzer().Catalog.MySQLDb.SetPlugins(plugins)
+		},
+		Assertions: []ServerAuthenticationTestAssertion{
+			{
+				Username: "nopass",
+				Query:    "SELECT CURRENT_USER();",
+				Expected: []sql.Row{{"nopass@%"}},
+			},
+			{
+				Username: "jwtuser",
+				Password: "right-password",
+				Query:    "SELECT CURRENT_USER();",
+				Expected: []sql.Row{{"jwtuser@%"}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "ALTER USER by an anonymous user requires privileges for the anonymous account",
+		SetUpScript: []string{
+			"CREATE USER ''@'%' IDENTIFIED BY 'pw';",
+		},
+		Assertions: []ServerAuthenticationTestAssertion{
+			{
+				Username:       "guest",
+				Password:       "pw",
+				Query:          "ALTER USER ''@'%' IDENTIFIED BY 'x';",
+				ExpectedErrStr: "Error 1142 (42000): command denied to user ''@'%'",
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4441
+		Name: "Authentication plugin logins enforce account locking and REQUIRE",
+		SetUpScript: []string{
+			"CREATE USER user1@'%' IDENTIFIED WITH authentication_dolt_jwt AS 'sub=user1' REQUIRE X509;",
+			"CREATE USER user2@'%' IDENTIFIED WITH authentication_dolt_jwt AS 'sub=user2';",
+			"UPDATE mysql.user SET account_locked = 'Y' WHERE user = 'user2';",
+		},
+		SetUpFunc: func(ctx *sql.Context, t *testing.T, engine *sqle.Engine) {
+			plugins := map[string]mysql_db.PlaintextAuthPlugin{"authentication_dolt_jwt": &NoopPlaintextPlugin{}}
+			engine.EngineAnalyzer().Catalog.MySQLDb.SetPlugins(plugins)
+		},
+		Assertions: []ServerAuthenticationTestAssertion{
+			{
+				Username:       "user1",
+				Password:       "right-password",
+				Query:          "SELECT 1;",
+				ExpectedErrStr: "Error 1045 (28000): Access denied for user 'user1'",
+			},
+			{
+				Username:       "user2",
+				Password:       "right-password",
+				Query:          "SELECT 2;",
+				ExpectedErrStr: "Error 1045 (28000): Access denied for user 'user2'",
 			},
 		},
 	},

@@ -164,7 +164,12 @@ func (e *Alias) WithChildren(ctx *sql.Context, children ...sql.Expression) (sql.
 	if len(children) != 1 {
 		return nil, sql.ErrInvalidChildrenNumber.New(e, len(children), 1)
 	}
-	return NewAlias(ctx, e.name, children[0]), nil
+	// Keep the column id (and referencability) so that references to this alias still resolve by id rather than by
+	// name, which is ambiguous when multiple aliases share the same name (such as unaliased calls to the same function).
+	ret := *e
+	ret.Child = children[0]
+	ret.ctx = ctx
+	return &ret, nil
 }
 
 // Name implements the Nameable interface.

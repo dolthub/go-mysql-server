@@ -230,48 +230,35 @@ func (a *Arithmetic) getReturnType(ctx *sql.Context) sql.Type {
 		return types.Int64
 	}
 
-	if types.IsDecimal(lTyp) && !types.IsDecimal(rTyp) {
-		return lTyp
-	}
-
-	if types.IsDecimal(rTyp) && !types.IsDecimal(lTyp) {
-		return rTyp
-	}
-
-	if types.IsDecimal(lTyp) && types.IsDecimal(rTyp) {
-		lPrec := lTyp.(sql.DecimalType).Precision()
-		lScale := lTyp.(sql.DecimalType).Scale()
-		rPrec := rTyp.(sql.DecimalType).Precision()
-		rScale := rTyp.(sql.DecimalType).Scale()
-
-		var prec, scale uint8
-		if lPrec > rPrec {
-			prec = lPrec
-		} else {
-			prec = rPrec
-		}
-
-		switch a.Op {
-		case sqlparser.PlusStr, sqlparser.MinusStr:
-			if lScale > rScale {
-				scale = lScale
-			} else {
-				scale = rScale
+	if types.IsDecimal(lTyp) || types.IsDecimal(rTyp) {
+		lDec, lErr := types.JoinDecimal(ctx, lTyp, lTyp)
+		rDec, rErr := types.JoinDecimal(ctx, rTyp, rTyp)
+		if lErr != nil || rErr != nil || !types.IsNumber(lTyp) || !types.IsNumber(rTyp) {
+			if types.IsDecimal(lTyp) {
+				return lTyp
 			}
-			prec = prec + scale
+			return rTyp
+		}
+		lPrec, lScale := int(lDec.Precision()), int(lDec.Scale())
+		rPrec, rScale := int(rDec.Precision()), int(rDec.Scale())
+
+		// MySQL's result digits, so that every result value fits the type.
+		var prec, scale int
+		switch a.Op {
 		case sqlparser.MultStr:
 			scale = lScale + rScale
-			prec = prec + scale
+			prec = lPrec + rPrec
+		default:
+			scale = max(lScale, rScale)
+			prec = max(lPrec-lScale, rPrec-rScale) + scale + 1
 		}
-
-		if prec > types.DecimalTypeMaxPrecision {
-			prec = types.DecimalTypeMaxPrecision
+		scale = min(scale, types.DecimalTypeMaxScale)
+		prec = min(max(prec, scale), types.DecimalTypeMaxPrecision)
+		// A column operand's values are shown at its scale, as AVG's are, and so are results.
+		if types.IsColumnDecimal(lTyp) || types.IsColumnDecimal(rTyp) {
+			return types.MustCreateColumnDecimalType(uint8(prec), uint8(scale))
 		}
-		if scale > types.DecimalTypeMaxScale {
-			scale = types.DecimalTypeMaxScale
-		}
-
-		return types.MustCreateDecimalType(prec, scale)
+		return types.MustCreateDecimalType(uint8(prec), uint8(scale))
 	}
 
 	// When in doubt return float64
@@ -946,6 +933,10 @@ func mult(lval, rval interface{}) (interface{}, error) {
 		case *apd.Decimal:
 			res := new(apd.Decimal)
 			_, err := sql.DecimalCtx.Mul(res, l, r)
+			// MySQL has no negative zero: 0 * -1.5 is 0.0.
+			if res.IsZero() {
+				res.Negative = false
+			}
 			return res, err
 		}
 	}
@@ -1023,7 +1014,12 @@ func (e *UnaryMinus) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return e.negateUint64(n)
 	case *apd.Decimal:
 		res := new(apd.Decimal)
-		return res.Neg(n), nil
+		res.Neg(n)
+		// MySQL has no negative zero: -0.0 is 0.0.
+		if res.IsZero() {
+			res.Negative = false
+		}
+		return res, nil
 	case string:
 		// try getting int out of string value
 		i, iErr := strconv.ParseInt(n, 10, 64)

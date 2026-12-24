@@ -118,9 +118,10 @@ func (c *JsonTableCol) NextSibling() bool {
 func (c *JsonTableCol) LoadData(obj interface{}) {
 	var data interface{}
 	data, c.err = jsonpath.JsonPathLookup(obj, c.Path)
-	if d, ok := data.([]interface{}); ok {
+	if d, ok := data.([]interface{}); ok && len(d) > 0 {
 		c.data = d
 	} else {
+		// An empty array is still one matched value, so it gets one row like any other value.
 		c.data = []interface{}{data}
 	}
 	c.pos = 0

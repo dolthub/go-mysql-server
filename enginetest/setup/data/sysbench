@@ -27,7 +27,7 @@ exec
   PRIMARY KEY (`id`),
   KEY `big_int_col` (`big_int_col`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
----
+----
 
 exec
 CREATE TABLE `sbtest2` (

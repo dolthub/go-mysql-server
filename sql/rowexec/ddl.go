@@ -220,23 +220,21 @@ func (b *BaseBuilder) buildAlterDefaultSet(ctx *sql.Context, n *plan.AlterDefaul
 		return nil, sql.ErrAlterTableNotSupported.New(n.Table)
 	}
 
-	if err != nil {
-		return nil, err
-	}
-	loweredColName := strings.ToLower(n.ColumnName)
 	var col *sql.Column
 	for _, schCol := range alterable.Schema(ctx) {
-		if strings.ToLower(schCol.Name) == loweredColName {
+		if strings.EqualFold(schCol.Name, n.ColumnName) {
 			col = schCol
 			break
 		}
 	}
+
 	if col == nil {
 		return nil, sql.ErrTableColumnNotFound.New(n.Table, n.ColumnName)
 	}
-	newCol := &(*col)
+
+	newCol := col.Copy()
 	newCol.Default = n.Default
-	return rowIterWithOkResultWithZeroRowsAffected(), alterable.ModifyColumn(ctx, n.ColumnName, newCol, nil)
+	return rowIterWithOkResultWithZeroRowsAffected(), alterable.ModifyColumn(ctx, col.Name, newCol, nil)
 }
 
 func (b *BaseBuilder) buildDropCheck(ctx *sql.Context, n *plan.DropCheck, row sql.Row) (sql.RowIter, error) {
@@ -555,10 +553,13 @@ func (b *BaseBuilder) buildAlterDefaultDrop(ctx *sql.Context, n *plan.AlterDefau
 	}
 
 	alterable, ok := table.(sql.AlterableTable)
-	loweredColName := strings.ToLower(n.ColumnName)
+	if !ok {
+		return nil, sql.ErrAlterTableNotSupported.New(n.Table)
+	}
+
 	var col *sql.Column
 	for _, schCol := range alterable.Schema(ctx) {
-		if strings.ToLower(schCol.Name) == loweredColName {
+		if strings.EqualFold(schCol.Name, n.ColumnName) {
 			col = schCol
 			break
 		}
@@ -567,9 +568,14 @@ func (b *BaseBuilder) buildAlterDefaultDrop(ctx *sql.Context, n *plan.AlterDefau
 	if col == nil {
 		return nil, sql.ErrTableColumnNotFound.New(getTableName(n.Table), n.ColumnName)
 	}
-	newCol := &(*col)
+
+	if col.Generated != nil {
+		return nil, fmt.Errorf("unexpected ALTER COLUMN DROP DEFAULT on generated column %s", col.Name)
+	}
+
+	newCol := col.Copy()
 	newCol.Default = nil
-	return rowIterWithOkResultWithZeroRowsAffected(), alterable.ModifyColumn(ctx, n.ColumnName, newCol, nil)
+	return rowIterWithOkResultWithZeroRowsAffected(), alterable.ModifyColumn(ctx, col.Name, newCol, nil)
 }
 
 func (b *BaseBuilder) buildDropView(ctx *sql.Context, n *plan.DropView, row sql.Row) (sql.RowIter, error) {
@@ -599,6 +605,7 @@ func (b *BaseBuilder) buildDropView(ctx *sql.Context, n *plan.DropView, row sql.
 	return rowIterWithOkResultWithZeroRowsAffected(), nil
 }
 
+// buildAlterUser stores the new credentials of the account that |a| names.
 func (b *BaseBuilder) buildAlterUser(ctx *sql.Context, a *plan.AlterUser, _ sql.Row) (sql.RowIter, error) {
 	mysqlDb, ok := a.MySQLDb.(*mysql_db.MySQLDb)
 	if !ok {
@@ -608,11 +615,6 @@ func (b *BaseBuilder) buildAlterUser(ctx *sql.Context, a *plan.AlterUser, _ sql.
 	defer editor.Close()
 
 	user := a.User
-	// replace empty host with any host
-	if user.UserName.Host == "" {
-		user.UserName.Host = "%"
-	}
-
 	userPk := mysql_db.UserPrimaryKey{
 		Host: user.UserName.Host,
 		User: user.UserName.Name,
@@ -669,11 +671,6 @@ func (b *BaseBuilder) buildCreateUser(ctx *sql.Context, n *plan.CreateUser, _ sq
 	defer editor.Close()
 
 	for _, user := range n.Users {
-		// replace empty host with any host
-		if user.UserName.Host == "" {
-			user.UserName.Host = "%"
-		}
-
 		userPk := mysql_db.UserPrimaryKey{
 			Host: user.UserName.Host,
 			User: user.UserName.Name,

@@ -419,7 +419,11 @@ func getHighestProjection(ctx *sql.Context, n sql.Node) (sql.Expression, bool, e
 				if a.Unreferencable() || a.Id() == 0 {
 					return nil, false, nil
 				}
-				projCopy[i] = expression.NewGetField(int(a.Id()), a.Type(ctx), a.Name(), a.IsNullable(ctx))
+				tableId, ok := aliasTableId(ctx, a)
+				if !ok {
+					return nil, false, nil
+				}
+				projCopy[i] = expression.NewGetFieldWithTable(int(a.Id()), int(tableId), a.Type(ctx), "", "", a.Name(), a.IsNullable(ctx))
 			}
 		}
 		if len(projCopy) == 1 {
@@ -428,4 +432,28 @@ func getHighestProjection(ctx *sql.Context, n sql.Node) (sql.Expression, bool, e
 		return expression.NewTuple(projCopy...), true, nil
 	}
 	return nil, false, fmt.Errorf("failed to find decorrelation projection")
+}
+
+// aliasTableId returns the id of a table that |a|'s child reads a column from, which a GetField referencing |a| uses so
+// that the join planner places it on the subquery's side of the join: join planning attributes columns to a side by
+// table id, and the alias's own column id belongs to no table. The child of an alias in a cacheable subquery only reads
+// tables of that subquery, so any one of them is on the subquery's side. Returns false if the child reads no table
+// column, or contains a subquery or an aggregate, whose columns are not in the subquery's tables.
+func aliasTableId(ctx *sql.Context, a *expression.Alias) (sql.TableId, bool) {
+	var tableId sql.TableId
+	unsupported := transform.InspectExpr(ctx, a.Child, func(ctx *sql.Context, e sql.Expression) bool {
+		switch e := e.(type) {
+		case *plan.Subquery, sql.Aggregation, sql.WindowAggregation:
+			return true
+		case *expression.GetField:
+			if tableId == 0 {
+				tableId = e.TableId()
+			}
+		}
+		return false
+	})
+	if unsupported || tableId == 0 {
+		return 0, false
+	}
+	return tableId, true
 }

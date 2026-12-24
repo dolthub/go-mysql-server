@@ -25,6 +25,114 @@ import (
 // AggregationScriptTests contains self-contained aggregation script tests.
 var AggregationScriptTests = []ScriptTest{
 	{
+		// https://github.com/dolthub/dolt/issues/10630
+		Name:    "SUM and AVG of exact numbers are DECIMAL",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE sa (id INT PRIMARY KEY, g INT, i INT, b BIGINT, u BIGINT UNSIGNED, d DECIMAL(10,3), f DOUBLE)",
+			"INSERT INTO sa VALUES (1,1,5,9007199254740993,18446744073709551615,1.125,1.5), (2,1,NULL,2,18446744073709551615,2.250,NULL), (3,2,-7,1,1,NULL,2.5), (4,2,9,4,2,-0.001,3)",
+			"CREATE TABLE st AS SELECT SUM(i), AVG(i), SUM(b), AVG(b), SUM(u), AVG(u), SUM(d), AVG(d), SUM(f), AVG(f) FROM sa",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "SHOW CREATE TABLE st",
+				Expected: []sql.Row{
+					{"st", "CREATE TABLE `st` (\n" +
+						"  `SUM(i)` decimal(32,0),\n" +
+						"  `AVG(i)` decimal(14,4),\n" +
+						"  `SUM(b)` decimal(41,0),\n" +
+						"  `AVG(b)` decimal(23,4),\n" +
+						"  `SUM(u)` decimal(42,0),\n" +
+						"  `AVG(u)` decimal(24,4),\n" +
+						"  `SUM(d)` decimal(32,3),\n" +
+						"  `AVG(d)` decimal(14,7),\n" +
+						"  `SUM(f)` double,\n" +
+						"  `AVG(f)` double\n" +
+						") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"},
+				},
+			},
+			{
+				Query:           "SELECT * FROM st",
+				ExpectedColumns: sql.Schema{{Name: "SUM(i)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "AVG(i)", Type: types.MustCreateColumnDecimalType(14, 4)}, {Name: "SUM(b)", Type: types.MustCreateColumnDecimalType(41, 0)}, {Name: "AVG(b)", Type: types.MustCreateColumnDecimalType(23, 4)}, {Name: "SUM(u)", Type: types.MustCreateColumnDecimalType(42, 0)}, {Name: "AVG(u)", Type: types.MustCreateColumnDecimalType(24, 4)}, {Name: "SUM(d)", Type: types.MustCreateColumnDecimalType(32, 3)}, {Name: "AVG(d)", Type: types.MustCreateColumnDecimalType(14, 7)}, {Name: "SUM(f)", Type: types.Float64}, {Name: "AVG(f)", Type: types.Float64}},
+				Expected: []sql.Row{
+					{"7", "2.3333", "9007199254741000", "2251799813685250.0000", "36893488147419103233", "9223372036854775808.2500", "3.374", "1.1246667", float64(7), float64(7) / 3},
+				},
+			},
+			{
+				// Integers are added exactly, past the 2^53 limit of DOUBLE.
+				Query:           "SELECT SUM(b), SUM(u), AVG(u) FROM sa",
+				ExpectedColumns: sql.Schema{{Name: "SUM(b)", Type: types.MustCreateColumnDecimalType(41, 0)}, {Name: "SUM(u)", Type: types.MustCreateColumnDecimalType(42, 0)}, {Name: "AVG(u)", Type: types.MustCreateColumnDecimalType(24, 4)}},
+				Expected:        []sql.Row{{"9007199254741000", "36893488147419103233", "9223372036854775808.2500"}},
+			},
+			{
+				Query:           "SELECT g, SUM(i), AVG(i), SUM(d), AVG(d) FROM sa GROUP BY g ORDER BY g",
+				ExpectedColumns: sql.Schema{{Name: "g", Type: types.Int32}, {Name: "SUM(i)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "AVG(i)", Type: types.MustCreateColumnDecimalType(14, 4)}, {Name: "SUM(d)", Type: types.MustCreateColumnDecimalType(32, 3)}, {Name: "AVG(d)", Type: types.MustCreateColumnDecimalType(14, 7)}},
+				Expected: []sql.Row{
+					{1, "5", "5.0000", "3.375", "1.6875000"},
+					{2, "2", "1.0000", "-0.001", "-0.0010000"},
+				},
+			},
+			{
+				// As in MySQL, AVG keeps more digits than its type shows, so 7/3 is 2.333333333 here
+				// and not 2.3333.
+				Query:           "SELECT AVG(i) * 100, AVG(d) * 3 FROM sa",
+				ExpectedColumns: sql.Schema{{Name: "AVG(i) * 100", Type: types.MustCreateColumnDecimalType(14, 4)}, {Name: "AVG(d) * 3", Type: types.MustCreateColumnDecimalType(14, 7)}},
+				Expected:        []sql.Row{{"233.3333", "3.3740000"}},
+			},
+			{
+				Query:           "SELECT SUM(i), AVG(d) FROM sa WHERE id > 10",
+				ExpectedColumns: sql.Schema{{Name: "SUM(i)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "AVG(d)", Type: types.MustCreateColumnDecimalType(14, 7)}},
+				Expected:        []sql.Row{{nil, nil}},
+			},
+			{
+				Query:           "SELECT id, SUM(i) OVER w, AVG(i) OVER w, SUM(d) OVER w, AVG(d) OVER w FROM sa WINDOW w AS (ORDER BY id ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) ORDER BY id",
+				ExpectedColumns: sql.Schema{{Name: "id", Type: types.Int32}, {Name: "SUM(i) OVER w", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "AVG(i) OVER w", Type: types.MustCreateColumnDecimalType(14, 4)}, {Name: "SUM(d) OVER w", Type: types.MustCreateColumnDecimalType(32, 3)}, {Name: "AVG(d) OVER w", Type: types.MustCreateColumnDecimalType(14, 7)}},
+				Expected: []sql.Row{
+					{1, "5", "5.0000", "3.375", "1.6875000"},
+					{2, "-2", "-1.0000", "3.375", "1.6875000"},
+					{3, "2", "1.0000", "2.249", "1.1245000"},
+					{4, "2", "1.0000", "-0.001", "-0.0010000"},
+				},
+			},
+			{
+				// MySQL has no negative zero.
+				Query:           "SELECT 0 * -SUM(63), -SUM(0), 0 * -1.5",
+				ExpectedColumns: sql.Schema{{Name: "0 * -SUM(63)", Type: types.MustCreateColumnDecimalType(25, 0)}, {Name: "-SUM(0)", Type: types.MustCreateColumnDecimalType(23, 0)}, {Name: "0 * -1.5", Type: types.MustCreateDecimalType(2, 1)}},
+				Expected:        []sql.Row{{"0", "0", "0.0"}},
+			},
+			{
+				// Decimal arithmetic has MySQL's result digits, so that every result fits its type.
+				Query:    "CREATE TABLE ar SELECT d + d AS a, d - i AS s, d * d AS m, b * d AS bm FROM sa WHERE id = 1",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query: "SHOW CREATE TABLE ar",
+				Expected: []sql.Row{
+					{"ar", "CREATE TABLE `ar` (\n" +
+						"  `a` decimal(11,3),\n" +
+						"  `s` decimal(14,3),\n" +
+						"  `m` decimal(20,6),\n" +
+						"  `bm` decimal(29,3)\n" +
+						") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"},
+				},
+			},
+			{
+				Query:    "SELECT * FROM ar",
+				Expected: []sql.Row{{"2.250", "-3.875", "1.265625", "10133099161583617.125"}},
+			},
+			{
+				Query:           "SELECT SUM(i) * 16, COALESCE(16 * AVG(-93), 36) FROM sa WHERE id = 1",
+				ExpectedColumns: sql.Schema{{Name: "SUM(i) * 16", Type: types.MustCreateColumnDecimalType(35, 0)}, {Name: "COALESCE(16 * AVG(-93), 36)", Type: types.MustCreateColumnDecimalType(10, 4)}},
+				Expected:        []sql.Row{{"80", "-1488.0000"}},
+			},
+			{
+				Query:           "SELECT COALESCE(85 * AVG(39), 1000000), COALESCE(NULL, 1000000, AVG(39))",
+				ExpectedColumns: sql.Schema{{Name: "COALESCE(85 * AVG(39), 1000000)", Type: types.MustCreateColumnDecimalType(15, 4)}, {Name: "COALESCE(NULL, 1000000, AVG(39))", Type: types.MustCreateColumnDecimalType(15, 4)}},
+				Expected:        []sql.Row{{"3315.0000", "1000000.0000"}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/9987
 		Name: "GROUP BY nil pointer dereference in Dispose when Next() never called",
 		SetUpScript: []string{
@@ -374,40 +482,46 @@ var AggregationScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    "SELECT - SUM( DISTINCT - - 71 ) AS col2 FROM tab2 cor0",
-				Expected: []sql.Row{{float64(-71)}},
+				Query:           "SELECT - SUM( DISTINCT - - 71 ) AS col2 FROM tab2 cor0",
+				ExpectedColumns: sql.Schema{{Name: "col2", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"-71"}},
 			},
 			{
-				Query:    "SELECT - SUM ( DISTINCT - - 71 ) AS col2 FROM tab2 cor0",
-				Expected: []sql.Row{{float64(-71)}},
+				Query:           "SELECT - SUM ( DISTINCT - - 71 ) AS col2 FROM tab2 cor0",
+				ExpectedColumns: sql.Schema{{Name: "col2", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"-71"}},
 			},
 			{
 				Query:    "SELECT + MAX( DISTINCT ( - col0 ) ) FROM tab1 AS cor0",
 				Expected: []sql.Row{{-51}},
 			},
 			{
-				Query:    "SELECT SUM( DISTINCT + col1 ) * - 22 - - ( - COUNT( * ) ) col0 FROM tab1 AS cor0",
-				Expected: []sql.Row{{float64(-1455)}},
+				Query:           "SELECT SUM( DISTINCT + col1 ) * - 22 - - ( - COUNT( * ) ) col0 FROM tab1 AS cor0",
+				ExpectedColumns: sql.Schema{{Name: "col0", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"-1455"}},
 			},
 			{
 				Query:    "SELECT MIN (DISTINCT col1) from tab1 GROUP BY col0 ORDER BY col0",
 				Expected: []sql.Row{{14}, {5}, {47}},
 			},
 			{
-				Query:    "SELECT SUM (DISTINCT col1) from tab1 GROUP BY col0 ORDER BY col0",
-				Expected: []sql.Row{{float64(14)}, {float64(5)}, {float64(47)}},
+				Query:           "SELECT SUM (DISTINCT col1) from tab1 GROUP BY col0 ORDER BY col0",
+				ExpectedColumns: sql.Schema{{Name: "SUM (DISTINCT col1)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"14"}, {"5"}, {"47"}},
 			},
 			{
-				Query:    "SELECT pk, SUM(DISTINCT v1), MAX(v1) FROM mytable GROUP BY pk ORDER BY pk",
-				Expected: []sql.Row{{int64(1), float64(3), int64(2)}, {int64(2), float64(2), int64(2)}},
+				Query:           "SELECT pk, SUM(DISTINCT v1), MAX(v1) FROM mytable GROUP BY pk ORDER BY pk",
+				ExpectedColumns: sql.Schema{{Name: "pk", Type: types.Int32}, {Name: "SUM(DISTINCT v1)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "MAX(v1)", Type: types.Int32}},
+				Expected:        []sql.Row{{int64(1), "3", int64(2)}, {int64(2), "2", int64(2)}},
 			},
 			{
 				Query:    "SELECT pk, MIN(DISTINCT v1), MAX(DISTINCT v1) FROM mytable GROUP BY pk ORDER BY pk",
 				Expected: []sql.Row{{int64(1), int64(1), int64(2)}, {int64(2), int64(2), int64(2)}},
 			},
 			{
-				Query:    "SELECT SUM(DISTINCT pk * v1) from mytable",
-				Expected: []sql.Row{{float64(7)}},
+				Query:           "SELECT SUM(DISTINCT pk * v1) from mytable",
+				ExpectedColumns: sql.Schema{{Name: "SUM(DISTINCT pk * v1)", Type: types.MustCreateColumnDecimalType(41, 0)}},
+				Expected:        []sql.Row{{"7"}},
 			},
 			{
 				Query:    "SELECT SUM(DISTINCT POWER(v1, 2)) FROM mytable",
@@ -492,16 +606,19 @@ var AggregationScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    "SELECT sum(id), sum(val1), sum(val2) FROM float_table ORDER BY id;",
-				Expected: []sql.Row{{float64(6), -9.322676295501879e-16, 10.000000238418579}},
+				Query:           "SELECT sum(id), sum(val1), sum(val2) FROM float_table ORDER BY id;",
+				ExpectedColumns: sql.Schema{{Name: "sum(id)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "sum(val1)", Type: types.Float64}, {Name: "sum(val2)", Type: types.Float64}},
+				Expected:        []sql.Row{{"6", -9.322676295501879e-16, 10.000000238418579}},
 			},
 			{
-				Query:    "SELECT sum(id), sum(val1), sum(val2) FROM float_table ORDER BY id;",
-				Expected: []sql.Row{{float64(6), -9.322676295501879e-16, 10.000000238418579}},
+				Query:           "SELECT sum(id), sum(val1), sum(val2) FROM float_table ORDER BY id;",
+				ExpectedColumns: sql.Schema{{Name: "sum(id)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "sum(val1)", Type: types.Float64}, {Name: "sum(val2)", Type: types.Float64}},
+				Expected:        []sql.Row{{"6", -9.322676295501879e-16, 10.000000238418579}},
 			},
 			{
-				Query:    "SELECT avg(id), avg(val1), avg(val2) FROM float_table ORDER BY id;",
-				Expected: []sql.Row{{float64(2), -3.107558765167293e-16, 3.333333412806193}},
+				Query:           "SELECT avg(id), avg(val1), avg(val2) FROM float_table ORDER BY id;",
+				ExpectedColumns: sql.Schema{{Name: "avg(id)", Type: types.MustCreateColumnDecimalType(14, 4)}, {Name: "avg(val1)", Type: types.Float64}, {Name: "avg(val2)", Type: types.Float64}},
+				Expected:        []sql.Row{{"2.0000", -3.107558765167293e-16, 3.333333412806193}},
 			},
 		},
 	},
@@ -517,16 +634,18 @@ var AggregationScriptTests = []ScriptTest{
 				Expected: []sql.Row{{time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)}},
 			},
 			{
-				Query:    "SELECT SUM(id), (SELECT SUM(id) FROM subquery_aggregate_scope WHERE tag = 'keep') FROM subquery_aggregate_scope;",
-				Expected: []sql.Row{{float64(6), float64(1)}},
+				Query:           "SELECT SUM(id), (SELECT SUM(id) FROM subquery_aggregate_scope WHERE tag = 'keep') FROM subquery_aggregate_scope;",
+				ExpectedColumns: sql.Schema{{Name: "SUM(id)", Type: types.MustCreateColumnDecimalType(32, 0)}, {Name: "(SELECT SUM(id) FROM subquery_aggregate_scope WHERE tag = 'keep')", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{"6", "1"}},
 			},
 			{
 				Query:    "SELECT COUNT(id), (SELECT COUNT(id) FROM subquery_aggregate_scope WHERE tag = 'keep') FROM subquery_aggregate_scope;",
 				Expected: []sql.Row{{int64(3), int64(1)}},
 			},
 			{
-				Query:    "SELECT AVG(id), (SELECT AVG(id) FROM subquery_aggregate_scope WHERE tag = 'keep') FROM subquery_aggregate_scope;",
-				Expected: []sql.Row{{float64(2), float64(1)}},
+				Query:           "SELECT AVG(id), (SELECT AVG(id) FROM subquery_aggregate_scope WHERE tag = 'keep') FROM subquery_aggregate_scope;",
+				ExpectedColumns: sql.Schema{{Name: "AVG(id)", Type: types.MustCreateColumnDecimalType(14, 4)}, {Name: "(SELECT AVG(id) FROM subquery_aggregate_scope WHERE tag = 'keep')", Type: types.MustCreateColumnDecimalType(14, 4)}},
+				Expected:        []sql.Row{{"2.0000", "1.0000"}},
 			},
 			{
 				Query:    "SELECT MAX(id), (SELECT MAX(id) FROM subquery_aggregate_scope WHERE tag = 'keep') FROM subquery_aggregate_scope;",
@@ -597,8 +716,9 @@ var AggregationScriptTests = []ScriptTest{
 				Expected: []sql.Row{{1}, {2}},
 			},
 			{
-				Query:    "SELECT grp, SUM(DISTINCT val) FROM correlated_aggregate_scope a GROUP BY grp HAVING EXISTS (SELECT 1 FROM correlated_aggregate_scope b WHERE SUM(DISTINCT a.val) = b.val) ORDER BY grp;",
-				Expected: []sql.Row{{2, float64(1)}},
+				Query:           "SELECT grp, SUM(DISTINCT val) FROM correlated_aggregate_scope a GROUP BY grp HAVING EXISTS (SELECT 1 FROM correlated_aggregate_scope b WHERE SUM(DISTINCT a.val) = b.val) ORDER BY grp;",
+				ExpectedColumns: sql.Schema{{Name: "grp", Type: types.Int32}, {Name: "SUM(DISTINCT val)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{2, "1"}},
 			},
 			{
 				Query:    "SELECT grp FROM correlated_aggregate_scope a GROUP BY grp HAVING EXISTS (SELECT 1 FROM correlated_aggregate_scope b WHERE SUM(DISTINCT a.val) = b.val) ORDER BY grp;",
@@ -1172,8 +1292,9 @@ var AggregationScriptTests = []ScriptTest{
 				},
 			},
 			{
-				Query:    "SELECT pk1, SUM(c1) FROM two_pk",
-				Expected: []sql.Row{{0, 60.0}},
+				Query:           "SELECT pk1, SUM(c1) FROM two_pk",
+				ExpectedColumns: sql.Schema{{Name: "pk1", Type: types.Int8}, {Name: "SUM(c1)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{0, "60"}},
 			},
 		},
 	},
@@ -1525,8 +1646,9 @@ var GroupByScriptTests = []ScriptTest{
 		SkipPrepared: true,
 		Assertions: []ScriptTestAssertion{
 			{
-				Query:    "SELECT column_0, sum(column_1) FROM (values row(1.00,1), row(1.00,3), row(2,2), row(2,5), row(3,9)) a group by 1 order by 1;",
-				Expected: []sql.Row{{"1.00", float64(4)}, {"2.00", float64(7)}, {"3.00", float64(9)}},
+				Query:           "SELECT column_0, sum(column_1) FROM (values row(1.00,1), row(1.00,3), row(2,2), row(2,5), row(3,9)) a group by 1 order by 1;",
+				ExpectedColumns: sql.Schema{{Name: "column_0", Type: types.MustCreateColumnDecimalType(3, 2)}, {Name: "sum(column_1)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+				Expected:        []sql.Row{{"1.00", "4"}, {"2.00", "7"}, {"3.00", "9"}},
 			},
 		},
 	},
@@ -1644,8 +1766,9 @@ var GroupByScriptTests = []ScriptTest{
 				Expected: []sql.Row{{8}},
 			},
 			{
-				Query:    "select sum(any_value(id)) from members",
-				Expected: []sql.Row{{float64(33)}},
+				Query:           "select sum(any_value(id)) from members",
+				ExpectedColumns: sql.Schema{{Name: "sum(any_value(id))", Type: types.MustCreateColumnDecimalType(41, 0)}},
+				Expected:        []sql.Row{{"33"}},
 			},
 			{
 				Query:    "select count(distinct any_value(team)) from members",
@@ -1788,17 +1911,19 @@ var GroupByScriptTests = []ScriptTest{
 		},
 		Assertions: []ScriptTestAssertion{
 			{
-				Query: "select t0.c0 = t0.c1 as ref0, sum(1) as ref1 from t0 group by ref0",
+				Query:           "select t0.c0 = t0.c1 as ref0, sum(1) as ref1 from t0 group by ref0",
+				ExpectedColumns: sql.Schema{{Name: "ref0", Type: types.Int8}, {Name: "ref1", Type: types.MustCreateColumnDecimalType(25, 0)}},
 				Expected: []sql.Row{
-					{nil, float64(2)},
+					{nil, "2"},
 				},
 			},
 			{
-				Query: "select t1.c0 = t1.c1 as ref0, sum(1) as ref1 from t1 group by ref0",
+				Query:           "select t1.c0 = t1.c1 as ref0, sum(1) as ref1 from t1 group by ref0",
+				ExpectedColumns: sql.Schema{{Name: "ref0", Type: types.Int8}, {Name: "ref1", Type: types.MustCreateColumnDecimalType(25, 0)}},
 				Expected: []sql.Row{
-					{nil, float64(3)},
-					{true, float64(1)},
-					{false, float64(1)},
+					{nil, "3"},
+					{true, "1"},
+					{false, "1"},
 				},
 			},
 		},
@@ -2031,8 +2156,9 @@ var GroupByScriptTests = []ScriptTest{
 		Assertions: []ScriptTestAssertion{
 			{
 				// The NULL group comes first and the super-aggregate row, also NULL, comes last.
-				Query:    "select a, sum(b) from r group by a with rollup;",
-				Expected: []sql.Row{{nil, float64(4)}, {1, float64(3)}, {2, float64(8)}, {nil, float64(15)}},
+				Query:           "select a, sum(b) from r group by a with rollup;",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.Int32}, {Name: "sum(b)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{nil, "4"}, {1, "3"}, {2, "8"}, {nil, "15"}},
 			},
 			{
 				Query: "select a, c, count(*) from r group by a, c with rollup;",
@@ -2060,21 +2186,25 @@ var GroupByScriptTests = []ScriptTest{
 				},
 			},
 			{
-				Query:    "select a, sum(b) s from r group by a with rollup having s > 4;",
-				Expected: []sql.Row{{2, float64(8)}, {nil, float64(15)}},
+				Query:           "select a, sum(b) s from r group by a with rollup having s > 4;",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.Int32}, {Name: "s", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{2, "8"}, {nil, "15"}},
 			},
 			{
-				Query:    "select a, sum(b) s from r group by 1 with rollup order by s desc;",
-				Expected: []sql.Row{{nil, float64(15)}, {2, float64(8)}, {nil, float64(4)}, {1, float64(3)}},
+				Query:           "select a, sum(b) s from r group by 1 with rollup order by s desc;",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.Int32}, {Name: "s", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{nil, "15"}, {2, "8"}, {nil, "4"}, {1, "3"}},
 			},
 			{
 				// A filter on a grouping column must not be pushed below the rollup.
-				Query:    "select * from (select a, sum(b) s from r group by a with rollup) t where a is null;",
-				Expected: []sql.Row{{nil, float64(4)}, {nil, float64(15)}},
+				Query:           "select * from (select a, sum(b) s from r group by a with rollup) t where a is null;",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.Int32}, {Name: "s", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{nil, "4"}, {nil, "15"}},
 			},
 			{
-				Query:    "select * from (select a, sum(b) s from r group by a with rollup) t where s > 5;",
-				Expected: []sql.Row{{2, float64(8)}, {nil, float64(15)}},
+				Query:           "select * from (select a, sum(b) s from r group by a with rollup) t where s > 5;",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.Int32}, {Name: "s", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{2, "8"}, {nil, "15"}},
 			},
 			{
 				Query:    "select a, count(*) from r where id > 100 group by a with rollup;",
@@ -2085,8 +2215,9 @@ var GroupByScriptTests = []ScriptTest{
 				Expected: []sql.Row{{1}, {2}, {2}, {5}},
 			},
 			{
-				Query:    "select a, sum(b) from r group by a with rollup limit 2;",
-				Expected: []sql.Row{{nil, float64(4)}, {1, float64(3)}},
+				Query:           "select a, sum(b) from r group by a with rollup limit 2;",
+				ExpectedColumns: sql.Schema{{Name: "a", Type: types.Int32}, {Name: "sum(b)", Type: types.MustCreateColumnDecimalType(32, 0)}},
+				Expected:        []sql.Row{{nil, "4"}, {1, "3"}},
 			},
 			{
 				Query:       "select a + 1, count(*) from r group by a + 1 with rollup;",

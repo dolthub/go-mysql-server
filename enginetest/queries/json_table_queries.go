@@ -694,6 +694,26 @@ var JSONTableScriptTests = []ScriptTest{
 				},
 			},
 			{
+				// https://github.com/dolthub/dolt/issues/13080
+				Query: "SELECT * FROM JSON_TABLE('{\"n\": []}', '$' COLUMNS (NESTED PATH '$.n' COLUMNS (c JSON PATH '$.b'))) AS jt;",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT * FROM JSON_TABLE('{\"n\": []}', '$' COLUMNS (NESTED PATH '$.n[*]' COLUMNS (c JSON PATH '$.b'))) AS jt;",
+				Expected: []sql.Row{
+					{nil},
+				},
+			},
+			{
+				Query: "SELECT * FROM JSON_TABLE('[{\"a\": 1, \"n\": []}, {\"a\": 2, \"n\": [5]}]', '$[*]' COLUMNS (a INT PATH '$.a', NESTED PATH '$.n' COLUMNS (c JSON PATH '$.b'))) AS jt;",
+				Expected: []sql.Row{
+					{1, nil},
+					{2, nil},
+				},
+			},
+			{
 				Query: "SELECT * FROM JSON_TABLE('[{\"a\":1, \"b\":[{}]}]', '$[*]' COLUMNS (a INT PATH '$.a', NESTED PATH '$.b[*]' COLUMNS (v VARCHAR(10) PATH '$.x' DEFAULT '\"missing\"' ON EMPTY))) as t;",
 				Expected: []sql.Row{
 					{1, "missing"},
@@ -873,6 +893,41 @@ JSON_TABLE(
 					{2, 456, 456, 456, 1, 456, 456, 456, nil, nil, nil, nil, 1, 456, 456, 456, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil},
 					{2, 456, 456, 456, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, 1, 456, 456, 456, 1, 456, 456, 456, nil, nil, nil, nil},
 					{2, 456, 456, 456, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, 1, 456, 456, 456, nil, nil, nil, nil, 1, 456, 456, 456},
+				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/13080
+		Name:        "test NESTED PATH selecting an empty array",
+		SetUpScript: []string{},
+		Assertions: []ScriptTestAssertion{
+			{
+				// The empty array is itself a match, so ordinality, DEFAULT ON EMPTY and EXISTS all apply.
+				Query:    `SELECT * FROM JSON_TABLE('{"n": []}', '$' COLUMNS (NESTED PATH '$.n' COLUMNS (o FOR ORDINALITY, c INT PATH '$.b' DEFAULT '7' ON EMPTY, e INT EXISTS PATH '$.b', w JSON PATH '$'))) AS jt;`,
+				Expected: []sql.Row{{1, 7, 0, types.MustJSON(`[]`)}},
+			},
+			{
+				// A wildcard over the empty array matches nothing.
+				Query:    `SELECT * FROM JSON_TABLE('{"n": []}', '$' COLUMNS (NESTED PATH '$.n[*]' COLUMNS (o FOR ORDINALITY, c INT PATH '$.b' DEFAULT '7' ON EMPTY, e INT EXISTS PATH '$.b', w JSON PATH '$'))) AS jt;`,
+				Expected: []sql.Row{{nil, nil, nil, nil}},
+			},
+			{
+				Query:          `SELECT * FROM JSON_TABLE('{"n": []}', '$' COLUMNS (NESTED PATH '$.n' COLUMNS (c INT PATH '$.b' ERROR ON EMPTY))) AS jt;`,
+				ExpectedErrStr: "missing value for JSON_TABLE column 'c'",
+			},
+			{
+				Query:    `SELECT * FROM JSON_TABLE('{"n": {"m": []}}', '$' COLUMNS (NESTED PATH '$.n' COLUMNS (e INT EXISTS PATH '$.m', NESTED PATH '$.m' COLUMNS (o FOR ORDINALITY, w JSON PATH '$')))) AS jt;`,
+				Expected: []sql.Row{{1, 1, types.MustJSON(`[]`)}},
+			},
+			{
+				Query: `SELECT * FROM JSON_TABLE('[{"a": 1, "n": [], "m": [5, 6]}, {"a": 2, "n": {"b": 3}, "m": [7]}]', '$[*]' COLUMNS (a INT PATH '$.a', NESTED PATH '$.n' COLUMNS (o FOR ORDINALITY, c INT PATH '$.b'), NESTED PATH '$.m[*]' COLUMNS (d INT PATH '$'))) AS jt;`,
+				Expected: []sql.Row{
+					{1, 1, nil, nil},
+					{1, nil, nil, 5},
+					{1, nil, nil, 6},
+					{2, 1, 3, nil},
+					{2, nil, nil, 7},
 				},
 			},
 		},

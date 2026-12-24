@@ -22,6 +22,46 @@ import (
 
 // ExpressionsScriptTests contains self-contained expressions script tests.
 var ExpressionsScriptTests = []ScriptTest{
+	{
+		// MySQL starts a comment at "--" only when whitespace or a control character follows it:
+		// https://dev.mysql.com/doc/refman/8.4/en/ansi-diff-comments.html
+		Name:    "-- starts a comment only before whitespace",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE acct (id int primary key, bal int);",
+			"INSERT INTO acct VALUES (1, 10), (2, 20), (3, 30);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "UPDATE acct SET bal=5--1 WHERE id=1;",
+				Expected: []sql.Row{{types.OkResult{RowsAffected: 1, Info: plan.UpdateInfo{Matched: 1, Updated: 1}}}},
+			},
+			{
+				Query:    "SELECT * FROM acct ORDER BY id;",
+				Expected: []sql.Row{{1, 6}, {2, 20}, {3, 30}},
+			},
+			{
+				Query:    "SELECT 5---1, 5--(1), 1--1--1;",
+				Expected: []sql.Row{{4, 6, 3}},
+			},
+			{
+				Query:    "SELECT 5 -- 1\n+ 1;",
+				Expected: []sql.Row{{6}},
+			},
+			{
+				Query:    "SELECT 5 --\t1\n+ 1;",
+				Expected: []sql.Row{{6}},
+			},
+			{
+				Query:    "SELECT 5 --",
+				Expected: []sql.Row{{5}},
+			},
+			{
+				Query:       "SELECT 1\n---- a banner line",
+				ExpectedErr: sql.ErrSyntaxError,
+			},
+		},
+	},
 
 	{
 		Name:    "coalesce tests",
@@ -41,6 +81,12 @@ var ExpressionsScriptTests = []ScriptTest{
 				Expected: []sql.Row{
 					{"coalesce(NULL, 1)", "int"},
 				},
+			},
+			{
+				// The result type holds the digits of every argument, not just the first and last.
+				Query:           "select coalesce(NULL, 1000000, 1.5), coalesce(NULL, 1.5, 123.456), coalesce(NULL, 18446744073709551615, 1.5)",
+				ExpectedColumns: sql.Schema{{Name: "coalesce(NULL, 1000000, 1.5)", Type: types.MustCreateColumnDecimalType(11, 1)}, {Name: "coalesce(NULL, 1.5, 123.456)", Type: types.MustCreateColumnDecimalType(6, 3)}, {Name: "coalesce(NULL, 18446744073709551615, 1.5)", Type: types.MustCreateColumnDecimalType(21, 1)}},
+				Expected:        []sql.Row{{"1000000.0", "1.500", "18446744073709551615.0"}},
 			},
 		},
 	},

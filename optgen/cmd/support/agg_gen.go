@@ -21,6 +21,8 @@ type AggDef struct {
 	Desc          string `yaml:"desc"`
 	RetType       string `yaml:"retType"` // must be valid sql.Type
 	Nullable      bool   `yaml:"nullable"`
+	// BufferTakesCtx passes the context to New<Name>Buffer, for buffers that depend on the child's type.
+	BufferTakesCtx bool `yaml:"bufferTakesCtx"`
 }
 
 var _ GenDefs = ([]AggDef)(nil)
@@ -204,6 +206,10 @@ func (g *AggGen) genAggNewBuffer(define AggDef) {
 	fmt.Fprintf(g.w, "    if err != nil {\n")
 	fmt.Fprintf(g.w, "        return nil, err\n")
 	fmt.Fprintf(g.w, "    }\n")
-	fmt.Fprintf(g.w, "    return New%sBuffer(child), nil\n", define.Name)
+	if define.BufferTakesCtx {
+		fmt.Fprintf(g.w, "    return New%sBuffer(ctx, child), nil\n", define.Name)
+	} else {
+		fmt.Fprintf(g.w, "    return New%sBuffer(child), nil\n", define.Name)
+	}
 	fmt.Fprintf(g.w, "}\n\n")
 }

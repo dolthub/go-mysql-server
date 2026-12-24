@@ -16357,7 +16357,7 @@ var IndexPlanTests = []QueryPlanTest{
 		Query: `select pk+1 from comp_vector_index_t0 order by vec_distance('[50,50]', vector_column) limit 5`,
 		ExpectedPlan: "Limit(5)\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [(comp_vector_index_t0.pk:0!null + 1 (tinyint))->pk+1:0]\n" +
+			"     ├─ columns: [(comp_vector_index_t0.pk:0!null + 1 (tinyint))->pk+1]\n" +
 			"     └─ IndexedTableAccess(comp_vector_index_t0)\n" +
 			"         ├─ index: [comp_vector_index_t0.vector_column]\n" +
 			"         ├─ order: VEC_DISTANCE_L2_SQUARED('[50,50]', comp_vector_index_t0.vector_column) LIMIT 5 (bigint)\n" +
@@ -16388,7 +16388,7 @@ var IndexPlanTests = []QueryPlanTest{
 		Query: `select v1+1 from comp_vector_index_t0 order by vec_distance(vector_column, '[50,50]') limit 5`,
 		ExpectedPlan: "Limit(5)\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [(comp_vector_index_t0.v1:0 + 1 (tinyint))->v1+1:0]\n" +
+			"     ├─ columns: [(comp_vector_index_t0.v1:0 + 1 (tinyint))->v1+1]\n" +
 			"     └─ IndexedTableAccess(comp_vector_index_t0)\n" +
 			"         ├─ index: [comp_vector_index_t0.vector_column]\n" +
 			"         ├─ order: VEC_DISTANCE_L2_SQUARED(comp_vector_index_t0.vector_column, '[50,50]') LIMIT 5 (bigint)\n" +
@@ -16425,7 +16425,7 @@ var IndexPlanTests = []QueryPlanTest{
 			" ├─ colSet: (14)\n" +
 			" ├─ tableId: 3\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [t1.pk2:1!null->pk1:0]\n" +
+			"     ├─ columns: [t1.pk2:1!null->pk1:13]\n" +
 			"     └─ SubqueryAlias\n" +
 			"         ├─ name: t1\n" +
 			"         ├─ outerVisibility: false\n" +
@@ -16434,7 +16434,7 @@ var IndexPlanTests = []QueryPlanTest{
 			"         ├─ colSet: (11,12)\n" +
 			"         ├─ tableId: 2\n" +
 			"         └─ Project\n" +
-			"             ├─ columns: [three_pk.pk2:1!null->pk1:0, three_pk.pk3:2!null->pk2:0]\n" +
+			"             ├─ columns: [three_pk.pk2:1!null->pk1:9, three_pk.pk3:2!null->pk2:10]\n" +
 			"             └─ IndexedTableAccess(three_pk)\n" +
 			"                 ├─ index: [three_pk.pk1,three_pk.pk2,three_pk.pk3]\n" +
 			"                 ├─ static: [{[0, 0], [0, 0], [0, 0]}]\n" +
@@ -16610,7 +16610,7 @@ var IndexPlanTests = []QueryPlanTest{
 			"     ├─ colSet: (9)\n" +
 			"     ├─ tableId: 3\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [three_pks_projection_view.pk2:1!null->pk:0]\n" +
+			"         ├─ columns: [three_pks_projection_view.pk2:1!null->pk:8]\n" +
 			"         └─ SubqueryAlias\n" +
 			"             ├─ name: three_pks_projection_view\n" +
 			"             ├─ outerVisibility: false\n" +
@@ -16619,7 +16619,7 @@ var IndexPlanTests = []QueryPlanTest{
 			"             ├─ colSet: (6,7)\n" +
 			"             ├─ tableId: 2\n" +
 			"             └─ Project\n" +
-			"                 ├─ columns: [three_pks.pk2:1!null->pk1:0, three_pks.pk3:2!null->pk2:0]\n" +
+			"                 ├─ columns: [three_pks.pk2:1!null->pk1:4, three_pks.pk3:2!null->pk2:5]\n" +
 			"                 └─ IndexedTableAccess(three_pks)\n" +
 			"                     ├─ index: [three_pks.pk1,three_pks.pk2,three_pks.pk3]\n" +
 			"                     ├─ static: [{[1, 1], [1, 1], [1, 1]}]\n" +
@@ -16690,7 +16690,7 @@ var IndexPlanTests = []QueryPlanTest{
 			" ├─ colSet: (19,20)\n" +
 			" ├─ tableId: 3\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [l.pk1:1!null->left_pk:0, r.pk1:0!null->right_pk:0]\n" +
+			"     ├─ columns: [l.pk1:1!null->left_pk:17, r.pk1:0!null->right_pk:18]\n" +
 			"     └─ CrossJoin\n" +
 			"         ├─ TableAlias(r)\n" +
 			"         │   └─ IndexedTableAccess(three_pk)\n" +
@@ -16764,7 +16764,7 @@ var IndexPlanTests = []QueryPlanTest{
 			" ├─ colSet: (25-28)\n" +
 			" ├─ tableId: 7\n" +
 			" └─ Project\n" +
-			"     ├─ columns: [l.left_pk:0!null->left_left:0, l.right_pk:1!null->left_right:0, r.left_pk:2!null->right_left:0, r.right_pk:3!null->right_right:0]\n" +
+			"     ├─ columns: [l.left_pk:0!null->left_left:21, l.right_pk:1!null->left_right:22, r.left_pk:2!null->right_left:23, r.right_pk:3!null->right_right:24]\n" +
 			"     └─ CrossHashJoin\n" +
 			"         ├─ SubqueryAlias\n" +
 			"         │   ├─ name: l\n" +
@@ -16774,7 +16774,7 @@ var IndexPlanTests = []QueryPlanTest{
 			"         │   ├─ colSet: (9,10)\n" +
 			"         │   ├─ tableId: 3\n" +
 			"         │   └─ Project\n" +
-			"         │       ├─ columns: [l.pk1:2!null->left_pk:0, r.pk1:0!null->right_pk:0]\n" +
+			"         │       ├─ columns: [l.pk1:2!null->left_pk:7, r.pk1:0!null->right_pk:8]\n" +
 			"         │       └─ InnerJoin\n" +
 			"         │           ├─ Eq\n" +
 			"         │           │   ├─ l.pk2:3!null\n" +
@@ -16809,7 +16809,7 @@ var IndexPlanTests = []QueryPlanTest{
 			"                     ├─ colSet: (19,20)\n" +
 			"                     ├─ tableId: 6\n" +
 			"                     └─ Project\n" +
-			"                         ├─ columns: [l.pk1:2!null->left_pk:0, r.pk1:0!null->right_pk:0]\n" +
+			"                         ├─ columns: [l.pk1:2!null->left_pk:17, r.pk1:0!null->right_pk:18]\n" +
 			"                         └─ InnerJoin\n" +
 			"                             ├─ Eq\n" +
 			"                             │   ├─ l.pk2:3!null\n" +

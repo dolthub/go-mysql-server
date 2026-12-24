@@ -404,9 +404,9 @@ func TestTransactionScriptWithEngine(t *testing.T, e QueryEngine, harness Harnes
 				}
 			} else {
 				if prepared {
-					TestPreparedQueryWithContext(t, clientSession, e, harness, assertion.Query, assertion.Expected, nil, nil, false)
+					TestPreparedQueryWithContext(t, clientSession, e, harness, assertion.Query, assertion.Expected, assertion.ExpectedColumns, nil, false)
 				} else {
-					TestQueryWithContext(t, clientSession, e, harness, assertion.Query, assertion.Expected, nil, nil, nil)
+					TestQueryWithContext(t, clientSession, e, harness, assertion.Query, assertion.Expected, assertion.ExpectedColumns, nil, nil)
 				}
 			}
 		})
@@ -948,6 +948,16 @@ func WidenRow(t *testing.T, sch sql.Schema, row sql.Row) sql.Row {
 			widened[i] = widenJSONValues(t.Context(), v)
 			continue
 		}
+		if dec, ok := v.(*apd.Decimal); ok && i < len(sch) {
+			// A value may carry more digits than its column's scale, as AVG does, and engines differ in
+			// when they round it. Compare it as sent to clients.
+			if decType, ok := sch[i].Type.(sql.DecimalType); ok && -dec.Exponent > int32(decType.Scale()) {
+				sqlVal, err := decType.SQL(sql.NewEmptyContext(), nil, dec)
+				require.NoError(t, err)
+				widened[i] = sqlVal.ToString()
+				continue
+			}
+		}
 
 		widened[i] = widenValue(t, v)
 	}
@@ -1356,7 +1366,7 @@ func RunWriteQueryTestWithEngine(t *testing.T, harness Harness, e QueryEngine, t
 	if IsServerEngine(e) && tt.SkipServerEngine {
 		expectedSelect = nil
 	}
-	testQueryWithContext(t, ctx, e, harness, tt.SelectQuery, expectedSelect, nil, nil, nil, tt.WrapBehavior)
+	testQueryWithContext(t, ctx, e, harness, tt.SelectQuery, expectedSelect, tt.ExpectedSelectColumns, nil, nil, tt.WrapBehavior)
 }
 
 func supportedDialect(harness Harness, dialect string) bool {
@@ -1388,7 +1398,7 @@ func runWriteQueryTestPrepared(t *testing.T, harness Harness, tt queries.WriteQu
 		defer e.Close()
 		ctx := NewContext(harness)
 		TestPreparedQueryWithContext(t, ctx, e, harness, tt.WriteQuery, tt.ExpectedWriteResult, nil, tt.Bindings, false)
-		TestPreparedQueryWithContext(t, ctx, e, harness, tt.SelectQuery, tt.ExpectedSelect, nil, tt.Bindings, false)
+		TestPreparedQueryWithContext(t, ctx, e, harness, tt.SelectQuery, tt.ExpectedSelect, tt.ExpectedSelectColumns, tt.Bindings, false)
 	})
 }
 

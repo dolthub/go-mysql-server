@@ -614,6 +614,20 @@ func DecimalMod(a, b *apd.Decimal) (*apd.Decimal, error) {
 	return res, err
 }
 
+// DecimalPadToScale returns |val| with at least |scale| digits after the decimal point, adding trailing zeros. It
+// returns |val| itself when it already has that many.
+func DecimalPadToScale(val *apd.Decimal, scale int32) *apd.Decimal {
+	if val.Exponent <= -scale {
+		return val
+	}
+	padded := new(apd.Decimal)
+	ctx := apd.BaseContext.WithPrecision(uint32(val.NumDigits()) + uint32(scale) + 1)
+	if _, err := ctx.Quantize(padded, val, -scale); err != nil {
+		return val
+	}
+	return padded
+}
+
 // DecimalTruncate truncates the decimal to given scale. It rounds down.
 // 5.45 truncated with scale of 1 = 5.40
 // 545 truncated with scale of -1 = 540
