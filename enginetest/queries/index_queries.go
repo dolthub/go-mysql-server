@@ -885,6 +885,8 @@ WHERE
 	{
 		// https://github.com/dolthub/dolt/issues/12911
 		Name: "not equal to a fractional string on an indexed integer column",
+		// PostgreSQL does not compare a string to a number or boolean column this way.
+		Dialect: "mysql",
 		SetUpScript: []string{
 			"CREATE TABLE t (pk INT PRIMARY KEY, b BOOLEAN, i INT, KEY (i));",
 			"INSERT INTO t VALUES (1, FALSE, 0), (2, TRUE, 1), (3, TRUE, 2);",
