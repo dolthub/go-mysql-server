@@ -54,7 +54,8 @@ var _ sql.EventScheduler = (*EventScheduler)(nil)
 
 // EventScheduler is responsible for SQL events execution.
 //
-// The scheduler's status follows the `event_scheduler` system variable at runtime (see SetStatus). Turning it OFF stops
+// The scheduler's status follows the `event_scheduler` system variable at runtime (see SetStatus). Events run only while
+// the status is ON and the integrator hasn't suspended the scheduler (see SetSuspended). Turning it OFF stops
 // the executor before SetStatus returns, so no new event run starts afterwards; event bodies already running finish in
 // the background. Turning it ON starts a goroutine that waits for any previous executor to exit, reloads all events and
 // starts a new executor, so SetStatus never blocks on event execution. Events created in the meantime that are due
@@ -76,6 +77,19 @@ type EventScheduler struct {
 	reconciling bool
 	// closed is set by Close; a closed scheduler ignores status changes.
 	closed bool
+	// suspended is set by the integrator with SetSuspended. It stops events from running whatever the status is.
+	suspended bool
+}
+
+// Option configures an EventScheduler created by InitEventScheduler.
+type Option func(*EventScheduler)
+
+// WithSuspended creates the EventScheduler suspended, as SetSuspended(true) does, so that it doesn't load or run any
+// events until it is resumed.
+func WithSuspended() Option {
+	return func(es *EventScheduler) {
+		es.suspended = true
+	}
 }
 
 // InitEventScheduler is called at the start of the server. This function returns EventScheduler object
@@ -90,22 +104,26 @@ func InitEventScheduler(
 	status SchedulerStatus,
 	runQueryFunc func(ctx *sql.Context, dbName, query, username, address string) error,
 	period int,
+	opts ...Option,
 ) (*EventScheduler, error) {
 	var es = &EventScheduler{
 		status:        status,
 		executor:      newEventExecutor(bgt, getSqlCtxFunc, runQueryFunc, period),
 		ctxGetterFunc: getSqlCtxFunc,
 	}
+	for _, opt := range opts {
+		opt(es)
+	}
 	es.executor.catalog = a.Catalog
-	es.executor.setRunning(status == SchedulerOn)
+	es.executor.setRunning(es.shouldRunLocked())
 
 	// Ensure the event_scheduler superuser exists so that the event scheduler can read
 	// events from all databases.
 	initializeEventSchedulerSuperUser(a.Catalog.MySQLDb)
 
-	// If the EventSchedulerStatus is ON, then load enabled
+	// If events should run, then load enabled
 	// events and start executing events on schedule.
-	if es.status == SchedulerOn {
+	if es.shouldRunLocked() {
 		if err := es.loadEvents(); err != nil {
 			return nil, err
 		}
@@ -190,9 +208,17 @@ func (es *EventScheduler) Status() SchedulerStatus {
 	return es.status
 }
 
-// isOn returns whether the EventScheduler's status is ON.
-func (es *EventScheduler) isOn() bool {
-	return es.Status() == SchedulerOn
+// isRunning returns whether events may run: the status is ON and the EventScheduler isn't suspended or closed.
+func (es *EventScheduler) isRunning() bool {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	return es.shouldRunLocked()
+}
+
+// shouldRunLocked returns whether events may run: the status is ON and the EventScheduler isn't suspended or closed.
+// es.mu must be held, unless the EventScheduler is still being created.
+func (es *EventScheduler) shouldRunLocked() bool {
+	return !es.closed && !es.suspended && es.status == SchedulerOn
 }
 
 // SetStatus changes the EventScheduler's status at runtime, as `SET GLOBAL event_scheduler` does. It does not block on
@@ -229,9 +255,38 @@ func (es *EventScheduler) SetStatus(status SchedulerStatus) error {
 		return nil
 	}
 	es.status = status
-	if status == SchedulerOff {
+	es.applyLocked()
+	return nil
+}
+
+// SetSuspended suspends or resumes the EventScheduler without changing its status, for an integrator that must keep
+// events from running for a while, such as while the server is a read-only replica. It does not block on event
+// execution:
+//   - Suspending stops the executor before returning, so no new event run starts afterwards, as setting the status to
+//     OFF does. While suspended, no events are loaded, and setting the status only records it.
+//   - Resuming an EventScheduler whose status is ON reloads all events and starts the executor in the background, as
+//     setting the status to ON does.
+//
+// Suspending or resuming a closed EventScheduler does nothing.
+func (es *EventScheduler) SetSuspended(suspended bool) {
+	if es == nil {
+		return
+	}
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	if es.closed || es.suspended == suspended {
+		return
+	}
+	es.suspended = suspended
+	es.applyLocked()
+}
+
+// applyLocked starts or stops the executor after the status or suspension changed, so that it runs only while events
+// should run. es.mu must be held.
+func (es *EventScheduler) applyLocked() {
+	if !es.shouldRunLocked() {
 		es.stopExecutorLocked()
-		return nil
+		return
 	}
 	// Runs may start before the executor does, so that an event created in between isn't skipped.
 	es.executor.setRunning(true)
@@ -239,10 +294,9 @@ func (es *EventScheduler) SetStatus(status SchedulerStatus) error {
 		es.reconciling = true
 		es.reconcileWg.Go(es.reconcile)
 	}
-	return nil
 }
 
-// reconcile starts the executor if the status is ON, after waiting for any previous executor to exit. Only one
+// reconcile starts the executor if events should run, after waiting for any previous executor to exit. Only one
 // reconcile goroutine runs at a time.
 func (es *EventScheduler) reconcile() {
 	// A recovered panic here leaves the scheduler's status as ON without an executor, so stored events don't run until
@@ -272,7 +326,7 @@ func (es *EventScheduler) startExecutorWhileOn() {
 			logrus.Errorf("unable to load events when starting the event scheduler, will retry: %s", err)
 		}
 		es.mu.Lock()
-		if es.closed || es.status != SchedulerOn {
+		if !es.shouldRunLocked() {
 			es.mu.Unlock()
 			es.executor.clear()
 			continue
@@ -292,7 +346,7 @@ func (es *EventScheduler) startExecutorWhileOn() {
 func (es *EventScheduler) stillOn() bool {
 	es.mu.Lock()
 	defer es.mu.Unlock()
-	if es.closed || es.status != SchedulerOn {
+	if !es.shouldRunLocked() {
 		es.reconciling = false
 		return false
 	}
@@ -377,7 +431,7 @@ func (es *EventScheduler) AddEvent(ctx *sql.Context, edb sql.EventDatabase, deta
 	if es == nil {
 		return
 	}
-	if !es.isOn() {
+	if !es.isRunning() {
 		return
 	}
 	es.executor.addEvent(ctx, edb, details)
@@ -390,7 +444,7 @@ func (es *EventScheduler) UpdateEvent(ctx *sql.Context, edb sql.EventDatabase, o
 	if es == nil {
 		return
 	}
-	if !es.isOn() {
+	if !es.isRunning() {
 		return
 	}
 	es.executor.updateEvent(ctx, edb, orgEventName, details)
@@ -404,7 +458,7 @@ func (es *EventScheduler) RemoveEvent(dbName, eventName string) {
 	if es == nil {
 		return
 	}
-	if !es.isOn() {
+	if !es.isRunning() {
 		return
 	}
 	es.executor.removeEvent(fmt.Sprintf("%s.%s", dbName, eventName))
@@ -418,7 +472,7 @@ func (es *EventScheduler) RemoveSchemaEvents(dbName string) {
 	if es == nil {
 		return
 	}
-	if !es.isOn() {
+	if !es.isRunning() {
 		return
 	}
 	es.executor.removeSchemaEvents(dbName)
@@ -433,7 +487,7 @@ func (es *EventScheduler) NotifyDatabaseAdded() {
 	if es == nil {
 		return
 	}
-	if !es.isOn() {
+	if !es.isRunning() {
 		return
 	}
 	es.executor.notify()

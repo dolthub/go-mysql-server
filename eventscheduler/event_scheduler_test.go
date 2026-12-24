@@ -25,6 +25,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/memory"
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/analyzer"
 )
 
 // hookedEventDatabase is a quiescableEventDatabase that calls |onGetEvents|, if set, before loading its events.
@@ -297,4 +298,84 @@ func TestEventSchedulerRestartsAfterLoadPanics(t *testing.T) {
 	require.NoError(t, es.SetStatus(SchedulerOff))
 	require.NoError(t, es.SetStatus(SchedulerOn))
 	require.Eventually(t, func() bool { return runs.Load() >= 1 }, 5*time.Second, 10*time.Millisecond)
+}
+
+// TestEventSchedulerSuspend checks that a suspended scheduler runs no events whatever its status, without changing its
+// status, and that resuming it runs events again if its status is ON.
+func TestEventSchedulerSuspend(t *testing.T) {
+	db := &quiescableEventDatabase{Database: memory.NewDatabase("db"), loaded: make(chan struct{}, 1)}
+	var runs atomic.Int32
+	es := newTestEventScheduler(t, db, &runs)
+	db.setEvents(1, recurringEvent("every_second", time.Now().Add(-time.Hour), "1 SECOND"))
+	require.NoError(t, es.SetStatus(SchedulerOn))
+	require.Eventually(t, func() bool { return runs.Load() >= 2 }, 5*time.Second, 10*time.Millisecond)
+
+	// No event run starts once SetSuspended returns.
+	es.SetSuspended(true)
+	require.Equal(t, SchedulerOn, es.Status())
+	require.False(t, es.executorStarted())
+	stopped := runs.Load()
+
+	// While suspended, status changes are recorded but start nothing, and a new event that is due immediately doesn't
+	// run.
+	require.NoError(t, es.SetStatus(SchedulerOff))
+	require.NoError(t, es.SetStatus(SchedulerOn))
+	require.Equal(t, SchedulerOn, es.Status())
+	now := time.Now()
+	once := recurringEvent("once", now, "")
+	once.HasExecuteAt, once.ExecuteAt = true, now
+	es.AddEvent(sql.NewContext(context.Background(), sql.WithSession(sql.NewBaseSession())), db, once)
+	time.Sleep(2500 * time.Millisecond)
+	require.Equal(t, stopped, runs.Load())
+	require.False(t, es.executorStarted())
+
+	es.SetSuspended(false)
+	require.Eventually(t, func() bool { return runs.Load() >= stopped+2 }, 5*time.Second, 10*time.Millisecond)
+
+	// Resuming a scheduler whose status is OFF starts nothing; turning it ON then does.
+	es.SetSuspended(true)
+	require.NoError(t, es.SetStatus(SchedulerOff))
+	es.SetSuspended(false)
+	stopped = runs.Load()
+	time.Sleep(1500 * time.Millisecond)
+	require.Equal(t, stopped, runs.Load())
+	require.False(t, es.executorStarted())
+	require.NoError(t, es.SetStatus(SchedulerOn))
+	require.Eventually(t, func() bool { return runs.Load() >= stopped+2 }, 5*time.Second, 10*time.Millisecond)
+}
+
+// TestInitEventSchedulerSuspended checks that a scheduler created suspended doesn't load events until it is resumed.
+func TestInitEventSchedulerSuspended(t *testing.T) {
+	db := newHookedEventDatabase()
+	db.setEvents(1, recurringEvent("every_second", time.Now().Add(-time.Hour), "1 SECOND"))
+	var loads atomic.Int32
+	hook := func() error {
+		loads.Add(1)
+		return nil
+	}
+	db.onGetEvents.Store(&hook)
+
+	bThreads := sql.NewBackgroundThreads()
+	t.Cleanup(func() { bThreads.Shutdown() })
+	newCtx := func() (*sql.Context, error) {
+		return sql.NewContext(context.Background(), sql.WithSession(sql.NewBaseSession())), nil
+	}
+	var runs atomic.Int32
+	runQuery := func(*sql.Context, string, string, string, string) error {
+		runs.Add(1)
+		return nil
+	}
+	es, err := InitEventScheduler(analyzer.NewDefault(memory.NewDBProvider(db)), bThreads, newCtx, SchedulerOn, runQuery, 1, WithSuspended())
+	require.NoError(t, err)
+	t.Cleanup(es.Close)
+
+	time.Sleep(1500 * time.Millisecond)
+	require.Zero(t, loads.Load())
+	require.Zero(t, runs.Load())
+	require.False(t, es.executorStarted())
+	require.Equal(t, SchedulerOn, es.Status())
+
+	es.SetSuspended(false)
+	require.Eventually(t, func() bool { return runs.Load() >= 2 }, 5*time.Second, 10*time.Millisecond)
+	require.NotZero(t, loads.Load())
 }
