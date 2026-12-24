@@ -10720,11 +10720,11 @@ var DateParseQueries = []QueryTest{
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('a09:30:17','a%h:%i:%s')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 9, 30, 17, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(9*types.MicrosPerHour + 30*types.MicrosPerMin + 17*types.MicrosPerSec)}},
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('A09:30:17','A%h:%i:%s')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 9, 30, 17, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(9*types.MicrosPerHour + 30*types.MicrosPerMin + 17*types.MicrosPerSec)}},
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('a09:30:17','%h:%i:%s')",
@@ -10736,15 +10736,15 @@ var DateParseQueries = []QueryTest{
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('09:30:17a','%h:%i:%s')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 9, 30, 17, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(9*types.MicrosPerHour + 30*types.MicrosPerMin + 17*types.MicrosPerSec)}},
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('09:30:17 pm','%h:%i:%s %p')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 21, 30, 17, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(21*types.MicrosPerHour + 30*types.MicrosPerMin + 17*types.MicrosPerSec)}},
 	},
 	{
 		Query:    "SELECT FIRST_VALUE(STR_TO_DATE('01:02 PM','%h:%i %p')) OVER ()",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 13, 2, 0, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(13*types.MicrosPerHour + 2*types.MicrosPerMin)}},
 	},
 	{
 		Query:                 "SELECT STR_TO_DATE('9','%m')",
@@ -10754,7 +10754,7 @@ var DateParseQueries = []QueryTest{
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('9','%s')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 0, 0, 9, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(9 * types.MicrosPerSec)}},
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('01/02/99 314', '%m/%e/%y %f')",
@@ -10819,23 +10819,23 @@ var DateParseQueries = []QueryTest{
 	{
 		// The PM marker used to be parsed and then dropped, so this came back as 01:02.
 		Query:    "SELECT STR_TO_DATE('01:02 PM','%h:%i %p')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 13, 2, 0, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(13*types.MicrosPerHour + 2*types.MicrosPerMin)}},
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('12:02 PM','%h:%i %p')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 12, 2, 0, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(12*types.MicrosPerHour + 2*types.MicrosPerMin)}},
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('12:02 AM','%h:%i %p')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 0, 2, 0, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(2 * types.MicrosPerMin)}},
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('01:02 AM','%h:%i %p')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 1, 2, 0, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(1*types.MicrosPerHour + 2*types.MicrosPerMin)}},
 	},
 	{
 		Query:    "SELECT STR_TO_DATE('12:14:12 AM','%r')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 0, 14, 12, 0, time.UTC)}},
+		Expected: []sql.Row{{types.Timespan(14*types.MicrosPerMin + 12*types.MicrosPerSec)}},
 	},
 	{
 		// %h is a 1..12 specifier, so an hour outside that range is not a time.
@@ -10877,6 +10877,22 @@ var DateParseQueries = []QueryTest{
 	{
 		Query:    "SELECT STR_TO_DATE('2003-....01ABCD-02 10:11:12.0012', '%Y-%.%m%@-%d %H:%i:%S.%f')",
 		Expected: []sql.Row{{time.Date(2003, time.January, 2, 10, 11, 12, 1200000, time.UTC)}},
+	},
+	{
+		Query:    "SELECT TIMEDIFF(STR_TO_DATE('10:11:12', '%H:%i:%s'), '09:00:00')",
+		Expected: []sql.Row{{types.Timespan(1*types.MicrosPerHour + 11*types.MicrosPerMin + 12*types.MicrosPerSec)}},
+	},
+	{
+		Query:    "SELECT TIME_FORMAT(STR_TO_DATE('10:11:12', '%H:%i:%s'), '%H:%i:%s')",
+		Expected: []sql.Row{{"10:11:12"}},
+	},
+	{
+		Query:    "SELECT HOUR(STR_TO_DATE('10:11:12', '%H:%i:%s')), MINUTE(STR_TO_DATE('10:11:12', '%H:%i:%s')), SECOND(STR_TO_DATE('10:11:12', '%H:%i:%s'))",
+		Expected: []sql.Row{{10, 11, 12}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE(d, f) FROM (SELECT '10:11:12' d, '%H:%i:%s' f) t",
+		Expected: []sql.Row{{nil}},
 	},
 }
 

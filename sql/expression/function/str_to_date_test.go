@@ -130,6 +130,53 @@ func TestStrToDateFailure(t *testing.T) {
 	}
 }
 
+func TestStrToDateTimeOnly(t *testing.T) {
+	setupTimezone(t)
+
+	testCases := []struct {
+		name     string
+		dateStr  string
+		fmtStr   string
+		sqlMode  string
+		expected interface{}
+	}{
+		{"hms", "10:11:12", "%H:%i:%s", "", types.Timespan(10*types.MicrosPerHour + 11*types.MicrosPerMin + 12*types.MicrosPerSec)},
+		{"hms_frac", "10:11:12.5", "%H:%i:%s.%f", "", types.Timespan(10*types.MicrosPerHour + 11*types.MicrosPerMin + 12*types.MicrosPerSec + 500000)},
+		{"12h_pm", "01:02 PM", "%h:%i %p", "", types.Timespan(13*types.MicrosPerHour + 2*types.MicrosPerMin)},
+		{"seconds_only", "9", "%s", "", types.Timespan(9 * types.MicrosPerSec)},
+		{"day_hour_strict", "02 10", "%d %H", sql.DefaultSqlMode, nil},
+		{"day_hour_empty_mode", "02 10", "%d %H", "", types.Timespan(58 * types.MicrosPerHour)},
+		{"day_hour_34_empty_mode", "34 10", "%d %H", "", types.Timespan(826 * types.MicrosPerHour)},
+	}
+
+	for _, tt := range testCases {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
+			require.NoError(t, ctx.Session.SetSessionVariable(ctx, sql.SqlModeSessionVar, tt.sqlMode))
+			f := NewStrToDate(
+				ctx,
+				expression.NewLiteral(tt.dateStr, types.Text),
+				expression.NewLiteral(tt.fmtStr, types.Text),
+			)
+			val, err := f.Eval(ctx, nil)
+			require.NoError(t, err)
+			require.Equal(t, tt.expected, val)
+		})
+	}
+
+	t.Run("non_constant_format_time_only_is_null_in_strict_mode", func(t *testing.T) {
+		ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
+		f := NewStrToDate(
+			ctx,
+			expression.NewGetField(0, types.Text, "", true),
+			expression.NewGetField(1, types.Text, "", true),
+		)
+		val, err := f.Eval(ctx, sql.NewRow("10:11:12", "%H:%i:%s"))
+		require.NoError(t, err)
+		require.Nil(t, val)
+	})
+}
+
 func TestStrToDateType(t *testing.T) {
 	ctx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
 	dateArg := expression.NewLiteral("2003-01-02", types.Text)

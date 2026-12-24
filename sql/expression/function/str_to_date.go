@@ -178,13 +178,22 @@ func (s *StrToDate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	isTimeOnly := dateparse.ClassifyFormat(formatStr).Kind == dateparse.FormatKindTime
-	if isTimeOnly {
-		if parsed.Day != 0 && (parsed.Year == 0 || parsed.Month == 0) {
+	if types.IsTimespan(s.Type(ctx)) {
+		sqlMode := sql.LoadSqlMode(ctx)
+		noZeroInDate := sqlMode.ModeEnabled(sql.NO_ZERO_IN_DATE) || sqlMode.ModeEnabled(sql.TRADITIONAL)
+		if noZeroInDate && parsed.Day != 0 && (parsed.Year == 0 || parsed.Month == 0) {
 			ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
 			return nil, nil
 		}
-	} else if parsed.Year == 0 || parsed.Month == 0 || parsed.Day == 0 {
+		hours := int64(parsed.Day)*24 + int64(parsed.Hour)
+		totalMicros := hours*types.MicrosPerHour +
+			int64(parsed.Minute)*types.MicrosPerMin +
+			int64(parsed.Second)*types.MicrosPerSec +
+			int64(parsed.Microsecond)
+		return types.Timespan(totalMicros), nil
+	}
+
+	if parsed.Year == 0 || parsed.Month == 0 || parsed.Day == 0 {
 		ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
 		return nil, nil
 	}
