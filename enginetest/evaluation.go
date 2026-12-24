@@ -699,7 +699,8 @@ func injectBindVarsAndPrepare(
 			if n == nil {
 				return false, nil
 			}
-			if sqlVal.Type == sqlparser.HexNum || sqlVal.Type == sqlparser.HexVal {
+			if sqlVal.Type == sqlparser.HexNum || sqlVal.Type == sqlparser.HexVal ||
+				sqlVal.Type == sqlparser.DateVal || sqlVal.Type == sqlparser.TimeVal || sqlVal.Type == sqlparser.TimestampVal {
 				return false, nil
 			}
 			if _, ok := b.ConvertVal(sqlVal).(*expression.Literal); !ok {

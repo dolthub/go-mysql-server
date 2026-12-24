@@ -25,6 +25,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/sqltypes"
@@ -124,6 +125,8 @@ func (t JsonType) Convert(c context.Context, v interface{}) (interface{}, sql.Co
 		return JSONDocument{Val: v}, sql.InRange, nil
 	case *apd.Decimal:
 		return JSONDocument{Val: v}, sql.InRange, nil
+	case time.Time, Timespan:
+		return nil, sql.InRange, sql.ErrInvalidJson{Message: "Invalid value."}
 	default:
 		return convertJSONValue(v)
 	}

@@ -117,7 +117,45 @@ func (f *Field) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return int64(0), nil
 	}
 
-	key, _, err = types.Text.Convert(ctx, key)
+	hasTemporal, hasNumeric := false, false
+	for _, arg := range f.args {
+		if arg == nil {
+			continue
+		}
+		typ := arg.Type(ctx)
+		if types.IsTime(typ) || types.IsTimespan(typ) {
+			hasTemporal = true
+		} else if types.IsNumber(typ) {
+			hasNumeric = true
+		}
+	}
+
+	if hasTemporal && hasNumeric {
+		keyNum, _, _ := types.TypeAwareConversion(ctx, key, f.args[0].Type(ctx), types.Float64)
+		keyF, ok := keyNum.(float64)
+		if !ok {
+			return int64(0), nil
+		}
+		for i := 1; i < len(f.args); i++ {
+			if f.args[i] == nil {
+				continue
+			}
+			val, err := f.args[i].Eval(ctx, row)
+			if err != nil {
+				return nil, err
+			}
+			if val == nil {
+				continue
+			}
+			valNum, _, _ := types.TypeAwareConversion(ctx, val, f.args[i].Type(ctx), types.Float64)
+			if valF, ok := valNum.(float64); ok && keyF == valF {
+				return int64(i), nil
+			}
+		}
+		return int64(0), nil
+	}
+
+	key, _, err = types.TypeAwareConversion(ctx, key, f.args[0].Type(ctx), types.Text)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +175,7 @@ func (f *Field) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			continue
 		}
 
-		val, _, err = types.Text.Convert(ctx, val)
+		val, _, err = types.TypeAwareConversion(ctx, val, f.args[i].Type(ctx), types.Text)
 		if err != nil {
 			return nil, err
 		}

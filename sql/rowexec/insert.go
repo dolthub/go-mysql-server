@@ -66,6 +66,9 @@ type insertIter struct {
 	deferredDefaults sets.FastIntSet
 	checks           sql.CheckConstraints
 	schema           sql.Schema
+	sourceProject    *plan.Project
+	sourceValues     *plan.Values
+	sourceSchema     sql.Schema
 	returnSchema     sql.Schema
 	returnExprs      []sql.Expression
 	insertExprs      []sql.Expression
@@ -115,6 +118,7 @@ func (b *BaseBuilder) newInsertIter(
 	if vct, ok := findVirtualColumnTable(ii.Destination); ok && len(vct.Projections) == len(i.schema) {
 		i.virtualColumns = vct.Projections
 	}
+	i.initSourceTypes(ctx, ii.Source)
 
 	if ii.OnDup != nil {
 		i.duplicateKeyHandler = &directDuplicateKeyHandler{insertIter: i}
@@ -176,6 +180,76 @@ func getInsertExpressions(ctx *sql.Context, values sql.Node) []sql.Expression {
 		return true
 	})
 	return exprs
+}
+
+func (i *insertIter) initSourceTypes(ctx *sql.Context, source sql.Node) {
+	if source == nil {
+		return
+	}
+	transform.InspectWithOpaque(ctx, source, func(ctx *sql.Context, node sql.Node) bool {
+		if proj, ok := node.(*plan.Project); ok {
+			i.sourceProject = proj
+			if vals, ok := proj.Child.(*plan.Values); ok {
+				i.sourceValues = vals
+			} else if proj.Child != nil {
+				i.sourceSchema = proj.Child.Schema(ctx)
+			}
+			return false
+		}
+		return true
+	})
+	if i.sourceProject == nil {
+		if vals, ok := source.(*plan.Values); ok {
+			i.sourceValues = vals
+		} else {
+			i.sourceSchema = source.Schema(ctx)
+		}
+	}
+}
+
+func unwrapExprType(ctx *sql.Context, e sql.Expression) sql.Type {
+	if w, ok := e.(*expression.Wrapper); ok {
+		e = w.Unwrap()
+	}
+	if cdv, ok := e.(*sql.ColumnDefaultValue); ok {
+		if cdv == nil {
+			return nil
+		}
+		if cdv.Expr != nil {
+			return cdv.Expr.Type(ctx)
+		}
+		return cdv.Type(ctx)
+	}
+	if e == nil {
+		return nil
+	}
+	return e.Type(ctx)
+}
+
+func (i *insertIter) sourceTypeAt(ctx *sql.Context, colIdx int) sql.Type {
+	rowIdx := int(i.rowNumber - 1)
+	if i.sourceProject != nil {
+		if colIdx < 0 || colIdx >= len(i.sourceProject.Projections) {
+			return nil
+		}
+		expr := i.sourceProject.Projections[colIdx]
+		gf, ok := expr.(*expression.GetField)
+		if !ok {
+			return unwrapExprType(ctx, expr)
+		}
+		colIdx = gf.Index()
+	}
+	if i.sourceValues != nil {
+		if rowIdx >= 0 && rowIdx < len(i.sourceValues.ExpressionTuples) &&
+			colIdx >= 0 && colIdx < len(i.sourceValues.ExpressionTuples[rowIdx]) {
+			return unwrapExprType(ctx, i.sourceValues.ExpressionTuples[rowIdx][colIdx])
+		}
+		return nil
+	}
+	if colIdx >= 0 && colIdx < len(i.sourceSchema) {
+		return i.sourceSchema[colIdx].Type
+	}
+	return nil
 }
 
 func (i *insertIter) Next(ctx *sql.Context) (returnRow sql.Row, returnErr error) {
@@ -254,14 +328,13 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 			ctxWithColumnInfo := ctx.WithContext(ctxWithValues)
 			val := row[idx]
 			// TODO: check mysql strict sql_mode
-			var converted any
-			var inRange sql.ConvertInRange
-			var cErr error
-			if typ, ok := col.Type.(sql.RoundingNumberType); ok {
-				converted, inRange, cErr = typ.ConvertRound(ctx, val)
-			} else {
-				converted, inRange, cErr = col.Type.Convert(ctxWithColumnInfo, val)
+			srcType := i.sourceTypeAt(ctx, idx)
+			// MySQL converts a DATE column in INSERT ... SELECT to a 14-digit YYYYMMDD000000 integer,
+			// whereas INSERT ... VALUES (DATE'...') converts to an 8-digit YYYYMMDD integer.
+			if types.IsDateType(srcType) && types.IsInteger(col.Type) && i.sourceValues == nil {
+				srcType = types.Datetime
 			}
+			converted, inRange, cErr := types.TypeAwareConversionRound(ctxWithColumnInfo, val, srcType, col.Type)
 			if cErr == nil && inRange != sql.InRange {
 				cErr = sql.ErrValueOutOfRangeForColumn.New(col.Name, i.rowNumber)
 			}

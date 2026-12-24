@@ -491,7 +491,10 @@ func setUserVar(ctx *sql.Context, userVar *expression.UserVar, right sql.Express
 	if err != nil {
 		return err
 	}
-	typ := types.ApproximateTypeFromValue(val)
+	val, typ, err := types.ConvertToUserVar(ctx, val, right.Type(ctx), types.ApproximateTypeFromValue(val))
+	if err != nil {
+		return err
+	}
 
 	err = ctx.SetUserVariable(ctx, userVar.Name, val, typ)
 	if err != nil {

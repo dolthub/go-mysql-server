@@ -364,6 +364,8 @@ func IntegerAsInt64(v any) (int64, bool) {
 	}
 }
 
+var zeroDateTime = time.Date(0, 0, 0, 0, 0, 0, 0, time.UTC)
+
 // ConvertToBool converts a value to a boolean. nil is considered false.
 // TODO: the logic here should be merged with types.Boolean.Convert()
 func ConvertToBool(ctx *Context, v interface{}) (bool, error) {
@@ -394,8 +396,10 @@ func ConvertToBool(ctx *Context, v interface{}) (bool, error) {
 		return b != 0, nil
 	case time.Duration:
 		return b != 0, nil
+	case interface{ AsMicroseconds() int64 }:
+		return b.AsMicroseconds() != 0, nil
 	case time.Time:
-		return b.UnixNano() != 0, nil
+		return !zeroDateTime.Equal(b), nil
 	case float32:
 		return b != 0, nil
 	case float64:

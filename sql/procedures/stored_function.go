@@ -282,7 +282,7 @@ func (c *StoredFunctionCall) Eval(ctx *sql.Context, row sql.Row) (any, error) {
 		}
 
 		if val != nil {
-			converted, _, err := p.Type.Convert(ctx, val)
+			converted, _, err := types.TypeAwareConversion(ctx, val, c.args[i].Type(ctx), p.Type)
 			if err != nil {
 				return nil, err
 			}

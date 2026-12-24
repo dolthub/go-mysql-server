@@ -470,7 +470,27 @@ func (td *TimeDiff) Description() string {
 }
 
 // Type implements the Expression interface.
-func (td *TimeDiff) Type(ctx *sql.Context) sql.Type { return types.TimeMaxPrecision }
+func (td *TimeDiff) Type(ctx *sql.Context) sql.Type {
+	return types.MustCreateTimespanType(max(timeExprPrecision(ctx, td.LeftChild), timeExprPrecision(ctx, td.RightChild)))
+}
+
+func timeExprPrecision(ctx *sql.Context, expr sql.Expression) int {
+	if expr == nil {
+		return 0
+	}
+	if prec, ok := timeFuncPrecFromType(expr.Type(ctx)); ok {
+		return min(prec, types.MaxDatetimePrecision)
+	}
+	if lit, isLit := expr.(*expression.Literal); isLit {
+		switch val := lit.Val.(type) {
+		case string:
+			return min(inferTimePrecisionFromString(val), types.MaxDatetimePrecision)
+		case []byte:
+			return min(inferTimePrecisionFromString(string(val)), types.MaxDatetimePrecision)
+		}
+	}
+	return types.MaxDatetimePrecision
+}
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (*TimeDiff) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {

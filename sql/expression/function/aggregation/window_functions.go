@@ -1120,6 +1120,8 @@ func (a *WindowedJSONArrayAgg) aggregateVals(ctx *sql.Context, interval sql.Wind
 			if err != nil {
 				return nil, err
 			}
+		} else {
+			v = types.FormatTemporalForJSON(v, a.expr.Type(ctx))
 		}
 
 		vals = append(vals, v)
@@ -1211,10 +1213,12 @@ func (a *WindowedJSONObjectAgg) aggregateVals(ctx *sql.Context, interval sql.Win
 			if err != nil {
 				return nil, err
 			}
+		} else {
+			val = types.FormatTemporalForJSON(val, a.j.value.Type(ctx))
 		}
 
 		// Update the map.
-		keyAsString, _, err := types.LongText.Convert(ctx, key)
+		keyAsString, _, err := types.TypeAwareConversion(ctx, key, a.j.key.Type(ctx), types.LongText)
 		if err != nil {
 			continue
 		}

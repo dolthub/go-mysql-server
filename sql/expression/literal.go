@@ -115,12 +115,25 @@ func (lit *Literal) String() string {
 	case []byte:
 		return fmt.Sprintf("0x%X", litVal)
 	case time.Time:
-		if lit.Typ != nil && lit.Typ.Type() == query.Type_DATE {
-			return QuoteStringLiteral(litVal.Format("2006-01-02"))
+		if dtType, ok := lit.Typ.(sql.DatetimeType); ok {
+			if s, err := dtType.ToString(litVal); err == nil {
+				if dtType.Type() == query.Type_DATE {
+					return "DATE" + QuoteStringLiteral(s)
+				}
+				return "TIMESTAMP" + QuoteStringLiteral(s)
+			}
 		}
-		return QuoteStringLiteral(litVal.Format(sql.TimestampDatetimeLayout))
+		if lit.Typ != nil && lit.Typ.Type() == query.Type_DATE {
+			return "DATE" + QuoteStringLiteral(litVal.Format("2006-01-02"))
+		}
+		return "TIMESTAMP" + QuoteStringLiteral(litVal.Format(sql.TimestampDatetimeLayout))
 	case types.Timespan:
-		return QuoteStringLiteral(litVal.String())
+		if timeType, ok := lit.Typ.(types.TimeType); ok {
+			if s, err := timeType.ToString(litVal); err == nil {
+				return "TIME" + QuoteStringLiteral(s)
+			}
+		}
+		return "TIME" + QuoteStringLiteral(litVal.String())
 	case sql.JSONWrapper:
 		jsonString, err := types.JsonToMySqlString(context.Background(), litVal)
 		if err == nil {

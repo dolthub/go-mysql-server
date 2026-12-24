@@ -118,14 +118,16 @@ func cmpEval(
 			return nil, nil
 		}
 
-		if types.IsDatetimeType(cmpType) && types.IsNumber(arg.Type(ctx)) {
+		argType := arg.Type(ctx)
+		if types.IsDatetimeType(cmpType) && types.IsNumber(argType) {
 			// Temporal comparisons parse numeric arguments as compact datetime strings.
 			val, _, err = types.LongText.Convert(ctx, val)
 			if err != nil {
 				return nil, err
 			}
+			argType = types.LongText
 		}
-		v, _, err := cmpType.Convert(ctx, val)
+		v, _, err := types.TypeAwareConversion(ctx, val, argType, cmpType)
 		if err != nil {
 			if sql.ErrIncorrectValue.Is(err) {
 				ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
@@ -133,7 +135,7 @@ func cmpEval(
 				return nil, err
 			}
 		}
-		if v == nil && types.IsDatetimeType(cmpType) {
+		if v == nil && types.IsTime(cmpType) {
 			invalidDatetime = true
 		}
 		if res == nil {

@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/apd/v3"
+	"github.com/dolthub/vitess/go/sqltypes"
 	"gopkg.in/src-d/go-errors.v1"
 )
 
@@ -349,6 +350,17 @@ func (b *MySQLIndexBuilder) GreaterThan(ctx *Context, colExpr string, keyType Ty
 	return b
 }
 
+func isTemporalKeyType(t Type) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Type() {
+	case sqltypes.Date, sqltypes.Datetime, sqltypes.Timestamp, sqltypes.Time:
+		return true
+	}
+	return false
+}
+
 // IsConvertibleKeyType checks if the key can be converted into the column type
 func IsConvertibleKeyType(colType Type, keyType Type) bool {
 	// TODO: check other types https://github.com/dolthub/dolt/issues/10316
@@ -358,7 +370,11 @@ func IsConvertibleKeyType(colType Type, keyType Type) bool {
 			return colType.Equals(keyType)
 		}
 	case IsStringType(colType):
+		return !(IsNumberType(keyType) || IsDecimalType(keyType) || isTemporalKeyType(keyType))
+	case isTemporalKeyType(colType):
 		return !(IsNumberType(keyType) || IsDecimalType(keyType))
+	case IsNumberType(colType) || IsDecimalType(colType):
+		return !isTemporalKeyType(keyType)
 	}
 	return true
 }
@@ -374,6 +390,9 @@ func (b *MySQLIndexBuilder) convertKey(ctx *Context, colType Type, keyType Type,
 		k, inRange, err := colType.Convert(ctx, key)
 		if err != nil && !IsConvertWarning(err) {
 			return nil, Overflow, err
+		}
+		if key != nil && k == nil {
+			return nil, Overflow, ErrInvalidValueType.New(key, colType)
 		}
 
 		return k, inRange, nil

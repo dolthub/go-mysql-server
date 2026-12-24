@@ -258,7 +258,16 @@ func (t DecimalType_) ConvertToDecimal(v interface{}) (*apd.Decimal, error) {
 	case []uint8:
 		return t.ConvertToDecimal(string(value))
 	case time.Time:
+		if ZeroTime.Equal(value) {
+			return t.ConvertToDecimal(apd.New(0, 0))
+		}
 		return t.ConvertToDecimal(DateTimeToNumber(value))
+	case Timespan:
+		dec, err := TimeMaxPrecision.ToDecimal(value)
+		if err != nil {
+			return nil, err
+		}
+		return t.ConvertToDecimal(dec)
 	case JSONDocument:
 		return t.ConvertToDecimal(value.Val)
 	}
@@ -670,6 +679,9 @@ func TimeToNumber(t time.Time) (res float64) {
 }
 
 func DateTimeToNumber(t time.Time) (res float64) {
+	if ZeroTime.Equal(t) {
+		return 0
+	}
 	date := DateToNumber(t)
 	time := TimeToNumber(t)
 

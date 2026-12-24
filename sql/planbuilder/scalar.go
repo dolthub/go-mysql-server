@@ -1153,9 +1153,7 @@ func (b *Builder) convertInt(value []byte, base int) *expression.Literal {
 
 func (b *Builder) ConvertVal(v *ast.SQLVal) sql.Expression {
 	switch v.Type {
-	case ast.StrVal, ast.DateVal, ast.TimeVal, ast.TimestampVal:
-		// TODO: DATE, TIME and TIMESTAMP literals should produce typed values. They are kept as strings until the
-		//  temporal conversions they would reach match MySQL, so that treating them as typed causes no regressions.
+	case ast.StrVal:
 		return expression.NewLiteral(string(v.Val), types.CreateLongText(b.ctx.GetCollation()))
 	case ast.IntVal:
 		return b.convertInt(v.Val, 10)
@@ -1232,6 +1230,30 @@ func (b *Builder) ConvertVal(v *ast.SQLVal) sql.Expression {
 		}
 
 		return expression.NewLiteral(res, types.Uint64)
+	case ast.DateVal:
+		tm, err := types.ParseDateLiteral(b.ctx, string(v.Val))
+		if errors.Is(err, types.ErrUnrepresentableDateLiteral) {
+			return expression.NewLiteral(string(v.Val), types.CreateLongText(b.ctx.GetCollation()))
+		}
+		if err != nil {
+			b.handleErr(err)
+		}
+		return expression.NewLiteral(tm, types.Date)
+	case ast.TimeVal:
+		ts, timeType, err := types.ParseTimeLiteral(string(v.Val))
+		if err != nil {
+			b.handleErr(err)
+		}
+		return expression.NewLiteral(ts, timeType)
+	case ast.TimestampVal:
+		tm, dtType, err := types.ParseTimestampLiteral(b.ctx, string(v.Val))
+		if errors.Is(err, types.ErrUnrepresentableDateLiteral) {
+			return expression.NewLiteral(string(v.Val), types.CreateLongText(b.ctx.GetCollation()))
+		}
+		if err != nil {
+			b.handleErr(err)
+		}
+		return expression.NewLiteral(tm, dtType)
 	}
 
 	b.handleErr(sql.ErrInvalidSQLValType.New(v.Type))

@@ -5145,7 +5145,7 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query: "select cast('2001-04-08 12:34:56' as datetime(6)) % 2;",
 		Expected: []sql.Row{
-			{"0"},
+			{"0.000000"},
 		},
 	},
 	{

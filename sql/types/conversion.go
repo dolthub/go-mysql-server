@@ -674,18 +674,17 @@ func GeneralizeTypes(a, b sql.Type) sql.Type {
 	aIsTimespan := IsTimespan(a)
 	bIsTimespan := IsTimespan(b)
 	if aIsTimespan && bIsTimespan {
-		return Time
+		return MustCreateTimespanType(max(temporalPrecision(a), temporalPrecision(b)))
 	}
 	if (IsTime(a) || aIsTimespan) && (IsTime(b) || bIsTimespan) {
 		if IsDateType(a) && IsDateType(b) {
 			return Date
 		}
+		prec := max(temporalPrecision(a), temporalPrecision(b))
 		if IsTimestampType(a) && IsTimestampType(b) {
-			// TODO: match precision to max precision of the two timestamps
-			return TimestampMaxPrecision
+			return MustCreateDatetimeType(sqltypes.Timestamp, prec)
 		}
-		// TODO: match precision to max precision of the two time types
-		return DatetimeMaxPrecision
+		return MustCreateDatetimeType(sqltypes.Datetime, prec)
 	}
 
 	if IsBlobType(a) || IsBlobType(b) {
@@ -778,9 +777,19 @@ func decimalDigits(ctx *sql.Context, t sql.Type) (intDigits, fracDigits uint8) {
 }
 
 // TypeAwareConversion converts a value to a specified type, with awareness of the value's original type. This is
-// necessary because some types, such as EnumType and SetType, are stored as ints and require information from the
-// original type to properly convert to strings.
+// necessary because some types, such as EnumType, SetType, and temporal types, share Go runtime representations
+// and require information from the original type to properly convert.
 func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type) (any, sql.ConvertInRange, error) {
+	return typeAwareConversion(ctx, val, origType, convType, false)
+}
+
+// TypeAwareConversionRound behaves like TypeAwareConversion, using ConvertRound when convType implements
+// sql.RoundingNumberType.
+func TypeAwareConversionRound(ctx *sql.Context, val any, origType, convType sql.Type) (any, sql.ConvertInRange, error) {
+	return typeAwareConversion(ctx, val, origType, convType, true)
+}
+
+func typeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type, round bool) (any, sql.ConvertInRange, error) {
 	if val == nil {
 		return nil, sql.InRange, nil
 	}
@@ -814,44 +823,123 @@ func TypeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type)
 			return nil, sql.InRange, err
 		}
 	case IsTime(origType):
-		dtType, ok := origType.(sql.DatetimeType)
-		if !ok {
-			return nil, sql.InRange, sql.ErrInvalidType.New(val)
-		}
-		timeVal, ok := val.(time.Time)
-		if !ok {
-			return nil, sql.InRange, sql.ErrInvalidType.New(val)
-		}
-		switch {
-		case IsInteger(convType) || IsFloat(convType):
-			val, err = dtType.ToFloat64(timeVal)
-		case IsDecimal(convType):
-			val, err = dtType.ToDecimal(timeVal)
-		case IsText(convType):
-			val, err = dtType.ToString(timeVal)
-		}
-		if err != nil {
-			return nil, sql.InRange, err
+		if dtType, ok := origType.(sql.DatetimeType); ok {
+			if timeVal, ok := val.(time.Time); ok {
+				switch {
+				case IsInteger(convType) || IsFloat(convType):
+					val, err = dtType.ToFloat64(timeVal)
+				case IsDecimal(convType):
+					val, err = dtType.ToDecimal(timeVal)
+				case IsText(convType), IsEnum(convType), IsSet(convType):
+					val, err = dtType.ToString(timeVal)
+				}
+				if err != nil {
+					return nil, sql.InRange, err
+				}
+			}
 		}
 	case IsTimespan(origType):
-		timeType, ok := origType.(TimeType)
-		if !ok {
-			return nil, sql.InRange, sql.ErrInvalidType.New(val)
-		}
-		timeVal, ok := val.(Timespan)
-		if !ok {
-			return nil, sql.InRange, sql.ErrInvalidType.New(val)
-		}
-		switch {
-		case IsText(convType):
-			val, err = timeType.ToString(timeVal)
-		}
-		if err != nil {
-			return nil, sql.InRange, err
+		if timeType, ok := origType.(TimeType); ok {
+			if timeVal, ok := val.(Timespan); ok {
+				switch {
+				case IsInteger(convType):
+					val = timeType.(TimespanType_).toInt64(timeVal)
+				case IsFloat(convType):
+					val, err = timeType.ToFloat64(timeVal)
+				case IsDecimal(convType):
+					val, err = timeType.ToDecimal(timeVal)
+				case IsText(convType), IsEnum(convType), IsSet(convType):
+					val, err = timeType.ToString(timeVal)
+				}
+				if err != nil {
+					return nil, sql.InRange, err
+				}
+			}
 		}
 	}
 
+	if round {
+		if typ, ok := convType.(sql.RoundingNumberType); ok {
+			return typ.ConvertRound(ctx, val)
+		}
+	}
 	return convType.Convert(ctx, val)
+}
+
+func temporalPrecision(t sql.Type) int {
+	switch tt := t.(type) {
+	case sql.DatetimeType:
+		if IsDateType(tt) {
+			return 0
+		}
+		return tt.Precision()
+	case TimeType:
+		return tt.Precision()
+	}
+	return 0
+}
+
+// ConvertToUserVar converts a value and its source type into the value and type
+// stored by a MySQL user variable. Temporal values are converted to strings;
+// other values pass through with fallbackType.
+func ConvertToUserVar(ctx *sql.Context, val any, srcType, fallbackType sql.Type) (any, sql.Type, error) {
+	switch v := val.(type) {
+	case time.Time:
+		typ := srcType
+		if !IsTime(typ) {
+			if v.Nanosecond() == 0 {
+				typ = Datetime
+			} else {
+				typ = DatetimeMaxPrecision
+			}
+		}
+		strType := CreateLongText(ctx.GetCollation())
+		converted, _, err := TypeAwareConversion(ctx, v, typ, strType)
+		if err != nil {
+			return nil, nil, err
+		}
+		return converted, strType, nil
+	case Timespan:
+		typ := srcType
+		if !IsTimespan(typ) {
+			if int64(v)%MicrosPerSec == 0 {
+				typ = Time
+			} else {
+				typ = TimeMaxPrecision
+			}
+		}
+		strType := CreateLongText(ctx.GetCollation())
+		converted, _, err := TypeAwareConversion(ctx, v, typ, strType)
+		if err != nil {
+			return nil, nil, err
+		}
+		return converted, strType, nil
+	}
+	return val, fallbackType, nil
+}
+
+// FormatTemporalForJSON formats DATE, DATETIME, TIMESTAMP, and TIME values
+// into their canonical MySQL JSON string representations.
+func FormatTemporalForJSON(val any, origType sql.Type) any {
+	if val == nil {
+		return nil
+	}
+	switch v := val.(type) {
+	case time.Time:
+		if IsDateType(origType) {
+			if s, err := Date.ToString(v); err == nil {
+				return s
+			}
+		}
+		if s, err := DatetimeMaxPrecision.ToString(v); err == nil {
+			return s
+		}
+	case Timespan:
+		if s, err := TimeMaxPrecision.ToString(v); err == nil {
+			return s
+		}
+	}
+	return val
 }
 
 // ConvertOrTruncate converts the value |i| to type |t| and returns the converted value; if the value does not convert

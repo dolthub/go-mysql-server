@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/apd/v3"
+	"github.com/dolthub/vitess/go/sqltypes"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
@@ -53,7 +54,37 @@ func (t *DatetimeConversion) String() string {
 }
 
 func (t *DatetimeConversion) Type(ctx *sql.Context) sql.Type {
-	return t.Date.Type(ctx)
+	return types.MustCreateDatetimeType(sqltypes.Datetime, datetimePrecisionForExpr(ctx, t.Date))
+}
+
+func datetimePrecisionForExpr(ctx *sql.Context, expr sql.Expression) int {
+	if expr == nil {
+		return 0
+	}
+	typ := expr.Type(ctx)
+	switch t := typ.(type) {
+	case sql.DatetimeType:
+		if types.IsDateType(t) {
+			return 0
+		}
+		return t.Precision()
+	case types.TimeType:
+		return t.Precision()
+	case sql.DecimalType:
+		return min(int(t.Scale()), types.MaxDatetimePrecision)
+	}
+	if lit, ok := expr.(*expression.Literal); ok {
+		switch v := lit.Value().(type) {
+		case string:
+			return types.DatetimePrecisionFromString(v)
+		case []byte:
+			return types.DatetimePrecisionFromString(string(v))
+		}
+	}
+	if types.IsText(typ) || types.IsFloat(typ) || types.IsDeferredType(typ) {
+		return types.MaxDatetimePrecision
+	}
+	return 0
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -375,19 +406,43 @@ func (r *FromUnixtime) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) 
 		vals[i] = val
 	}
 
-	// TODO support decimal value in timestamp
-	n, _, err := types.Int64.Convert(ctx, vals[0])
+	if vals[0] == nil {
+		return nil, nil
+	}
+	decVal, _, err := types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, types.MaxDatetimePrecision).Convert(ctx, vals[0])
 	if err != nil {
 		return nil, err
 	}
-	if n == nil {
+	dec := decVal.(*apd.Decimal)
+	if dec.Negative {
 		return nil, nil
 	}
-	sec := n.(int64)
-	if sec > MaxUnixTimeSecs || sec < 0 {
+	var intPart, fracPart apd.Decimal
+	if _, err := apd.BaseContext.Floor(&intPart, dec); err != nil {
+		return nil, err
+	}
+	sec, err := intPart.Int64()
+	if err != nil || sec > MaxUnixTimeSecs || sec < 0 {
 		return nil, nil
 	}
-	t := time.Unix(sec, 0).In(time.UTC)
+	if _, err := apd.BaseContext.Sub(&fracPart, dec, &intPart); err != nil {
+		return nil, err
+	}
+	var microsDec, microsRounded apd.Decimal
+	if _, err := apd.BaseContext.Mul(&microsDec, &fracPart, apd.New(1_000_000, 0)); err != nil {
+		return nil, err
+	}
+	if _, err := apd.BaseContext.RoundToIntegralValue(&microsRounded, &microsDec); err != nil {
+		return nil, err
+	}
+	micros, err := microsRounded.Int64()
+	if err != nil {
+		return nil, err
+	}
+	if sec == MaxUnixTimeSecs && micros > 0 {
+		return nil, nil
+	}
+	t := time.Unix(sec, micros*1000).In(time.UTC)
 	tz, err := SessionTimeZone(ctx)
 	if err != nil {
 		return nil, err
@@ -433,6 +488,13 @@ func (r *FromUnixtime) String() string {
 func (r *FromUnixtime) Type(ctx *sql.Context) sql.Type {
 	switch len(r.ChildExpressions) {
 	case 1:
+		argType := r.ChildExpressions[0].Type(ctx)
+		if types.IsInteger(argType) {
+			return types.Datetime
+		}
+		if dec, ok := argType.(sql.DecimalType); ok {
+			return types.MustCreateDatetimeType(sqltypes.Datetime, min(int(dec.Scale()), types.MaxDatetimePrecision))
+		}
 		return types.DatetimeMaxPrecision
 	case 2:
 		return types.Text
@@ -516,8 +578,17 @@ func dateOffsetType(ctx *sql.Context, input sql.Expression, interval *expression
 		return types.Null
 	}
 
+	hasMicrosecond := strings.Contains(interval.Unit, "MICROSECOND")
+
 	if types.IsDatetimeType(inputType) || types.IsTimestampType(inputType) {
-		return types.DatetimeMaxPrecision
+		prec := 0
+		if dt, ok := inputType.(sql.DatetimeType); ok {
+			prec = dt.Precision()
+		}
+		if hasMicrosecond {
+			prec = types.MaxDatetimePrecision
+		}
+		return types.MustCreateDatetimeType(sqltypes.Datetime, prec)
 	}
 
 	// set type flags
@@ -532,22 +603,28 @@ func dateOffsetType(ctx *sql.Context, input sql.Expression, interval *expression
 	// handle input of Date type
 	if isInputDate {
 		if isHms || isMixed {
-			// if interval contains time components, result is Datetime
-			return types.DatetimeMaxPrecision
+			if hasMicrosecond {
+				return types.DatetimeMaxPrecision
+			}
+			return types.Datetime
 		} else {
-			// otherwise result is Date
 			return types.Date
 		}
 	}
 
 	// handle input of Time type
 	if isInputTime {
+		prec := 0
+		if tt, ok := inputType.(types.TimeType); ok {
+			prec = tt.Precision()
+		}
+		if hasMicrosecond {
+			prec = types.MaxDatetimePrecision
+		}
 		if isYmd || isMixed {
-			// if interval contains date components, result is Datetime
-			return types.DatetimeMaxPrecision
+			return types.MustCreateDatetimeType(sqltypes.Datetime, prec)
 		} else {
-			// otherwise result is Time
-			return types.Time
+			return types.MustCreateTimespanType(prec)
 		}
 	}
 

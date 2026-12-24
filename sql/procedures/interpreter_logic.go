@@ -334,18 +334,26 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 		for i := range selectInto.Variables {
 			intoVar := strings.ToLower(selectInto.Variables[i].String())
 			if strings.HasPrefix(intoVar, "@") {
-				err = ctx.SetUserVariable(ctx, intoVar, row[i], schema[i].Type)
+				val, varType, normErr := types.ConvertToUserVar(ctx, row[i], schema[i].Type, schema[i].Type)
+				if normErr != nil {
+					return 0, nil, nil, nil, normErr
+				}
+				err = ctx.SetUserVariable(ctx, intoVar, val, varType)
 				if err != nil {
 					return 0, nil, nil, nil, err
 				}
 				continue
 			}
-			err = stack.SetVariable(intoVar, row[i])
+			intoVal, cErr := convertStoredProcTarget(ctx, stack, intoVar, row[i], schema[i].Type)
+			if cErr != nil {
+				return 0, nil, nil, nil, cErr
+			}
+			err = stack.SetVariable(intoVar, intoVal)
 			if err != nil {
 				if !stack.HasSessionParam(intoVar) {
 					return 0, nil, nil, nil, err
 				}
-				err = ctx.Session.SetStoredProcParam(intoVar, row[i])
+				err = ctx.Session.SetStoredProcParam(intoVar, intoVal)
 				if err != nil {
 					return 0, nil, nil, nil, err
 				}
@@ -418,12 +426,12 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 					continue
 				}
 
-				defaultVal, err := evalRoutineExpr(ctx, runner, stack, vars.VarType.Default, asOf)
+				defaultVal, defaultType, err := evalRoutineExpr(ctx, runner, stack, vars.VarType.Default, asOf)
 				if err != nil {
 					return 0, nil, nil, nil, err
 				}
 				if defaultVal != nil {
-					converted, _, err := varType.Convert(ctx, defaultVal)
+					converted, _, err := types.TypeAwareConversion(ctx, defaultVal, defaultType, varType)
 					if err != nil {
 						return 0, nil, nil, nil, err
 					}
@@ -564,13 +572,21 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 		for i := range fetchCur.Variables {
 			varName := strings.ToLower(fetchCur.Variables[i])
 			if strings.HasPrefix(varName, "@") {
-				err = ctx.SetUserVariable(ctx, varName, row[i], cursor.Schema[i].Type)
+				val, varType, normErr := types.ConvertToUserVar(ctx, row[i], cursor.Schema[i].Type, cursor.Schema[i].Type)
+				if normErr != nil {
+					return 0, nil, nil, nil, normErr
+				}
+				err = ctx.SetUserVariable(ctx, varName, val, varType)
 				if err != nil {
 					return 0, nil, nil, nil, err
 				}
 				continue
 			}
-			err = stack.SetVariable(varName, row[i])
+			fetchVal, cErr := convertStoredProcTarget(ctx, stack, varName, row[i], cursor.Schema[i].Type)
+			if cErr != nil {
+				return 0, nil, nil, nil, cErr
+			}
+			err = stack.SetVariable(varName, fetchVal)
 			if err != nil {
 				return 0, nil, nil, nil, err
 			}
@@ -600,7 +616,7 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 			return 0, nil, nil, nil, err
 		}
 		selectStmt := newStmt.(*ast.Select)
-		_, rowIter, _, err := runner.QueryWithBindings(ctx, "", selectStmt, nil, nil)
+		setSchema, rowIter, _, err := runner.QueryWithBindings(ctx, "", selectStmt, nil, nil)
 		if err != nil {
 			return 0, nil, nil, nil, err
 		}
@@ -618,12 +634,20 @@ func execOp(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStac
 			return 0, nil, nil, nil, err
 		}
 
-		err = stack.SetVariable(operation.Target, row[0])
+		if len(setSchema) == 0 {
+			return 0, nil, nil, nil, fmt.Errorf("expected non-empty schema evaluating SET expression")
+		}
+		setVal, cErr := convertStoredProcTarget(ctx, stack, operation.Target, row[0], setSchema[0].Type)
+		if cErr != nil {
+			return 0, nil, nil, nil, cErr
+		}
+
+		err = stack.SetVariable(operation.Target, setVal)
 		if err != nil {
 			if !stack.HasSessionParam(operation.Target) {
 				return 0, nil, nil, nil, err
 			}
-			err = ctx.Session.SetStoredProcParam(operation.Target, row[0])
+			err = ctx.Session.SetStoredProcParam(operation.Target, setVal)
 			if err != nil {
 				return 0, nil, nil, nil, err
 			}
@@ -1069,18 +1093,18 @@ func CallFunction(
 	})
 }
 
-func evalRoutineExpr(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, expr ast.Expr, asOf *ast.AsOf) (any, error) {
+func evalRoutineExpr(ctx *sql.Context, runner sql.StatementRunner, stack *InterpreterStack, expr ast.Expr, asOf *ast.AsOf) (any, sql.Type, error) {
 	sel := &ast.Select{
 		SelectExprs: ast.SelectExprs{&ast.AliasedExpr{Expr: expr}},
 	}
 	stmt, err := replaceVariablesInExpr(ctx, stack, sel, asOf)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	_, rowIter, err := query(ctx, runner, stmt.(ast.Statement))
+	sch, rowIter, err := query(ctx, runner, stmt.(ast.Statement))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	row, err := rowIter.Next(ctx)
@@ -1089,15 +1113,18 @@ func evalRoutineExpr(ctx *sql.Context, runner sql.StatementRunner, stack *Interp
 	}
 	if err != nil {
 		if err == io.EOF {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	if len(row) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
-	return row[0], nil
+	if len(sch) == 0 {
+		return nil, nil, fmt.Errorf("expected non-empty schema evaluating routine expression")
+	}
+	return row[0], sch[0].Type, nil
 }
 
 func isResultSetStatement(stmt ast.Statement) bool {
@@ -1220,7 +1247,7 @@ func evalReturnOp(ctx *sql.Context, runner sql.StatementRunner, stack *Interpret
 		return nil, err
 	}
 
-	_, rowIter, err := query(ctx, runner, stmt.(ast.Statement))
+	sch, rowIter, err := query(ctx, runner, stmt.(ast.Statement))
 	if err != nil {
 		return nil, err
 	}
@@ -1239,11 +1266,31 @@ func evalReturnOp(ctx *sql.Context, runner sql.StatementRunner, stack *Interpret
 		return nil, nil
 	}
 
-	converted, _, err := returnType.Convert(ctx, row[0])
+	if len(sch) == 0 {
+		return nil, fmt.Errorf("expected non-empty schema evaluating return expression")
+	}
+	converted, _, err := types.TypeAwareConversion(ctx, row[0], sch[0].Type, returnType)
 	if err != nil {
 		return nil, err
 	}
 	return converted, nil
+}
+
+func convertStoredProcTarget(ctx *sql.Context, stack *InterpreterStack, target string, val any, srcType sql.Type) (any, error) {
+	if val == nil {
+		return nil, nil
+	}
+	var dstType sql.Type
+	if iv := stack.GetVariable(target); iv != nil && iv.Type != nil {
+		dstType = iv.Type
+	} else if spp := ctx.Session.GetStoredProcParam(target); spp != nil && spp.Type != nil {
+		dstType = spp.Type
+	}
+	if dstType == nil {
+		return val, nil
+	}
+	converted, _, err := types.TypeAwareConversion(ctx, val, srcType, dstType)
+	return converted, err
 }
 
 func drainRowIter(ctx *sql.Context, iter sql.RowIter) error {

@@ -228,18 +228,26 @@ func (b *Builder) buildNameConst(fromScope *scope, f *ast.FuncExpr) sql.Expressi
 	alias := b.selectExprToExpression(fromScope, f.Exprs[0])
 	aLit, ok := alias.(*expression.Literal)
 	if !ok {
-		b.handleErr(fmt.Errorf("incorrect arguments to: NAME_CONST"))
+		b.handleErr(sql.ErrWrongArguments.New("NAME_CONST"))
 	}
 	value := b.selectExprToExpression(fromScope, f.Exprs[1])
 	vLit, ok := value.(*expression.Literal)
 	if !ok {
-		b.handleErr(fmt.Errorf("incorrect arguments to: NAME_CONST"))
+		b.handleErr(sql.ErrWrongArguments.New("NAME_CONST"))
+	}
+	// MySQL rejects temporal literals as the value argument to NAME_CONST.
+	if types.IsTime(vLit.Type(b.ctx)) || types.IsTimespan(vLit.Type(b.ctx)) {
+		b.handleErr(sql.ErrWrongArguments.New("NAME_CONST"))
 	}
 	var aliasStr string
-	if types.IsText(aLit.Type(b.ctx)) {
-		aliasStr = strings.Trim(aLit.String(), "'")
+	if aLit.Value() == nil {
+		aliasStr = "NULL"
 	} else {
-		aliasStr = aLit.String()
+		s, _, err := types.TypeAwareConversion(b.ctx, aLit.Value(), aLit.Type(b.ctx), types.LongText)
+		if err != nil {
+			b.handleErr(err)
+		}
+		aliasStr, _ = s.(string)
 	}
 	return expression.NewAlias(b.ctx, aliasStr, vLit)
 }

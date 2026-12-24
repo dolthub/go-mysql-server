@@ -172,18 +172,16 @@ var PreparedScriptTests = []ScriptTest{
 			{
 				Query: "execute s using @d;",
 				Expected: []sql.Row{
-					{time.Date(2001, time.February, 3, 0, 0, 0, 0, time.UTC)},
+					{"2001-02-03"},
 				},
 			},
 			{
 				Query: "execute s using @dt;",
 				Expected: []sql.Row{
-					{time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC)},
+					{"2001-02-03 12:34:56"},
 				},
 			},
 			{
-				// types.Timespan not supported as bindvar
-				Skip:  true,
 				Query: "execute s using @t;",
 				Expected: []sql.Row{
 					{"12:34:56"},
@@ -192,7 +190,7 @@ var PreparedScriptTests = []ScriptTest{
 			{
 				Query: "execute s using @ts;",
 				Expected: []sql.Row{
-					{time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC)},
+					{"2001-02-03 12:34:56"},
 				},
 			},
 			{
@@ -210,8 +208,6 @@ var PreparedScriptTests = []ScriptTest{
 				},
 			},
 			{
-				// types.Timespan not supported as bindvar
-				Skip:                          true,
 				SkipResultCheckOnServerEngine: true,
 				Query:                         "execute st using @t;",
 				Expected: []sql.Row{
@@ -226,12 +222,12 @@ var PreparedScriptTests = []ScriptTest{
 				},
 			},
 			{
-				// TODO: should also select t when we fix that
-				Query: "select d, dt, ts from t",
+				Query: "select d, dt, t, ts from t",
 				Expected: []sql.Row{
-					{time.Date(2001, time.February, 3, 0, 0, 0, 0, time.UTC), nil, nil},
-					{nil, time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC), nil},
-					{nil, nil, time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC)},
+					{time.Date(2001, time.February, 3, 0, 0, 0, 0, time.UTC), nil, nil, nil},
+					{nil, time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC), nil, nil},
+					{nil, nil, types.Timespan(45296_000000), nil},
+					{nil, nil, nil, time.Date(2001, time.February, 3, 12, 34, 56, 0, time.UTC)},
 				},
 			},
 		},
