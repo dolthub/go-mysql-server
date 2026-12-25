@@ -477,7 +477,9 @@ func (j *joinOrderBuilder) makeTransitiveEdge(ctx *sql.Context, col1, col2 sql.C
 
 	eq := expression.NewEquals(gf1, gf2)
 	j.m.Tracer.Log("adding edge %s", eq)
-	j.edges = append(j.edges, *j.makeEdge(ctx, op, eq))
+	e := j.makeEdge(ctx, op, eq)
+	e.transitive = true
+	j.edges = append(j.edges, *e)
 	j.innerEdges.Add(len(j.edges) - 1)
 }
 
@@ -705,6 +707,8 @@ func (j *joinOrderBuilder) addPlans(ctx *sql.Context, s1, s2 vertexSet) {
 	// TODO relational nodes track functional dependencies
 
 	var innerJoinFilters []sql.Expression
+	// requiredFilters is the subset of innerJoinFilters that comes from the query, without the transitive filters.
+	var requiredFilters []sql.Expression
 	var unappliedFilters []sql.Expression
 	var addInnerJoin bool
 	var isRedundant bool
@@ -714,6 +718,9 @@ func (j *joinOrderBuilder) addPlans(ctx *sql.Context, s1, s2 vertexSet) {
 		if e.applicable(s1, s2) {
 			if e.filters != nil {
 				innerJoinFilters = append(innerJoinFilters, e.filters...)
+				if !e.transitive {
+					requiredFilters = append(requiredFilters, e.filters...)
+				}
 			}
 			isRedundant = isRedundant || e.joinIsRedundant(s1, s2)
 			addInnerJoin = true
@@ -733,6 +740,12 @@ func (j *joinOrderBuilder) addPlans(ctx *sql.Context, s1, s2 vertexSet) {
 	// avoid building inner plans when an op has a valid nonInner plan.
 	for i, ok := j.nonInnerEdges.Next(0); ok; i, ok = j.nonInnerEdges.Next(i + 1) {
 		e := &j.edges[i]
+		if len(requiredFilters) > 0 && (e.applicable(s1, s2) || e.applicable(s2, s1)) {
+			// The inner join filters apply to the result of this non-inner join. They can't be added to its ON
+			// condition, which decides which rows match and not which rows are returned.
+			j.m.Tracer.Log("Skipping join - %s would drop inner join filters: %v", e.op.joinType, requiredFilters)
+			return
+		}
 		if e.applicable(s1, s2) {
 			j.m.Tracer.Log("Found applicable non-inner edge %d, adding join: %s", i, e.op.joinType)
 			j.addJoin(ctx, e.op.joinType, s1, s2, e.filters, innerJoinFilters, e.joinIsRedundant(s1, s2))
@@ -934,6 +947,9 @@ type edge struct {
 	// filters is the set of join filters that will be used to construct new join
 	// ON conditions.
 	filters []sql.Expression
+	// transitive is true for an edge that ensureClosure derived from the filters of other edges. Dropping a transitive
+	// filter loses nothing, because the edges it comes from apply their own.
+	transitive bool
 	// rules is a set of conflict rules which must evaluate to true in order for
 	// a join between two sets of vertexes to be valid.
 	rules []conflictRule
@@ -1061,15 +1077,24 @@ func (e *edge) calcTES(edges []edge) {
 		e.tes = e.tes.Union(e.op.rightVertices)
 	}
 
-	// left join can't be moved such that we transpose left-dependencies
+	// left join can't be moved such that we transpose left-dependencies, and it
+	// can't be applied to only a part of its right input. The edges above it take
+	// over its TES below, but not its conflict rules, so the TES has to hold both
+	// inputs.
 	if e.op.joinType.IsLeftOuter() {
-		e.tes = e.tes.Union(e.op.leftVertices)
+		e.tes = e.op.leftVertices.Union(e.op.rightVertices)
 	}
 
 	// CD-C algorithm
 	// Note: the ordering of the transform(eA, eB) functions are important.
 	// eA is the subtree child edge targeted for rearrangement. If the ordering
 	// is switched, the output is nondeterministic.
+	//
+	// The conflict rules use the TES of eA, not only its SES. A left join can't
+	// be applied before both of its inputs are complete, and its TES includes
+	// them. An edge above it that uses its right input has to wait for the same
+	// tables. Otherwise that edge could join the right input first, and the
+	// condition of the left join would be lost.
 
 	// iterate every eA in STO(left(eB))
 	eB := e
@@ -1084,9 +1109,9 @@ func (e *edge) calcTES(edges []edge) {
 			// The edges are not associative, so add a conflict rule mapping from the
 			// right input relations of the child to its left input relations.
 			rule := conflictRule{from: eA.op.rightVertices}
-			if eA.op.leftVertices.Intersects(eA.ses) {
+			if eA.op.leftVertices.Intersects(eA.tes) {
 				// A less restrictive conflict rule can be added in this case.
-				rule.to = eA.op.leftVertices.Intersection(eA.ses)
+				rule.to = eA.op.leftVertices.Intersection(eA.tes)
 			} else {
 				rule.to = eA.op.leftVertices
 			}
@@ -1096,9 +1121,9 @@ func (e *edge) calcTES(edges []edge) {
 			// Left-asscom does not hold, so add a conflict rule mapping from the
 			// left input relations of the child to its right input relations.
 			rule := conflictRule{from: eA.op.leftVertices}
-			if eA.op.rightVertices.Intersects(eA.ses) {
+			if eA.op.rightVertices.Intersects(eA.tes) {
 				// A less restrictive conflict rule can be added in this case.
-				rule.to = eA.op.rightVertices.Intersection(eA.ses)
+				rule.to = eA.op.rightVertices.Intersection(eA.tes)
 			} else {
 				rule.to = eA.op.rightVertices
 			}
@@ -1117,9 +1142,9 @@ func (e *edge) calcTES(edges []edge) {
 			// The edges are not associative, so add a conflict rule mapping from the
 			// left input relations of the child to its right input relations.
 			rule := conflictRule{from: eA.op.leftVertices}
-			if eA.op.rightVertices.Intersects(eA.ses) {
+			if eA.op.rightVertices.Intersects(eA.tes) {
 				// A less restrictive conflict rule can be added in this case.
-				rule.to = eA.op.rightVertices.Intersection(eA.ses)
+				rule.to = eA.op.rightVertices.Intersection(eA.tes)
 			} else {
 				rule.to = eA.op.rightVertices
 			}
@@ -1129,9 +1154,9 @@ func (e *edge) calcTES(edges []edge) {
 			// Right-asscom does not hold, so add a conflict rule mapping from the
 			// right input relations of the child to its left input relations.
 			rule := conflictRule{from: eA.op.rightVertices}
-			if eA.op.leftVertices.Intersects(eA.ses) {
+			if eA.op.leftVertices.Intersects(eA.tes) {
 				// A less restrictive conflict rule can be added in this case.
-				rule.to = eA.op.leftVertices.Intersection(eA.ses)
+				rule.to = eA.op.leftVertices.Intersection(eA.tes)
 			} else {
 				rule.to = eA.op.leftVertices
 			}
