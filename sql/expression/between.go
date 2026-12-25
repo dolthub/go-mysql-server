@@ -67,11 +67,53 @@ func (b *Between) Resolved() bool {
 	return b.Val.Resolved() && b.Lower.Resolved() && b.Upper.Resolved()
 }
 
-// Eval implements the Expression interface.
+// Eval implements [sql.Expression], evaluating Val once and reusing the result
+// for both bound comparisons.
 func (b *Between) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
-	// TODO: Delete Between expression entirely?
-	// Reuse type conversion logic in comparison expressions by creating a logically equivalent expression
-	return NewAnd(NewLessThanOrEqual(b.Lower, b.Val), NewGreaterThanOrEqual(b.Upper, b.Val)).Eval(ctx, row)
+	lowerCmp := newComparison(b.Lower, b.Val)
+	upperCmp := newComparison(b.Upper, b.Val)
+
+	val, err := b.Val.Eval(ctx, row)
+	if err != nil {
+		return nil, err
+	}
+	if val == nil {
+		return nil, nil
+	}
+
+	lower, err := b.Lower.Eval(ctx, row)
+	if err != nil {
+		return nil, err
+	}
+	lowerNull := false
+	res, err := lowerCmp.compareValues(ctx, lower, val)
+	if err != nil {
+		if !ErrNilOperand.Is(err) {
+			return nil, err
+		}
+		lowerNull = true
+	} else if res > 0 {
+		return false, nil
+	}
+
+	upper, err := b.Upper.Eval(ctx, row)
+	if err != nil {
+		return nil, err
+	}
+	res, err = upperCmp.compareValues(ctx, upper, val)
+	if err != nil {
+		if !ErrNilOperand.Is(err) {
+			return nil, err
+		}
+		return nil, nil
+	}
+	if res < 0 {
+		return false, nil
+	}
+	if lowerNull {
+		return nil, nil
+	}
+	return true, nil
 }
 
 // WithChildren implements the Expression interface.

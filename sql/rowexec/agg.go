@@ -18,7 +18,6 @@ import (
 	"errors"
 	"io"
 
-	"github.com/dolthub/go-mysql-server/errguard"
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/aggregation"
 	"github.com/dolthub/go-mysql-server/sql/hash"
@@ -146,68 +145,45 @@ func (i *groupByGroupingIter) Next(ctx *sql.Context) (sql.Row, error) {
 	return row, nil
 }
 
+// compute reads every input row and updates the aggregation buffers of its group. It reads and aggregates on the
+// calling goroutine: the input and the aggregates can evaluate expressions that use the same session and plan state,
+// which isn't safe for concurrent use.
 func (i *groupByGroupingIter) compute(ctx *sql.Context) error {
-	eg, subCtx := ctx.NewErrgroup()
-
-	var rowChan = make(chan sql.Row, 512)
-	errguard.Go(eg, func() error {
-		defer close(rowChan)
-		for {
-			row, err := i.child.Next(subCtx)
-			if err != nil {
-				if err == io.EOF {
-					return nil
-				}
-				return err
-			}
-			select {
-			case rowChan <- row:
-			case <-subCtx.Done():
-				return subCtx.Err()
-			}
-		}
-	})
-
-	errguard.Go(eg, func() error {
-		for {
-			row, ok := <-rowChan
-			if !ok {
+	for {
+		row, err := i.child.Next(ctx)
+		if err != nil {
+			if err == io.EOF {
 				return nil
 			}
-			key, err := i.groupingKey(subCtx, row)
-			if err != nil {
-				return err
-			}
+			return err
+		}
 
-			buf, err := i.get(key)
-			if errors.Is(err, sql.ErrKeyNotFound) {
-				buf = make([]sql.AggregationBuffer, len(i.selectedExprs))
-				for j, a := range i.selectedExprs {
-					buf[j], err = newAggregationBuffer(ctx, a)
-					if err != nil {
-						return err
-					}
-				}
-				if err = i.aggregations.Put(key, buf); err != nil {
+		key, err := i.groupingKey(ctx, row)
+		if err != nil {
+			return err
+		}
+
+		buf, err := i.get(key)
+		if errors.Is(err, sql.ErrKeyNotFound) {
+			buf = make([]sql.AggregationBuffer, len(i.selectedExprs))
+			for j, a := range i.selectedExprs {
+				buf[j], err = newAggregationBuffer(ctx, a)
+				if err != nil {
 					return err
 				}
-				i.keys = append(i.keys, key)
-			} else if err != nil {
+			}
+			if err = i.aggregations.Put(key, buf); err != nil {
 				return err
 			}
-			err = updateBuffers(subCtx, buf, row)
-			if err != nil {
-				return err
-			}
+			i.keys = append(i.keys, key)
+		} else if err != nil {
+			return err
 		}
-	})
 
-	err := eg.Wait()
-	if err != nil {
-		return err
+		if err = updateBuffers(ctx, buf, row); err != nil {
+			return err
+		}
 	}
-
-	return nil
 }
 
 func (i *groupByGroupingIter) get(key uint64) ([]sql.AggregationBuffer, error) {
@@ -250,6 +226,12 @@ func (i *groupByGroupingIter) Dispose(ctx *sql.Context) {
 func (i *groupByGroupingIter) groupingKey(ctx *sql.Context, row sql.Row) (uint64, error) {
 	for idx, expr := range i.groupByExprs {
 		v, err := expr.Eval(ctx, row)
+		if err != nil {
+			return 0, err
+		}
+
+		// Wrapped values must be unwrapped first, as equal values may be wrapped in one row but not in another.
+		v, err = sql.UnwrapAny(ctx, v)
 		if err != nil {
 			return 0, err
 		}

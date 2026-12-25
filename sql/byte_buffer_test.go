@@ -70,3 +70,18 @@ func TestGrowByteBuffer(t *testing.T) {
 	require.Equal(t, 40, len(b.buf))
 	require.Equal(t, 0, b.i)
 }
+
+func TestPutByteBuffer(t *testing.T) {
+	PutByteBuffer(nil)
+
+	b := NewByteBuffer(16)
+	b.Grow(5)
+	PutByteBuffer(b)
+	require.Equal(t, 0, b.i)
+
+	// A buffer past maxPooledByteBuffCap is reset but not pooled.
+	large := NewByteBuffer(maxPooledByteBuffCap + 1)
+	large.Grow(10)
+	PutByteBuffer(large)
+	require.Equal(t, 0, large.i)
+}

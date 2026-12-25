@@ -16,6 +16,7 @@ package function
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
@@ -98,5 +99,19 @@ func (s *StrCmp) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	collationPreference, _ := s.CollationCoercibility(ctx)
 
 	strType := types.CreateLongText(collationPreference)
+	switch expr1.(type) {
+	case time.Time, types.Timespan:
+		expr1, _, err = types.TypeAwareConversion(ctx, expr1, s.LeftChild.Type(ctx), strType)
+		if err != nil {
+			return nil, err
+		}
+	}
+	switch expr2.(type) {
+	case time.Time, types.Timespan:
+		expr2, _, err = types.TypeAwareConversion(ctx, expr2, s.RightChild.Type(ctx), strType)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return strType.Compare(ctx, expr1, expr2)
 }

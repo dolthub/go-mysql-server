@@ -18,7 +18,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dolthub/vitess/go/sqltypes"
+
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
@@ -41,7 +44,14 @@ func (n *Now) IsNonDeterministic() bool {
 	return true
 }
 
+// IsVolatile implements [sql.VolatileExpression], reporting true only when the
+// expression reads the current clock on each call.
+func (n *Now) IsVolatile() bool {
+	return n.alwaysUseExactTime
+}
+
 var _ sql.FunctionExpression = (*Now)(nil)
+var _ sql.VolatileExpression = (*Now)(nil)
 var _ sql.CollationCoercible = (*Now)(nil)
 
 // NewNow returns a new Now node.
@@ -96,9 +106,13 @@ func (n *Now) Description() string {
 
 // Type implements the sql.Expression interface.
 func (n *Now) Type(ctx *sql.Context) sql.Type {
-	// TODO: precision
 	if n.prec == nil {
 		return types.Datetime
+	}
+	if lit, ok := n.prec.(*expression.Literal); ok {
+		if fsp, ok := types.CoalesceInt(lit.Value()); ok && fsp >= 0 && fsp <= maxCurrTimestampPrecision {
+			return types.MustCreateDatetimeType(sqltypes.Datetime, fsp)
+		}
 	}
 	return types.DatetimeMaxPrecision
 }

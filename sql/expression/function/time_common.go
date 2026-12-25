@@ -75,6 +75,28 @@ func getDatePart(ctx *sql.Context,
 	return part, nil
 }
 
+// getTimePart evaluates the child expression of |u| as a TIME and returns the part extracted by |f|.
+// Returns nil and warns the session if the value cannot be converted to a TIME.
+func getTimePart[T any](ctx *sql.Context,
+	u expression.UnaryExpressionStub,
+	row sql.Row,
+	f func(types.Timespan) T) (any, error) {
+	val, err := u.Child.Eval(ctx, row)
+	if err != nil || val == nil {
+		return nil, err
+	}
+	res, _, err := types.TimeMaxPrecision.Convert(ctx, val)
+	timespan, ok := res.(types.Timespan)
+	if !ok {
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", val).Error())
+		return nil, nil
+	}
+	if err != nil {
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+	}
+	return f(timespan), nil
+}
+
 // datePartFunc converts |fn| into a function that extracts a part of a date value, passing nil values through untouched.
 func datePartFunc(fn func(time.Time) any) func(any) any {
 	return func(v any) any {
@@ -111,9 +133,6 @@ var (
 		}
 		return (int(t.Weekday()) + 6) % 7
 	})
-	hour      = datePartFunc(func(t time.Time) any { return t.Hour() })
-	minute    = datePartFunc(func(t time.Time) any { return t.Minute() })
-	second    = datePartFunc(func(t time.Time) any { return t.Second() })
 	dayOfWeek = datePartFunc(func(t time.Time) any {
 		if t.Equal(types.ZeroTime) {
 			return nil
@@ -131,9 +150,6 @@ var (
 			return 0
 		}
 		return (int(t.Month())-1)/3 + 1
-	})
-	microsecond = datePartFunc(func(t time.Time) any {
-		return uint64(t.Nanosecond()) / uint64(time.Microsecond)
 	})
 )
 

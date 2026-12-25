@@ -33,7 +33,7 @@ func (b *Builder) buildCreateTrigger(inScope *scope, subQuery string, fullQuery 
 	defer func() {
 		b.qFlags.Unset(sql.QFlagCreateTrigger)
 	}()
-	if b.qFlags.IsSet(sql.QFlagCreateEvent) || b.qFlags.IsSet(sql.QFlagCreateProcedure) {
+	if b.qFlags.IsSet(sql.QFlagCreateEvent) || b.qFlags.IsSet(sql.QFlagCreateProcedure) || b.qFlags.IsSet(sql.QFlagCreateFunction) {
 		b.handleErr(fmt.Errorf("can't create a TRIGGER from within another stored routine"))
 	}
 
@@ -135,9 +135,34 @@ func (b *Builder) buildCreateTrigger(inScope *scope, subQuery string, fullQuery 
 func getCurrentUserForDefiner(ctx *sql.Context, definer string) string {
 	if definer == "" {
 		client := ctx.Session.Client()
-		definer = fmt.Sprintf("`%s`@`%s`", client.User, client.Address)
+		definer = ast.AccountName{Name: client.User, Host: client.Address}.String()
 	}
 	return definer
+}
+
+// checkDefinerPrivilege requires SUPER to name an account other than the current user as |definer|, as MySQL does.
+func (b *Builder) checkDefinerPrivilege(definer string) {
+	if definer == "" {
+		return
+	}
+	client := b.ctx.Session.Client()
+	if definer == (ast.AccountName{Name: client.User, Host: client.Address}).String() {
+		return
+	}
+	if state, ok := b.authQueryState.(defaultAuthorizationQueryState); ok && state.user != nil &&
+		definer == (ast.AccountName{Name: state.user.User, Host: state.user.Host}).String() {
+		return
+	}
+	auth := ast.AuthInformation{
+		AuthType:   ast.AuthType_SUPER,
+		TargetType: ast.AuthTargetType_Global,
+	}
+	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil && b.authEnabled {
+		if sql.ErrPrivilegeCheckFailed.Is(err) {
+			err = sql.ErrSpecificAccessDenied.New(sql.PrivilegeType_Super.String())
+		}
+		b.handleErr(err)
+	}
 }
 
 func (b *Builder) buildProcedureParams(procParams []ast.ProcedureParam) []plan.ProcedureParam {
@@ -208,7 +233,7 @@ func (b *Builder) buildCreateProcedure(inScope *scope, subQuery string, fullQuer
 	defer func() {
 		b.qFlags.Unset(sql.QFlagCreateProcedure)
 	}()
-	if b.qFlags.IsSet(sql.QFlagCreateEvent) || b.qFlags.IsSet(sql.QFlagCreateTrigger) {
+	if b.qFlags.IsSet(sql.QFlagCreateEvent) || b.qFlags.IsSet(sql.QFlagCreateTrigger) || b.qFlags.IsSet(sql.QFlagCreateFunction) {
 		b.handleErr(fmt.Errorf("can't create a PROCEDURE from within another stored routine"))
 	}
 
@@ -237,6 +262,52 @@ func (b *Builder) buildCreateProcedure(inScope *scope, subQuery string, fullQuer
 	return outScope
 }
 
+func (b *Builder) buildCreateFunction(inScope *scope, subQuery string, fullQuery string, c *ast.DDL) (outScope *scope) {
+	b.qFlags.Set(sql.QFlagCreateFunction)
+	defer func() {
+		b.qFlags.Unset(sql.QFlagCreateFunction)
+	}()
+	if b.qFlags.IsSet(sql.QFlagCreateEvent) || b.qFlags.IsSet(sql.QFlagCreateTrigger) || b.qFlags.IsSet(sql.QFlagCreateProcedure) {
+		b.handleErr(fmt.Errorf("can't create a FUNCTION from within another stored routine"))
+	}
+
+	var db sql.Database
+	if dbName := c.FunctionSpec.FuncName.Qualifier.String(); dbName != "" {
+		db = b.resolveDb(dbName)
+	} else {
+		db = b.currentDb()
+	}
+
+	b.validateCreateFunction(inScope, db.Name(), subQuery)
+
+	funcName := c.FunctionSpec.FuncName.Name.String()
+	lowerName := strings.ToLower(funcName)
+	if _, isNative := b.cat.Function(b.ctx, "", lowerName); isNative {
+		if b.ctx != nil && b.ctx.Session != nil {
+			b.ctx.Session.Warn(&sql.Warning{
+				Level:   "Note",
+				Code:    1585,
+				Message: fmt.Sprintf("This function '%s' has the same name as a native function", funcName),
+			})
+		}
+	}
+
+	now := time.Now()
+	sfd := sql.StoredFunctionDetails{
+		Name:            lowerName,
+		CreateStatement: subQuery,
+		CreatedAt:       now,
+		ModifiedAt:      now,
+		SqlMode:         sql.LoadSqlMode(b.ctx).String(),
+	}
+
+	bodyStr := strings.TrimSpace(fullQuery[c.SubStatementPositionStart:c.SubStatementPositionEnd])
+
+	outScope = inScope.push()
+	outScope.node = plan.NewCreateFunction(db, sfd, bodyStr)
+	return outScope
+}
+
 func (b *Builder) validateBlock(inScope *scope, stmts ast.Statements) {
 	for _, s := range stmts {
 		switch s.(type) {
@@ -259,6 +330,9 @@ func (b *Builder) validateStatement(inScope *scope, stmt ast.Statement) {
 		case ast.CreateStr:
 			if s.ProcedureSpec != nil {
 				b.handleErr(fmt.Errorf("can't create a PROCEDURE from within another stored routine"))
+			}
+			if s.FunctionSpec != nil {
+				b.handleErr(fmt.Errorf("can't create a FUNCTION from within another stored routine"))
 			}
 			if s.TriggerSpec != nil {
 				b.handleErr(fmt.Errorf("can't create a TRIGGER from within another stored routine"))
@@ -312,6 +386,9 @@ func (b *Builder) validateStatement(inScope *scope, stmt ast.Statement) {
 				b.handleErr(err)
 			}
 			inScope.proc.AddHandler(nil)
+			if s.Handler.Statement != nil {
+				b.validateStatement(inScope, s.Handler.Statement)
+			}
 		}
 	case *ast.BeginEndBlock:
 		blockScope := inScope.push()
@@ -336,6 +413,13 @@ func (b *Builder) validateStatement(inScope *scope, stmt ast.Statement) {
 	case *ast.IfStatement:
 		for _, cond := range s.Conditions {
 			b.validateBlock(inScope, cond.Statements)
+		}
+		if s.Else != nil {
+			b.validateBlock(inScope, s.Else)
+		}
+	case *ast.CaseStatement:
+		for _, c := range s.Cases {
+			b.validateBlock(inScope, c.Statements)
 		}
 		if s.Else != nil {
 			b.validateBlock(inScope, s.Else)
@@ -367,8 +451,27 @@ func (b *Builder) validateStatement(inScope *scope, stmt ast.Statement) {
 			b.handleErr(sql.ErrCursorNotFound.New(s.Name))
 		}
 
+	case *ast.Return:
+		if !b.qFlags.IsSet(sql.QFlagCreateFunction) {
+			b.handleErr(sql.ErrReturnOnlyAllowedInFunction.New())
+		}
+	case *ast.SetOp:
+		if b.qFlags.IsSet(sql.QFlagCreateFunction) && s.Into == nil {
+			b.handleErr(sql.ErrFunctionResultSetNotAllowed.New())
+		}
+	case *ast.ParenSelect:
+		if b.qFlags.IsSet(sql.QFlagCreateFunction) && s.GetInto() == nil {
+			b.handleErr(sql.ErrFunctionResultSetNotAllowed.New())
+		}
+	case *ast.Show, *ast.Explain, *ast.Analyze:
+		if b.qFlags.IsSet(sql.QFlagCreateFunction) {
+			b.handleErr(sql.ErrFunctionResultSetNotAllowed.New())
+		}
 	// limit validation
 	case *ast.Select:
+		if b.qFlags.IsSet(sql.QFlagCreateFunction) && s.Into == nil {
+			b.handleErr(sql.ErrFunctionResultSetNotAllowed.New())
+		}
 		if s.Limit != nil {
 			if expr, ok := s.Limit.Rowcount.(*ast.ColName); ok && inScope.procActive() {
 				if col, ok := inScope.proc.GetVar(expr.String()); ok {
@@ -411,12 +514,116 @@ func (b *Builder) validateCreateProcedure(inScope *scope, createStmt string) {
 	// TODO: check for limit clauses that are not integers
 }
 
+func (b *Builder) validateCreateFunction(inScope *scope, dbName string, createStmt string) {
+	stmt, _, _, err := b.parser.ParseWithOptions(b.ctx, createStmt, ';', false, b.parserOpts)
+	if err != nil {
+		b.handleErr(err)
+	}
+	funcStmt := stmt.(*ast.DDL)
+	spec := funcStmt.FunctionSpec
+
+	paramNames := make(map[string]struct{}, len(spec.Params))
+	inScope.initProc()
+	for _, param := range spec.Params {
+		paramName := strings.ToLower(param.Name)
+		if _, ok := paramNames[paramName]; ok {
+			b.handleErr(sql.ErrDeclareVariableDuplicate.New(paramName))
+		}
+		paramNames[paramName] = struct{}{}
+
+		paramTyp, err := types.ColumnTypeToType(&param.Type)
+		if err != nil {
+			b.handleErr(err)
+		}
+		inScope.proc.AddVar(b.ctx, expression.NewProcedureParam(paramName, paramTyp))
+	}
+
+	if _, err := types.ColumnTypeToType(&spec.ReturnType); err != nil {
+		b.handleErr(err)
+	}
+
+	b.validateStatement(inScope, spec.Body)
+
+	if !statementContainsReturn(spec.Body) {
+		qualName := spec.FuncName.Name.String()
+		if dbName != "" {
+			qualName = fmt.Sprintf("%s.%s", dbName, qualName)
+		}
+		b.handleErr(sql.ErrStoredFunctionNoReturn.New(qualName))
+	}
+}
+
+func statementContainsReturn(stmt ast.Statement) bool {
+	if stmt == nil {
+		return false
+	}
+	switch s := stmt.(type) {
+	case *ast.Return:
+		return true
+	case *ast.BeginEndBlock:
+		for _, sub := range s.Statements {
+			if statementContainsReturn(sub) {
+				return true
+			}
+		}
+	case *ast.IfStatement:
+		for _, cond := range s.Conditions {
+			for _, sub := range cond.Statements {
+				if statementContainsReturn(sub) {
+					return true
+				}
+			}
+		}
+		for _, sub := range s.Else {
+			if statementContainsReturn(sub) {
+				return true
+			}
+		}
+	case *ast.CaseStatement:
+		for _, c := range s.Cases {
+			for _, sub := range c.Statements {
+				if statementContainsReturn(sub) {
+					return true
+				}
+			}
+		}
+		for _, sub := range s.Else {
+			if statementContainsReturn(sub) {
+				return true
+			}
+		}
+	case *ast.Loop:
+		for _, sub := range s.Statements {
+			if statementContainsReturn(sub) {
+				return true
+			}
+		}
+	case *ast.Repeat:
+		for _, sub := range s.Statements {
+			if statementContainsReturn(sub) {
+				return true
+			}
+		}
+	case *ast.While:
+		for _, sub := range s.Statements {
+			if statementContainsReturn(sub) {
+				return true
+			}
+		}
+	case *ast.Declare:
+		if s.Handler != nil {
+			return statementContainsReturn(s.Handler.Statement)
+		}
+	}
+	return false
+}
+
 func (b *Builder) buildCreateEvent(inScope *scope, subQuery string, fullQuery string, c *ast.DDL) (outScope *scope) {
 	b.qFlags.Set(sql.QFlagCreateEvent)
 	defer func() {
 		b.qFlags.Unset(sql.QFlagCreateEvent)
 	}()
-	if b.qFlags.IsSet(sql.QFlagCreateTrigger) || b.qFlags.IsSet(sql.QFlagCreateProcedure) {
+	if b.qFlags.IsSet(sql.QFlagCreateTrigger) || b.qFlags.IsSet(sql.QFlagCreateProcedure) || b.qFlags.IsSet(sql.QFlagCreateFunction) {
 		b.handleErr(fmt.Errorf("can't create an EVENT from within another stored routine"))
 	}
 
@@ -427,6 +634,7 @@ func (b *Builder) buildCreateEvent(inScope *scope, subQuery string, fullQuery st
 		dbName = b.ctx.GetCurrentDatabase()
 	}
 	database := b.resolveDb(dbName)
+	b.checkDefinerPrivilege(c.EventSpec.Definer)
 	definer := getCurrentUserForDefiner(b.ctx, c.EventSpec.Definer)
 
 	// both 'undefined' and 'not preserve' are considered 'not preserve'
@@ -497,21 +705,28 @@ func (b *Builder) buildEventScheduleTimeSpec(inScope *scope, spec *ast.EventSche
 	return ts, intervals
 }
 
-func (b *Builder) buildAlterUser(inScope *scope, _ string, c *ast.DDL) (outScope *scope) {
+// buildAlterUser builds and authorizes the plan for an ALTER USER statement.
+func (b *Builder) buildAlterUser(inScope *scope, c *ast.DDL) (outScope *scope) {
+	b.qFlags.Set(sql.QFlagDDL)
 	database := b.resolveDb("mysql")
 	accountWithAuth := ast.AccountWithAuth{AccountName: c.User, Auth1: c.Authentication}
 	user := b.buildAuthenticatedUser(accountWithAuth)
 
+	outScope = inScope.push()
+	outScope.node = &plan.AlterUser{
+		IfExists:     c.IfExists,
+		User:         user,
+		PasswordOnly: c.Authentication.Plugin == "" && c.AccountLimits == nil,
+		MySQLDb:      database,
+	}
+	c.Auth.Extra = outScope.node
+	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, c.Auth); err != nil && b.authEnabled {
+		b.handleErr(err)
+	}
+
 	if c.Authentication.RandomPassword {
 		b.handleErr(fmt.Errorf("random password generation is not currently supported; " +
 			"you can request support at https://github.com/dolthub/dolt/issues/new"))
-	}
-
-	outScope = inScope.push()
-	outScope.node = &plan.AlterUser{
-		IfExists: c.IfExists,
-		User:     user,
-		MySQLDb:  database,
 	}
 	return outScope
 }
@@ -526,6 +741,7 @@ func (b *Builder) buildAlterEvent(inScope *scope, subQuery string, fullQuery str
 		database = b.currentDb()
 	}
 
+	b.checkDefinerPrivilege(c.EventSpec.Definer)
 	definer := getCurrentUserForDefiner(b.ctx, c.EventSpec.Definer)
 
 	var (

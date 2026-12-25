@@ -16,7 +16,9 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/binary"
+	"flag"
 	"fmt"
 	"hash/fnv"
 	"maps"
@@ -58,6 +60,10 @@ func loadWeightsMap(m map[rune]int32, bin []byte) {
 `
 
 func main() {
+	dsn := flag.String("dsn", os.Getenv("MYSQL_DSN"), "reference server DSN for UCA 4.0.0 and 5.2.0 tables")
+	collation := flag.String("collation", "", "single collation to extract with -dsn")
+	flag.Parse()
+
 	// Verify that (sizeof(rune) == sizeof(int32)), just in case a future Go version breaks this assumption
 	if unsafe.Sizeof(rune(0)) != unsafe.Sizeof(int32(0)) {
 		panic("sizeof(rune) != sizeof(int32)")
@@ -129,6 +135,22 @@ func main() {
 	}
 	weightKeys = SortedMapKeys(WeightMaps)
 
+	if *dsn != "" {
+		var tables []string
+		for _, k := range weightKeys {
+			if c := referenceCollation(k); c != "" && (*collation == "" || c == *collation) {
+				tables = append(tables, k)
+			}
+		}
+		if len(tables) == 0 {
+			panic(fmt.Errorf("unsupported UCA extraction collation %q", *collation))
+		}
+		if err := extractUCAWeightTables(context.Background(), *dsn, tables); err != nil {
+			panic(err)
+		}
+		return
+	}
+
 	// Load the weightmaps file for writing
 	gofile, err := os.OpenFile("../weightmaps.go", os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0644)
 	if err != nil {
@@ -143,7 +165,9 @@ func main() {
 	// Write all of the keys and their corresponding weight maps to files
 	for _, k := range weightKeys {
 		v := WeightMaps[k]
-		OutputWeights(k, v)
+		if referenceCollation(k) == "" {
+			OutputWeights(k, v)
+		}
 		OutputGoForMap(gofile, k)
 	}
 

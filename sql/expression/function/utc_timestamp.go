@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dolthub/vitess/go/sqltypes"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -72,7 +74,10 @@ func (ut *UTCTimestamp) Description() string {
 
 // Type implements the sql.Expression interface.
 func (ut *UTCTimestamp) Type(ctx *sql.Context) sql.Type {
-	return types.DatetimeMaxPrecision
+	if ut.precision == nil {
+		return types.Datetime
+	}
+	return types.MustCreateDatetimeType(sqltypes.Datetime, *ut.precision)
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.

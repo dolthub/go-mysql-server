@@ -319,3 +319,73 @@ func TestInterpretedQueryErrorKeepsTransaction(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, tx, ctx.GetTransaction())
 }
+
+// TestAllowDDLInPreparedStatementsGlobalAndTriggerSubStatement verifies that enabling
+// allow_ddl_in_prepared_statements globally applies to new sessions and that DDL executed via a
+// prepared statement inside a trigger still fails with ER 1422.
+func TestAllowDDLInPreparedStatementsGlobalAndTriggerSubStatement(t *testing.T) {
+	db := memory.NewDatabase("mydb")
+	pro := memory.NewDBProvider(db)
+	e := NewDefault(pro)
+	defer e.Close()
+
+	newCtx := func() *sql.Context {
+		ctx := e.NewContext(context.Background(), sql.WithSession(memory.NewSession(sql.NewBaseSessionWithVariables(e.Variables()), pro)))
+		ctx.SetCurrentDatabase("mydb")
+		return ctx
+	}
+
+	exec := func(ctx *sql.Context, q string) ([]sql.Row, error) {
+		_, iter, _, err := e.Query(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+
+		return sql.RowIterToRows(ctx, iter)
+	}
+
+	setupCtx := newCtx()
+	for _, q := range []string{
+		"create table items (id int)",
+		`create procedure apply_migration(in migration_sql longtext)
+begin
+  set @migration_sql = migration_sql;
+  prepare migration_statement from @migration_sql;
+  execute migration_statement;
+  deallocate prepare migration_statement;
+end`,
+		"set global allow_ddl_in_prepared_statements = 1",
+	} {
+		_, err := exec(setupCtx, q)
+		require.NoError(t, err, q)
+	}
+
+	// A new session inherits the global allow_ddl_in_prepared_statements setting.
+	sessionCtx := newCtx()
+	_, err := exec(sessionCtx, "call apply_migration('create procedure p() select 42')")
+	require.NoError(t, err)
+
+	rows, err := exec(sessionCtx, "call p()")
+	require.NoError(t, err)
+	require.Equal(t, []sql.Row{{int8(42)}}, rows)
+
+	_, err = exec(sessionCtx, "call apply_migration('create trigger tr before insert on items for each row set new.id = new.id + 1')")
+	require.NoError(t, err)
+
+	_, err = exec(sessionCtx, "insert into items values (9)")
+	require.NoError(t, err)
+
+	rows, err = exec(sessionCtx, "select id from items")
+	require.NoError(t, err)
+	require.Equal(t, []sql.Row{{int32(10)}}, rows)
+
+	// Calling a procedure that prepares and executes DDL from inside a trigger must still be rejected.
+	_, err = exec(sessionCtx, "create table t_fire (id int)")
+	require.NoError(t, err)
+
+	_, err = exec(sessionCtx, "create trigger tr_fire after insert on t_fire for each row call apply_migration('create procedure p_bad() select 1')")
+	require.NoError(t, err)
+
+	_, err = exec(sessionCtx, "insert into t_fire values (1)")
+	require.True(t, sql.ErrCommitNotAllowedInSubStatement.Is(err), "unexpected error: %v", err)
+}

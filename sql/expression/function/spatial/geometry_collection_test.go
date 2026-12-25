@@ -25,54 +25,72 @@ import (
 )
 
 func TestGeomColl(t *testing.T) {
-	t.Run("create valid empty geometrycollection", func(t *testing.T) {
-		require := require.New(t)
-		f, err := NewGeomColl(sql.NewEmptyContext())
-		require.NoError(err)
+	point := types.Point{X: 1, Y: 2}
+	line := types.LineString{Points: []types.Point{{X: 1, Y: 2}, {X: 3, Y: 4}}}
+	poly := types.Polygon{Lines: []types.LineString{{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 1}, {X: 1, Y: 0}, {X: 0, Y: 0}}}}}
+	mpoint := types.MultiPoint{Points: []types.Point{point, point}}
+	mline := types.MultiLineString{Lines: []types.LineString{line, line}}
+	mpoly := types.MultiPolygon{Polygons: []types.Polygon{poly, poly}}
+	gColl := types.GeomColl{}
+	tests := []struct {
+		name string
+		args []sql.Expression
+		exp  any
+		err  error
+	}{
+		{
+			name: "create valid empty geometrycollection",
+			args: []sql.Expression{},
+			exp: types.GeomColl{
+				Geoms: []types.GeometryValue{},
+			},
+		},
+		{
+			name: "create valid geometrycollection with every geometry",
+			args: []sql.Expression{
+				expression.NewLiteral(point, types.PointType{}),
+				expression.NewLiteral(line, types.LineStringType{}),
+				expression.NewLiteral(poly, types.PolygonType{}),
+				expression.NewLiteral(mpoint, types.MultiPointType{}),
+				expression.NewLiteral(mline, types.MultiLineStringType{}),
+				expression.NewLiteral(mpoly, types.MultiPolygonType{}),
+				expression.NewLiteral(gColl, types.GeomCollType{}),
+			},
+			exp: types.GeomColl{
+				Geoms: []types.GeometryValue{
+					point,
+					line,
+					poly,
+					mpoint,
+					mline,
+					mpoly,
+					gColl,
+				},
+			},
+		},
+		{
+			name: "invalid geometrycollection with null",
+			args: []sql.Expression{
+				expression.NewLiteral(nil, types.Null),
+				expression.NewLiteral(point, types.PointType{}),
+			},
+			err: sql.ErrIllegalGISValue.New("NULL"),
+		},
+	}
 
-		v, err := f.Eval(sql.NewEmptyContext(), nil)
-		require.NoError(err)
-		require.Equal(types.GeomColl{Geoms: []types.GeometryValue{}}, v)
-	})
+	ctx := sql.NewEmptyContext()
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f, err := NewGeomColl(ctx, test.args...)
+			require.NoError(t, err)
 
-	t.Run("create valid geometrycollection with every geometry", func(t *testing.T) {
-		require := require.New(t)
-		point := types.Point{X: 1, Y: 2}
-		line := types.LineString{Points: []types.Point{{X: 1, Y: 2}, {X: 3, Y: 4}}}
-		poly := types.Polygon{Lines: []types.LineString{{Points: []types.Point{{X: 0, Y: 0}, {X: 1, Y: 1}, {X: 1, Y: 0}, {X: 0, Y: 0}}}}}
-		mpoint := types.MultiPoint{Points: []types.Point{point, point}}
-		mline := types.MultiLineString{Lines: []types.LineString{line, line}}
-		mpoly := types.MultiPolygon{Polygons: []types.Polygon{poly, poly}}
-		gColl := types.GeomColl{}
-
-		f, err := NewGeomColl(
-			sql.NewEmptyContext(),
-			expression.NewLiteral(point, types.PointType{}),
-			expression.NewLiteral(line, types.LineStringType{}),
-			expression.NewLiteral(poly, types.PolygonType{}),
-			expression.NewLiteral(mpoint, types.MultiPointType{}),
-			expression.NewLiteral(mline, types.MultiLineStringType{}),
-			expression.NewLiteral(mpoly, types.MultiPolygonType{}),
-			expression.NewLiteral(gColl, types.GeomCollType{}),
-		)
-		require.NoError(err)
-
-		v, err := f.Eval(sql.NewEmptyContext(), nil)
-		require.NoError(err)
-		require.Equal(types.GeomColl{Geoms: []types.GeometryValue{
-			point,
-			line,
-			poly,
-			mpoint,
-			mline,
-			mpoly,
-			gColl,
-		}}, v)
-	})
-}
-
-func TestNewGeomColl(t *testing.T) {
-	require := require.New(t)
-	_, err := NewGeomColl(sql.NewEmptyContext(), expression.NewLiteral(nil, types.GeometryType{}))
-	require.NoError(err)
+			res, err := f.Eval(ctx, nil)
+			if test.err != nil {
+				require.EqualError(t, err, test.err.Error())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.exp, res)
+		})
+	}
 }

@@ -243,7 +243,7 @@ GitHub issues.
 ## Acknowledgements
 
 **go-mysql-server** was originally developed by the `{source-d}`
-organzation, and this repository was originally forked from
+organization, and this repository was originally forked from
 [src-d](https://github.com/src-d/go-mysql-server). We want to thank
 the entire `{source-d}` development team for their work on this
 project, especially Miguel Molina (@erizocosmico) and Juanjo Álvarez

@@ -25,16 +25,8 @@ import (
 var ErrInvalidPath = fmt.Errorf("Invalid JSON path expression")
 var ErrPathWildcard = fmt.Errorf("Path expressions may not contain the * and ** tokens")
 
-type invalidJson string
-
-var _ error = invalidJson("")
-
-func (err invalidJson) Error() string {
-	return "invalid json"
-}
-
-// getMutableJSONVal returns a JSONValue from the given row and expression. The underling value is deeply copied so that
-// you are free to use the mutation functions on the returned value.
+// getMutableJSONVal returns a MutableJSON from the given row and expression, to be updated with a types.JSONUpdater.
+// A MutableJSON implementation other than types.JSONDocument is cloned, since its own methods may write into it.
 // nil will be returned only if the inputs are nil. This will not return an error, so callers must check.
 func getMutableJSONVal(ctx *sql.Context, row sql.Row, json sql.Expression) (types.MutableJSON, error) {
 	doc, err := getJSONDocumentFromRow(ctx, row, json)
@@ -42,7 +34,17 @@ func getMutableJSONVal(ctx *sql.Context, row sql.Row, json sql.Expression) (type
 		return nil, err
 	}
 
-	return MutableJsonDoc(ctx, doc)
+	switch doc := doc.(type) {
+	case types.JSONDocument, *types.JSONDocument:
+		return doc.(types.MutableJSON), nil
+	case types.MutableJSON:
+		return MutableJsonDoc(ctx, doc)
+	}
+	val, err := doc.ToInterface(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return types.JSONDocument{Val: val}, nil
 }
 
 // getSearchableJSONVal returns a SearchableJSONValue from the given row and expression. The underlying value is not copied
@@ -81,7 +83,7 @@ func getJSONDocumentFromRow(ctx *sql.Context, row sql.Row, json sql.Expression) 
 			return nil, err
 		}
 		if err = types.JsonUnmarshal(strData.([]byte), &jsonData); err != nil {
-			return nil, invalidJson(jsType)
+			return nil, err
 		}
 		return types.JSONDocument{Val: jsonData}, nil
 	case sql.JSONWrapper:
@@ -89,16 +91,6 @@ func getJSONDocumentFromRow(ctx *sql.Context, row sql.Row, json sql.Expression) 
 	default:
 		return nil, sql.ErrInvalidArgument.New(fmt.Sprintf("%v", js))
 	}
-}
-
-func getJsonFunctionError(functionName string, argumentPosition int, err error) error {
-	if sql.ErrInvalidArgument.Is(err) {
-		return sql.ErrInvalidJSONArgument.New(argumentPosition, functionName)
-	}
-	if ij, ok := err.(invalidJson); ok {
-		return sql.ErrInvalidJSONText.New(argumentPosition, functionName, string(ij))
-	}
-	return err
 }
 
 // MutableJsonDoc returns a copy of |wrapper| that can be safely mutated.
@@ -133,6 +125,10 @@ func buildPath(ctx *sql.Context, pathExp sql.Expression, row sql.Row) (*string, 
 	if path == nil {
 		return nil, nil
 	}
+	path, err = sql.UnwrapAny(ctx, path)
+	if err != nil {
+		return nil, err
+	}
 	if s, ok := path.(string); ok {
 		return &s, nil
 	} else {
@@ -157,6 +153,7 @@ func buildPathValue(ctx *sql.Context, pathExp sql.Expression, valExp sql.Express
 	}
 	jsonVal, ok := val.(sql.JSONWrapper)
 	if !ok {
+		val = types.FormatTemporalForJSON(val, valExp.Type(ctx))
 		jsonVal = types.JSONDocument{Val: val}
 	}
 

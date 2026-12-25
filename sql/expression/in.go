@@ -182,7 +182,7 @@ func NewHashInTuple(ctx *sql.Context, left, right sql.Expression) (*HashInTuple,
 		return nil, ErrUnsupportedInOperand.New(right)
 	}
 
-	collation, _ := sql.ResolveCoercibilityExpressions(ctx, append(Tuple{left}, rightTup...)...)
+	collation, _ := sql.ResolveCoercibilityExpressions(ctx, sql.CollationFlagsNone, append(Tuple{left}, rightTup...)...)
 	cmp, cmpType, hasNull, hasTupleNull, err := newInMap(ctx, left.Type(ctx), collation, rightTup)
 	if err != nil {
 		return nil, err
@@ -214,6 +214,7 @@ func newInMap(ctx *sql.Context, lType sql.Type, collation sql.CollationID, right
 	}
 	// only non-nil elements are included
 	rVals := make([]any, 0, len(right))
+	rTypes := make([]sql.Type, 0, len(right))
 	var rHasNull bool
 	var rHasTupleNull bool
 	for _, el := range right {
@@ -239,6 +240,7 @@ func newInMap(ctx *sql.Context, lType sql.Type, collation sql.CollationID, right
 			continue
 		}
 		rVals = append(rVals, rVal)
+		rTypes = append(rTypes, rType)
 	}
 
 	var cmpType sql.Type
@@ -259,7 +261,18 @@ func newInMap(ctx *sql.Context, lType sql.Type, collation sql.CollationID, right
 		}
 	}
 	elements := map[uint64]struct{}{}
-	for _, rVal := range rVals {
+	for i, rVal := range rVals {
+		if types.IsTime(rTypes[i]) || types.IsTimespan(rTypes[i]) {
+			var inRange sql.ConvertInRange
+			var convErr error
+			rVal, inRange, convErr = types.TypeAwareConversion(ctx, rVal, rTypes[i], cmpType)
+			if convErr != nil {
+				return nil, nil, false, false, convErr
+			}
+			if inRange != sql.InRange {
+				continue
+			}
+		}
 		key, inRange, hErr := hash.HashOfSimple(ctx, rVal, cmpType)
 		if hErr != nil {
 			return nil, nil, false, false, hErr
@@ -284,13 +297,23 @@ func (hit *HashInTuple) Eval(ctx *sql.Context, row sql.Row) (interface{}, error)
 		return hit.in.Eval(ctx, row)
 	}
 
-	key, inRange, err := hash.HashOfSimple(ctx, leftVal, hit.cmpType)
-	if err != nil {
-		return nil, err
+	lType := hit.in.Left().Type(ctx)
+	convInRange := sql.InRange
+	if types.IsTime(lType) || types.IsTimespan(lType) {
+		leftVal, convInRange, err = types.TypeAwareConversion(ctx, leftVal, lType, hit.cmpType)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if inRange == sql.InRange {
-		if _, ok := hit.cmp[key]; ok {
-			return true, nil
+	if convInRange == sql.InRange {
+		key, inRange, err := hash.HashOfSimple(ctx, leftVal, hit.cmpType)
+		if err != nil {
+			return nil, err
+		}
+		if inRange == sql.InRange {
+			if _, ok := hit.cmp[key]; ok {
+				return true, nil
+			}
 		}
 	}
 	if hit.hasTupleNull {

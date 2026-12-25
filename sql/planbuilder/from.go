@@ -90,6 +90,8 @@ func (b *Builder) canConvertToCrossJoin(te *ast.JoinTableExpr) bool {
 	}
 }
 
+// buildJoin builds a join scope from |te| in |inScope| and marks columns on
+// NULL-complemented outer-join inputs as nullable.
 func (b *Builder) buildJoin(inScope *scope, te *ast.JoinTableExpr) (outScope *scope) {
 	b.qFlags.Set(sql.QFlagInnerJoin)
 
@@ -162,6 +164,15 @@ func (b *Builder) buildJoin(inScope *scope, te *ast.JoinTableExpr) (outScope *sc
 	default:
 		b.handleErr(fmt.Errorf("unknown join type: %s", te.Join))
 	}
+
+	leftNullable, rightNullable := op.NullComplementedSides()
+	if leftNullable {
+		outScope.markColumnsNullableFrom(leftScope)
+	}
+	if rightNullable {
+		outScope.markColumnsNullableFrom(rightScope)
+	}
+
 	var err error
 	outScope.node, err = b.f.buildJoin(b.ctx, leftScope.node, rightScope.node, op, filter)
 	if err != nil {
@@ -255,6 +266,14 @@ func (b *Builder) buildUsingJoin(inScope, leftScope, rightScope *scope, te *ast.
 		}
 	}
 
+	joinType := strings.ToLower(te.Join)
+	switch joinType {
+	case ast.LeftJoinStr, ast.NaturalLeftJoinStr, ast.RightJoinStr, ast.NaturalRightJoinStr:
+		// RIGHT joins swap left and right above, so right is always the
+		// NULL-complemented input for outer USING and NATURAL joins.
+		outScope.markColumnsNullableFrom(right)
+	}
+
 	// joining two tables with no common columns is just cross join
 	if len(te.Condition.Using) == 0 {
 		if b.isLateral(te.RightExpr) {
@@ -265,7 +284,7 @@ func (b *Builder) buildUsingJoin(inScope, leftScope, rightScope *scope, te *ast.
 		return outScope
 	}
 
-	switch strings.ToLower(te.Join) {
+	switch joinType {
 	// TODO handle ast.FullOuterJoinStr, ast.NaturalFullJoinStr case https://github.com/dolthub/dolt/issues/10295
 	case ast.JoinStr, ast.NaturalJoinStr:
 		outScope.node = plan.NewInnerJoin(b.ctx, leftScope.node, rightScope.node, filter)
@@ -293,7 +312,11 @@ func (b *Builder) buildDataSource(inScope *scope, te ast.TableExpr) (outScope *s
 		}
 		resolvedAuth, checksResolvedTables := b.cat.AuthorizationHandler().(sql.ResolvedTableAuthorizationHandler)
 		if b.authEnabled && (!isTableName || (cteScope == nil && !checksResolvedTables)) {
-			if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, t.Auth); err != nil {
+			auth := t.Auth
+			if b.readSourceAuthType != "" && auth.AuthType == b.readSourceAuthType {
+				auth.AuthType = ast.AuthType_SELECT
+			}
+			if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil {
 				b.handleErr(err)
 			}
 		}
@@ -518,6 +541,19 @@ func (b *Builder) buildTableFunc(inScope *scope, t *ast.TableFuncExpr) (outScope
 		switch e := expr.(type) {
 		case *ast.AliasedExpr:
 			scalarExpr := b.buildScalar(inScope, e.Expr)
+			if sq, ok := scalarExpr.(*plan.Subquery); ok && b.canEvalTableFuncSubquery(inScope, sq) {
+				if nc := len(sq.Query.Schema(b.ctx)); nc != 1 {
+					b.handleErr(sql.ErrInvalidOperandColumns.New(1, nc))
+				}
+
+				val, err := b.subqueryEval(b.ctx, sq, &sql.QueryFlags{Flags: b.qFlags.Flags.Copy()})
+				if err != nil {
+					b.handleErr(err)
+				}
+
+				scalarExpr = expression.NewLiteral(val, sq.Type(b.ctx))
+			}
+
 			args = append(args, scalarExpr)
 		default:
 			b.handleErr(sql.ErrUnsupportedSyntax.New(ast.String(e)))
@@ -529,7 +565,7 @@ func (b *Builder) buildTableFunc(inScope *scope, t *ast.TableFuncExpr) (outScope
 	tableFunction, found := b.cat.TableFunction(b.ctx, utf.Name())
 	if !found {
 		// try getting regular function
-		f, funcFound := b.cat.Function(b.ctx, "", utf.Name())
+		f, funcFound := b.resolveFunction("", utf.Name())
 		if !funcFound {
 			b.handleErr(sql.ErrTableFunctionNotFound.New(utf.Name()))
 		}
@@ -624,6 +660,57 @@ func (b *Builder) buildTableFunc(inScope *scope, t *ast.TableFuncExpr) (outScope
 	}
 	outScope.node = newAlias.WithColumns(colset).WithId(tabId)
 	return
+}
+
+// canEvalTableFuncSubquery reports whether |sq| can be safely evaluated at plan-build time as a table function
+// argument. Correlated subqueries, subqueries inside stored procedures or triggers, and subqueries containing unbound
+// parameters are excluded so they do not observe stale state or fail with internal errors.
+func (b *Builder) canEvalTableFuncSubquery(inScope *scope, sq *plan.Subquery) bool {
+	if b.subqueryEval == nil || !sq.Correlated().Empty() {
+		return false
+	}
+
+	if inScope.proc != nil || (b.procCtx != nil && b.procCtx.DbName != "") ||
+		(b.triggerCtx != nil && (b.triggerCtx.Active || b.triggerCtx.Call || b.triggerCtx.LoadOnly)) ||
+		b.qFlags.IsSet(sql.QFlagCreateProcedure) || b.qFlags.IsSet(sql.QFlagCreateFunction) || b.qFlags.IsSet(sql.QFlagCreateTrigger) {
+		return false
+	}
+
+	return !subqueryContainsUnboundParam(b.ctx, sq.Query)
+}
+
+func subqueryContainsUnboundParam(ctx *sql.Context, n sql.Node) bool {
+	var found bool
+	transform.InspectWithOpaque(ctx, n, func(ctx *sql.Context, node sql.Node) bool {
+		if found {
+			return false
+		}
+
+		exprer, ok := node.(sql.Expressioner)
+		if !ok {
+			return true
+		}
+
+		for _, expr := range exprer.Expressions() {
+			if transform.InspectExpr(ctx, expr, func(ctx *sql.Context, e sql.Expression) bool {
+				switch e := e.(type) {
+				case *expression.BindVar, *expression.ProcedureParam:
+					return true
+				case *plan.Subquery:
+					return subqueryContainsUnboundParam(ctx, e.Query)
+				default:
+					return false
+				}
+			}) {
+				found = true
+				return false
+			}
+		}
+
+		return true
+	})
+
+	return found
 }
 
 func (b *Builder) buildJSONTableCols(inScope *scope, jtSpec *ast.JSONTableSpec) []plan.JSONTableCol {

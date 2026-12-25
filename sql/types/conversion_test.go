@@ -17,6 +17,7 @@ package types
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/dolthub/vitess/go/sqltypes"
 	"github.com/dolthub/vitess/go/vt/sqlparser"
@@ -175,6 +176,8 @@ func TestGeneralizeTypes(t *testing.T) {
 		{decimalType, Float64, Float64},
 		{decimalType, Int32, decimalType},
 		{Int64, decimalType, decimalType},
+		{MustCreateDecimalType(10, 2), Int32, MustCreateDecimalType(12, 2)},
+		{MustCreateDecimalType(32, 0), MustCreateDecimalType(3, 2), MustCreateDecimalType(34, 2)},
 		{Uint64, Int32, uint64DecimalType},
 		{Int24, Uint64, uint64DecimalType},
 		{Uint64, Uint8, Uint64},
@@ -205,12 +208,12 @@ func TestGeneralizeTypes(t *testing.T) {
 		{Int64, Text, LongText},
 		{Int8, Null, Int8},
 		{Time, Time, Time},
-		{Time, Date, DatetimeMaxPrecision},
+		{Time, Date, Datetime},
 		{Date, Date, Date},
-		{Date, Timestamp, DatetimeMaxPrecision},
+		{Date, Timestamp, Datetime},
 		{Timestamp, Timestamp, Timestamp},
 		{Timestamp, TimestampMaxPrecision, TimestampMaxPrecision},
-		{Timestamp, Datetime, DatetimeMaxPrecision},
+		{Timestamp, Datetime, Datetime},
 		{Null, Int64, Int64},
 		{Null, Null, Null},
 	}
@@ -282,4 +285,115 @@ func TestTypeAwareConversionBitToText(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, sql.InRange, inRange)
 	require.Equal(t, int64(16706), result)
+}
+
+func TestFormatTemporalForJSON(t *testing.T) {
+	d := time.Date(2020, 2, 29, 0, 0, 0, 0, time.UTC)
+	dt := time.Date(2020, 2, 29, 12, 34, 56, 789000000, time.UTC)
+	ts := Timespan(45296_000000)
+	negTS := Timespan(-3723_456000)
+
+	tests := []struct {
+		name     string
+		val      any
+		origType sql.Type
+		expected any
+	}{
+		{"nil", nil, Date, nil},
+		{"date", d, Date, "2020-02-29"},
+		{"datetime(0)", dt, Datetime, "2020-02-29 12:34:56.789000"},
+		{"datetime(3)", dt, Datetime3, "2020-02-29 12:34:56.789000"},
+		{"timestamp", dt, Timestamp, "2020-02-29 12:34:56.789000"},
+		{"time(0)", ts, Time, "12:34:56.000000"},
+		{"negative time(3)", negTS, MustCreateTimespanType(3), "-01:02:03.456000"},
+		{"non-temporal passthrough", int64(42), Int64, int64(42)},
+		{"mismatched runtime value passthrough", "2020-02-29", Date, "2020-02-29"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			res := FormatTemporalForJSON(tc.val, tc.origType)
+			require.Equal(t, tc.expected, res)
+		})
+	}
+}
+
+func TestConvertToUserVar(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	strType := CreateLongText(ctx.GetCollation())
+	d := time.Date(2020, 8, 1, 0, 0, 0, 0, time.UTC)
+	dt := time.Date(2020, 8, 1, 12, 34, 56, 0, time.UTC)
+	dtFrac := time.Date(2020, 8, 1, 12, 34, 56, 123000000, time.UTC)
+	ts := Timespan(45296_000000)
+	tsFrac := Timespan(45296_780000)
+
+	tests := []struct {
+		name         string
+		val          any
+		srcType      sql.Type
+		fallbackType sql.Type
+		expectedVal  any
+		expectedType sql.Type
+	}{
+		{"date", d, Date, DatetimeMaxPrecision, "2020-08-01", strType},
+		{"datetime(0)", dt, Datetime, DatetimeMaxPrecision, "2020-08-01 12:34:56", strType},
+		{"datetime(3)", dtFrac, Datetime3, DatetimeMaxPrecision, "2020-08-01 12:34:56.123", strType},
+		{"time.Time with non-temporal srcType whole sec", dt, LongText, DatetimeMaxPrecision, "2020-08-01 12:34:56", strType},
+		{"time.Time with non-temporal srcType sub-sec", dtFrac, LongText, DatetimeMaxPrecision, "2020-08-01 12:34:56.123000", strType},
+		{"time(0)", ts, Time, TimeMaxPrecision, "12:34:56", strType},
+		{"time(2)", tsFrac, MustCreateTimespanType(2), TimeMaxPrecision, "12:34:56.78", strType},
+		{"Timespan with non-temporal srcType whole sec", ts, LongText, TimeMaxPrecision, "12:34:56", strType},
+		{"Timespan with non-temporal srcType sub-sec", tsFrac, LongText, TimeMaxPrecision, "12:34:56.780000", strType},
+		{"non-temporal passthrough", int64(7), Int64, Int64, int64(7), Int64},
+		{"nil passthrough", nil, Date, Null, nil, Null},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			val, typ, err := ConvertToUserVar(ctx, tc.val, tc.srcType, tc.fallbackType)
+			require.NoError(t, err)
+			require.Equal(t, tc.expectedVal, val)
+			require.Equal(t, tc.expectedType, typ)
+		})
+	}
+}
+
+func TestTypeAwareConversionTemporal(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	d := time.Date(2020, 2, 29, 0, 0, 0, 0, time.UTC)
+	ts := Timespan(45296_000000)
+	vc := MustCreateStringWithDefaults(sqltypes.VarChar, 30)
+	en := MustCreateEnumType([]string{"2020-02-29", "12:34:56"}, sql.Collation_Default)
+	st := MustCreateSetType([]string{"2020-02-29", "12:34:56"}, sql.Collation_Default)
+
+	val, _, err := TypeAwareConversion(ctx, d, Date, vc)
+	require.NoError(t, err)
+	require.Equal(t, "2020-02-29", val)
+
+	val, _, err = TypeAwareConversion(ctx, ts, Time, vc)
+	require.NoError(t, err)
+	require.Equal(t, "12:34:56", val)
+
+	val, _, err = TypeAwareConversion(ctx, d, Date, en)
+	require.NoError(t, err)
+	require.Equal(t, uint16(1), val)
+
+	val, _, err = TypeAwareConversion(ctx, ts, Time, st)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), val)
+
+	// String fallback value with DATE origType falls through cleanly to convType.Convert.
+	val, _, err = TypeAwareConversion(ctx, "2020-01-00", Date, vc)
+	require.NoError(t, err)
+	require.Equal(t, "2020-01-00", val)
+
+	// Implicit conversion of a temporal value to JSON is rejected (only explicit CAST handles it).
+	_, _, err = TypeAwareConversion(ctx, d, Date, JSON)
+	require.Error(t, err)
+
+	// TypeAwareConversionRound rounds temporal numeric values via RoundingNumberType.
+	dtFrac := time.Date(2020, 2, 29, 12, 34, 56, 789000000, time.UTC)
+	val, _, err = TypeAwareConversionRound(ctx, dtFrac, Datetime3, Int64)
+	require.NoError(t, err)
+	require.Equal(t, int64(20200229123457), val)
 }

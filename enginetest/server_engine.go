@@ -249,7 +249,7 @@ func (s *ServerQueryEngine) queryOrExec(ctx *sql.Context, stmt *gosql.Stmt, pars
 		// Each ServerQueryEngine has its own server and a single client session.
 		var prepared sqlparser.Statement
 		err := s.server.SessionManager().Iter(func(session sql.Session) (bool, error) {
-			prepared, _ = session.GetPreparedQuery(p.Name)
+			prepared, _, _ = session.GetPreparedQuery(p.Name)
 			return prepared != nil, nil
 		})
 		if err != nil {
@@ -750,10 +750,13 @@ func prepareBindingArgs(ctx *sql.Context, bindings map[string]sqlparser.Expr) ([
 		// TODO: `go-sql-driver` cannot handle `*apd.Decimal` value
 		//  but `database/sql` allows decimalDecompose interface which `*apd.Decimal` implements
 		//  This need fix on one of these libraries.
-		if dec, ok := val.(*apd.Decimal); ok {
-			args[i] = dec.Text('f')
-		} else {
-			args[i] = lit.Value()
+		switch v := val.(type) {
+		case *apd.Decimal:
+			args[i] = v.Text('f')
+		case types.Timespan:
+			args[i] = v.String()
+		default:
+			args[i] = val
 		}
 	}
 	return args, nil

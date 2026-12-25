@@ -15,6 +15,7 @@
 package rowexec
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -28,7 +29,10 @@ import (
 	"github.com/dolthub/vitess/go/mysql"
 )
 
-const TriggerSavePointPrefix = "__go_mysql_server_trigger_savepoint__"
+const (
+	TriggerSavePointPrefix        = "__go_mysql_server_trigger_savepoint__"
+	StoredFunctionSavePointPrefix = "__go_mysql_server_stored_function_savepoint__"
+)
 
 type triggerRollbackIter struct {
 	child         sql.RowIter
@@ -36,7 +40,9 @@ type triggerRollbackIter struct {
 }
 
 func AddTriggerRollbackIter(ctx *sql.Context, qFlags *sql.QueryFlags, iter sql.RowIter) sql.RowIter {
-	if !qFlags.IsSet(sql.QFlagTrigger) {
+	isTrigger := qFlags.IsSet(sql.QFlagTrigger)
+	isStoredFunc := qFlags.IsSet(sql.QFlagStoredFunction) && !ctx.IsSubStatement()
+	if !isTrigger && !isStoredFunc {
 		return iter
 	}
 
@@ -45,14 +51,22 @@ func AddTriggerRollbackIter(ctx *sql.Context, qFlags *sql.QueryFlags, iter sql.R
 		return iter
 	}
 
-	ctx.GetLogger().Tracef("TriggerRollback creating savepoint: %s", TriggerSavePointPrefix)
-	if err := transSess.CreateSavepoint(ctx, ctx.GetTransaction(), TriggerSavePointPrefix); err != nil {
+	savePointName := TriggerSavePointPrefix
+	if !isTrigger {
+		savePointName = StoredFunctionSavePointPrefix
+	}
+
+	ctx.GetLogger().Tracef("TriggerRollback creating savepoint: %s", savePointName)
+	if err := transSess.CreateSavepoint(ctx, ctx.GetTransaction(), savePointName); err != nil {
+		if !isTrigger {
+			return iter
+		}
 		ctx.GetLogger().WithError(err).Errorf("CreateSavepoint failed")
 	}
 
 	return &triggerRollbackIter{
 		child:         iter,
-		savePointName: TriggerSavePointPrefix,
+		savePointName: savePointName,
 	}
 }
 
@@ -184,6 +198,8 @@ type triggerIter struct {
 	b              *BaseBuilder
 	triggerTime    plan.TriggerTime
 	triggerEvent   plan.TriggerEvent
+	// generatedColumns are computed again on each row a BEFORE trigger returns. See plan.TriggerExecutor.
+	generatedColumns []sql.Expression
 }
 
 // prependRowInPlanForTriggerExecution returns a transformation function that prepends the row given to any row source in a query
@@ -305,10 +321,40 @@ func (t *triggerIter) Next(ctx *sql.Context) (row sql.Row, returnErr error) {
 	// For some logic statements, we want to return the result of the logic operation as our row, e.g. a Set that alters
 	// the fields of the new row
 	if ok, returnRow := shouldUseLogicResult(ctx, logic, logicRow); ok {
-		return returnRow, nil
+		return t.computeGeneratedColumns(ctx, returnRow)
 	}
 
-	return childRow, nil
+	return t.computeGeneratedColumns(ctx, childRow)
+}
+
+// computeGeneratedColumns computes the generated columns of |row| again from its other columns, after the BEFORE
+// triggers ran, as MySQL does, whether or not they changed anything. The table's row is the end of |row|: an UPDATE
+// row puts the old row before it, and a row can also carry outer scope values before it.
+func (t *triggerIter) computeGeneratedColumns(ctx *sql.Context, row sql.Row) (sql.Row, error) {
+	if len(t.generatedColumns) == 0 || len(row) < len(t.generatedColumns) {
+		return row, nil
+	}
+	offset := len(row) - len(t.generatedColumns)
+	tableRow := row[offset:]
+	var newRow sql.Row
+	for i, expr := range t.generatedColumns {
+		if expr == nil {
+			continue
+		}
+		val, err := expr.Eval(ctx, tableRow)
+		if err != nil {
+			return nil, err
+		}
+		if newRow == nil {
+			newRow = row.Copy()
+			tableRow = newRow[offset:]
+		}
+		tableRow[i] = val
+	}
+	if newRow == nil {
+		return row, nil
+	}
+	return newRow, nil
 }
 
 func (t *triggerIter) getReturningRow(ctx *sql.Context, row sql.Row) (sql.Row, error, bool) {
@@ -380,7 +426,7 @@ type updateIgnoreAccumulatorRowHandler interface {
 }
 
 type insertRowHandler struct {
-	lastInsertIdGetter        func(row sql.Row) int64
+	lastInsertIdGetter        func(row sql.Row) (int64, error)
 	rowsAffected              int
 	lastInsertId              uint64
 	updatedAutoIncrementValue bool
@@ -391,7 +437,11 @@ func (i *insertRowHandler) handleRowUpdate(ctx *sql.Context, row sql.Row) error 
 	if !i.updatedAutoIncrementValue {
 		i.updatedAutoIncrementValue = true
 		if i.lastInsertIdGetter != nil {
-			i.lastInsertId = uint64(i.lastInsertIdGetter(row))
+			val, err := i.lastInsertIdGetter(row)
+			if err != nil {
+				return err
+			}
+			i.lastInsertId = uint64(val)
 		}
 	}
 	return nil
@@ -863,18 +913,21 @@ type updateSourceIter struct {
 	childIter   sql.RowIter
 	updateExprs *plan.UpdateExprs
 	tableSchema sql.Schema
+	rowNumber   int64
 	ignore      bool
 }
 
+// Next implements [sql.RowIter].
 func (u *updateSourceIter) Next(ctx *sql.Context) (sql.Row, error) {
 	oldRow, err := u.childIter.Next(ctx)
 	if err != nil {
 		return nil, err
 	}
 
+	u.rowNumber++
 	newRow, err := u.applier.ApplyRowUpdate(ctx, u.updateExprs, u.tableSchema, oldRow, u.ignore)
 	if err != nil {
-		return nil, err
+		return nil, withRowNumber(err, u.rowNumber)
 	}
 
 	// Reduce the row to the length of the schema. The length can differ when some update values come from an outer
@@ -892,4 +945,18 @@ func (u *updateSourceIter) Next(ctx *sql.Context) (sql.Row, error) {
 
 func (u *updateSourceIter) Close(ctx *sql.Context) error {
 	return u.childIter.Close(ctx)
+}
+
+// withRowNumber rewrites a [sql.WrappedTypeConversionError] whose cause is
+// row-scoped so the error includes the statement's 1-based row number.
+//
+// Expression evaluation knows the target column name but not the row's
+// position in the statement, so callers that track row position attach it here.
+func withRowNumber(err error, rowNumber int64) error {
+	var wtce sql.WrappedTypeConversionError
+	if errors.As(err, &wtce) && (sql.ErrLengthBeyondLimit.Is(wtce.Err) || sql.ErrDataTooLongForColumn.Is(wtce.Err)) {
+		wtce.Err = sql.ErrDataTooLongForColumn.New(wtce.ColumnName, rowNumber)
+		return wtce
+	}
+	return err
 }

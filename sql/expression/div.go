@@ -342,6 +342,8 @@ func getFloatOrMaxDecimalType(ctx *sql.Context, e sql.Expression, treatIntsAsFlo
 				if s > maxFrac {
 					maxFrac = s
 				}
+			} else if dtTyp, ok := ct.(sql.DatetimeType); ok {
+				updateMaxDecimalFromDatetime(dtTyp, &maxWhole, &maxFrac)
 			}
 		case *Convert:
 			if c.convType != nil {
@@ -361,19 +363,15 @@ func getFloatOrMaxDecimalType(ctx *sql.Context, e sql.Expression, treatIntsAsFlo
 					maxWhole = max(maxWhole, p-s)
 					maxFrac = max(maxFrac, s)
 				}
+			} else if dtTyp, ok := c.Type(ctx).(sql.DatetimeType); ok {
+				updateMaxDecimalFromDatetime(dtTyp, &maxWhole, &maxFrac)
 			}
 		case sql.FunctionExpression:
 			// Mod.Type(ctx) calls this, so ignore it for infinite loop
 			if c.FunctionName() != "mod" {
 				resType = c.Type(ctx)
 				if dtTyp, ok := resType.(sql.DatetimeType); ok {
-					switch dtTyp.Type() {
-					case sqltypes.Date:
-						maxWhole = max(maxWhole, uint8(types.MaxDateWholeScale))
-					case sqltypes.Datetime, sqltypes.Timestamp:
-						maxWhole = max(maxWhole, uint8(types.MaxDatetimeWholeScale))
-					}
-					maxFrac = max(maxFrac, uint8(dtTyp.Precision()))
+					updateMaxDecimalFromDatetime(dtTyp, &maxWhole, &maxFrac)
 				}
 			}
 		}
@@ -392,15 +390,27 @@ func getFloatOrMaxDecimalType(ctx *sql.Context, e sql.Expression, treatIntsAsFlo
 	return defType
 }
 
+func updateMaxDecimalFromDatetime(dtTyp sql.DatetimeType, maxWhole, maxFrac *uint8) {
+	switch dtTyp.Type() {
+	case sqltypes.Date:
+		*maxWhole = max(*maxWhole, uint8(types.MaxDateWholeScale))
+	case sqltypes.Datetime, sqltypes.Timestamp:
+		*maxWhole = max(*maxWhole, uint8(types.MaxDatetimeWholeScale))
+	}
+	*maxFrac = max(*maxFrac, uint8(dtTyp.Precision()))
+}
+
 // convertToDecimalValue returns value converted to decimaltype.
 // If the value is invalid, it returns decimal 0. This function
 // is used for 'div' or 'mod' arithmetic operation, which requires
 // the result value to have precise precision and scale.
 func convertToDecimalValue(ctx *sql.Context, val any, origType, convType sql.Type) *apd.Decimal {
 	if dtTyp, ok := origType.(sql.DatetimeType); ok && !types.IsTime(convType) {
-		var err error
-		val, _, err = types.TypeAwareConversion(ctx, val, origType, convType)
-		if err != nil {
+		if tm, ok := val.(time.Time); ok {
+			dec, err := dtTyp.ToDecimal(tm)
+			if err == nil {
+				return dec
+			}
 			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New(dtTyp.String(), val).Error())
 		}
 	}

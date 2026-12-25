@@ -19,7 +19,7 @@ package queries
 var TpchPlanTests = []QueryPlanTest{
 	{
 		Query: `
---(Q1)
+-- (Q1)
 select
 	l_returnflag,
 	l_linestatus,
@@ -42,7 +42,7 @@ order by
 	l_returnflag,
 	l_linestatus;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [lineitem.l_returnflag:8!null, lineitem.l_linestatus:9!null, sum(lineitem.l_quantity):7!null->sum_qty:0, sum(lineitem.l_extendedprice):6!null->sum_base_price:0, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):5!null->sum_disc_price:0, sum(((lineitem.l_extendedprice * (1 - lineitem.l_discount)) * (1 + lineitem.l_tax))):4!null->sum_charge:0, avg(lineitem.l_quantity):2->avg_qty:0, avg(lineitem.l_extendedprice):1->avg_price:0, avg(lineitem.l_discount):0->avg_disc:0, count(1):3!null->count_order:0]\n" +
+			" ├─ columns: [lineitem.l_returnflag:8!null, lineitem.l_linestatus:9!null, sum(lineitem.l_quantity):7->sum_qty:18, sum(lineitem.l_extendedprice):6->sum_base_price:20, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):5->sum_disc_price:22, sum(((lineitem.l_extendedprice * (1 - lineitem.l_discount)) * (1 + lineitem.l_tax))):4->sum_charge:24, avg(lineitem.l_quantity):2->avg_qty:26, avg(lineitem.l_extendedprice):1->avg_price:28, avg(lineitem.l_discount):0->avg_disc:30, count(1):3!null->count_order:32]\n" +
 			" └─ Sort(lineitem.l_returnflag:8!null ASC nullsFirst, lineitem.l_linestatus:9!null ASC nullsFirst)\n" +
 			"     └─ GroupBy\n" +
 			"         ├─ select: AVG(lineitem.l_discount:2!null), AVG(lineitem.l_extendedprice:1!null), AVG(lineitem.l_quantity:0!null), COUNT(1 (bigint)), SUM(((lineitem.l_extendedprice:1!null * (1 (tinyint) - lineitem.l_discount:2!null)) * (1 (tinyint) + lineitem.l_tax:3!null))), SUM((lineitem.l_extendedprice:1!null * (1 (tinyint) - lineitem.l_discount:2!null))), SUM(lineitem.l_extendedprice:1!null), SUM(lineitem.l_quantity:0!null), lineitem.l_returnflag:4!null, lineitem.l_linestatus:5!null\n" +
@@ -63,7 +63,7 @@ order by
 			"         ├─ select: AVG(lineitem.l_discount), AVG(lineitem.l_extendedprice), AVG(lineitem.l_quantity), COUNT(1), SUM(((lineitem.l_extendedprice * (1 - lineitem.l_discount)) * (1 + lineitem.l_tax))), SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), SUM(lineitem.l_extendedprice), SUM(lineitem.l_quantity), lineitem.l_returnflag, lineitem.l_linestatus\n" +
 			"         ├─ group: lineitem.l_returnflag, lineitem.l_linestatus\n" +
 			"         └─ Filter\n" +
-			"             ├─ (lineitem.l_shipdate <= '1998-09-02 00:00:00')\n" +
+			"             ├─ (lineitem.l_shipdate <= TIMESTAMP'1998-09-02 00:00:00')\n" +
 			"             └─ Table\n" +
 			"                 ├─ name: lineitem\n" +
 			"                 └─ columns: [l_quantity l_extendedprice l_discount l_tax l_returnflag l_linestatus l_shipdate]\n" +
@@ -75,7 +75,7 @@ order by
 			"         ├─ select: AVG(lineitem.l_discount), AVG(lineitem.l_extendedprice), AVG(lineitem.l_quantity), COUNT(1), SUM(((lineitem.l_extendedprice * (1 - lineitem.l_discount)) * (1 + lineitem.l_tax))), SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), SUM(lineitem.l_extendedprice), SUM(lineitem.l_quantity), lineitem.l_returnflag, lineitem.l_linestatus\n" +
 			"         ├─ group: lineitem.l_returnflag, lineitem.l_linestatus\n" +
 			"         └─ Filter\n" +
-			"             ├─ (lineitem.l_shipdate <= '1998-09-02 00:00:00')\n" +
+			"             ├─ (lineitem.l_shipdate <= TIMESTAMP'1998-09-02 00:00:00')\n" +
 			"             └─ Table\n" +
 			"                 ├─ name: lineitem\n" +
 			"                 └─ columns: [l_quantity l_extendedprice l_discount l_tax l_returnflag l_linestatus l_shipdate]\n" +
@@ -83,7 +83,7 @@ order by
 	},
 	{
 		Query: `
---(Q2)
+-- (Q2)
 select
 	s_acctbal,
 	s_name,
@@ -137,7 +137,7 @@ order by
 			"         │       ├─ cacheable: false\n" +
 			"         │       ├─ alias-string: select min(ps_supplycost) from partsupp, supplier, nation, region where p_partkey = ps_partkey and s_suppkey = ps_suppkey and s_nationkey = n_nationkey and n_regionkey = r_regionkey and r_name = 'EUROPE'\n" +
 			"         │       └─ Project\n" +
-			"         │           ├─ columns: [min(partsupp.ps_supplycost):28->min(ps_supplycost):0]\n" +
+			"         │           ├─ columns: [min(partsupp.ps_supplycost):28->min(ps_supplycost)]\n" +
 			"         │           └─ GroupBy\n" +
 			"         │               ├─ select: MIN(partsupp.ps_supplycost:30!null)\n" +
 			"         │               ├─ group: \n" +
@@ -360,7 +360,7 @@ order by
 	},
 	{
 		Query: `
---Q3
+-- Q3
 select
 	l_orderkey,
 	sum(l_extendedprice * (1 - l_discount)) as revenue,
@@ -384,10 +384,10 @@ order by
 	revenue desc,
 	o_orderdate;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [lineitem.l_orderkey:1!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null->revenue:0, orders.o_orderdate:2!null, orders.o_shippriority:3!null]\n" +
-			" └─ Sort(revenue:4!null DESC nullsFirst, orders.o_orderdate:2!null ASC nullsFirst)\n" +
+			" ├─ columns: [lineitem.l_orderkey:1!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0->revenue:35, orders.o_orderdate:2!null, orders.o_shippriority:3!null]\n" +
+			" └─ Sort(revenue:4 DESC nullsFirst, orders.o_orderdate:2!null ASC nullsFirst)\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null, lineitem.l_orderkey:1!null, orders.o_orderdate:2!null, orders.o_shippriority:3!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null->revenue:0]\n" +
+			"         ├─ columns: [sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0, lineitem.l_orderkey:1!null, orders.o_orderdate:2!null, orders.o_shippriority:3!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0->revenue:35]\n" +
 			"         └─ GroupBy\n" +
 			"             ├─ select: SUM((lineitem.l_extendedprice:5!null * (1 (tinyint) - lineitem.l_discount:6!null))), lineitem.l_orderkey:4!null, orders.o_orderdate:2!null, orders.o_shippriority:3!null\n" +
 			"             ├─ group: lineitem.l_orderkey:4!null, orders.o_orderdate:2!null, orders.o_shippriority:3!null\n" +
@@ -496,7 +496,7 @@ order by
 	},
 	{
 		Query: `
---Q4
+-- Q4
 select
 	o_orderpriority,
 	count(*) as order_count
@@ -519,7 +519,7 @@ group by
 order by
 	o_orderpriority;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [orders.o_orderpriority:1!null, count(1):0!null->order_count:0]\n" +
+			" ├─ columns: [orders.o_orderpriority:1!null, count(1):0!null->order_count:27]\n" +
 			" └─ Sort(orders.o_orderpriority:1!null ASC nullsFirst)\n" +
 			"     └─ GroupBy\n" +
 			"         ├─ select: COUNT(1 (bigint)), orders.o_orderpriority:5!null\n" +
@@ -573,7 +573,7 @@ order by
 			"             └─ MergeJoin (estimated cost=1725.500 rows=850)\n" +
 			"                 ├─ cmp: (orders.o_orderkey = lineitem.l_orderkey)\n" +
 			"                 ├─ Filter\n" +
-			"                 │   ├─ ((orders.o_orderdate >= '1993-07-01') AND (orders.o_orderdate < '1993-10-01 00:00:00'))\n" +
+			"                 │   ├─ ((orders.o_orderdate >= '1993-07-01') AND (orders.o_orderdate < TIMESTAMP'1993-10-01 00:00:00'))\n" +
 			"                 │   └─ IndexedTableAccess(orders)\n" +
 			"                 │       ├─ index: [orders.O_ORDERKEY]\n" +
 			"                 │       └─ filters: [{[NULL, ∞)}]\n" +
@@ -598,7 +598,7 @@ order by
 			"             └─ MergeJoin (estimated cost=1725.500 rows=850) (actual rows=0 loops=1)\n" +
 			"                 ├─ cmp: (orders.o_orderkey = lineitem.l_orderkey)\n" +
 			"                 ├─ Filter\n" +
-			"                 │   ├─ ((orders.o_orderdate >= '1993-07-01') AND (orders.o_orderdate < '1993-10-01 00:00:00'))\n" +
+			"                 │   ├─ ((orders.o_orderdate >= '1993-07-01') AND (orders.o_orderdate < TIMESTAMP'1993-10-01 00:00:00'))\n" +
 			"                 │   └─ IndexedTableAccess(orders)\n" +
 			"                 │       ├─ index: [orders.O_ORDERKEY]\n" +
 			"                 │       └─ filters: [{[NULL, ∞)}]\n" +
@@ -615,7 +615,7 @@ order by
 	},
 	{
 		Query: `
---Q5
+-- Q5
 select
 	n_name,
 	sum(l_extendedprice * (1 - l_discount)) as revenue
@@ -641,10 +641,10 @@ group by
 order by
 	revenue desc;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [nation.n_name:1!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null->revenue:0]\n" +
-			" └─ Sort(revenue:2!null DESC nullsFirst)\n" +
+			" ├─ columns: [nation.n_name:1!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0->revenue:49]\n" +
+			" └─ Sort(revenue:2 DESC nullsFirst)\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null, nation.n_name:1!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null->revenue:0]\n" +
+			"         ├─ columns: [sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0, nation.n_name:1!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0->revenue:49]\n" +
 			"         └─ GroupBy\n" +
 			"             ├─ select: SUM((lineitem.l_extendedprice:12!null * (1 (tinyint) - lineitem.l_discount:13!null))), nation.n_name:6!null\n" +
 			"             ├─ group: nation.n_name:6!null\n" +
@@ -732,7 +732,7 @@ order by
 			"                 │   │   ├─ LookupJoin (estimated cost=2834.358 rows=850)\n" +
 			"                 │   │   │   ├─ LookupJoin (estimated cost=2834.358 rows=850)\n" +
 			"                 │   │   │   │   ├─ Filter\n" +
-			"                 │   │   │   │   │   ├─ ((orders.o_orderdate >= '1994-01-01') AND (orders.o_orderdate < '1995-01-01 00:00:00'))\n" +
+			"                 │   │   │   │   │   ├─ ((orders.o_orderdate >= '1994-01-01') AND (orders.o_orderdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"                 │   │   │   │   │   └─ Table\n" +
 			"                 │   │   │   │   │       ├─ name: orders\n" +
 			"                 │   │   │   │   │       └─ columns: [o_orderkey o_custkey o_orderdate]\n" +
@@ -774,7 +774,7 @@ order by
 			"                 │   │   ├─ LookupJoin (estimated cost=2834.358 rows=850) (actual rows=0 loops=1)\n" +
 			"                 │   │   │   ├─ LookupJoin (estimated cost=2834.358 rows=850) (actual rows=0 loops=1)\n" +
 			"                 │   │   │   │   ├─ Filter\n" +
-			"                 │   │   │   │   │   ├─ ((orders.o_orderdate >= '1994-01-01') AND (orders.o_orderdate < '1995-01-01 00:00:00'))\n" +
+			"                 │   │   │   │   │   ├─ ((orders.o_orderdate >= '1994-01-01') AND (orders.o_orderdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"                 │   │   │   │   │   └─ Table\n" +
 			"                 │   │   │   │   │       ├─ name: orders\n" +
 			"                 │   │   │   │   │       └─ columns: [o_orderkey o_custkey o_orderdate]\n" +
@@ -804,7 +804,7 @@ order by
 	},
 	{
 		Query: `
---Q6
+-- Q6
 select
 	sum(l_extendedprice * l_discount) as revenue
 from
@@ -815,7 +815,7 @@ where
 	and l_discount between .06 - 0.01 and .06 + 0.01
 	and l_quantity < 24;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [sum((lineitem.l_extendedprice * lineitem.l_discount)):0!null->revenue:0]\n" +
+			" ├─ columns: [sum((lineitem.l_extendedprice * lineitem.l_discount)):0->revenue:18]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: SUM((lineitem.l_extendedprice:1!null * lineitem.l_discount:2!null))\n" +
 			"     ├─ group: \n" +
@@ -832,10 +832,10 @@ where
 			"         │   │   │   │       └─ 1995-01-01 00:00:00 +0000 UTC (datetime)\n" +
 			"         │   │   │   └─ GreaterThanOrEqual\n" +
 			"         │   │   │       ├─ lineitem.l_discount:2!null\n" +
-			"         │   │   │       └─ 0.05 (decimal(5,2))\n" +
+			"         │   │   │       └─ 0.05 (decimal(4,2))\n" +
 			"         │   │   └─ LessThanOrEqual\n" +
 			"         │   │       ├─ lineitem.l_discount:2!null\n" +
-			"         │   │       └─ 0.07 (decimal(5,2))\n" +
+			"         │   │       └─ 0.07 (decimal(4,2))\n" +
 			"         │   └─ LessThan\n" +
 			"         │       ├─ lineitem.l_quantity:0!null\n" +
 			"         │       └─ 24 (tinyint)\n" +
@@ -850,7 +850,7 @@ where
 			"     ├─ select: SUM((lineitem.l_extendedprice * lineitem.l_discount))\n" +
 			"     ├─ group: \n" +
 			"     └─ Filter\n" +
-			"         ├─ (((((lineitem.l_shipdate >= '1994-01-01') AND (lineitem.l_shipdate < '1995-01-01 00:00:00')) AND (lineitem.l_discount >= 0.05)) AND (lineitem.l_discount <= 0.07)) AND (lineitem.l_quantity < 24))\n" +
+			"         ├─ (((((lineitem.l_shipdate >= '1994-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1995-01-01 00:00:00')) AND (lineitem.l_discount >= 0.05)) AND (lineitem.l_discount <= 0.07)) AND (lineitem.l_quantity < 24))\n" +
 			"         └─ Table\n" +
 			"             ├─ name: lineitem\n" +
 			"             └─ columns: [l_quantity l_extendedprice l_discount l_shipdate]\n" +
@@ -861,7 +861,7 @@ where
 			"     ├─ select: SUM((lineitem.l_extendedprice * lineitem.l_discount))\n" +
 			"     ├─ group: \n" +
 			"     └─ Filter\n" +
-			"         ├─ (((((lineitem.l_shipdate >= '1994-01-01') AND (lineitem.l_shipdate < '1995-01-01 00:00:00')) AND (lineitem.l_discount >= 0.05)) AND (lineitem.l_discount <= 0.07)) AND (lineitem.l_quantity < 24))\n" +
+			"         ├─ (((((lineitem.l_shipdate >= '1994-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1995-01-01 00:00:00')) AND (lineitem.l_discount >= 0.05)) AND (lineitem.l_discount <= 0.07)) AND (lineitem.l_quantity < 24))\n" +
 			"         └─ Table\n" +
 			"             ├─ name: lineitem\n" +
 			"             └─ columns: [l_quantity l_extendedprice l_discount l_shipdate]\n" +
@@ -869,7 +869,7 @@ where
 	},
 	{
 		Query: `
---Q7
+-- Q7
 select
 	supp_nation,
 	cust_nation,
@@ -910,7 +910,7 @@ order by
 	cust_nation,
 	l_year;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [shipping.supp_nation:1!null, shipping.cust_nation:2!null, shipping.l_year:3, sum(shipping.volume):0!null->revenue:0]\n" +
+			" ├─ columns: [shipping.supp_nation:1!null, shipping.cust_nation:2!null, shipping.l_year:3, sum(shipping.volume):0->revenue:58]\n" +
 			" └─ Sort(shipping.supp_nation:1!null ASC nullsFirst, shipping.cust_nation:2!null ASC nullsFirst, shipping.l_year:3 ASC nullsFirst)\n" +
 			"     └─ GroupBy\n" +
 			"         ├─ select: SUM(shipping.volume:3!null), shipping.supp_nation:0!null, shipping.cust_nation:1!null, shipping.l_year:2\n" +
@@ -923,7 +923,7 @@ order by
 			"             ├─ colSet: (53-56)\n" +
 			"             ├─ tableId: 7\n" +
 			"             └─ Project\n" +
-			"                 ├─ columns: [n1.n_name:12!null->supp_nation:0, n2.n_name:14!null->cust_nation:0, extract('YEAR' from lineitem.l_shipdate)->l_year:0, (lineitem.l_extendedprice:2!null * (1 (tinyint) - lineitem.l_discount:3!null))->volume:0]\n" +
+			"                 ├─ columns: [n1.n_name:12!null->supp_nation:49, n2.n_name:14!null->cust_nation:50, extract('YEAR' from lineitem.l_shipdate)->l_year:51, (lineitem.l_extendedprice:2!null * (1 (tinyint) - lineitem.l_discount:3!null))->volume:52]\n" +
 			"                 └─ Filter\n" +
 			"                     ├─ Or\n" +
 			"                     │   ├─ AND\n" +
@@ -1114,7 +1114,7 @@ order by
 	},
 	{
 		Query: `
---Q8
+-- Q8
 select
 	o_year,
 	sum(case
@@ -1153,7 +1153,7 @@ group by
 order by
 	o_year;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [all_nations.o_year:2, (sum(case  when (all_nations.nation = 'brazil') then all_nations.volume else 0 end):0!null / sum(all_nations.volume):1!null)->mkt_share:0]\n" +
+			" ├─ columns: [all_nations.o_year:2, (sum(case  when (all_nations.nation = 'brazil') then all_nations.volume else 0 end):0 / sum(all_nations.volume):1)->mkt_share:69]\n" +
 			" └─ Sort(all_nations.o_year:2 ASC nullsFirst)\n" +
 			"     └─ GroupBy\n" +
 			"         ├─ select: SUM(CASE  WHEN Eq\n" +
@@ -1169,7 +1169,7 @@ order by
 			"             ├─ colSet: (64-66)\n" +
 			"             ├─ tableId: 9\n" +
 			"             └─ Project\n" +
-			"                 ├─ columns: [extract('YEAR' from orders.o_orderdate)->o_year:0, (lineitem.l_extendedprice:12!null * (1 (tinyint) - lineitem.l_discount:13!null))->volume:0, n2.n_name:19!null->nation:0]\n" +
+			"                 ├─ columns: [extract('YEAR' from orders.o_orderdate)->o_year:61, (lineitem.l_extendedprice:12!null * (1 (tinyint) - lineitem.l_discount:13!null))->volume:62, n2.n_name:19!null->nation:63]\n" +
 			"                 └─ LookupJoin\n" +
 			"                     ├─ LookupJoin\n" +
 			"                     │   ├─ LookupJoin\n" +
@@ -1384,7 +1384,7 @@ order by
 	},
 	{
 		Query: `
---Q9
+-- Q9
 select
 	nation,
 	o_year,
@@ -1418,7 +1418,7 @@ order by
 	nation,
 	o_year desc;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [profit.nation:1!null, profit.o_year:2, sum(profit.amount):0!null->sum_profit:0]\n" +
+			" ├─ columns: [profit.nation:1!null, profit.o_year:2, sum(profit.amount):0->sum_profit:58]\n" +
 			" └─ Sort(profit.nation:1!null ASC nullsFirst, profit.o_year:2 DESC nullsFirst)\n" +
 			"     └─ GroupBy\n" +
 			"         ├─ select: SUM(profit.amount:2!null), profit.nation:0!null, profit.o_year:1\n" +
@@ -1431,7 +1431,7 @@ order by
 			"             ├─ colSet: (54-56)\n" +
 			"             ├─ tableId: 7\n" +
 			"             └─ Project\n" +
-			"                 ├─ columns: [nation.n_name:16!null->nation:0, extract('YEAR' from orders.o_orderdate)->o_year:0, ((lineitem.l_extendedprice:9!null * (1 (tinyint) - lineitem.l_discount:10!null)) - (partsupp.ps_supplycost:4!null * lineitem.l_quantity:8!null))->amount:0]\n" +
+			"                 ├─ columns: [nation.n_name:16!null->nation:51, extract('YEAR' from orders.o_orderdate)->o_year:52, ((lineitem.l_extendedprice:9!null * (1 (tinyint) - lineitem.l_discount:10!null)) - (partsupp.ps_supplycost:4!null * lineitem.l_quantity:8!null))->amount:53]\n" +
 			"                 └─ LookupJoin\n" +
 			"                     ├─ HashJoin\n" +
 			"                     │   ├─ AND\n" +
@@ -1621,7 +1621,7 @@ order by
 	},
 	{
 		Query: `
---Q10
+-- Q10
 select
 	c_custkey,
 	c_name,
@@ -1654,10 +1654,10 @@ group by
 order by
 	revenue desc;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [customer.c_custkey:1!null, customer.c_name:2!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null->revenue:0, customer.c_acctbal:3!null, nation.n_name:4!null, customer.c_address:5!null, customer.c_phone:6!null, customer.c_comment:7!null]\n" +
-			" └─ Sort(revenue:8!null DESC nullsFirst)\n" +
+			" ├─ columns: [customer.c_custkey:1!null, customer.c_name:2!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0->revenue:39, customer.c_acctbal:3!null, nation.n_name:4!null, customer.c_address:5!null, customer.c_phone:6!null, customer.c_comment:7!null]\n" +
+			" └─ Sort(revenue:8 DESC nullsFirst)\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null, customer.c_custkey:1!null, customer.c_name:2!null, customer.c_acctbal:3!null, nation.n_name:4!null, customer.c_address:5!null, customer.c_phone:6!null, customer.c_comment:7!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null->revenue:0]\n" +
+			"         ├─ columns: [sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0, customer.c_custkey:1!null, customer.c_name:2!null, customer.c_acctbal:3!null, nation.n_name:4!null, customer.c_address:5!null, customer.c_phone:6!null, customer.c_comment:7!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0->revenue:39]\n" +
 			"         └─ GroupBy\n" +
 			"             ├─ select: SUM((lineitem.l_extendedprice:4!null * (1 (tinyint) - lineitem.l_discount:5!null))), customer.c_custkey:7!null, customer.c_name:8!null, customer.c_acctbal:12!null, nation.n_name:15!null, customer.c_address:9!null, customer.c_phone:11!null, customer.c_comment:13!null\n" +
 			"             ├─ group: customer.c_custkey:7!null, customer.c_name:8!null, customer.c_acctbal:12!null, customer.c_phone:11!null, nation.n_name:15!null, customer.c_address:9!null, customer.c_comment:13!null\n" +
@@ -1725,7 +1725,7 @@ order by
 			"                 │   ├─ MergeJoin (estimated cost=1725.500 rows=850)\n" +
 			"                 │   │   ├─ cmp: (orders.o_orderkey = lineitem.l_orderkey)\n" +
 			"                 │   │   ├─ Filter\n" +
-			"                 │   │   │   ├─ ((orders.o_orderdate >= '1993-10-01') AND (orders.o_orderdate < '1994-01-01 00:00:00'))\n" +
+			"                 │   │   │   ├─ ((orders.o_orderdate >= '1993-10-01') AND (orders.o_orderdate < TIMESTAMP'1994-01-01 00:00:00'))\n" +
 			"                 │   │   │   └─ IndexedTableAccess(orders)\n" +
 			"                 │   │   │       ├─ index: [orders.O_ORDERKEY]\n" +
 			"                 │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
@@ -1758,7 +1758,7 @@ order by
 			"                 │   ├─ MergeJoin (estimated cost=1725.500 rows=850) (actual rows=0 loops=1)\n" +
 			"                 │   │   ├─ cmp: (orders.o_orderkey = lineitem.l_orderkey)\n" +
 			"                 │   │   ├─ Filter\n" +
-			"                 │   │   │   ├─ ((orders.o_orderdate >= '1993-10-01') AND (orders.o_orderdate < '1994-01-01 00:00:00'))\n" +
+			"                 │   │   │   ├─ ((orders.o_orderdate >= '1993-10-01') AND (orders.o_orderdate < TIMESTAMP'1994-01-01 00:00:00'))\n" +
 			"                 │   │   │   └─ IndexedTableAccess(orders)\n" +
 			"                 │   │   │       ├─ index: [orders.O_ORDERKEY]\n" +
 			"                 │   │   │       ├─ filters: [{[NULL, ∞)}]\n" +
@@ -1781,7 +1781,7 @@ order by
 	},
 	{
 		Query: `
---Q11
+-- Q11
 select
 	ps_partkey,
 	sum(ps_supplycost * ps_availqty) as value
@@ -1810,16 +1810,16 @@ group by
 order by
 	value desc;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [partsupp.ps_partkey:1!null, sum((partsupp.ps_supplycost * partsupp.ps_availqty)):0!null->value:0]\n" +
-			" └─ Sort(value:4!null DESC nullsFirst)\n" +
+			" ├─ columns: [partsupp.ps_partkey:1!null, sum((partsupp.ps_supplycost * partsupp.ps_availqty)):0->value:18]\n" +
+			" └─ Sort(value:4 DESC nullsFirst)\n" +
 			"     └─ Having\n" +
 			"         ├─ GreaterThan\n" +
-			"         │   ├─ sum((partsupp.ps_supplycost * partsupp.ps_availqty)):0!null\n" +
+			"         │   ├─ sum((partsupp.ps_supplycost * partsupp.ps_availqty)):0\n" +
 			"         │   └─ Subquery\n" +
 			"         │       ├─ cacheable: true\n" +
 			"         │       ├─ alias-string: select sum(ps_supplycost * ps_availqty) * 0.0001000000 from partsupp, supplier, nation where ps_suppkey = s_suppkey and s_nationkey = n_nationkey and n_name = 'GERMANY'\n" +
 			"         │       └─ Project\n" +
-			"         │           ├─ columns: [(sum((partsupp.ps_supplycost * partsupp.ps_availqty)):5!null * 0.0001000000 (decimal(11,10)))->sum(ps_supplycost * ps_availqty) * 0.0001000000:0]\n" +
+			"         │           ├─ columns: [(sum((partsupp.ps_supplycost * partsupp.ps_availqty)):5 * 0.0001000000 (decimal(11,10)))->sum(ps_supplycost * ps_availqty) * 0.0001000000]\n" +
 			"         │           └─ GroupBy\n" +
 			"         │               ├─ select: SUM((partsupp.ps_supplycost:7!null * partsupp.ps_availqty:6!null))\n" +
 			"         │               ├─ group: \n" +
@@ -1851,7 +1851,7 @@ order by
 			"         │                               ├─ name: nation\n" +
 			"         │                               └─ columns: [n_nationkey n_name]\n" +
 			"         └─ Project\n" +
-			"             ├─ columns: [sum((partsupp.ps_supplycost * partsupp.ps_availqty)):0!null, partsupp.ps_partkey:1!null, partsupp.PS_SUPPLYCOST:2!null, partsupp.PS_AVAILQTY:3!null, sum((partsupp.ps_supplycost * partsupp.ps_availqty)):0!null->value:0]\n" +
+			"             ├─ columns: [sum((partsupp.ps_supplycost * partsupp.ps_availqty)):0, partsupp.ps_partkey:1!null, partsupp.PS_SUPPLYCOST:2!null, partsupp.PS_AVAILQTY:3!null, sum((partsupp.ps_supplycost * partsupp.ps_availqty)):0->value:18]\n" +
 			"             └─ GroupBy\n" +
 			"                 ├─ select: SUM((partsupp.ps_supplycost:3!null * partsupp.ps_availqty:2!null)), partsupp.ps_partkey:0!null, partsupp.PS_SUPPLYCOST:3!null, partsupp.PS_AVAILQTY:2!null\n" +
 			"                 ├─ group: partsupp.ps_partkey:0!null\n" +
@@ -1929,7 +1929,7 @@ order by
 	},
 	{
 		Query: `
---Q12
+-- Q12
 select
 	l_shipmode,
 	sum(case
@@ -1959,7 +1959,7 @@ group by
 order by
 	l_shipmode;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [lineitem.l_shipmode:2!null, sum(case  when ((orders.o_orderpriority = '1-urgent') or (orders.o_orderpriority = '2-high')) then 1 else 0 end):1!null->high_line_count:0, sum(case  when ((not((orders.o_orderpriority = '1-urgent'))) and (not((orders.o_orderpriority = '2-high')))) then 1 else 0 end):0!null->low_line_count:0]\n" +
+			" ├─ columns: [lineitem.l_shipmode:2!null, sum(case  when ((orders.o_orderpriority = '1-urgent') or (orders.o_orderpriority = '2-high')) then 1 else 0 end):1->high_line_count:27, sum(case  when ((not((orders.o_orderpriority = '1-urgent'))) and (not((orders.o_orderpriority = '2-high')))) then 1 else 0 end):0->low_line_count:29]\n" +
 			" └─ Sort(lineitem.l_shipmode:2!null ASC nullsFirst)\n" +
 			"     └─ GroupBy\n" +
 			"         ├─ select: SUM(CASE  WHEN AND\n" +
@@ -2034,7 +2034,7 @@ order by
 			"             │   ├─ filters: [{[NULL, ∞)}]\n" +
 			"             │   └─ columns: [o_orderkey o_orderpriority]\n" +
 			"             └─ Filter\n" +
-			"                 ├─ (((((lineitem.l_shipmode HASH IN ('MAIL', 'SHIP')) AND (lineitem.l_commitdate < lineitem.l_receiptdate)) AND (lineitem.l_shipdate < lineitem.l_commitdate)) AND (lineitem.l_receiptdate >= '1994-01-01')) AND (lineitem.l_receiptdate < '1995-01-01 00:00:00'))\n" +
+			"                 ├─ (((((lineitem.l_shipmode HASH IN ('MAIL', 'SHIP')) AND (lineitem.l_commitdate < lineitem.l_receiptdate)) AND (lineitem.l_shipdate < lineitem.l_commitdate)) AND (lineitem.l_receiptdate >= '1994-01-01')) AND (lineitem.l_receiptdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"                 └─ IndexedTableAccess(lineitem)\n" +
 			"                     ├─ index: [lineitem.L_ORDERKEY,lineitem.L_LINENUMBER]\n" +
 			"                     ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
@@ -2053,7 +2053,7 @@ order by
 			"             │   ├─ filters: [{[NULL, ∞)}]\n" +
 			"             │   └─ columns: [o_orderkey o_orderpriority]\n" +
 			"             └─ Filter\n" +
-			"                 ├─ (((((lineitem.l_shipmode HASH IN ('MAIL', 'SHIP')) AND (lineitem.l_commitdate < lineitem.l_receiptdate)) AND (lineitem.l_shipdate < lineitem.l_commitdate)) AND (lineitem.l_receiptdate >= '1994-01-01')) AND (lineitem.l_receiptdate < '1995-01-01 00:00:00'))\n" +
+			"                 ├─ (((((lineitem.l_shipmode HASH IN ('MAIL', 'SHIP')) AND (lineitem.l_commitdate < lineitem.l_receiptdate)) AND (lineitem.l_shipdate < lineitem.l_commitdate)) AND (lineitem.l_receiptdate >= '1994-01-01')) AND (lineitem.l_receiptdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"                 └─ IndexedTableAccess(lineitem)\n" +
 			"                     ├─ index: [lineitem.L_ORDERKEY,lineitem.L_LINENUMBER]\n" +
 			"                     ├─ filters: [{[NULL, ∞), [NULL, ∞)}]\n" +
@@ -2062,7 +2062,7 @@ order by
 	},
 	{
 		Query: `
---Q13
+-- Q13
 select
 	c_count,
 	count(*) as custdist
@@ -2084,10 +2084,10 @@ order by
 	custdist desc,
 	c_count desc;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [c_orders.c_count:1!null, count(1):0!null->custdist:0]\n" +
+			" ├─ columns: [c_orders.c_count:1!null, count(1):0!null->custdist:23]\n" +
 			" └─ Sort(custdist:2!null DESC nullsFirst, c_orders.c_count:1!null DESC nullsFirst)\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [count(1):0!null, c_orders.c_count:1!null, count(1):0!null->custdist:0]\n" +
+			"         ├─ columns: [count(1):0!null, c_orders.c_count:1!null, count(1):0!null->custdist:23]\n" +
 			"         └─ GroupBy\n" +
 			"             ├─ select: COUNT(1 (bigint)), c_orders.c_count:1!null\n" +
 			"             ├─ group: c_orders.c_count:1!null\n" +
@@ -2099,9 +2099,9 @@ order by
 			"                 ├─ colSet: (20,21)\n" +
 			"                 ├─ tableId: 3\n" +
 			"                 └─ Project\n" +
-			"                     ├─ columns: [customer.c_custkey:1!null, count(orders.o_orderkey):0!null->count(o_orderkey):0]\n" +
+			"                     ├─ columns: [customer.c_custkey:1!null, count(orders.o_orderkey):0!null->count(o_orderkey)]\n" +
 			"                     └─ GroupBy\n" +
-			"                         ├─ select: COUNT(orders.o_orderkey:1!null), customer.c_custkey:0!null\n" +
+			"                         ├─ select: COUNT(orders.o_orderkey:1), customer.c_custkey:0!null\n" +
 			"                         ├─ group: customer.c_custkey:0!null\n" +
 			"                         └─ LeftOuterJoin\n" +
 			"                             ├─ AND\n" +
@@ -2182,7 +2182,7 @@ order by
 	},
 	{
 		Query: `
---Q14
+-- Q14
 select
 	100.00 * sum(case
 		when p_type like 'PROMO%'
@@ -2197,7 +2197,7 @@ where
 	and l_shipdate >= '1995-09-01'
 	and l_shipdate < '1995-09-01' + interval '1' month;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [((100.00 (decimal(5,2)) * sum(case  when part.p_type like 'promo%' then (lineitem.l_extendedprice * (1 - lineitem.l_discount)) else 0 end):1!null) / sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null)->promo_revenue:0]\n" +
+			" ├─ columns: [((100.00 (decimal(5,2)) * sum(case  when part.p_type like 'promo%' then (lineitem.l_extendedprice * (1 - lineitem.l_discount)) else 0 end):1) / sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0)->promo_revenue:28]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: SUM((lineitem.l_extendedprice:1!null * (1 (tinyint) - lineitem.l_discount:2!null))), SUM(CASE  WHEN part.p_type LIKE 'PROMO%' THEN (lineitem.l_extendedprice:1!null * (1 (tinyint) - lineitem.l_discount:2!null)) ELSE 0 (tinyint) END)\n" +
 			"     ├─ group: \n" +
@@ -2230,7 +2230,7 @@ where
 			"     ├─ group: \n" +
 			"     └─ LookupJoin (estimated cost=2834.358 rows=850)\n" +
 			"         ├─ Filter\n" +
-			"         │   ├─ ((lineitem.l_shipdate >= '1995-09-01') AND (lineitem.l_shipdate < '1995-10-01 00:00:00'))\n" +
+			"         │   ├─ ((lineitem.l_shipdate >= '1995-09-01') AND (lineitem.l_shipdate < TIMESTAMP'1995-10-01 00:00:00'))\n" +
 			"         │   └─ Table\n" +
 			"         │       ├─ name: lineitem\n" +
 			"         │       └─ columns: [l_partkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2246,7 +2246,7 @@ where
 			"     ├─ group: \n" +
 			"     └─ LookupJoin (estimated cost=2834.358 rows=850) (actual rows=0 loops=1)\n" +
 			"         ├─ Filter\n" +
-			"         │   ├─ ((lineitem.l_shipdate >= '1995-09-01') AND (lineitem.l_shipdate < '1995-10-01 00:00:00'))\n" +
+			"         │   ├─ ((lineitem.l_shipdate >= '1995-09-01') AND (lineitem.l_shipdate < TIMESTAMP'1995-10-01 00:00:00'))\n" +
 			"         │   └─ Table\n" +
 			"         │       ├─ name: lineitem\n" +
 			"         │       └─ columns: [l_partkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2258,7 +2258,7 @@ where
 	},
 	{
 		Query: `
---Q15
+-- Q15
 with revenue0 (supplier_no, total_revenue) as (
 	select
 		l_suppkey,
@@ -2290,18 +2290,18 @@ where
 order by
 	s_suppkey;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [supplier.s_suppkey:2!null, supplier.s_name:3!null, supplier.s_address:4!null, supplier.s_phone:6!null, revenue0.total_revenue:1!null]\n" +
+			" ├─ columns: [supplier.s_suppkey:2!null, supplier.s_name:3!null, supplier.s_address:4!null, supplier.s_phone:6!null, revenue0.total_revenue:1]\n" +
 			" └─ Sort(supplier.s_suppkey:2!null ASC nullsFirst)\n" +
 			"     └─ Filter\n" +
 			"         ├─ Eq\n" +
-			"         │   ├─ revenue0.total_revenue:1!null\n" +
+			"         │   ├─ revenue0.total_revenue:1\n" +
 			"         │   └─ Subquery\n" +
 			"         │       ├─ cacheable: true\n" +
 			"         │       ├─ alias-string: select max(total_revenue) from revenue0\n" +
 			"         │       └─ Project\n" +
-			"         │           ├─ columns: [max(revenue0.total_revenue):9->max(total_revenue):0]\n" +
+			"         │           ├─ columns: [max(revenue0.total_revenue):9->max(total_revenue)]\n" +
 			"         │           └─ GroupBy\n" +
-			"         │               ├─ select: MAX(revenue0.total_revenue:10!null)\n" +
+			"         │               ├─ select: MAX(revenue0.total_revenue:10)\n" +
 			"         │               ├─ group: \n" +
 			"         │               └─ SubqueryAlias\n" +
 			"         │                   ├─ name: revenue0\n" +
@@ -2311,7 +2311,7 @@ order by
 			"         │                   ├─ colSet: (30,31)\n" +
 			"         │                   ├─ tableId: 4\n" +
 			"         │                   └─ Project\n" +
-			"         │                       ├─ columns: [lineitem.l_suppkey:10!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):9!null->sum(l_extendedprice * (1 - l_discount)):0]\n" +
+			"         │                       ├─ columns: [lineitem.l_suppkey:10!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):9->sum(l_extendedprice * (1 - l_discount))]\n" +
 			"         │                       └─ GroupBy\n" +
 			"         │                           ├─ select: SUM((lineitem.l_extendedprice:10!null * (1 (tinyint) - lineitem.l_discount:11!null))), lineitem.l_suppkey:9!null\n" +
 			"         │                           ├─ group: lineitem.l_suppkey:9!null\n" +
@@ -2337,7 +2337,7 @@ order by
 			"             │   ├─ colSet: (28,29)\n" +
 			"             │   ├─ tableId: 3\n" +
 			"             │   └─ Project\n" +
-			"             │       ├─ columns: [lineitem.l_suppkey:1!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null->sum(l_extendedprice * (1 - l_discount)):0]\n" +
+			"             │       ├─ columns: [lineitem.l_suppkey:1!null, sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0->sum(l_extendedprice * (1 - l_discount))]\n" +
 			"             │       └─ GroupBy\n" +
 			"             │           ├─ select: SUM((lineitem.l_extendedprice:1!null * (1 (tinyint) - lineitem.l_discount:2!null))), lineitem.l_suppkey:0!null\n" +
 			"             │           ├─ group: lineitem.l_suppkey:0!null\n" +
@@ -2387,7 +2387,7 @@ order by
 			"         │                       ├─ select: SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), lineitem.l_suppkey\n" +
 			"         │                       ├─ group: lineitem.l_suppkey\n" +
 			"         │                       └─ Filter\n" +
-			"         │                           ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < '1996-04-01 00:00:00'))\n" +
+			"         │                           ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1996-04-01 00:00:00'))\n" +
 			"         │                           └─ Table\n" +
 			"         │                               ├─ name: lineitem\n" +
 			"         │                               └─ columns: [l_suppkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2406,7 +2406,7 @@ order by
 			"             │           ├─ select: SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), lineitem.l_suppkey\n" +
 			"             │           ├─ group: lineitem.l_suppkey\n" +
 			"             │           └─ Filter\n" +
-			"             │               ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < '1996-04-01 00:00:00'))\n" +
+			"             │               ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1996-04-01 00:00:00'))\n" +
 			"             │               └─ Table\n" +
 			"             │                   ├─ name: lineitem\n" +
 			"             │                   └─ columns: [l_suppkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2438,7 +2438,7 @@ order by
 			"         │                       ├─ select: SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), lineitem.l_suppkey\n" +
 			"         │                       ├─ group: lineitem.l_suppkey\n" +
 			"         │                       └─ Filter\n" +
-			"         │                           ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < '1996-04-01 00:00:00'))\n" +
+			"         │                           ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1996-04-01 00:00:00'))\n" +
 			"         │                           └─ Table\n" +
 			"         │                               ├─ name: lineitem\n" +
 			"         │                               └─ columns: [l_suppkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2457,7 +2457,7 @@ order by
 			"             │           ├─ select: SUM((lineitem.l_extendedprice * (1 - lineitem.l_discount))), lineitem.l_suppkey\n" +
 			"             │           ├─ group: lineitem.l_suppkey\n" +
 			"             │           └─ Filter\n" +
-			"             │               ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < '1996-04-01 00:00:00'))\n" +
+			"             │               ├─ ((lineitem.l_shipdate >= '1996-01-01') AND (lineitem.l_shipdate < TIMESTAMP'1996-04-01 00:00:00'))\n" +
 			"             │               └─ Table\n" +
 			"             │                   ├─ name: lineitem\n" +
 			"             │                   └─ columns: [l_suppkey l_extendedprice l_discount l_shipdate]\n" +
@@ -2468,7 +2468,7 @@ order by
 	},
 	{
 		Query: `
---Q16
+-- Q16
 select
 	p_brand,
 	p_type,
@@ -2500,10 +2500,10 @@ order by
 	p_type,
 	p_size;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [part.p_brand:1!null, part.p_type:2!null, part.p_size:3!null, count(distinct partsupp.ps_suppkey):0!null->supplier_cnt:0]\n" +
+			" ├─ columns: [part.p_brand:1!null, part.p_type:2!null, part.p_size:3!null, count(distinct partsupp.ps_suppkey):0!null->supplier_cnt:23]\n" +
 			" └─ Sort(supplier_cnt:4!null DESC nullsFirst, part.p_brand:1!null ASC nullsFirst, part.p_type:2!null ASC nullsFirst, part.p_size:3!null ASC nullsFirst)\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [count(distinct partsupp.ps_suppkey):0!null, part.p_brand:1!null, part.p_type:2!null, part.p_size:3!null, count(distinct partsupp.ps_suppkey):0!null->supplier_cnt:0]\n" +
+			"         ├─ columns: [count(distinct partsupp.ps_suppkey):0!null, part.p_brand:1!null, part.p_type:2!null, part.p_size:3!null, count(distinct partsupp.ps_suppkey):0!null->supplier_cnt:23]\n" +
 			"         └─ GroupBy\n" +
 			"             ├─ select: COUNT(DISTINCT partsupp.ps_suppkey), part.p_brand:8!null, part.p_type:9!null, part.p_size:10!null\n" +
 			"             ├─ group: part.p_brand:8!null, part.p_type:9!null, part.p_size:10!null\n" +
@@ -2627,7 +2627,7 @@ order by
 	},
 	{
 		Query: `
---Q17
+-- Q17
 select
 	sum(l_extendedprice) / 7.0 as avg_yearly
 from
@@ -2646,7 +2646,7 @@ where
 			l_partkey = p_partkey
 	);`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [(sum(lineitem.l_extendedprice):0!null / 7.0 (decimal(2,1)))->avg_yearly:0]\n" +
+			" ├─ columns: [(sum(lineitem.l_extendedprice):0 / 7.0 (decimal(2,1)))->avg_yearly:45]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: SUM(lineitem.l_extendedprice:5!null)\n" +
 			"     ├─ group: \n" +
@@ -2657,7 +2657,7 @@ where
 			"         │       ├─ cacheable: false\n" +
 			"         │       ├─ alias-string: select 0.2 * avg(l_quantity) from lineitem where l_partkey = p_partkey\n" +
 			"         │       └─ Project\n" +
-			"         │           ├─ columns: [(0.2 (decimal(2,1)) * avg(lineitem.l_quantity):25)->0.2 * avg(l_quantity):0]\n" +
+			"         │           ├─ columns: [(0.2 (decimal(2,1)) * avg(lineitem.l_quantity):25)->0.2 * avg(l_quantity)]\n" +
 			"         │           └─ GroupBy\n" +
 			"         │               ├─ select: AVG(lineitem.l_quantity:26!null)\n" +
 			"         │               ├─ group: \n" +
@@ -2751,7 +2751,7 @@ where
 	},
 	{
 		Query: `
---Q18
+-- Q18
 select
 	c_name,
 	c_custkey,
@@ -2785,7 +2785,7 @@ order by
 	o_totalprice desc,
 	o_orderdate;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [customer.c_name:1!null, customer.c_custkey:2!null, orders.o_orderkey:3!null, orders.o_orderdate:4!null, orders.o_totalprice:5!null, sum(lineitem.l_quantity):0!null->sum(l_quantity):0]\n" +
+			" ├─ columns: [customer.c_name:1!null, customer.c_custkey:2!null, orders.o_orderkey:3!null, orders.o_orderdate:4!null, orders.o_totalprice:5!null, sum(lineitem.l_quantity):0->sum(l_quantity)]\n" +
 			" └─ Sort(orders.o_totalprice:5!null DESC nullsFirst, orders.o_orderdate:4!null ASC nullsFirst)\n" +
 			"     └─ GroupBy\n" +
 			"         ├─ select: SUM(lineitem.l_quantity:21!null), customer.c_name:1!null, customer.c_custkey:0!null, orders.o_orderkey:8!null, orders.o_orderdate:12!null, orders.o_totalprice:11!null\n" +
@@ -2818,7 +2818,7 @@ order by
 			"                 ├─ columns: [lineitem_1.l_orderkey:1!null]\n" +
 			"                 └─ Having\n" +
 			"                     ├─ GreaterThan\n" +
-			"                     │   ├─ sum(lineitem.l_quantity):0!null\n" +
+			"                     │   ├─ sum(lineitem.l_quantity):0\n" +
 			"                     │   └─ 300 (smallint)\n" +
 			"                     └─ GroupBy\n" +
 			"                         ├─ select: SUM(lineitem_1.l_quantity:4!null), lineitem_1.l_orderkey:0!null, lineitem_1.L_QUANTITY:4!null\n" +
@@ -2889,7 +2889,7 @@ order by
 	},
 	{
 		Query: `
---Q19
+-- Q19
 select
 	sum(l_extendedprice* (1 - l_discount)) as revenue
 from
@@ -2926,7 +2926,7 @@ where
 		and l_shipinstruct = 'DELIVER IN PERSON'
 	);`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0!null->revenue:0]\n" +
+			" ├─ columns: [sum((lineitem.l_extendedprice * (1 - lineitem.l_discount))):0->revenue:27]\n" +
 			" └─ GroupBy\n" +
 			"     ├─ select: SUM((lineitem.l_extendedprice:2!null * (1 (tinyint) - lineitem.l_discount:3!null)))\n" +
 			"     ├─ group: \n" +
@@ -3122,7 +3122,7 @@ where
 	},
 	{
 		Query: `
---Q20
+-- Q20
 select
 	s_name,
 	s_address
@@ -3175,7 +3175,7 @@ order by
 			"         │   │           │       ├─ cacheable: false\n" +
 			"         │   │           │       ├─ alias-string: select 0.5 * sum(l_quantity) from lineitem where l_partkey = ps_partkey and l_suppkey = ps_suppkey and l_shipdate >= '1994-01-01' and l_shipdate < '1994-01-01' + interval '1' year\n" +
 			"         │   │           │       └─ Project\n" +
-			"         │   │           │           ├─ columns: [(0.5 (decimal(2,1)) * sum(lineitem.l_quantity):5!null)->0.5 * sum(l_quantity):0]\n" +
+			"         │   │           │           ├─ columns: [(0.5 (decimal(2,1)) * sum(lineitem.l_quantity):5)->0.5 * sum(l_quantity)]\n" +
 			"         │   │           │           └─ GroupBy\n" +
 			"         │   │           │               ├─ select: SUM(lineitem.l_quantity:7!null)\n" +
 			"         │   │           │               ├─ group: \n" +
@@ -3271,7 +3271,7 @@ order by
 			"         │   │           │           ├─ select: SUM(lineitem.l_quantity)\n" +
 			"         │   │           │           ├─ group: \n" +
 			"         │   │           │           └─ Filter\n" +
-			"         │   │           │               ├─ ((((lineitem.l_partkey = partsupp.ps_partkey) AND (lineitem.l_suppkey = partsupp.ps_suppkey)) AND (lineitem.l_shipdate >= '1994-01-01')) AND (lineitem.l_shipdate < '1995-01-01 00:00:00'))\n" +
+			"         │   │           │               ├─ ((((lineitem.l_partkey = partsupp.ps_partkey) AND (lineitem.l_suppkey = partsupp.ps_suppkey)) AND (lineitem.l_shipdate >= '1994-01-01')) AND (lineitem.l_shipdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"         │   │           │               └─ Table\n" +
 			"         │   │           │                   ├─ name: lineitem\n" +
 			"         │   │           │                   └─ columns: [l_partkey l_suppkey l_quantity l_shipdate]\n" +
@@ -3317,7 +3317,7 @@ order by
 			"         │   │           │           ├─ select: SUM(lineitem.l_quantity)\n" +
 			"         │   │           │           ├─ group: \n" +
 			"         │   │           │           └─ Filter\n" +
-			"         │   │           │               ├─ ((((lineitem.l_partkey = partsupp.ps_partkey) AND (lineitem.l_suppkey = partsupp.ps_suppkey)) AND (lineitem.l_shipdate >= '1994-01-01')) AND (lineitem.l_shipdate < '1995-01-01 00:00:00'))\n" +
+			"         │   │           │               ├─ ((((lineitem.l_partkey = partsupp.ps_partkey) AND (lineitem.l_suppkey = partsupp.ps_suppkey)) AND (lineitem.l_shipdate >= '1994-01-01')) AND (lineitem.l_shipdate < TIMESTAMP'1995-01-01 00:00:00'))\n" +
 			"         │   │           │               └─ Table\n" +
 			"         │   │           │                   ├─ name: lineitem\n" +
 			"         │   │           │                   └─ columns: [l_partkey l_suppkey l_quantity l_shipdate]\n" +
@@ -3349,7 +3349,7 @@ order by
 	},
 	{
 		Query: `
---Q21
+-- Q21
 select
 	s_name,
 	count(*) as numwait
@@ -3390,10 +3390,10 @@ order by
 	numwait desc,
 	s_name;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [supplier.s_name:1!null, count(1):0!null->numwait:0]\n" +
+			" ├─ columns: [supplier.s_name:1!null, count(1):0!null->numwait:70]\n" +
 			" └─ Sort(numwait:2!null DESC nullsFirst, supplier.s_name:1!null ASC nullsFirst)\n" +
 			"     └─ Project\n" +
-			"         ├─ columns: [count(1):0!null, supplier.s_name:1!null, count(1):0!null->numwait:0]\n" +
+			"         ├─ columns: [count(1):0!null, supplier.s_name:1!null, count(1):0!null->numwait:70]\n" +
 			"         └─ GroupBy\n" +
 			"             ├─ select: COUNT(1 (bigint)), supplier.s_name:26!null\n" +
 			"             ├─ group: supplier.s_name:26!null\n" +
@@ -3578,7 +3578,7 @@ order by
 	},
 	{
 		Query: `
---Q22
+-- Q22
 select
 	cntrycode,
 	count(*) as numcust,
@@ -3617,7 +3617,7 @@ group by
 order by
 	cntrycode;`,
 		ExpectedPlan: "Project\n" +
-			" ├─ columns: [custsale.cntrycode:2!null, count(1):0!null->numcust:0, sum(custsale.c_acctbal):1!null->totacctbal:0]\n" +
+			" ├─ columns: [custsale.cntrycode:2!null, count(1):0!null->numcust:32, sum(custsale.c_acctbal):1->totacctbal:34]\n" +
 			" └─ Sort(custsale.cntrycode:2!null ASC nullsFirst)\n" +
 			"     └─ GroupBy\n" +
 			"         ├─ select: COUNT(1 (bigint)), SUM(custsale.c_acctbal:1!null), custsale.cntrycode:0!null\n" +
@@ -3630,7 +3630,7 @@ order by
 			"             ├─ colSet: (29,30)\n" +
 			"             ├─ tableId: 4\n" +
 			"             └─ Project\n" +
-			"                 ├─ columns: [SUBSTRING(customer.c_phone, 1, 2)->cntrycode:0, customer.c_acctbal:5!null]\n" +
+			"                 ├─ columns: [SUBSTRING(customer.c_phone, 1, 2)->cntrycode:28, customer.c_acctbal:5!null]\n" +
 			"                 └─ Filter\n" +
 			"                     ├─ GreaterThan\n" +
 			"                     │   ├─ customer.c_acctbal:5!null\n" +
@@ -3638,7 +3638,7 @@ order by
 			"                     │       ├─ cacheable: true\n" +
 			"                     │       ├─ alias-string: select avg(c_acctbal) from customer where c_acctbal > 0.00 and substr(c_phone, 1, 2) in ('13', '31', '23', '29', '30', '18', '17')\n" +
 			"                     │       └─ Project\n" +
-			"                     │           ├─ columns: [avg(customer.c_acctbal):8->avg(c_acctbal):0]\n" +
+			"                     │           ├─ columns: [avg(customer.c_acctbal):8->avg(c_acctbal)]\n" +
 			"                     │           └─ GroupBy\n" +
 			"                     │               ├─ select: AVG(customer.c_acctbal:9!null)\n" +
 			"                     │               ├─ group: \n" +

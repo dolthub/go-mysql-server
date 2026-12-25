@@ -174,13 +174,16 @@ func TestAddColumnToSchema(t *testing.T) {
 	}
 }
 
-// TestResolveGeneratedColumnsForIndexRewrite verifies persisted virtual expressions are bound before a table rewrite.
+// TestResolveGeneratedColumnsForIndexRewrite verifies persisted virtual expressions are bound before a table rewrite,
+// without failing on unresolved integrator-specific functions in unrelated column defaults.
 func TestResolveGeneratedColumnsForIndexRewrite(t *testing.T) {
 	ctx := sql.NewEmptyContext()
 	varchar20 := types.MustCreateStringWithDefaults(sqltypes.VarChar, 20)
 	generated := sql.NewUnresolvedColumnDefaultValue("lower(fruit)")
+	customDefault := sql.NewUnresolvedColumnDefaultValue("(active_branch())")
 	schema := sql.Schema{
 		{Name: "fruit", Type: varchar20, Source: "fruits"},
+		{Name: "branch", Type: varchar20, Source: "fruits", Default: customDefault},
 		{
 			Name:         "lower_fruit",
 			Type:         varchar20,
@@ -193,13 +196,56 @@ func TestResolveGeneratedColumnsForIndexRewrite(t *testing.T) {
 
 	resolved, err := resolveGeneratedColumns(ctx, sql.EngineOverrides{}, "mydb", "fruits", schema)
 	require.NoError(t, err)
-	require.False(t, schema[1].Generated.Resolved())
-	require.True(t, resolved[1].Generated.Resolved())
+	require.False(t, schema[2].Generated.Resolved())
+	require.True(t, resolved[2].Generated.Resolved())
+	require.Equal(t, "(lower(fruit))", resolved[2].Generated.String())
+	require.Equal(t, "(active_branch())", resolved[1].Default.String())
 
 	projections := virtualTableProjections(ctx, resolved, "fruits")
-	row, err := ProjectRow(ctx, projections, sql.Row{"Apple"})
+	row, err := ProjectRow(ctx, projections, sql.Row{"Apple", "main"})
 	require.NoError(t, err)
-	require.Equal(t, sql.Row{"Apple", "apple"}, row)
+	require.Equal(t, sql.Row{"Apple", "main", "apple"}, row)
+}
+
+// TestRestoreSurvivingColumnExpressions verifies that surviving columns keep their original
+// persisted Default/Generated/OnUpdate expressions after an ad-hoc resolution for row projections
+// for both add-column and drop-column rewrites.
+func TestRestoreSurvivingColumnExpressions(t *testing.T) {
+	varchar20 := types.MustCreateStringWithDefaults(sqltypes.VarChar, 20)
+	origDefault := sql.NewUnresolvedColumnDefaultValue("'filled'")
+	origGenerated := sql.NewUnresolvedColumnDefaultValue("((lower(name)))")
+	origSchema := sql.Schema{
+		{Name: "name", Type: varchar20, Source: "items", Default: origDefault},
+		{Name: "lower_name", Type: varchar20, Source: "items", Virtual: true, HiddenSystem: true, Generated: origGenerated},
+	}
+
+	resolvedDefault := mustDefault(expression.NewLiteral("filled", varchar20), varchar20, false, true, true)
+	resolvedGenerated := mustDefault(expression.NewGetFieldWithTable(0, 0, varchar20, "db", "items", "name", true), varchar20, false, true, true)
+	addedCol := &sql.Column{Name: "added", Type: varchar20, Source: "items", Default: resolvedDefault}
+	addedSchema := sql.Schema{
+		{Name: "name", Type: varchar20, Source: "items", Default: resolvedDefault},
+		addedCol,
+		{Name: "lower_name", Type: varchar20, Source: "items", Virtual: true, HiddenSystem: true, Generated: resolvedGenerated},
+	}
+
+	restoredAdd := restoreSurvivingColumnExpressions(addedSchema, origSchema, addedCol, -1)
+	require.Equal(t, "'filled'", restoredAdd[0].Default.String())
+	require.Same(t, addedCol, restoredAdd[1])
+	require.Equal(t, "((lower(name)))", restoredAdd[2].Generated.String())
+
+	droppedOrig := sql.Schema{
+		{Name: "name", Type: varchar20, Source: "items", Default: origDefault},
+		{Name: "to_drop", Type: varchar20, Source: "items"},
+		{Name: "lower_name", Type: varchar20, Source: "items", Virtual: true, HiddenSystem: true, Generated: origGenerated},
+	}
+	droppedNew := sql.Schema{
+		{Name: "name", Type: varchar20, Source: "items", Default: resolvedDefault},
+		{Name: "lower_name", Type: varchar20, Source: "items", Virtual: true, HiddenSystem: true, Generated: resolvedGenerated},
+	}
+
+	restoredDrop := restoreSurvivingColumnExpressions(droppedNew, droppedOrig, nil, 1)
+	require.Equal(t, "'filled'", restoredDrop[0].Default.String())
+	require.Equal(t, "((lower(name)))", restoredDrop[1].Generated.String())
 }
 
 func TestModifyColumnInSchema(t *testing.T) {

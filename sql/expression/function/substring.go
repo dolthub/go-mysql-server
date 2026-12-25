@@ -85,7 +85,7 @@ func (s *Substring) Eval(
 		return nil, err
 	}
 
-	str, _, err = types.LongText.Convert(ctx, str)
+	str, _, err = types.TypeAwareConversion(ctx, str, s.Str.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (s *Substring) Eval(
 		return "", nil
 	}
 
-	if startIdx+length > runeCount {
+	if length > runeCount-startIdx {
 		length = int64(runeCount) - startIdx
 	}
 
@@ -180,7 +180,7 @@ func (s *Substring) Resolved() bool {
 }
 
 // Type implements the Expression interface.
-func (s *Substring) Type(ctx *sql.Context) sql.Type { return s.Str.Type(ctx) }
+func (s *Substring) Type(ctx *sql.Context) sql.Type { return types.LongTextForType(s.Str.Type(ctx)) }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (s *Substring) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
@@ -231,7 +231,7 @@ func (s *SubstringIndex) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 	if ex == nil || err != nil {
 		return nil, err
 	}
-	ex, _, err = types.LongText.Convert(ctx, ex)
+	ex, _, err = types.TypeAwareConversion(ctx, ex, s.str.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (s *SubstringIndex) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 	if ex == nil || err != nil {
 		return nil, err
 	}
-	ex, _, err = types.LongText.Convert(ctx, ex)
+	ex, _, err = types.TypeAwareConversion(ctx, ex, s.delim.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -370,49 +370,27 @@ func (l Left) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	var text []rune
-	switch str := str.(type) {
-	case string:
-		text = []rune(str)
-	case sql.StringWrapper:
-		s, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(s)
-	case []byte:
-		text = []rune(string(str))
-	case sql.BytesWrapper:
-		b, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(string(b))
-	case nil:
+	if str == nil {
 		return nil, nil
-	default:
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(str).String())
+	}
+	s, _, err := types.ConvertToCollatedString(ctx, str, l.str.Type(ctx))
+	if err != nil {
+		return nil, err
+	}
+	text := []rune(s)
+
+	if l.len == nil {
+		return nil, nil
+	}
+	length, ok, err := evalInt64(ctx, l.len, row)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, nil
 	}
 
-	var length int64
 	runeCount := int64(len(text))
-	len, err := l.len.Eval(ctx, row)
-	if err != nil {
-		return nil, err
-	}
-
-	if len == nil {
-		return nil, nil
-	}
-
-	len, _, err = types.Int64.Convert(ctx, len)
-	if err != nil {
-		return nil, err
-	}
-
-	length = len.(int64)
-
 	if length > runeCount {
 		length = runeCount
 	}
@@ -488,49 +466,27 @@ func (r Right) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	var text []rune
-	switch str := str.(type) {
-	case string:
-		text = []rune(str)
-	case sql.StringWrapper:
-		s, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(s)
-	case []byte:
-		text = []rune(string(str))
-	case sql.BytesWrapper:
-		b, err := str.Unwrap(ctx)
-		if err != nil {
-			return nil, err
-		}
-		text = []rune(string(b))
-	case nil:
+	if str == nil {
 		return nil, nil
-	default:
-		return nil, sql.ErrInvalidType.New(reflect.TypeOf(str).String())
+	}
+	s, _, err := types.ConvertToCollatedString(ctx, str, r.str.Type(ctx))
+	if err != nil {
+		return nil, err
+	}
+	text := []rune(s)
+
+	if r.len == nil {
+		return nil, nil
+	}
+	length, ok, err := evalInt64(ctx, r.len, row)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, nil
 	}
 
-	var length int64
 	runeCount := int64(len(text))
-	len, err := r.len.Eval(ctx, row)
-	if err != nil {
-		return nil, err
-	}
-
-	if len == nil {
-		return nil, nil
-	}
-
-	len, _, err = types.Int64.Convert(ctx, len)
-	if err != nil {
-		return nil, err
-	}
-
-	length = len.(int64)
-
 	if length > runeCount {
 		length = runeCount
 	}

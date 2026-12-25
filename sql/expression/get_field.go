@@ -18,9 +18,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dolthub/vitess/go/sqltypes"
 	errors "gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 // GetField is an expression to get the field of a table.
@@ -108,6 +110,20 @@ func (p *GetField) WithTable(table string) *GetField {
 func (p *GetField) WithName(name string) *GetField {
 	p2 := *p
 	p2.name = name
+	return &p2
+}
+
+// WithType returns a copy of this expression with field type |typ|.
+func (p *GetField) WithType(typ sql.Type) *GetField {
+	p2 := *p
+	p2.fieldType = typ
+	return &p2
+}
+
+// WithNullable returns a copy of this expression with nullability |nullable|.
+func (p *GetField) WithNullable(nullable bool) *GetField {
+	p2 := *p
+	p2.nullable = nullable
 	return &p2
 }
 
@@ -219,8 +235,33 @@ func (p *GetField) IsQuotedIdentifier() bool {
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
 func (p *GetField) CollationCoercibility(ctx *sql.Context) (collation sql.CollationID, coercibility byte) {
+	if types.IsNullType(p.fieldType) {
+		return sql.Collation_binary, sql.CoercibilityIgnorable
+	}
+	if hasNumericCoercibility(p.fieldType) {
+		return sql.Collation_binary, sql.CoercibilityNumeric
+	}
 	collation, _ = p.fieldType.CollationCoercibility(ctx)
-	return collation, 2
+	return collation, sql.CoercibilityImplicit
+}
+
+// hasNumericCoercibility reports whether |t| is a numeric, decimal, or
+// date/time SQL type. Such types take CoercibilityNumeric rather than
+// CoercibilityImplicit when referenced as a column (covering YEAR, DATE,
+// DATETIME, TIMESTAMP, and TIME).
+func hasNumericCoercibility(t sql.Type) bool {
+	if t == nil {
+		return false
+	}
+	if sql.IsNumberType(t) || sql.IsDecimalType(t) {
+		return true
+	}
+	switch t.Type() {
+	case sqltypes.Year, sqltypes.Date, sqltypes.Datetime, sqltypes.Timestamp, sqltypes.Time:
+		return true
+	default:
+		return false
+	}
 }
 
 // IsSameField checks if another *GetField refers to the same field

@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/enginetest/setup"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -40,8 +41,9 @@ type JoinPlanTest struct {
 	// order is a list of acceptable join plan orders.
 	// used for statistics test plans that are unlikely but otherwise
 	// cause flakes in CI for lack of seed control.
-	order [][]string
-	skip  bool
+	order       [][]string
+	expectedErr *errors.Kind
+	skip        bool
 }
 
 type joinPlanScript struct {
@@ -118,7 +120,11 @@ var JoinPlanningTests = []joinPlanScript{
 		},
 		tests: []JoinPlanTest{
 			{
-				q:     "select count(t.*) from information_schema.columns c join information_schema.tables t on `t`.`TABLE_NAME` = `c`.`TABLE_NAME`",
+				q:           "select count(t.*) from information_schema.columns c join information_schema.tables t on `t`.`TABLE_NAME` = `c`.`TABLE_NAME`",
+				expectedErr: sql.ErrSyntaxError,
+			},
+			{
+				q:     "select count(*) from information_schema.columns c join information_schema.tables t on `t`.`TABLE_NAME` = `c`.`TABLE_NAME`",
 				types: []plan.JoinType{plan.JoinTypeHash},
 				exp:   []sql.Row{{734}},
 			},
@@ -577,7 +583,7 @@ order by 1;`,
 		tests: []JoinPlanTest{
 			{
 				q:     "select * from xy where y-1 = (select u from uv where u = 4);",
-				types: []plan.JoinType{plan.JoinTypeSemi},
+				types: []plan.JoinType{plan.JoinTypeInner},
 				exp:   []sql.Row{},
 			},
 			{
@@ -627,22 +633,22 @@ HAVING count(v) >= 1)`,
 			},
 			{
 				q:     "select * from xy where y-1 = (select u from uv where v = 2 order by 1 limit 1);",
-				types: []plan.JoinType{plan.JoinTypeHash},
+				types: []plan.JoinType{plan.JoinTypeInner},
 				exp:   []sql.Row{{3, 3}},
 			},
 			{
 				q:     "select * from xy where x != (select u from uv where v = 2 order by 1 limit 1) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeLeftOuterMerge},
+				types: []plan.JoinType{plan.JoinTypeLeftOuterExcludeNulls},
 				exp:   []sql.Row{{0, 2}, {1, 0}, {3, 3}},
 			},
 			{
 				q:     "select * from xy where x != (select distinct u from uv where v = 2 order by 1 limit 1) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeLeftOuterMerge},
+				types: []plan.JoinType{plan.JoinTypeLeftOuterExcludeNulls},
 				exp:   []sql.Row{{0, 2}, {1, 0}, {3, 3}},
 			},
 			{
 				q:     "select * from xy where (x,y+1) = (select u,v from uv where v = 2 order by 1 limit 1) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeHash},
+				types: []plan.JoinType{plan.JoinTypeInner},
 				exp:   []sql.Row{{2, 1}},
 			},
 			{
@@ -741,27 +747,27 @@ FROM xy
 		tests: []JoinPlanTest{
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, xy) */ * from xy where y >= (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{0, 2}, {3, 3}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, xy) */ * from xy where x <= (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{0, 2}, {1, 0}, {2, 1}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, xy) */ * from xy where x < (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{0, 2}, {1, 0}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv,xy) */ * from xy where x > (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{3, 3}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, uv_1) */ * from uv where v <=> (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{2, 2}, {3, 2}},
 			},
 		},
@@ -886,17 +892,17 @@ where u in (select * from rec);`,
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(xy,uv) */ * from xy where x < (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{0, 2}, {1, 0}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(xy,uv) */ * from xy where x > (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{3, 3}},
 			},
 			{
 				q:     "select /*+ LOOKUP_JOIN(uv, uv_1) */ * from uv where v <=> (select u from uv where u = 2) order by 1;",
-				types: []plan.JoinType{plan.JoinTypeSemiLookup},
+				types: []plan.JoinType{plan.JoinTypeSemi},
 				exp:   []sql.Row{{2, 2}, {3, 2}},
 			},
 		},
@@ -1870,6 +1876,8 @@ func TestJoinPlanning(t *testing.T, harness Harness) {
 	runJoinPlanningTests(t, harness, JoinPlanningTests)
 }
 
+// runJoinPlanningTests runs each join planning script in |tests| against
+// |harness| and verifies its expected plan, results, or error.
 func runJoinPlanningTests(t *testing.T, harness Harness, tests []joinPlanScript) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1882,6 +1890,10 @@ func runJoinPlanningTests(t *testing.T, harness Harness, tests []joinPlanScript)
 			e := MustNewEngine(t, harness)
 			defer e.Close()
 			for _, tt := range tt.tests {
+				if tt.expectedErr != nil {
+					AssertErr(t, e, harness, tt.q, nil, tt.expectedErr)
+					continue
+				}
 				if tt.types != nil {
 					evalJoinTypeTest(t, harness, e, tt.q, tt.types, tt.skip)
 				}
@@ -1892,7 +1904,7 @@ func runJoinPlanningTests(t *testing.T, harness Harness, tests []joinPlanScript)
 					evalMergeCmpTest(t, harness, e, tt)
 				}
 				if tt.exp != nil {
-					evalJoinCorrectness(t, harness, e, tt.q, tt.q, tt.exp, tt.skip)
+					evalJoinCorrectness(t, harness, e, tt.q, tt.q, tt.exp, nil, tt.skip)
 				}
 				if tt.order != nil {
 					evalJoinOrder(t, harness, e, tt.q, tt.order)
@@ -1992,7 +2004,7 @@ func evalIndexTest(t *testing.T, harness Harness, e QueryEngine, q string, index
 	})
 }
 
-func evalJoinCorrectness(t *testing.T, harness Harness, e QueryEngine, name, q string, exp []sql.Row, skip bool) {
+func evalJoinCorrectness(t *testing.T, harness Harness, e QueryEngine, name, q string, exp []sql.Row, expCols sql.Schema, skip bool) {
 	t.Run(name, func(t *testing.T) {
 		if skip {
 			t.Skip()
@@ -2008,7 +2020,7 @@ func evalJoinCorrectness(t *testing.T, harness Harness, e QueryEngine, name, q s
 		require.NoError(t, err, "Unexpected error for query %s: %s", q, err)
 
 		if exp != nil {
-			CheckResults(ctx, t, harness, exp, nil, sch, rows, q, e)
+			CheckResults(ctx, t, harness, exp, expCols, sch, rows, q, e)
 		}
 
 		require.Equal(t, 0, ctx.Memory.NumCaches())

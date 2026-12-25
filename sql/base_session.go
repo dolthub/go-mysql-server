@@ -18,12 +18,18 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/dolthub/vitess/go/mysql"
 	"github.com/dolthub/vitess/go/vt/sqlparser"
 	"github.com/sirupsen/logrus"
 )
+
+type preparedQuery struct {
+	stmt  sqlparser.Statement
+	query string
+}
 
 // BaseSession is the basic session implementation. Integrators should typically embed this type into their custom
 // session implementations to get base functionality.
@@ -39,7 +45,7 @@ type BaseSession struct {
 	statusVars       map[string]StatusVarValue
 	engineVariables  *EngineVariables
 	localSysVars     map[string]SystemVarValue
-	preparedQueries  map[string]sqlparser.Statement
+	preparedQueries  map[string]preparedQuery
 	cachedQueries    map[string]sqlparser.Statement // TODO: limit size
 	lastQueryInfo    *LastQueryInfo
 	idxReg           *IndexRegistry
@@ -49,6 +55,11 @@ type BaseSession struct {
 	currentDB        string
 	addr             string
 	client           Client
+	// locksMu guards locks, which lock functions can update from any goroutine evaluating a statement.
+	locksMu sync.Mutex
+	// warningMu guards warnings, warningCount and warningLock, which the row iterator and deferred projections
+	// can update concurrently while a result is spooled.
+	warningMu        sync.Mutex
 	warnings         []*Warning
 	privSetCounter   uint64
 	id               uint32
@@ -510,6 +521,8 @@ func (s *BaseSession) SetConnectionId(id uint32) {
 
 // Warn stores the warning in the session.
 func (s *BaseSession) Warn(warn *Warning) {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warnings = append(s.warnings, warn)
 	s.warningCount = uint16(len(s.warnings))
 }
@@ -517,6 +530,8 @@ func (s *BaseSession) Warn(warn *Warning) {
 // Warnings returns a copy of session warnings (from the most recent - the last one)
 // The function implements sql.Session interface
 func (s *BaseSession) Warnings() []*Warning {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	n := len(s.warnings)
 	warns := make([]*Warning, n)
 	for i := 0; i < n; i++ {
@@ -527,57 +542,76 @@ func (s *BaseSession) Warnings() []*Warning {
 
 // LockWarnings locks the session warnings so that they can't be cleared
 func (s *BaseSession) LockWarnings() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warningLock = true
 }
 
 // UnlockWarnings locks the session warnings so that they can be cleared
 func (s *BaseSession) UnlockWarnings() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warningLock = false
 }
 
 // ClearWarningCount cleans up session warnings
 func (s *BaseSession) ClearWarningCount() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	s.warningCount = 0
 }
 
 // ClearWarnings cleans up session warnings
 func (s *BaseSession) ClearWarnings() {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	if s.warningLock {
 		return
 	}
 	if s.warnings != nil {
 		s.warnings = s.warnings[:0]
 	}
-	s.ClearWarningCount()
+	s.warningCount = 0
 }
 
 // WarningCount returns a number of session warnings
 func (s *BaseSession) WarningCount() uint16 {
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
 	return s.warningCount
 }
 
 // AddLock adds a lock to the set of locks owned by this user which will need to be released if this session terminates
 func (s *BaseSession) AddLock(lockName string) error {
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
 	s.locks[lockName] = true
 	return nil
 }
 
 // DelLock removes a lock from the set of locks owned by this user
 func (s *BaseSession) DelLock(lockName string) error {
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
 	delete(s.locks, lockName)
 	return nil
 }
 
 // IterLocks iterates through all locks owned by this user
 func (s *BaseSession) IterLocks(cb func(name string) error) error {
+	// Call |cb| without holding locksMu, so that it can add or delete locks.
+	s.locksMu.Lock()
+	names := make([]string, 0, len(s.locks))
 	for name := range s.locks {
-		err := cb(name)
+		names = append(names, name)
+	}
+	s.locksMu.Unlock()
 
-		if err != nil {
+	for _, name := range names {
+		if err := cb(name); err != nil {
 			return err
 		}
 	}
-
 	return nil
 }
 
@@ -628,17 +662,17 @@ func (s *BaseSession) SetPrivilegeSet(newPs PrivilegeSet, counter uint64) {
 	s.privilegeSet = newPs
 }
 
-func (s *BaseSession) PrepareQuery(query string, stmt sqlparser.Statement) {
-	s.preparedQueries[query] = stmt
+func (s *BaseSession) PrepareQuery(name, query string, stmt sqlparser.Statement) {
+	s.preparedQueries[name] = preparedQuery{stmt: stmt, query: query}
 }
 
-func (s *BaseSession) UnprepareQuery(query string) {
-	delete(s.preparedQueries, query)
+func (s *BaseSession) UnprepareQuery(name string) {
+	delete(s.preparedQueries, name)
 }
 
-func (s *BaseSession) GetPreparedQuery(query string) (sqlparser.Statement, bool) {
-	stmt, ok := s.preparedQueries[query]
-	return stmt, ok
+func (s *BaseSession) GetPreparedQuery(name string) (sqlparser.Statement, string, bool) {
+	pq, ok := s.preparedQueries[name]
+	return pq.stmt, pq.query, ok
 }
 
 func (s *BaseSession) CacheQuery(query string, stmt sqlparser.Statement) {
@@ -714,7 +748,7 @@ func newBaseSession(server string, client Client, id uint32, vars *EngineVariabl
 		userVars:         NewUserVars(),
 		inCall:           false,
 		storedProcParams: make(map[string]*StoredProcParam),
-		preparedQueries:  make(map[string]sqlparser.Statement),
+		preparedQueries:  make(map[string]preparedQuery),
 		cachedQueries:    make(map[string]sqlparser.Statement),
 		idxReg:           NewIndexRegistry(),
 		viewReg:          NewViewRegistry(),

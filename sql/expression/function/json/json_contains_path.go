@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dolthub/go-mysql-server/sql/expression"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -47,21 +49,21 @@ type JSONContainsPath struct {
 func (j JSONContainsPath) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	target, err := getSearchableJSONVal(ctx, row, j.doc)
 	if err != nil || target == nil {
-		return nil, getJsonFunctionError("json_contains_path", 1, err)
+		return nil, expression.JsonFunctionError("json_contains_path", 1, err)
 	}
 
 	oneOrAll, err := j.all.Eval(ctx, row)
 	if err != nil || oneOrAll == nil {
 		return nil, err
 	}
-	oneOrAll, _, err = types.LongText.Convert(ctx, oneOrAll)
+	oneOrAllStr, _, err := types.ConvertToString(ctx, oneOrAll, types.LongText, nil)
 	if err != nil {
 		return nil, err
 	}
-	if !strings.EqualFold(oneOrAll.(string), "one") && !strings.EqualFold(oneOrAll.(string), "all") {
+	if !strings.EqualFold(oneOrAllStr, "one") && !strings.EqualFold(oneOrAllStr, "all") {
 		return nil, fmt.Errorf("The oneOrAll argument to json_contains_path may take these values: 'one' or 'all'")
 	}
-	findAllPaths := strings.EqualFold(oneOrAll.(string), "all")
+	findAllPaths := strings.EqualFold(oneOrAllStr, "all")
 
 	// MySQL Behavior differs from their docs. The docs say that if any path is NULL, the result is NULL. However,
 	// they only return NULL when they search far enough to find one, so we match that behavior.
@@ -71,12 +73,12 @@ func (j JSONContainsPath) Eval(ctx *sql.Context, row sql.Row) (interface{}, erro
 			return nil, err
 		}
 
-		path, _, err = types.LongText.Convert(ctx, path)
+		pathStr, _, err := types.ConvertToString(ctx, path, types.LongText, nil)
 		if err != nil {
 			return nil, err
 		}
 
-		result, err := types.LookupJSONValue(ctx, target, path.(string))
+		result, err := types.LookupJSONValue(ctx, target, pathStr)
 		if err != nil {
 			return nil, err
 		}

@@ -837,3 +837,58 @@ func TestResolveDropColumnIfExists(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveAlterDefaultDropOnGeneratedColumn(t *testing.T) {
+	db := memory.NewDatabase("db")
+	ctx := newContext(memory.NewDBProvider(db))
+	sch := sql.Schema{
+		{Name: "id", Source: "t", Type: types.Int64},
+		{
+			Name:      "v",
+			Source:    "t",
+			Type:      types.Int64,
+			Virtual:   true,
+			Generated: sql.NewUnresolvedColumnDefaultValue("(id + 1)"),
+		},
+		{
+			Name:      "s",
+			Source:    "t",
+			Type:      types.Int64,
+			Generated: sql.NewUnresolvedColumnDefaultValue("(id + 1)"),
+		},
+	}
+	table := plan.NewResolvedTable(memory.NewTable(ctx, db, "t", sql.NewPrimaryKeySchema(sch), nil), db, nil)
+
+	for _, tc := range []struct {
+		name      string
+		wantError bool
+		wantNoop  bool
+	}{
+		{name: "missing", wantError: true},
+		{name: "id"},
+		{name: "v", wantNoop: true},
+		{name: "S", wantNoop: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			drop := plan.NewAlterDefaultDrop(db, table, tc.name)
+			node, err := drop.WithTargetSchema(sch)
+			require.NoError(t, err)
+
+			flags := &sql.QueryFlags{}
+			flags.Set(sql.QFlagAlterTable)
+			result, _, err := resolveAlterColumn(ctx, nil, node, nil, DefaultRuleSelector, flags)
+			if tc.wantError {
+				require.Error(t, err)
+				return
+			}
+
+			require.NoError(t, err)
+			if tc.wantNoop {
+				require.IsType(t, plan.NoopDDL{}, result)
+				require.Empty(t, result.Children())
+			} else {
+				require.IsType(t, &plan.AlterDefaultDrop{}, result)
+			}
+		})
+	}
+}

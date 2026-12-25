@@ -151,7 +151,7 @@ func replanJoin(ctx *sql.Context, n *plan.JoinNode, a *Analyzer, scope *plan.Sco
 			switch r := r.(type) {
 			case memo.MemoErr:
 				err = r.Err
-				if errors.Is(err, memo.ErrUnsupportedReorderNode) {
+				if errors.Is(err, memo.ErrUnsupportedReorderNode) || errors.Is(err, memo.ErrTooManyGroups) {
 					err = nil
 					ret = n
 				}
@@ -487,6 +487,13 @@ func keyForExpr(
 		var right sql.Expression
 		var nullable bool
 		switch e := f.(type) {
+		case sql.IndexComparisonExpression:
+			var op sql.IndexScanOp
+			var ok bool
+			op, left, right, ok = e.IndexScanOperation()
+			if !ok || op != sql.IndexScanOpEq {
+				continue
+			}
 		case expression.Equality:
 			if !e.RepresentsEquality() {
 				continue
@@ -562,26 +569,14 @@ func convertSemiToInnerJoin(ctx *sql.Context, m *memo.Memo) error {
 			return nil
 		}
 
-		rightOutTables := semi.Right.RelProps.OutputTables()
-		var projectExpressions []sql.Expression
-		var err error
-		for _, f := range semi.Filter {
-			if transform.InspectExpr(ctx, f, func(ctx *sql.Context, e sql.Expression) bool {
-				switch e := e.(type) {
-				case *expression.GetField:
-					if rightOutTables.Contains(int(e.TableId())) {
-						projectExpressions = append(projectExpressions, e)
-					}
-				case *expression.Literal, *expression.And, *expression.Or, *expression.Equals, *expression.Arithmetic, *expression.BindVar, expression.Tuple:
-				default:
-					if eq, ok := e.(expression.Equality); !ok || !eq.RepresentsEquality() {
-						return true
-					}
-				}
-				return false
-			}) {
-				return err
-			}
+		projections, ok := leftColumnProjections(ctx, semi.Left)
+		if !ok {
+			return nil
+		}
+
+		projectExpressions, ok := semiJoinRightColumns(semi.Filter, semi.Right.RelProps.OutputTables(), true)
+		if !ok {
+			return nil
 		}
 		if len(projectExpressions) == 0 {
 			p := expression.NewLiteral(1, types.Int64)
@@ -589,7 +584,7 @@ func convertSemiToInnerJoin(ctx *sql.Context, m *memo.Memo) error {
 		}
 
 		var rightGrp *memo.ExprGroup
-		if _, ok := semi.Right.First.(*memo.Distinct); ok {
+		if hasNoDuplicates(ctx, semi.Right) {
 			rightGrp = m.MemoizeProject(ctx, nil, semi.Right, projectExpressions)
 		} else {
 			rightGrp = m.MemoizeDistinctProject(ctx, nil, semi.Right, projectExpressions)
@@ -601,32 +596,70 @@ func convertSemiToInnerJoin(ctx *sql.Context, m *memo.Memo) error {
 		m.MemoizeInnerJoin(ctx, joinGrp, rightGrp, semi.Left, plan.JoinTypeInner, semi.Filter)
 
 		// project belongs to the original group
-		leftCols := semi.Left.RelProps.OutputCols(ctx)
-		var projections []sql.Expression
-		for colId, hasNext := leftCols.Next(1); hasNext; colId, hasNext = leftCols.Next(colId + 1) {
-			var srcNode plan.TableIdNode
-			for _, n := range semi.Left.RelProps.TableIdNodes() {
-				if n.Columns().Contains(colId) {
-					srcNode = n
-					break
-				}
-			}
-			if srcNode == nil {
-				break
-			}
-
-			projections = append(projections, getFieldForSourceColumn(ctx, srcNode, colId))
-		}
-
-		if len(projections) == 0 {
-			p := expression.NewLiteral(1, types.Int64)
-			projections = []sql.Expression{p}
-		}
-
 		m.MemoizeProject(ctx, e.Group(), joinGrp, projections)
 
 		return nil
 	})
+}
+
+// semiJoinRightColumns returns the columns of |rightTables| used by the semi join |filters|, which the right side of an
+// equivalent inner join must be distinct on. Returns false if the filters contain an expression other than equalities,
+// boolean logic, arithmetic, and literals, or tuples when |tuplesOk| is set. A comparison that implements
+// sql.IndexComparisonExpression is checked through the operands it compares on an index.
+func semiJoinRightColumns(filters []sql.Expression, rightTables sets.FastIntSet, tuplesOk bool) ([]sql.Expression, bool) {
+	var columns []sql.Expression
+	var supported func(e sql.Expression) bool
+	supported = func(e sql.Expression) bool {
+		switch e := e.(type) {
+		case *expression.GetField:
+			if rightTables.Contains(int(e.TableId())) {
+				columns = append(columns, e)
+			}
+			return true
+		case *expression.Literal, *expression.BindVar:
+			return true
+		case *expression.And, *expression.Or, *expression.Equals, *expression.Arithmetic:
+		case expression.Tuple:
+			if !tuplesOk {
+				return false
+			}
+		default:
+			if ic, ok := e.(sql.IndexComparisonExpression); ok {
+				if op, left, right, ok := ic.IndexScanOperation(); ok && op == sql.IndexScanOpEq {
+					return supported(left) && supported(right)
+				}
+			}
+
+			if eq, ok := e.(expression.Equality); !ok || !eq.RepresentsEquality() {
+				return false
+			}
+		}
+
+		for _, child := range e.Children() {
+			if !supported(child) {
+				return false
+			}
+		}
+		return true
+	}
+
+	for _, f := range filters {
+		if !supported(f) {
+			return nil, false
+		}
+	}
+
+	return columns, true
+}
+
+// hasNoDuplicates returns whether |grp| is known to return distinct rows, because it is a Distinct or returns at most one
+// row.
+func hasNoDuplicates(ctx *sql.Context, grp *memo.ExprGroup) bool {
+	if _, ok := grp.First.(*memo.Distinct); ok {
+		return true
+	}
+
+	return grp.RelProps.FuncDeps(ctx).HasMax1Row()
 }
 
 // getFieldForSourceColumn returns a GetField for the column |colId| of |srcNode|.
@@ -651,6 +684,11 @@ func convertAntiToLeftJoin(ctx *sql.Context, m *memo.Memo) error {
 
 	return memo.DfsRel(ctx, m.Root(), func(ctx *sql.Context, e memo.RelExpr) error {
 		anti, ok := e.(*memo.AntiJoin)
+		if !ok {
+			return nil
+		}
+
+		projections, ok := leftColumnProjections(ctx, anti.Left)
 		if !ok {
 			return nil
 		}
@@ -709,34 +747,31 @@ func convertAntiToLeftJoin(ctx *sql.Context, m *memo.Memo) error {
 		filterGrp := m.MemoizeFilter(ctx, nil, joinGrp, nullFilters)
 
 		// project belongs to the original group
-		leftCols := anti.Left.RelProps.OutputCols(ctx)
-		var projections []sql.Expression
-		for colId, hasNext := leftCols.Next(1); hasNext; colId, hasNext = leftCols.Next(colId + 1) {
-			// we have ids and need to get the table back?
-			// search in tables
-			var srcNode plan.TableIdNode
-			for _, n := range anti.Left.RelProps.TableIdNodes() {
-				if n.Columns().Contains(colId) {
-					srcNode = n
-					break
-				}
-			}
-			if srcNode == nil {
-				break
-			}
-
-			projections = append(projections, getFieldForSourceColumn(ctx, srcNode, colId))
-		}
-
-		if len(projections) == 0 {
-			p := expression.NewLiteral(1, types.Int64)
-			projections = []sql.Expression{p}
-		}
-
 		m.MemoizeProject(ctx, e.Group(), filterGrp, projections)
 
 		return nil
 	})
+}
+
+// leftColumnProjections returns a projection for every column output by |left|. It returns false if any of those columns
+// is not sourced from a table, such as a projected expression, since there is no table column to project in that case.
+func leftColumnProjections(ctx *sql.Context, left *memo.ExprGroup) ([]sql.Expression, bool) {
+	leftCols := left.RelProps.OutputCols(ctx)
+	tableNodes := left.RelProps.TableIdNodes()
+	var projections []sql.Expression
+	for colId, hasNext := leftCols.Next(1); hasNext; colId, hasNext = leftCols.Next(colId + 1) {
+		srcIdx := slices.IndexFunc(tableNodes, func(n plan.TableIdNode) bool {
+			return n.Columns().Contains(colId)
+		})
+		if srcIdx < 0 {
+			return nil, false
+		}
+		projections = append(projections, getFieldForSourceColumn(ctx, tableNodes[srcIdx], colId))
+	}
+	if len(projections) == 0 {
+		projections = []sql.Expression{expression.NewLiteral(1, types.Int64)}
+	}
+	return projections, true
 }
 
 // addRightSemiJoins allows for a reversed semiJoin operator when
@@ -772,27 +807,9 @@ func addRightSemiJoins(ctx *sql.Context, m *memo.Memo, cat sql.Catalog) error {
 			leftRt = n
 		}
 
-		rightOutTables := semi.Right.RelProps.OutputTables()
-
-		var projectExpressions []sql.Expression
-		var err error
-		for _, f := range semi.Filter {
-			if transform.InspectExpr(ctx, f, func(ctx *sql.Context, e sql.Expression) bool {
-				switch e := e.(type) {
-				case *expression.GetField:
-					if rightOutTables.Contains(int(e.TableId())) {
-						projectExpressions = append(projectExpressions, e)
-					}
-				case *expression.Literal, *expression.And, *expression.Or, *expression.Equals, *expression.Arithmetic, *expression.BindVar:
-				default:
-					if eq, ok := e.(expression.Equality); !ok || !eq.RepresentsEquality() {
-						return true
-					}
-				}
-				return false
-			}) {
-				return err
-			}
+		projectExpressions, ok := semiJoinRightColumns(semi.Filter, semi.Right.RelProps.OutputTables(), false)
+		if !ok {
+			return nil
 		}
 
 		// See addLookupJoins: a partial index is only a valid lookup when every matching row satisfies its predicate.
@@ -813,7 +830,7 @@ func addRightSemiJoins(ctx *sql.Context, m *memo.Memo, cat sql.Catalog) error {
 			}
 
 			rGroup := m.MemoizeProject(ctx, nil, semi.Right, projectExpressions)
-			if _, ok := semi.Right.First.(*memo.Distinct); !ok {
+			if !hasNoDuplicates(ctx, semi.Right) {
 				rGroup.RelProps.Distinct = memo.HashDistinctOp
 			}
 

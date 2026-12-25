@@ -98,7 +98,7 @@ CREATE TABLE `customer1` (
   KEY `idx_customer1` (`c_w_id`,`c_d_id`,`c_last`,`c_first`),
   CONSTRAINT `fkey_customer_1_1` FOREIGN KEY (`c_w_id`,`c_d_id`) REFERENCES `district1` (`d_w_id`,`d_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
----
+----
 
 exec
 CREATE TABLE `orders1` (

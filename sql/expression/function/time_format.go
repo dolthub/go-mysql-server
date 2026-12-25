@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/dolthub/vitess/go/mysql"
 	"github.com/lestrrat-go/strftime"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -33,6 +34,7 @@ var timeFormatSpecifierToFunc = map[byte]func(time.Time) string{
 	'k': nil,
 	'h': twelveHourPadded,
 	'I': twelveHourPadded,
+	'l': twelveHourNoPadding,
 	'i': minutesStr,
 	'p': nil,
 	'r': ampmClockStr,
@@ -86,6 +88,12 @@ func formatTimeDuration(format string, t time.Time, hours int) (string, error) {
 		return "", err
 	}
 	if err := spec.Set('k', wrap(func(time.Time) string { return strconv.Itoa(hours) })); err != nil {
+		return "", err
+	}
+	// %T uses the full hour count too, so 838:59:59 isn't wrapped to 22:59:59
+	if err := spec.Set('T', wrap(func(t time.Time) string {
+		return fmt.Sprintf("%02d:%02d:%02d", hours, t.Minute(), t.Second())
+	})); err != nil {
 		return "", err
 	}
 
@@ -150,9 +158,16 @@ func (f *TimeFormat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	d, err := types.Time.ConvertToTimeDuration(left)
-	if err != nil {
-		return nil, err
+	res, _, err := types.TimeMaxPrecision.Convert(ctx, left)
+	ts, ok := res.(types.Timespan)
+	if !ok {
+		if ctx != nil {
+			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New("time", left).Error())
+		}
+		return nil, nil
+	}
+	if err != nil && ctx != nil {
+		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
 	}
 
 	right, err := f.RightChild.Eval(ctx, row)
@@ -169,11 +184,25 @@ func (f *TimeFormat) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, sql.ErrInvalidArgumentDetails.New("time_format", "format must be a string")
 	}
 
-	return formatTimeDuration(
+	if formatStr == "" {
+		return nil, nil
+	}
+
+	// MySQL formats the absolute value and prefixes a negative time with '-'
+	sign := ""
+	if ts < 0 {
+		sign = "-"
+	}
+
+	formatted, err := formatTimeDuration(
 		formatStr,
-		time.Date(1980, time.January, 1, int(d.Hours())%24, int(d.Minutes())%60, int(d.Seconds())%60, int(d.Nanoseconds())%1e9, time.UTC),
-		int(d.Hours()),
+		time.Date(1980, time.January, 1, ts.Hours()%24, ts.Minutes(), ts.Seconds(), ts.Microseconds()*int(time.Microsecond), time.UTC),
+		ts.Hours(),
 	)
+	if err != nil {
+		return nil, err
+	}
+	return sign + formatted, nil
 }
 
 // Type implements the Expression interface.
@@ -186,9 +215,9 @@ func (*TimeFormat) CollationCoercibility(ctx *sql.Context) (collation sql.Collat
 	return ctx.GetCollation(), 4
 }
 
-// IsNullable implements the Expression interface.
+// IsNullable implements the Expression interface. An empty format gives NULL even when both arguments are non-null.
 func (f *TimeFormat) IsNullable(ctx *sql.Context) bool {
-	return f.LeftChild.IsNullable(ctx) || f.RightChild.IsNullable(ctx)
+	return true
 }
 
 func (f *TimeFormat) String() string {

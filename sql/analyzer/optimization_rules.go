@@ -164,6 +164,10 @@ func simplifyExpression(ctx *sql.Context, a *Analyzer, scope *plan.Scope, sel Ru
 			}
 			return e.WithQuery(newQ), transform.NewTree, nil
 		case *expression.Between:
+			// Keep BETWEEN intact so a volatile Val is not evaluated twice.
+			if hasVolatileExpr(ctx, e.Val) {
+				return e, transform.SameTree, nil
+			}
 			// TODO: Simplify for Literal arguments
 			//  If any argument is null (Literal.IsNullable returns true), simplify to null
 			//  If all arguments are Literals, Between can be evaluated to true/false
@@ -281,6 +285,10 @@ func simplifyExpression(ctx *sql.Context, a *Analyzer, scope *plan.Scope, sel Ru
 			case expression.LikeLiteral:
 				return expression.NewEquals(e.LeftChild, expression.NewLiteral(prefix, e.RightChild.Type(ctx))), transform.NewTree, nil
 			case expression.LikePrefix:
+				// Skip prefix range rewrites that duplicate a volatile LeftChild.
+				if hasVolatileExpr(ctx, e.LeftChild) {
+					return e, transform.SameTree, nil
+				}
 			default:
 				return e, transform.SameTree, nil
 			}
@@ -468,7 +476,7 @@ func pushNotFiltersHelper(ctx *sql.Context, e sql.Expression) (sql.Expression, e
 
 	//NOT(BETWEEN(left,right))=>OR(LT(left), GT(right))
 	if not, _ := e.(*expression.Not); not != nil {
-		if f, _ := not.Child.(*expression.Between); f != nil {
+		if f, _ := not.Child.(*expression.Between); f != nil && !hasVolatileExpr(ctx, f.Val) {
 			return pushNotFiltersHelper(ctx, expression.NewOr(
 				expression.NewLessThan(f.Val, f.Lower),
 				expression.NewGreaterThan(f.Val, f.Upper),

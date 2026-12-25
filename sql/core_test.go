@@ -16,6 +16,7 @@ package sql_test
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -66,6 +67,34 @@ func TestEvaluateCondition(t *testing.T) {
 			b, err := sql.EvaluateCondition(sql.NewEmptyContext(), expression.NewLiteral(v.value, v.t), sql.NewRow())
 			require.NoError(err)
 			require.Equal(v.evaluated, b)
+		})
+	}
+}
+
+func TestIntegerAsInt64(t *testing.T) {
+	tests := []struct {
+		in       any
+		expected int64
+		ok       bool
+	}{
+		{int8(-8), -8, true},
+		{int32(32), 32, true},
+		{int64(math.MinInt64), math.MinInt64, true},
+		{uint32(math.MaxUint32), math.MaxUint32, true},
+		{uint64(math.MaxInt64), math.MaxInt64, true},
+		{uint64(math.MaxInt64 + 1), 0, false},
+		{uint(math.MaxUint64), 0, false},
+		{float64(1), 0, false},
+		{"1", 0, false},
+		{nil, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%T(%v)", tt.in, tt.in), func(t *testing.T) {
+			actual, ok := sql.IntegerAsInt64(tt.in)
+			require.Equal(t, tt.ok, ok)
+			if ok {
+				require.Equal(t, tt.expected, actual)
+			}
 		})
 	}
 }

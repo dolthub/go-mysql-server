@@ -209,7 +209,7 @@ func (r *RegexpInstr) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if text == nil {
 		return nil, nil
 	}
-	text, _, err = types.LongText.Convert(ctx, text)
+	text, _, err = types.TypeAwareConversion(ctx, text, r.Text.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
@@ -252,11 +252,11 @@ func (r *RegexpInstr) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	err = r.re.SetMatchString(ctx, text.(string))
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 	index, err := r.re.IndexOf(ctx, int(pos.(int32)), int(occurrence.(int32)), returnOption.(int32) == 1)
 	if err != nil {
-		return nil, err
+		return nil, regexpError(err)
 	}
 
 	outVal := int32(index)

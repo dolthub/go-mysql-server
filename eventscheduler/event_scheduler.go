@@ -16,9 +16,10 @@ package eventscheduler
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
+
+	"github.com/sirupsen/logrus"
 
 	"github.com/dolthub/go-mysql-server/errguard"
 	"github.com/dolthub/go-mysql-server/sql"
@@ -26,9 +27,9 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 )
 
-// ErrEventSchedulerDisabled is returned when user tries to set `event_scheduler_notifier` global system variable to ON or OFF
-// when the server started with either `--event-scheduler=DISABLED` or `--skip-grant-tables` configuration. Should have ERROR 1290 code.
-var ErrEventSchedulerDisabled = errors.New("The server is running with the --event-scheduler=DISABLED or --skip-grant-tables option and the event scheduler cannot be enabled")
+// ErrEventSchedulerDisabled is returned when user tries to set `event_scheduler` global system variable to ON or OFF
+// when the server started with either `--event-scheduler=DISABLED` or `--skip-grant-tables` configuration.
+var ErrEventSchedulerDisabled = sql.ErrEventSchedulerDisabled.New()
 
 // SchedulerStatus can be one of 'ON', 'OFF' or 'DISABLED'
 // If --event-scheduler configuration variable is set to 'DISABLED'
@@ -52,12 +53,29 @@ const eventSchedulerSuperUserName = "event_scheduler"
 var _ sql.EventScheduler = (*EventScheduler)(nil)
 
 // EventScheduler is responsible for SQL events execution.
+//
+// The scheduler's status follows the `event_scheduler` system variable at runtime (see SetStatus). Turning it OFF stops
+// the executor before SetStatus returns, so no new event run starts afterwards; event bodies already running finish in
+// the background. Turning it ON starts a goroutine that waits for any previous executor to exit, reloads all events and
+// starts a new executor, so SetStatus never blocks on event execution. Events created in the meantime that are due
+// immediately run right away. If loading events fails, the new executor retries until it succeeds.
 type EventScheduler struct {
 	executor      *eventExecutor
 	ctxGetterFunc func() (*sql.Context, error)
-	status        SchedulerStatus
-	cancel        context.CancelFunc
-	wg            sync.WaitGroup
+	// wg tracks the executor goroutine.
+	wg sync.WaitGroup
+	// reconcileWg tracks the goroutine that starts the executor after SetStatus(ON).
+	reconcileWg sync.WaitGroup
+
+	// mu guards the fields below.
+	mu     sync.Mutex
+	status SchedulerStatus
+	// cancel stops the executor goroutine; it is nil when no executor is running or one has already been told to stop.
+	cancel context.CancelFunc
+	// reconciling is true while the reconcile goroutine is running.
+	reconciling bool
+	// closed is set by Close; a closed scheduler ignores status changes.
+	closed bool
 }
 
 // InitEventScheduler is called at the start of the server. This function returns EventScheduler object
@@ -78,6 +96,8 @@ func InitEventScheduler(
 		executor:      newEventExecutor(bgt, getSqlCtxFunc, runQueryFunc, period),
 		ctxGetterFunc: getSqlCtxFunc,
 	}
+	es.executor.catalog = a.Catalog
+	es.executor.setRunning(status == SchedulerOn)
 
 	// Ensure the event_scheduler superuser exists so that the event scheduler can read
 	// events from all databases.
@@ -86,31 +106,12 @@ func InitEventScheduler(
 	// If the EventSchedulerStatus is ON, then load enabled
 	// events and start executing events on schedule.
 	if es.status == SchedulerOn {
-		ctx, err := getSqlCtxFunc()
-		if err != nil {
+		if err := es.loadEvents(); err != nil {
 			return nil, err
 		}
-		ctx.Session.SetClient(sql.Client{
-			User:         eventSchedulerSuperUserName,
-			Address:      "localhost",
-			Capabilities: 0,
-		})
-		defer sql.SessionEnd(ctx.Session)
-		sql.SessionCommandBegin(ctx.Session)
-		defer sql.SessionCommandEnd(ctx.Session)
-		err = beginTx(ctx)
-		if err != nil {
-			return nil, err
-		}
-		err = es.loadEventsAndStartEventExecutor(ctx, a)
-		if err != nil {
-			rollbackTx(ctx)
-			return nil, err
-		}
-		err = commitTx(ctx)
-		if err != nil {
-			return nil, err
-		}
+		es.mu.Lock()
+		es.startExecutorLocked()
+		es.mu.Unlock()
 	}
 
 	return es, nil
@@ -162,34 +163,176 @@ func initializeEventSchedulerSuperUser(mySQLDb *mysql_db.MySQLDb) {
 	mySQLDb.AddLockedSuperUser(ed, eventSchedulerSuperUserName, "localhost", "")
 }
 
-// Close closes the EventScheduler.
+// Close closes the EventScheduler. It waits for the executor to stop; event bodies that are already running are not
+// waited for. A closed EventScheduler ignores later status changes.
 func (es *EventScheduler) Close() {
 	if es == nil {
 		return
 	}
-	es.status = SchedulerOff
-	es.shutdownExecutor()
+	es.mu.Lock()
+	es.closed = true
+	if es.status != SchedulerDisabled {
+		es.status = SchedulerOff
+	}
+	es.stopExecutorLocked()
+	es.mu.Unlock()
+	es.reconcileWg.Wait()
+	es.wg.Wait()
 }
 
-// TurnOnEventScheduler is called when user sets --event-scheduler system variable to ON or 1.
-// This function requires valid analyzer and sql context to evaluate all events in all databases
-// to load enabled events to the EventScheduler.
-func (es *EventScheduler) TurnOnEventScheduler(a *analyzer.Analyzer) error {
+// Status returns the current status of the EventScheduler.
+func (es *EventScheduler) Status() SchedulerStatus {
+	if es == nil {
+		return SchedulerOff
+	}
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	return es.status
+}
+
+// isOn returns whether the EventScheduler's status is ON.
+func (es *EventScheduler) isOn() bool {
+	return es.Status() == SchedulerOn
+}
+
+// SetStatus changes the EventScheduler's status at runtime, as `SET GLOBAL event_scheduler` does. It does not block on
+// event execution:
+//   - OFF stops the executor before returning, so no new event run starts afterwards. Event bodies already running
+//     finish in the background.
+//   - ON returns immediately; the executor is started in the background once any previous executor has exited, after
+//     reloading all events.
+//
+// DISABLED can only be set at startup: setting it returns ErrInvalidSystemVariableValue, and setting ON or OFF on a
+// DISABLED scheduler returns ErrEventSchedulerDisabled. Setting the current status, or any status after Close, does
+// nothing.
+func (es *EventScheduler) SetStatus(status SchedulerStatus) error {
 	if es == nil {
 		return nil
 	}
-	if es.status == SchedulerDisabled {
-		return ErrEventSchedulerDisabled
-	} else if es.status == SchedulerOn {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	if es.closed {
 		return nil
 	}
+	if status == SchedulerDisabled {
+		return sql.ErrInvalidSystemVariableValue.New("event_scheduler", status)
+	}
+	if es.status == SchedulerDisabled {
+		return sql.ErrEventSchedulerDisabled.New()
+	}
+	switch status {
+	case SchedulerOn, SchedulerOff:
+	default:
+		return sql.ErrInvalidSystemVariableValue.New("event_scheduler", status)
+	}
+	if es.status == status {
+		return nil
+	}
+	es.status = status
+	if status == SchedulerOff {
+		es.stopExecutorLocked()
+		return nil
+	}
+	// Runs may start before the executor does, so that an event created in between isn't skipped.
+	es.executor.setRunning(true)
+	if !es.reconciling {
+		es.reconciling = true
+		es.reconcileWg.Go(es.reconcile)
+	}
+	return nil
+}
 
-	es.status = SchedulerOn
+// reconcile starts the executor if the status is ON, after waiting for any previous executor to exit. Only one
+// reconcile goroutine runs at a time.
+func (es *EventScheduler) reconcile() {
+	// A recovered panic here leaves the scheduler's status as ON without an executor, so stored events don't run until
+	// it is turned off and back on again.
+	defer errguard.RecoverAndLog("event scheduler start")
+	panicked := true
+	defer func() {
+		if panicked {
+			es.mu.Lock()
+			defer es.mu.Unlock()
+			es.reconciling = false
+		}
+	}()
+	es.startExecutorWhileOn()
+	panicked = false
+}
 
+// startExecutorWhileOn does the work of reconcile. When it returns, it has set reconciling to false.
+func (es *EventScheduler) startExecutorWhileOn() {
+	for {
+		// Only reconcile starts an executor after initialization, so none can start while it waits here.
+		es.wg.Wait()
+		if !es.stillOn() {
+			return
+		}
+		if err := es.loadEvents(); err != nil {
+			logrus.Errorf("unable to load events when starting the event scheduler, will retry: %s", err)
+		}
+		es.mu.Lock()
+		if es.closed || es.status != SchedulerOn {
+			es.mu.Unlock()
+			es.executor.clear()
+			continue
+		}
+		es.startExecutorLocked()
+		es.reconciling = false
+		es.mu.Unlock()
+		// An event change made since the status was set to ON may have been missed by the load, because its transaction
+		// hadn't committed, and its wake may have been consumed by the previous executor.
+		es.executor.notify()
+		return
+	}
+}
+
+// stillOn returns whether reconcile should keep going. If not, it marks reconcile as finished in the same critical
+// section, so a concurrent SetStatus(ON) starts a new reconcile.
+func (es *EventScheduler) stillOn() bool {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	if es.closed || es.status != SchedulerOn {
+		es.reconciling = false
+		return false
+	}
+	return true
+}
+
+// TurnOnEventScheduler sets the EventScheduler's status to ON.
+//
+// Deprecated: use SetStatus.
+func (es *EventScheduler) TurnOnEventScheduler(*analyzer.Analyzer) error {
+	if es.Status() == SchedulerDisabled {
+		return ErrEventSchedulerDisabled
+	}
+	return es.SetStatus(SchedulerOn)
+}
+
+// TurnOffEventScheduler sets the EventScheduler's status to OFF.
+//
+// Deprecated: use SetStatus.
+func (es *EventScheduler) TurnOffEventScheduler() error {
+	if es.Status() == SchedulerDisabled {
+		return ErrEventSchedulerDisabled
+	}
+	return es.SetStatus(SchedulerOff)
+}
+
+// loadEvents evaluates all events in all databases and loads the enabled events with a valid schedule into the
+// eventExecutor. If it can't load them, the executor retries once it is started. A failure to load from a database is
+// only logged, so that it doesn't prevent the server from starting.
+func (es *EventScheduler) loadEvents() error {
+	es.executor.reloadPending = true
 	ctx, err := es.ctxGetterFunc()
 	if err != nil {
 		return err
 	}
+	ctx.Session.SetClient(sql.Client{
+		User:         eventSchedulerSuperUserName,
+		Address:      "localhost",
+		Capabilities: 0,
+	})
 	defer sql.SessionEnd(ctx.Session)
 	sql.SessionCommandBegin(ctx.Session)
 	defer sql.SessionCommandEnd(ctx.Session)
@@ -197,48 +340,16 @@ func (es *EventScheduler) TurnOnEventScheduler(a *analyzer.Analyzer) error {
 	if err != nil {
 		return err
 	}
-	err = es.loadEventsAndStartEventExecutor(ctx, a)
-	if err != nil {
-		rollbackTx(ctx)
-		return err
+	// TODO: a database whose events fail to load stops events from loading for every database.
+	if err = es.executor.loadAllEvents(ctx); err != nil {
+		ctx.GetLogger().Errorf("unable to load events, will retry: %s", err)
+		return rollbackTx(ctx)
 	}
 	return commitTx(ctx)
 }
 
-// TurnOffEventScheduler is called when user sets --event-scheduler system variable to OFF or 0.
-func (es *EventScheduler) TurnOffEventScheduler() error {
-	if es == nil {
-		return nil
-	}
-	if es.status == SchedulerDisabled {
-		return ErrEventSchedulerDisabled
-	} else if es.status == SchedulerOff {
-		return nil
-	}
-
-	es.status = SchedulerOff
-	es.shutdownExecutor()
-
-	return nil
-}
-
-// shutdownExecutor cancels the executor's background goroutine, waits
-// for it to finish, and clears the executor's state.
-func (es *EventScheduler) shutdownExecutor() {
-	if es.cancel != nil {
-		es.cancel()
-	}
-	es.wg.Wait()
-}
-
-// loadEventsAndStartEventExecutor evaluates all events in all databases and evaluates the enabled events
-// with valid schedule to load into the eventExecutor. Then, it starts the eventExecutor.
-func (es *EventScheduler) loadEventsAndStartEventExecutor(ctx *sql.Context, a *analyzer.Analyzer) error {
-	if es == nil {
-		return nil
-	}
-	es.executor.catalog = a.Catalog
-	es.executor.loadAllEvents(ctx)
+// startExecutorLocked starts the executor goroutine. es.mu must be held, and no executor goroutine may be running.
+func (es *EventScheduler) startExecutorLocked() {
 	bgCtx, cancel := context.WithCancel(context.Background())
 	es.cancel = cancel
 	// A recovered panic here leaves the scheduler's status as ON, but no further
@@ -247,7 +358,17 @@ func (es *EventScheduler) loadEventsAndStartEventExecutor(ctx *sql.Context, a *a
 		defer errguard.RecoverAndLog("event scheduler executor")
 		es.executor.start(bgCtx)
 	})
-	return nil
+}
+
+// stopExecutorLocked stops the executor, if one is running, without waiting for its goroutine to exit. No new event
+// run starts once this returns. es.mu must be held.
+func (es *EventScheduler) stopExecutorLocked() {
+	es.executor.setRunning(false)
+	if es.cancel == nil {
+		return
+	}
+	es.cancel()
+	es.cancel = nil
 }
 
 // AddEvent implements sql.EventScheduler interface.
@@ -256,7 +377,7 @@ func (es *EventScheduler) AddEvent(ctx *sql.Context, edb sql.EventDatabase, deta
 	if es == nil {
 		return
 	}
-	if es.status == SchedulerDisabled || es.status == SchedulerOff {
+	if !es.isOn() {
 		return
 	}
 	es.executor.addEvent(ctx, edb, details)
@@ -269,7 +390,7 @@ func (es *EventScheduler) UpdateEvent(ctx *sql.Context, edb sql.EventDatabase, o
 	if es == nil {
 		return
 	}
-	if es.status == SchedulerDisabled || es.status == SchedulerOff {
+	if !es.isOn() {
 		return
 	}
 	es.executor.updateEvent(ctx, edb, orgEventName, details)
@@ -283,7 +404,7 @@ func (es *EventScheduler) RemoveEvent(dbName, eventName string) {
 	if es == nil {
 		return
 	}
-	if es.status == SchedulerDisabled || es.status == SchedulerOff {
+	if !es.isOn() {
 		return
 	}
 	es.executor.removeEvent(fmt.Sprintf("%s.%s", dbName, eventName))
@@ -297,7 +418,7 @@ func (es *EventScheduler) RemoveSchemaEvents(dbName string) {
 	if es == nil {
 		return
 	}
-	if es.status == SchedulerDisabled || es.status == SchedulerOff {
+	if !es.isOn() {
 		return
 	}
 	es.executor.removeSchemaEvents(dbName)
@@ -312,7 +433,7 @@ func (es *EventScheduler) NotifyDatabaseAdded() {
 	if es == nil {
 		return
 	}
-	if es.status == SchedulerDisabled || es.status == SchedulerOff {
+	if !es.isOn() {
 		return
 	}
 	es.executor.notify()

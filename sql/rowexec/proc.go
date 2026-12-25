@@ -24,6 +24,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/procedures"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 func (b *BaseBuilder) buildCaseStatement(ctx *sql.Context, n *plan.CaseStatement, row sql.Row) (sql.RowIter, error) {
@@ -188,6 +189,11 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 		if ep, ok := n.Procedure.ExternalProc.(*plan.ExternalProcedure); ok && ep.NotAllowedInSubStatement && ctx.IsSubStatement() {
 			return nil, sql.ErrCommitNotAllowedInSubStatement.New()
 		}
+		// The qualifier is checked here rather than when the CALL is built, since the current database can change in
+		// between (prepared statements, procedure bodies, triggers).
+		if n.ExternalProcDatabase != "" && !strings.EqualFold(n.ExternalProcDatabase, ctx.GetCurrentDatabase()) {
+			return nil, sql.ErrExternalProcedureNotCurrentDatabase.New(n.ExternalProcDatabase, n.Name, n.Name)
+		}
 		for i, paramExpr := range n.Params {
 			val, err := paramExpr.Eval(ctx, row)
 			if err != nil {
@@ -195,7 +201,14 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 			}
 			paramName := n.Procedure.Params[i].Name
 			paramType := n.Procedure.Params[i].Type
-			err = n.Pref.InitializeVariable(ctx, paramName, paramType, val)
+			converted, _, err := types.TypeAwareConversion(ctx, val, paramExpr.Type(ctx), paramType)
+			if err != nil {
+				if sql.ErrTruncatedIncorrect.Is(err) {
+					return nil, sql.ErrInvalidValue.New(val, paramType)
+				}
+				return nil, err
+			}
+			err = n.Pref.InitializeVariable(ctx, paramName, paramType, converted)
 			if err != nil {
 				return nil, err
 			}
@@ -221,11 +234,14 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 		if err != nil {
 			return nil, err
 		}
-		paramVal, _, err = param.Type.Convert(ctx, paramVal)
+		paramVal, _, err = types.TypeAwareConversion(ctx, paramVal, paramExpr.Type(ctx), param.Type)
 		if err != nil {
 			return nil, err
 		}
 		paramName := strings.ToLower(param.Name)
+		if spp := ctx.Session.GetStoredProcParam(paramName); spp != nil {
+			spp.Type = param.Type
+		}
 		for spp := ctx.Session.GetStoredProcParam(paramName); spp != nil; {
 			spp.Value = paramVal
 			if spp.Reference == spp {
@@ -259,7 +275,12 @@ func (b *BaseBuilder) buildCall(ctx *sql.Context, n *plan.Call, row sql.Row) (sq
 			if procParam.Direction == plan.ProcedureParamDirection_Out && !spp.HasBeenSet {
 				val = nil
 			}
-			err = ctx.SetUserVariable(ctx, p.Name, val, spp.Type)
+			var varType sql.Type
+			val, varType, err = types.ConvertToUserVar(ctx, val, spp.Type, spp.Type)
+			if err != nil {
+				return nil, err
+			}
+			err = ctx.SetUserVariable(ctx, p.Name, val, varType)
 		case *expression.SystemVar:
 			err = fmt.Errorf("unable to set `%s` as it is a system variable", p.Name)
 		}

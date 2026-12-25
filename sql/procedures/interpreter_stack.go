@@ -15,14 +15,18 @@
 package procedures
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/cockroachdb/apd/v3"
+	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
-
-	ast "github.com/dolthub/vitess/go/vt/sqlparser"
 )
 
 // Stack is a generic stack.
@@ -124,21 +128,72 @@ func (iv *InterpreterVariable) ToAST() ast.Expr {
 		case bool:
 			if val {
 				return ast.NewIntVal([]byte("1"))
-			} else {
-				return ast.NewIntVal([]byte("0"))
 			}
+			return ast.NewIntVal([]byte("0"))
 		case ast.BoolVal:
 			if val {
 				return ast.NewIntVal([]byte("1"))
-			} else {
-				return ast.NewIntVal([]byte("0"))
 			}
+			return ast.NewIntVal([]byte("0"))
+		case float32:
+			return ast.NewIntVal([]byte(fmt.Sprintf("%d", int64(val))))
+		case float64:
+			return ast.NewIntVal([]byte(fmt.Sprintf("%d", int64(val))))
+		case *apd.Decimal:
+			if val != nil {
+				if i, err := val.Int64(); err == nil {
+					return ast.NewIntVal([]byte(fmt.Sprintf("%d", i)))
+				}
+			}
+			return ast.NewIntVal([]byte(fmt.Sprintf("%s", val)))
 		default:
 			return ast.NewIntVal([]byte(fmt.Sprintf("%d", val)))
 		}
 	}
 	if types.IsFloat(iv.Type) {
-		return ast.NewFloatVal([]byte(strconv.FormatFloat(iv.Value.(float64), 'f', -1, 64)))
+		switch val := iv.Value.(type) {
+		case float32:
+			return ast.NewFloatVal([]byte(strconv.FormatFloat(float64(val), 'f', -1, 32)))
+		case float64:
+			return ast.NewFloatVal([]byte(strconv.FormatFloat(val, 'f', -1, 64)))
+		}
+	}
+	if types.IsDecimal(iv.Type) {
+		if dec, ok := iv.Value.(*apd.Decimal); ok && dec != nil {
+			return ast.NewFloatVal([]byte(dec.Text('f')))
+		}
+	}
+	if t, ok := iv.Value.(time.Time); ok {
+		if dtType, ok := iv.Type.(sql.DatetimeType); ok {
+			if formatted, err := dtType.ToString(t); err == nil {
+				if types.IsDateType(dtType) {
+					return ast.NewDateVal([]byte(formatted))
+				}
+				return ast.NewTimestampVal([]byte(formatted))
+			}
+		}
+		if t.Nanosecond() != 0 {
+			return ast.NewStrVal([]byte(t.Format(sql.TimestampDatetimeLayout)))
+		}
+		return ast.NewStrVal([]byte(t.Format("2006-01-02 15:04:05")))
+	}
+	if ts, ok := iv.Value.(types.Timespan); ok {
+		if timeType, ok := iv.Type.(types.TimeType); ok {
+			if formatted, err := timeType.ToString(ts); err == nil {
+				return ast.NewTimeVal([]byte(formatted))
+			}
+		}
+		return ast.NewStrVal([]byte(ts.String()))
+	}
+	if b, ok := iv.Value.([]byte); ok {
+		return ast.NewStrVal(b)
+	}
+	if jw, ok := iv.Value.(sql.JSONWrapper); ok {
+		if val, err := jw.ToInterface(context.Background()); err == nil {
+			if data, err := json.Marshal(val); err == nil {
+				return ast.NewStrVal(data)
+			}
+		}
 	}
 	return ast.NewStrVal([]byte(fmt.Sprintf("%s", iv.Value)))
 }
@@ -162,7 +217,8 @@ type InterpreterScopeDetails struct {
 // the same as a stack in the traditional programming sense, but rather is a loose abstraction that serves the same
 // general purpose.
 type InterpreterStack struct {
-	stack *Stack[*InterpreterScopeDetails]
+	stack         *Stack[*InterpreterScopeDetails]
+	sessionParams map[string]struct{}
 }
 
 // NewInterpreterStack creates a new InterpreterStack.
@@ -182,6 +238,28 @@ func NewInterpreterStack() *InterpreterStack {
 	}
 }
 
+// RegisterSessionParam records a parameter name belonging to the currently executing procedure frame.
+func (is *InterpreterStack) RegisterSessionParam(name string) {
+	if is.sessionParams == nil {
+		is.sessionParams = make(map[string]struct{})
+	}
+	is.sessionParams[strings.ToLower(name)] = struct{}{}
+}
+
+// HasSessionParam returns whether name is a parameter belonging to the currently executing procedure frame.
+func (is *InterpreterStack) HasSessionParam(name string) bool {
+	if len(is.sessionParams) == 0 {
+		return false
+	}
+	_, ok := is.sessionParams[strings.ToLower(name)]
+	return ok
+}
+
+// Empty returns whether all scopes have been popped from this stack.
+func (is *InterpreterStack) Empty() bool {
+	return is.stack.Empty()
+}
+
 // Details returns the details for the current scope.
 func (is *InterpreterStack) Details() *InterpreterScopeDetails {
 	return is.stack.Peek()
@@ -195,7 +273,7 @@ func (is *InterpreterStack) NewVariable(name string, typ sql.Type) {
 
 // NewVariableWithValue creates a new variable in the current scope, setting its initial value to the one given.
 func (is *InterpreterStack) NewVariableWithValue(name string, typ sql.Type, val any) {
-	is.stack.Peek().variables[name] = &InterpreterVariable{
+	is.stack.Peek().variables[strings.ToLower(name)] = &InterpreterVariable{
 		Type:  typ,
 		Value: val,
 	}

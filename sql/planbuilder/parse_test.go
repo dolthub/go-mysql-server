@@ -60,7 +60,7 @@ Project
  │   ├─ cacheable: true
  │   ├─ alias-string: select SUM(x) from cte
  │   └─ Project
- │       ├─ columns: [sum(cte.x):13!null->SUM(x)]
+ │       ├─ columns: [sum(cte.x):13->SUM(x)]
  │       └─ GroupBy
  │           ├─ select: SUM(cte.x:10!null)
  │           ├─ group: 
@@ -84,7 +84,7 @@ Project
      │   ├─ cacheable: true
      │   ├─ alias-string: select SUM(x) from cte
      │   └─ Project
-     │       ├─ columns: [sum(cte.x):13!null->SUM(x)]
+     │       ├─ columns: [sum(cte.x):13->SUM(x)]
      │       └─ GroupBy
      │           ├─ select: SUM(cte.x:10!null)
      │           ├─ group: 
@@ -657,7 +657,7 @@ SubqueryAlias
 			Query: "select x, sum(y) from xy group by x order by x - count(y)",
 			ExpectedPlan: `
 Project
- ├─ columns: [xy.x:1!null, sum(xy.y):4!null->sum(y)]
+ ├─ columns: [xy.x:1!null, sum(xy.y):4->sum(y)]
  └─ Sort((xy.x:1!null - count(xy.y):6!null) ASC nullsFirst)
      └─ GroupBy
          ├─ select: COUNT(xy.y:2!null), SUM(xy.y:2!null), xy.x:1!null
@@ -673,7 +673,7 @@ Project
 			Query: "select sum(x) from xy group by x order by y",
 			ExpectedPlan: `
 Project
- ├─ columns: [sum(xy.x):4!null->sum(x)]
+ ├─ columns: [sum(xy.x):4->sum(x)]
  └─ Sort(xy.y:2!null ASC nullsFirst)
      └─ GroupBy
          ├─ select: SUM(xy.x:1!null), xy.y:2!null
@@ -919,7 +919,7 @@ Project
 			Query: "SELECT x, sum(x) FROM xy group by 1 having avg(x) > 1 order by 1",
 			ExpectedPlan: `
 Project
- ├─ columns: [xy.x:1!null, sum(xy.x):4!null->sum(x)]
+ ├─ columns: [xy.x:1!null, sum(xy.x):4->sum(x)]
  └─ Sort(xy.x:1!null ASC nullsFirst)
      └─ Having
          ├─ GreaterThan
@@ -939,8 +939,8 @@ Project
 			Query: "SELECT y, SUM(x) FROM xy GROUP BY y ORDER BY SUM(x) + 1 ASC",
 			ExpectedPlan: `
 Project
- ├─ columns: [xy.y:2!null, sum(xy.x):4!null->SUM(x)]
- └─ Sort((sum(xy.x):4!null + 1 (tinyint)) ASC nullsFirst)
+ ├─ columns: [xy.y:2!null, sum(xy.x):4->SUM(x)]
+ └─ Sort((sum(xy.x):4 + 1 (tinyint)) ASC nullsFirst)
      └─ GroupBy
          ├─ select: SUM(xy.x:1!null), xy.y:2!null
          ├─ group: xy.y:2!null
@@ -955,7 +955,7 @@ Project
 			Query: "SELECT y, SUM(x) FROM xy GROUP BY y ORDER BY COUNT(*) ASC",
 			ExpectedPlan: `
 Project
- ├─ columns: [xy.y:2!null, sum(xy.x):4!null->SUM(x)]
+ ├─ columns: [xy.y:2!null, sum(xy.x):4->SUM(x)]
  └─ Sort(count(1):6!null ASC nullsFirst)
      └─ GroupBy
          ├─ select: COUNT(1 (bigint)), SUM(xy.x:1!null), xy.y:2!null
@@ -971,8 +971,8 @@ Project
 			Query: "SELECT y, SUM(x) FROM xy GROUP BY y ORDER BY SUM(x) % 2, SUM(x), AVG(x) ASC",
 			ExpectedPlan: `
 Project
- ├─ columns: [xy.y:2!null, sum(xy.x):4!null->SUM(x)]
- └─ Sort((sum(xy.x):4!null % 2 (tinyint)) ASC nullsFirst, sum(xy.x):4!null ASC nullsFirst, avg(xy.x):8 ASC nullsFirst)
+ ├─ columns: [xy.y:2!null, sum(xy.x):4->SUM(x)]
+ └─ Sort((sum(xy.x):4 % 2 (tinyint)) ASC nullsFirst, sum(xy.x):4 ASC nullsFirst, avg(xy.x):8 ASC nullsFirst)
      └─ GroupBy
          ├─ select: AVG(xy.x:1!null), SUM(xy.x:1!null), xy.y:2!null
          ├─ group: xy.y:2!null
@@ -987,7 +987,7 @@ Project
 			Query: "SELECT y, SUM(x) FROM xy GROUP BY y ORDER BY AVG(x) ASC",
 			ExpectedPlan: `
 Project
- ├─ columns: [xy.y:2!null, sum(xy.x):4!null->SUM(x)]
+ ├─ columns: [xy.y:2!null, sum(xy.x):4->SUM(x)]
  └─ Sort(avg(xy.x):6 ASC nullsFirst)
      └─ GroupBy
          ├─ select: AVG(xy.x:1!null), SUM(xy.x:1!null), xy.y:2!null
@@ -1003,8 +1003,8 @@ Project
 			Query: "SELECT x, sum(x) FROM xy group by 1 having avg(x) > 1 order by 2",
 			ExpectedPlan: `
 Project
- ├─ columns: [xy.x:1!null, sum(xy.x):4!null->sum(x)]
- └─ Sort(sum(xy.x):4!null->sum(x) ASC nullsFirst)
+ ├─ columns: [xy.x:1!null, sum(xy.x):4->sum(x)]
+ └─ Sort(sum(xy.x):4->sum(x) ASC nullsFirst)
      └─ Having
          ├─ GreaterThan
          │   ├─ avg(xy.x):6
@@ -1023,10 +1023,10 @@ Project
 			Query: "SELECT x, sum(y * z) FROM xy group by x having sum(y * z) > 1",
 			ExpectedPlan: `
 Project
- ├─ columns: [xy.x:1!null, sum((xy.y * xy.z)):4!null->sum(y * z)]
+ ├─ columns: [xy.x:1!null, sum((xy.y * xy.z)):4->sum(y * z)]
  └─ Having
      ├─ GreaterThan
-     │   ├─ sum((xy.y * xy.z)):4!null
+     │   ├─ sum((xy.y * xy.z)):4
      │   └─ 1 (tinyint)
      └─ GroupBy
          ├─ select: SUM((xy.y:2!null * xy.z:3!null)), xy.x:1!null, xy.y:2!null, xy.z:3!null
@@ -1294,10 +1294,10 @@ Project
 			Query: "select sum(x) as `count(x)` from xy order by `count(x)`;",
 			ExpectedPlan: `
 Project
- ├─ columns: [sum(xy.x):4!null->count(x):5]
- └─ Sort(count(x):5!null ASC nullsFirst)
+ ├─ columns: [sum(xy.x):4->count(x):5]
+ └─ Sort(count(x):5 ASC nullsFirst)
      └─ Project
-         ├─ columns: [sum(xy.x):4!null, sum(xy.x):4!null->count(x):5]
+         ├─ columns: [sum(xy.x):4, sum(xy.x):4->count(x):5]
          └─ GroupBy
              ├─ select: SUM(xy.x:1!null)
              ├─ group: 
@@ -1369,7 +1369,7 @@ Project
 			from xy`,
 			ExpectedPlan: `
 Project
- ├─ columns: [xy.x:1!null, (xy.x:1!null * xy.y:2!null)->x*y, row_number() over ( partition by xy.x rows between unbounded preceding and unbounded following):5!null->row_num1:6, sum(xy.x) over ( partition by xy.y order by xy.x asc):7!null->sum:8]
+ ├─ columns: [xy.x:1!null, (xy.x:1!null * xy.y:2!null)->x*y, row_number() over ( partition by xy.x rows between unbounded preceding and unbounded following):5!null->row_num1:6, sum(xy.x) over ( partition by xy.y order by xy.x asc):7->sum:8]
  └─ Window
      ├─ row_number() over ( partition by xy.x ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
      ├─ SUM
@@ -1393,13 +1393,13 @@ Project
 			having x > 1;`,
 			ExpectedPlan: `
 Project
- ├─ columns: [(xy.x:1!null + 1 (tinyint))->x:4, sum(xy.x) over ( partition by xy.y order by xy.x asc):5!null->sum:6]
+ ├─ columns: [(xy.x:1!null + 1 (tinyint))->x:4, sum(xy.x) over ( partition by xy.y order by xy.x asc):5->sum:6]
  └─ Having
      ├─ GreaterThan
      │   ├─ x:4!null
      │   └─ 1 (bigint)
      └─ Project
-         ├─ columns: [sum(xy.x) over ( partition by xy.y order by xy.x asc):5!null, xy.x:1!null, (xy.x:1!null + 1 (tinyint))->x:4, sum(xy.x) over ( partition by xy.y order by xy.x asc):5!null->sum:6]
+         ├─ columns: [sum(xy.x) over ( partition by xy.y order by xy.x asc):5, xy.x:1!null, (xy.x:1!null + 1 (tinyint))->x:4, sum(xy.x) over ( partition by xy.y order by xy.x asc):5->sum:6]
          └─ Window
              ├─ SUM
              │   ├─ over ( partition by xy.y order by xy.x ASC)
@@ -1473,7 +1473,7 @@ Project
 			ExpectedPlan: `
 Project
  ├─ columns: [xy.x:1!null, avg(xy.x):4->avg(x)]
- └─ Sort(sum(xy.x):6!null ASC nullsFirst)
+ └─ Sort(sum(xy.x):6 ASC nullsFirst)
      └─ GroupBy
          ├─ select: AVG(xy.x:1!null), SUM(xy.x:1!null), xy.x:1!null
          ├─ group: xy.x:1!null
@@ -1956,7 +1956,7 @@ Union distinct
 			Query: "SELECT sum(y) over w FROM xy WINDOW w as (partition by z order by x rows unbounded preceding) order by x",
 			ExpectedPlan: `
 Project
- ├─ columns: [sum(xy.y) over ( partition by xy.z order by xy.x asc rows between unbounded preceding and current row):4!null->sum(y) over w]
+ ├─ columns: [sum(xy.y) over ( partition by xy.z order by xy.x asc rows between unbounded preceding and current row):4->sum(y) over w]
  └─ Sort(xy.x:1!null ASC nullsFirst)
      └─ Window
          ├─ SUM
@@ -3030,6 +3030,47 @@ func TestPlanBuilderErr(t *testing.T) {
 		{
 			Query: "SELECT CAST('10:00:00' AS TIME(7))",
 			Err:   "Too big precision 7 specified. Maximum is 6.",
+		},
+		// Test display width out of range (MySQL error 1439, dolthub/dolt#12676)
+		{
+			Query: "SELECT CAST('abc' AS BINARY(4294967296))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS BINARY(9223372036854775807))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS BINARY(99999999999999999999))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS CHAR(4294967296))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS CHAR(9223372036854775807))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS CHAR(99999999999999999999))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS NCHAR(4294967296))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CONVERT('abc', BINARY(9223372036854775807))",
+			Err:   "Display width out of range for column 'cast as char' (max = 4294967295)",
+		},
+		{
+			Query: "SELECT CAST('abc' AS CHAR(1073741824))",
+			Err:   "char(n) value is out of range in 'cast_as_char'",
+		},
+		{
+			Query: "SELECT CAST('abc' AS NCHAR(1431655766))",
+			Err:   "char(n) value is out of range in 'cast_as_char'",
 		},
 	}
 

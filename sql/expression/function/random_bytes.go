@@ -79,6 +79,11 @@ func (r *RandomBytes) IsNonDeterministic() bool {
 	return true
 }
 
+// IsVolatile implements [sql.VolatileExpression].
+func (r *RandomBytes) IsVolatile() bool {
+	return true
+}
+
 // Eval implements the sql.Expression interface.
 func (r *RandomBytes) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	val, err := r.Child.Eval(ctx, row)

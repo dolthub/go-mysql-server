@@ -42,7 +42,7 @@ func TestJoinStats(t *testing.T, harness Harness) {
 					evalJoinOrder(t, harness, e, tt.q, tt.order)
 				}
 				if tt.exp != nil {
-					evalJoinCorrectness(t, harness, e, tt.q, tt.q, tt.exp, false)
+					evalJoinCorrectness(t, harness, e, tt.q, tt.q, tt.exp, nil, false)
 				}
 			}
 		})
@@ -148,6 +148,22 @@ var JoinStatTests = []struct {
 			{
 				q:     "select /*+ LEFT_DEEP LOOKUP_JOIN(a,b) LOOKUP_JOIN(b,c) */ count(*) from u0 b join `u-15` a on a.b = b.b join `u+15` c on a.b = c.b where b.b > 2",
 				order: [][]string{{"b", "a", "c"}, {"c", "a", "b"}},
+			},
+		},
+	},
+	{
+		name: "analyzed indexes with different integer widths",
+		setup: []string{
+			"create table lhs (id int primary key, k bigint, key(k))",
+			"create table rhs (id int primary key, k int, key(k))",
+			"insert into lhs values (1,10),(2,10),(3,20)",
+			"insert into rhs values (1,10),(2,10),(3,30)",
+			"analyze table lhs, rhs",
+		},
+		tests: []JoinPlanTest{
+			{
+				q:   "select count(*) from lhs join rhs on lhs.k = rhs.k",
+				exp: []sql.Row{{int64(4)}},
 			},
 		},
 	},

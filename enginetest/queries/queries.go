@@ -834,9 +834,10 @@ var SpatialQueryTests = []QueryTest{
 
 var QueryTests = []QueryTest{
 	{
-		Query: "WITH cte AS (SELECT * FROM xy) SELECT *, (SELECT SUM(x) FROM cte) AS xy FROM cte",
+		Query:           "WITH cte AS (SELECT * FROM xy) SELECT *, (SELECT SUM(x) FROM cte) AS xy FROM cte",
+		ExpectedColumns: sql.Schema{{Name: "x", Type: types.Int32}, {Name: "y", Type: types.Int32}, {Name: "xy", Type: types.MustCreateColumnDecimalType(32, 0)}},
 		Expected: []sql.Row{
-			{0, 2, float64(6)}, {1, 0, float64(6)}, {2, 1, float64(6)}, {3, 3, float64(6)},
+			{0, 2, "6"}, {1, 0, "6"}, {2, 1, "6"}, {3, 3, "6"},
 		},
 	},
 	{
@@ -862,8 +863,9 @@ var QueryTests = []QueryTest{
 		Expected: []sql.Row{{1}},
 	},
 	{
-		Query:    "select 1 as x, AVG(x) from xy group by (y) having AVG(x) > 0",
-		Expected: []sql.Row{{1, float64(1)}, {1, float64(2)}, {1, float64(3)}},
+		Query:           "select 1 as x, AVG(x) from xy group by (y) having AVG(x) > 0",
+		ExpectedColumns: sql.Schema{{Name: "x", Type: types.Int8}, {Name: "AVG(x)", Type: types.MustCreateColumnDecimalType(14, 4)}},
+		Expected:        []sql.Row{{1, "1.0000"}, {1, "2.0000"}, {1, "3.0000"}},
 	},
 	{
 		Query:    "select y as x from xy group by (y) having AVG(x) > 0",
@@ -894,8 +896,9 @@ var QueryTests = []QueryTest{
 		Expected: []sql.Row{{1}},
 	},
 	{
-		Query:    "select coalesce(1, 0.0);",
-		Expected: []sql.Row{{"1"}},
+		Query:           "select coalesce(1, 0.0);",
+		ExpectedColumns: sql.Schema{{Name: "coalesce(1, 0.0)", Type: types.MustCreateColumnDecimalType(4, 1)}},
+		Expected:        []sql.Row{{"1.0"}},
 	},
 	{
 		Query:    "select coalesce(1, '0');",
@@ -1030,12 +1033,14 @@ var QueryTests = []QueryTest{
 		},
 	},
 	{
-		Query:    "SELECT SUM(i), i FROM mytable GROUP BY i ORDER BY 1+SUM(i) ASC",
-		Expected: []sql.Row{{float64(1), 1}, {float64(2), 2}, {float64(3), 3}},
+		Query:           "SELECT SUM(i), i FROM mytable GROUP BY i ORDER BY 1+SUM(i) ASC",
+		ExpectedColumns: sql.Schema{{Name: "SUM(i)", Type: types.MustCreateColumnDecimalType(41, 0)}, {Name: "i", Type: types.Int64}},
+		Expected:        []sql.Row{{"1", 1}, {"2", 2}, {"3", 3}},
 	},
 	{
-		Query:    "SELECT SUM(i) as sum, i FROM mytable GROUP BY i ORDER BY 1+SUM(i) ASC",
-		Expected: []sql.Row{{float64(1), 1}, {float64(2), 2}, {float64(3), 3}},
+		Query:           "SELECT SUM(i) as sum, i FROM mytable GROUP BY i ORDER BY 1+SUM(i) ASC",
+		ExpectedColumns: sql.Schema{{Name: "sum", Type: types.MustCreateColumnDecimalType(41, 0)}, {Name: "i", Type: types.Int64}},
+		Expected:        []sql.Row{{"1", 1}, {"2", 2}, {"3", 3}},
 	},
 	{
 		Query: `SELECT * FROM three_pk WHERE pk1=1 ORDER BY pk2`,
@@ -1123,12 +1128,14 @@ var QueryTests = []QueryTest{
 		Expected: []sql.Row{{1}},
 	},
 	{
-		Query:    "select sum(1)",
-		Expected: []sql.Row{{float64(1)}},
+		Query:           "select sum(1)",
+		ExpectedColumns: sql.Schema{{Name: "sum(1)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+		Expected:        []sql.Row{{"1"}},
 	},
 	{
-		Query:    "select sum(100)",
-		Expected: []sql.Row{{float64(100)}},
+		Query:           "select sum(100)",
+		ExpectedColumns: sql.Schema{{Name: "sum(100)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+		Expected:        []sql.Row{{"100"}},
 	},
 	{
 		Query:    "select count(*) from mytable",
@@ -1171,8 +1178,9 @@ var QueryTests = []QueryTest{
 		Expected: []sql.Row{{float64(0)}},
 	},
 	{
-		Query:    "select sum(10) from mytable",
-		Expected: []sql.Row{{float64(30)}},
+		Query:           "select sum(10) from mytable",
+		ExpectedColumns: sql.Schema{{Name: "sum(10)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+		Expected:        []sql.Row{{"30"}},
 	},
 	{
 		Query:    "select sum(1) from emptytable",
@@ -1431,31 +1439,34 @@ SELECT * FROM cte WHERE  d = 2;`,
 		},
 	},
 	{
-		Query: "SELECT pk DIV 2, SUM(c3) FROM one_pk GROUP BY 1 ORDER BY 1",
+		Query:           "SELECT pk DIV 2, SUM(c3) FROM one_pk GROUP BY 1 ORDER BY 1",
+		ExpectedColumns: sql.Schema{{Name: "pk DIV 2", Type: types.Int64}, {Name: "SUM(c3)", Type: types.MustCreateColumnDecimalType(27, 0)}},
 		Expected: []sql.Row{
-			{int64(0), float64(14)},
-			{int64(1), float64(54)},
+			{int64(0), "14"},
+			{int64(1), "54"},
 		},
 	},
 	{
-		Query: "SELECT pk DIV 2, SUM(c3) as sum FROM one_pk GROUP BY 1 ORDER BY 1",
+		Query:           "SELECT pk DIV 2, SUM(c3) as sum FROM one_pk GROUP BY 1 ORDER BY 1",
+		ExpectedColumns: sql.Schema{{Name: "pk DIV 2", Type: types.Int64}, {Name: "sum", Type: types.MustCreateColumnDecimalType(27, 0)}},
 		Expected: []sql.Row{
-			{int64(0), float64(14)},
-			{int64(1), float64(54)},
+			{int64(0), "14"},
+			{int64(1), "54"},
 		},
 	},
 	{
-		Query: "SELECT pk DIV 2, SUM(c3) + sum(c3) as sum FROM one_pk GROUP BY 1 ORDER BY 1",
+		Query:           "SELECT pk DIV 2, SUM(c3) + sum(c3) as sum FROM one_pk GROUP BY 1 ORDER BY 1",
+		ExpectedColumns: sql.Schema{{Name: "pk DIV 2", Type: types.Int64}, {Name: "sum", Type: types.MustCreateColumnDecimalType(27, 0)}},
 		Expected: []sql.Row{
-			{int64(0), float64(28)},
-			{int64(1), float64(108)},
+			{int64(0), "28"},
+			{int64(1), "108"},
 		},
 	},
 	{
 		Query: "SELECT pk DIV 2, SUM(c3) + min(c3) as sum_and_min FROM one_pk GROUP BY 1 ORDER BY 1",
 		Expected: []sql.Row{
-			{int64(0), float64(16)},
-			{int64(1), float64(76)},
+			{int64(0), "16"},
+			{int64(1), "76"},
 		},
 		ExpectedColumns: sql.Schema{
 			{
@@ -1464,15 +1475,15 @@ SELECT * FROM cte WHERE  d = 2;`,
 			},
 			{
 				Name: "sum_and_min",
-				Type: types.Float64,
+				Type: types.MustCreateDecimalType(28, 0),
 			},
 		},
 	},
 	{
 		Query: "SELECT pk DIV 2, SUM(`c3`) +    min( c3 ) FROM one_pk GROUP BY 1 ORDER BY 1",
 		Expected: []sql.Row{
-			{int64(0), float64(16)},
-			{int64(1), float64(76)},
+			{int64(0), "16"},
+			{int64(1), "76"},
 		},
 		ExpectedColumns: sql.Schema{
 			{
@@ -1481,15 +1492,16 @@ SELECT * FROM cte WHERE  d = 2;`,
 			},
 			{
 				Name: "SUM(`c3`) +    min( c3 )",
-				Type: types.Float64,
+				Type: types.MustCreateDecimalType(28, 0),
 			},
 		},
 	},
 	{
-		Query: "SELECT pk1, SUM(c1) FROM two_pk GROUP BY pk1 ORDER BY pk1;",
+		Query:           "SELECT pk1, SUM(c1) FROM two_pk GROUP BY pk1 ORDER BY pk1;",
+		ExpectedColumns: sql.Schema{{Name: "pk1", Type: types.Int8}, {Name: "SUM(c1)", Type: types.MustCreateColumnDecimalType(25, 0)}},
 		Expected: []sql.Row{
-			{0, 10.0},
-			{1, 50.0},
+			{0, "10"},
+			{1, "50"},
 		},
 	},
 	{
@@ -1497,8 +1509,9 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{0, 1}, {1, 11}, {2, 21}, {3, 31}},
 	},
 	{
-		Query:    "SELECT pk1, SUM(c1) FROM two_pk WHERE pk1 = 0",
-		Expected: []sql.Row{{0, 10.0}},
+		Query:           "SELECT pk1, SUM(c1) FROM two_pk WHERE pk1 = 0",
+		ExpectedColumns: sql.Schema{{Name: "pk1", Type: types.Int8}, {Name: "SUM(c1)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+		Expected:        []sql.Row{{0, "10"}},
 	},
 	{
 		Query:            "SELECT i FROM mytable;",
@@ -1544,11 +1557,12 @@ SELECT * FROM cte WHERE  d = 2;`,
 		},
 	},
 	{
-		Query: "SELECT floor(i), avg(char_length(s)) FROM mytable mt group by 1 ORDER BY floor(i) DESC",
+		Query:           "SELECT floor(i), avg(char_length(s)) FROM mytable mt group by 1 ORDER BY floor(i) DESC",
+		ExpectedColumns: sql.Schema{{Name: "floor(i)", Type: types.Int64}, {Name: "avg(char_length(s))", Type: types.MustCreateColumnDecimalType(14, 4)}},
 		Expected: []sql.Row{
-			{3, 9.0},
-			{2, 10.0},
-			{1, 9.0},
+			{3, "9.0000"},
+			{2, "10.0000"},
+			{1, "9.0000"},
 		},
 	},
 	{
@@ -2015,27 +2029,30 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Query: `SELECT column_0, sum(column_1) FROM
 			(values row(1,1), row(1,3), row(2,2), row(2,5), row(3,9)) a
 			group by 1 order by 1`,
+		ExpectedColumns: sql.Schema{{Name: "column_0", Type: types.Int8}, {Name: "sum(column_1)", Type: types.MustCreateColumnDecimalType(25, 0)}},
 		Expected: []sql.Row{
-			{1, 4.0},
-			{2, 7.0},
-			{3, 9.0},
+			{1, "4"},
+			{2, "7"},
+			{3, "9"},
 		},
 	},
 	{
 		Query: `SELECT B, sum(C) FROM
 			(values row(1,1), row(1,3), row(2,2), row(2,5), row(3,9)) a (b,c)
 			group by 1 order by 1`,
+		ExpectedColumns: sql.Schema{{Name: "B", Type: types.Int8}, {Name: "sum(C)", Type: types.MustCreateColumnDecimalType(25, 0)}},
 		Expected: []sql.Row{
-			{1, 4.0},
-			{2, 7.0},
-			{3, 9.0},
+			{1, "4"},
+			{2, "7"},
+			{3, "9"},
 		},
 	},
 	{
-		Query: `SELECT i, sum(i) FROM mytable group by 1 having avg(i) > 1 order by 1`,
+		Query:           `SELECT i, sum(i) FROM mytable group by 1 having avg(i) > 1 order by 1`,
+		ExpectedColumns: sql.Schema{{Name: "i", Type: types.Int64}, {Name: "sum(i)", Type: types.MustCreateColumnDecimalType(41, 0)}},
 		Expected: []sql.Row{
-			{2, 2.0},
-			{3, 3.0},
+			{2, "2"},
+			{3, "3"},
 		},
 	},
 	{
@@ -2236,10 +2253,11 @@ SELECT * FROM cte WHERE  d = 2;`,
 		},
 	},
 	{
-		Query: "WITH mt (s,i) as (select char_length(s), sum(i) FROM mytable group by 1) SELECT s,i FROM mt order by 1",
+		Query:           "WITH mt (s,i) as (select char_length(s), sum(i) FROM mytable group by 1) SELECT s,i FROM mt order by 1",
+		ExpectedColumns: sql.Schema{{Name: "s", Type: types.Int32}, {Name: "i", Type: types.MustCreateColumnDecimalType(41, 0)}},
 		Expected: []sql.Row{
-			{9, 4.0},
-			{10, 2.0},
+			{9, "4"},
+			{10, "2"},
 		},
 	},
 	{
@@ -2433,9 +2451,10 @@ SELECT * FROM cte WHERE  d = 2;`,
 		},
 	},
 	{
-		Query: "with recursive t (n) as (select (1) from dual union all select n + 1 from t where n < 10) select sum(n) from t;",
+		Query:           "with recursive t (n) as (select (1) from dual union all select n + 1 from t where n < 10) select sum(n) from t;",
+		ExpectedColumns: sql.Schema{{Name: "sum(n)", Type: types.MustCreateColumnDecimalType(41, 0)}},
 		Expected: []sql.Row{
-			{float64(55)},
+			{"55"},
 		},
 	},
 	{
@@ -2523,9 +2542,10 @@ SELECT * FROM cte WHERE  d = 2;`,
 		},
 	},
 	{
-		Query: "with recursive t (n) as (select (1) from dual union all select (2) from dual) select sum(n) from t;",
+		Query:           "with recursive t (n) as (select (1) from dual union all select (2) from dual) select sum(n) from t;",
+		ExpectedColumns: sql.Schema{{Name: "sum(n)", Type: types.MustCreateColumnDecimalType(25, 0)}},
 		Expected: []sql.Row{
-			{float64(3)},
+			{"3"},
 		},
 	},
 	{
@@ -2540,14 +2560,15 @@ SELECT * FROM cte WHERE  d = 2;`,
 			SELECT sub_part, sum(quantity) as total_quantity
 			FROM included_parts
 			GROUP BY sub_part`,
+		ExpectedColumns: sql.Schema{{Name: "sub_part", Type: types.LongText}, {Name: "total_quantity", Type: types.MustCreateColumnDecimalType(41, 0)}},
 		Expected: []sql.Row{
-			{"crust", float64(1)},
-			{"filling", float64(2)},
-			{"flour", float64(20)},
-			{"butter", float64(18)},
-			{"salt", float64(18)},
-			{"sugar", float64(7)},
-			{"fruit", float64(9)},
+			{"crust", "1"},
+			{"filling", "2"},
+			{"flour", "20"},
+			{"butter", "18"},
+			{"salt", "18"},
+			{"sugar", "7"},
+			{"fruit", "9"},
 		},
 	},
 	{
@@ -2562,14 +2583,15 @@ SELECT * FROM cte WHERE  d = 2;`,
 			SELECT sub_part, sum(quantity) as total_quantity
 			FROM included_parts
 			GROUP BY sub_part`,
+		ExpectedColumns: sql.Schema{{Name: "sub_part", Type: types.LongText}, {Name: "total_quantity", Type: types.MustCreateColumnDecimalType(41, 0)}},
 		Expected: []sql.Row{
-			{"crust", float64(1)},
-			{"filling", float64(2)},
-			{"flour", float64(20)},
-			{"butter", float64(18)},
-			{"salt", float64(18)},
-			{"sugar", float64(7)},
-			{"fruit", float64(9)},
+			{"crust", "1"},
+			{"filling", "2"},
+			{"flour", "20"},
+			{"butter", "18"},
+			{"salt", "18"},
+			{"sugar", "7"},
+			{"fruit", "9"},
 		},
 	},
 	{
@@ -2584,14 +2606,15 @@ SELECT * FROM cte WHERE  d = 2;`,
 			SELECT sub_part, sum(quantity) as total_quantity
 			FROM included_parts
 			GROUP BY sub_part`,
+		ExpectedColumns: sql.Schema{{Name: "sub_part", Type: types.LongText}, {Name: "total_quantity", Type: types.MustCreateColumnDecimalType(41, 0)}},
 		Expected: []sql.Row{
-			{"crust", float64(1)},
-			{"filling", float64(2)},
-			{"flour", float64(20)},
-			{"butter", float64(18)},
-			{"salt", float64(18)},
-			{"sugar", float64(7)},
-			{"fruit", float64(9)},
+			{"crust", "1"},
+			{"filling", "2"},
+			{"flour", "20"},
+			{"butter", "18"},
+			{"salt", "18"},
+			{"sugar", "7"},
+			{"fruit", "9"},
 		},
 	},
 	{
@@ -2613,9 +2636,10 @@ SELECT * FROM cte WHERE  d = 2;`,
 		},
 	},
 	{
-		Query: "with recursive t (n) as (select sum(1) from dual union all select n+1 from t where n < 10) select sum(n) from t;",
+		Query:           "with recursive t (n) as (select sum(1) from dual union all select n+1 from t where n < 10) select sum(n) from t;",
+		ExpectedColumns: sql.Schema{{Name: "sum(n)", Type: types.MustCreateColumnDecimalType(65, 0)}},
 		Expected: []sql.Row{
-			{float64(55)},
+			{"55"},
 		},
 	},
 	{
@@ -2692,6 +2716,34 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Query: "SELECT mytable.s FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable WHERE othertable.s2 = 'second')",
 		Expected: []sql.Row{
 			{"second row"},
+		},
+	},
+	{
+		Query: "SELECT mytable.s FROM mytable WHERE (SELECT othertable.i2 FROM othertable WHERE othertable.s2 = 'second') = mytable.i",
+		Expected: []sql.Row{
+			{"second row"},
+		},
+	},
+	{
+		Query: "SELECT mytable.s FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable ORDER BY othertable.i2 LIMIT 1 OFFSET 1)",
+		Expected: []sql.Row{
+			{"second row"},
+		},
+	},
+	{
+		Query: "SELECT mytable.i FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable WHERE othertable.s2 = 'third') AND mytable.s = (SELECT CONCAT(othertable.s2, ' row') FROM othertable WHERE othertable.i2 = 3)",
+		Expected: []sql.Row{
+			{1},
+		},
+	},
+	{
+		Query:    "SELECT mytable.i FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable WHERE othertable.s2 = 'third') AND mytable.s = (SELECT CONCAT(othertable.s2, ' row') FROM othertable WHERE othertable.i2 = 2)",
+		Expected: []sql.Row{},
+	},
+	{
+		Query: "SELECT pk1, pk2 FROM two_pk WHERE pk1 = (SELECT pk FROM one_pk WHERE pk = 1) AND pk2 = (SELECT pk FROM one_pk WHERE pk = 0)",
+		Expected: []sql.Row{
+			{1, 0},
 		},
 	},
 	{
@@ -4323,9 +4375,11 @@ SELECT * FROM cte WHERE  d = 2;`,
 		},
 	},
 	{
-		Query: "SELECT SUM( DISTINCT CAST(i AS DECIMAL)) from mytable;",
+		// TODO: MySQL returns 6, since CAST(i AS DECIMAL) is DECIMAL(10,0) there and DECIMAL(65,30) here
+		Query:           "SELECT SUM( DISTINCT CAST(i AS DECIMAL)) from mytable;",
+		ExpectedColumns: sql.Schema{{Name: "SUM( DISTINCT CAST(i AS DECIMAL))", Type: types.MustCreateColumnDecimalType(65, 30)}},
 		Expected: []sql.Row{
-			{"6"},
+			{"6.000000000000000000000000000000"},
 		},
 	},
 	{
@@ -4799,15 +4853,16 @@ SELECT * FROM cte WHERE  d = 2;`,
 					   sum(v1) over (partition by v2 order by pk),
 					   percent_rank() over(partition by v2 order by pk)
 				from one_pk_three_idx order by pk`,
+		ExpectedColumns: sql.Schema{{Name: "pk", Type: types.Int64}, {Name: "row_number() over (order by pk desc)", Type: types.Int64}, {Name: "sum(v1) over (partition by v2 order by pk)", Type: types.MustCreateColumnDecimalType(41, 0)}, {Name: "percent_rank() over(partition by v2 order by pk)", Type: types.Float64}},
 		Expected: []sql.Row{
-			{0, 8, float64(0), float64(0)},
-			{1, 7, float64(0), float64(1) / float64(3)},
-			{2, 6, float64(0), float64(0)},
-			{3, 5, float64(0), float64(0)},
-			{4, 4, float64(1), float64(2) / float64(3)},
-			{5, 3, float64(3), float64(1)},
-			{6, 2, float64(3), float64(0)},
-			{7, 1, float64(4), float64(0)},
+			{0, 8, "0", float64(0)},
+			{1, 7, "0", float64(1) / float64(3)},
+			{2, 6, "0", float64(0)},
+			{3, 5, "0", float64(0)},
+			{4, 4, "1", float64(2) / float64(3)},
+			{5, 3, "3", float64(1)},
+			{6, 2, "3", float64(0)},
+			{7, 1, "4", float64(0)},
 		},
 	},
 	{
@@ -4836,15 +4891,16 @@ SELECT * FROM cte WHERE  d = 2;`,
 					   max(pk) over(partition by v1 order by pk desc),
 					   avg(v2) over (partition by v1 order by pk)
 				from one_pk_three_idx order by pk`,
+		ExpectedColumns: sql.Schema{{Name: "pk", Type: types.Int64}, {Name: "first_value(pk) over (order by pk desc)", Type: types.Int64}, {Name: "lag(pk, 1) over (order by pk desc)", Type: types.Int64}, {Name: "count(pk) over(partition by v1 order by pk)", Type: types.Int64}, {Name: "max(pk) over(partition by v1 order by pk desc)", Type: types.Int64}, {Name: "avg(v2) over (partition by v1 order by pk)", Type: types.MustCreateColumnDecimalType(23, 4)}},
 		Expected: []sql.Row{
-			{0, 7, 1, 1, 3, float64(0)},
-			{1, 7, 2, 2, 3, float64(0)},
-			{2, 7, 3, 3, 3, float64(1) / float64(3)},
-			{3, 7, 4, 4, 3, float64(3) / float64(4)},
-			{4, 7, 5, 1, 4, float64(0)},
-			{5, 7, 6, 1, 5, float64(0)},
-			{6, 7, 7, 1, 6, float64(3)},
-			{7, 7, nil, 1, 7, float64(4)},
+			{0, 7, 1, 1, 3, "0.0000"},
+			{1, 7, 2, 2, 3, "0.0000"},
+			{2, 7, 3, 3, 3, "0.3333"},
+			{3, 7, 4, 4, 3, "0.7500"},
+			{4, 7, 5, 1, 4, "0.0000"},
+			{5, 7, 6, 1, 5, "0.0000"},
+			{6, 7, 7, 1, 6, "3.0000"},
+			{7, 7, nil, 1, 7, "4.0000"},
 		},
 	},
 	{
@@ -4913,6 +4969,19 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Query: `SELECT substring("first" FROM 2), substr("second" FROM -3), substring("third" FROM 10)`,
 		Expected: []sql.Row{
 			{"irst", "ond", ""},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12678
+		Query: `SELECT substr('abcdefgh', 6, 9223372036854775807), mid('abcdefgh', -3, 9223372036854775807), substring('abcdefgh' FROM 1 FOR 9223372036854775807)`,
+		Expected: []sql.Row{
+			{"fgh", "fgh", "abcdefgh"},
+		},
+	},
+	{
+		Query: `SELECT SUBSTR('abcdefgh', 6, 9223372036854775807), MID('abcdefgh', 6, 9223372036854775807), SUBSTRING('abcdefgh' FROM 6 FOR 9223372036854775807)`,
+		Expected: []sql.Row{
+			{"fgh", "fgh", "fgh"},
 		},
 	},
 	{
@@ -5074,8 +5143,9 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{int64(3)}},
 	},
 	{
-		Query:    `SELECT SUM(i) FROM mytable`,
-		Expected: []sql.Row{{float64(6)}},
+		Query:           `SELECT SUM(i) FROM mytable`,
+		ExpectedColumns: sql.Schema{{Name: "SUM(i)", Type: types.MustCreateColumnDecimalType(41, 0)}},
+		Expected:        []sql.Row{{"6"}},
 	},
 	{
 		Query: `SELECT i AS foo FROM mytable ORDER BY i DESC`,
@@ -5138,43 +5208,48 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: nil,
 	},
 	{
-		Query: "SELECT SUM(i) + 1, i FROM mytable GROUP BY i ORDER BY i",
+		Query:           "SELECT SUM(i) + 1, i FROM mytable GROUP BY i ORDER BY i",
+		ExpectedColumns: sql.Schema{{Name: "SUM(i) + 1", Type: types.MustCreateColumnDecimalType(41, 0)}, {Name: "i", Type: types.Int64}},
 		Expected: []sql.Row{
-			{float64(2), int64(1)},
-			{float64(3), int64(2)},
-			{float64(4), int64(3)},
+			{"2", int64(1)},
+			{"3", int64(2)},
+			{"4", int64(3)},
 		},
 	},
 	{
-		Query: "SELECT SUM(i) as sum, i FROM mytable GROUP BY i ORDER BY sum ASC",
+		Query:           "SELECT SUM(i) as sum, i FROM mytable GROUP BY i ORDER BY sum ASC",
+		ExpectedColumns: sql.Schema{{Name: "sum", Type: types.MustCreateColumnDecimalType(41, 0)}, {Name: "i", Type: types.Int64}},
 		Expected: []sql.Row{
-			{float64(1), int64(1)},
-			{float64(2), int64(2)},
-			{float64(3), int64(3)},
+			{"1", int64(1)},
+			{"2", int64(2)},
+			{"3", int64(3)},
 		},
 	},
 	{
-		Query: "SELECT i, SUM(i) FROM mytable GROUP BY i ORDER BY sum(i) DESC",
+		Query:           "SELECT i, SUM(i) FROM mytable GROUP BY i ORDER BY sum(i) DESC",
+		ExpectedColumns: sql.Schema{{Name: "i", Type: types.Int64}, {Name: "SUM(i)", Type: types.MustCreateColumnDecimalType(41, 0)}},
 		Expected: []sql.Row{
-			{int64(3), float64(3)},
-			{int64(2), float64(2)},
-			{int64(1), float64(1)},
+			{int64(3), "3"},
+			{int64(2), "2"},
+			{int64(1), "1"},
 		},
 	},
 	{
-		Query: "SELECT i, SUM(i) as b FROM mytable GROUP BY i ORDER BY b DESC",
+		Query:           "SELECT i, SUM(i) as b FROM mytable GROUP BY i ORDER BY b DESC",
+		ExpectedColumns: sql.Schema{{Name: "i", Type: types.Int64}, {Name: "b", Type: types.MustCreateColumnDecimalType(41, 0)}},
 		Expected: []sql.Row{
-			{int64(3), float64(3)},
-			{int64(2), float64(2)},
-			{int64(1), float64(1)},
+			{int64(3), "3"},
+			{int64(2), "2"},
+			{int64(1), "1"},
 		},
 	},
 	{
-		Query: "SELECT i, SUM(i) as `sum(i)` FROM mytable GROUP BY i ORDER BY sum(i) DESC",
+		Query:           "SELECT i, SUM(i) as `sum(i)` FROM mytable GROUP BY i ORDER BY sum(i) DESC",
+		ExpectedColumns: sql.Schema{{Name: "i", Type: types.Int64}, {Name: "sum(i)", Type: types.MustCreateColumnDecimalType(41, 0)}},
 		Expected: []sql.Row{
-			{int64(3), float64(3)},
-			{int64(2), float64(2)},
-			{int64(1), float64(1)},
+			{int64(3), "3"},
+			{int64(2), "2"},
+			{int64(1), "1"},
 		},
 	},
 	{
@@ -5507,6 +5582,14 @@ SELECT * FROM cte WHERE  d = 2;`,
 	},
 	{
 		Query:    `SHOW VARIABLES WHERE "abc" and variable_name = 'autocommit'`,
+		Expected: []sql.Row{},
+	},
+	{
+		Query:    `SHOW VARIABLES WHERE NULL`,
+		Expected: []sql.Row{},
+	},
+	{
+		Query:    `SHOW VARIABLES WHERE Variable_name = NULL`,
 		Expected: []sql.Row{},
 	},
 	{
@@ -6197,6 +6280,18 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{"first rowfirst row"}, {"second rowsecond row"}, {"third rowthird row"}},
 	},
 	{
+		Query:    "select i, repeat(s, 1 - i) from mytable order by i",
+		Expected: []sql.Row{{1, ""}, {2, ""}, {3, ""}},
+	},
+	{
+		Query:    "select repeat('ab', -1), repeat('ab', -2147483648)",
+		Expected: []sql.Row{{"", ""}},
+	},
+	{
+		Query:    "select repeat('ab', -9999999999), repeat('ab', '-1'), repeat(null, -1)",
+		Expected: []sql.Row{{"", "", nil}},
+	},
+	{
 		Query:    "select replace(s, 'row', '') from mytable order by i",
 		Expected: []sql.Row{{"first "}, {"second "}, {"third "}},
 	},
@@ -6298,16 +6393,19 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{int8(1)}, {int8(1)}},
 	},
 	{
-		Query:    `SELECT avg(i) FROM mytable GROUP BY i HAVING avg(i) > 1`,
-		Expected: []sql.Row{{float64(2)}, {float64(3)}},
+		Query:           `SELECT avg(i) FROM mytable GROUP BY i HAVING avg(i) > 1`,
+		ExpectedColumns: sql.Schema{{Name: "avg(i)", Type: types.MustCreateColumnDecimalType(23, 4)}},
+		Expected:        []sql.Row{{"2.0000"}, {"3.0000"}},
 	},
 	{
-		Query:    "SELECT avg(i) as `avg(i)` FROM mytable GROUP BY i HAVING avg(i) > 1",
-		Expected: []sql.Row{{float64(2)}, {float64(3)}},
+		Query:           "SELECT avg(i) as `avg(i)` FROM mytable GROUP BY i HAVING avg(i) > 1",
+		ExpectedColumns: sql.Schema{{Name: "avg(i)", Type: types.MustCreateColumnDecimalType(23, 4)}},
+		Expected:        []sql.Row{{"2.0000"}, {"3.0000"}},
 	},
 	{
-		Query:    "SELECT avg(i) as `AVG(i)` FROM mytable GROUP BY i HAVING AVG(i) > 1",
-		Expected: []sql.Row{{float64(2)}, {float64(3)}},
+		Query:           "SELECT avg(i) as `AVG(i)` FROM mytable GROUP BY i HAVING AVG(i) > 1",
+		ExpectedColumns: sql.Schema{{Name: "AVG(i)", Type: types.MustCreateColumnDecimalType(23, 4)}},
+		Expected:        []sql.Row{{"2.0000"}, {"3.0000"}},
 	},
 	{
 		Query: `SELECT s AS s, COUNT(*) AS count,  AVG(i) AS ` + "`AVG(i)`" + `
@@ -6318,10 +6416,11 @@ SELECT * FROM cte WHERE  d = 2;`,
 		HAVING ((AVG(i) > 0))
 		ORDER BY count DESC, s ASC
 		LIMIT 10000`,
+		ExpectedColumns: sql.Schema{{Name: "s", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 20)}, {Name: "count", Type: types.Int64}, {Name: "AVG(i)", Type: types.MustCreateColumnDecimalType(23, 4)}},
 		Expected: []sql.Row{
-			{"first row", int64(1), float64(1)},
-			{"second row", int64(1), float64(2)},
-			{"third row", int64(1), float64(3)},
+			{"first row", int64(1), "1.0000"},
+			{"second row", int64(1), "2.0000"},
+			{"third row", int64(1), "3.0000"},
 		},
 	},
 	{
@@ -6480,8 +6579,9 @@ SELECT * FROM cte WHERE  d = 2;`,
 		},
 	},
 	{
-		Query:    `SELECT sum(i) as isum, s FROM mytable GROUP BY i ORDER BY isum ASC LIMIT 0, 200`,
-		Expected: []sql.Row{{1.0, "first row"}, {2.0, "second row"}, {3.0, "third row"}},
+		Query:           `SELECT sum(i) as isum, s FROM mytable GROUP BY i ORDER BY isum ASC LIMIT 0, 200`,
+		ExpectedColumns: sql.Schema{{Name: "isum", Type: types.MustCreateColumnDecimalType(41, 0)}, {Name: "s", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 20)}},
+		Expected:        []sql.Row{{"1", "first row"}, {"2", "second row"}, {"3", "third row"}},
 	},
 	{
 		Query:    `SELECT (SELECT i FROM mytable ORDER BY i ASC LIMIT 1) AS x`,
@@ -6834,10 +6934,11 @@ SELECT * FROM cte WHERE  d = 2;`,
 						(SELECT sum(pk1+pk2) FROM two_pk WHERE pk1+pk2 IN (SELECT pk1+pk2 FROM two_pk WHERE pk1+pk2 = pk)) AS sum,
 						(SELECT min(pk2) FROM two_pk WHERE pk2 IN (SELECT pk2 FROM two_pk WHERE pk2 = pk)) AS equal
 						FROM one_pk ORDER BY pk;`,
+		ExpectedColumns: sql.Schema{{Name: "pk", Type: types.Int16}, {Name: "sum", Type: types.MustCreateColumnDecimalType(41, 0)}, {Name: "equal", Type: types.Int8}},
 		Expected: []sql.Row{
-			{0, 0.0, 0},
-			{1, 2.0, 1},
-			{2, 2.0, nil},
+			{0, "0", 0},
+			{1, "2", 1},
+			{2, "2", nil},
 			{3, nil, nil},
 		},
 	},
@@ -6846,11 +6947,12 @@ SELECT * FROM cte WHERE  d = 2;`,
 						(SELECT sum(c1) FROM two_pk WHERE c1 + 3 IN (SELECT c4 FROM two_pk WHERE c3 > opk.c5)) AS sum,
 						(SELECT sum(c1) FROM two_pk WHERE pk2 IN (SELECT pk2 FROM two_pk WHERE c1 + 1 < opk.c2)) AS sum2
 					FROM one_pk opk ORDER BY pk`,
+		ExpectedColumns: sql.Schema{{Name: "pk", Type: types.Int16}, {Name: "sum", Type: types.MustCreateColumnDecimalType(25, 0)}, {Name: "sum2", Type: types.MustCreateColumnDecimalType(25, 0)}},
 		Expected: []sql.Row{
-			{0, 60.0, nil},
-			{1, 50.0, 20.0},
-			{2, 30.0, 60.0},
-			{3, nil, 60.0},
+			{0, "60", nil},
+			{1, "50", "20"},
+			{2, "30", "60"},
+			{3, nil, "60"},
 		},
 	},
 	{
@@ -8316,8 +8418,9 @@ SELECT * FROM my_cte;`,
 		},
 	},
 	{
-		Query:    `SELECT SUM(0) * -1`,
-		Expected: []sql.Row{{0.0}},
+		Query:           `SELECT SUM(0) * -1`,
+		ExpectedColumns: sql.Schema{{Name: "SUM(0) * -1", Type: types.MustCreateColumnDecimalType(25, 0)}},
+		Expected:        []sql.Row{{"0"}},
 	},
 
 	{
@@ -8341,6 +8444,30 @@ SELECT * FROM ladder;`,
 			{1, nil},
 			{1, nil},
 		},
+	},
+	{
+		// Each evaluation of a recursive CTE reads its own working rows, including when the same CTE is evaluated for
+		// both the input and the aggregates of a grouped query.
+		Query: `WITH RECURSIVE
+		r(n, g) AS (SELECT 0, 0 UNION ALL SELECT n + 1, g FROM r WHERE n < 12),
+		t(n, g) AS (SELECT 1, 1 UNION ALL SELECT n + 1, g FROM t WHERE n < 8)
+		SELECT AVG((SELECT COUNT(*) FROM r ci WHERE i.n <= ci.n)), COUNT(*)
+		FROM t i WHERE (SELECT COUNT(*) FROM r cj WHERE i.n <= cj.n) > -1
+		GROUP BY i.g`,
+		ExpectedColumns: sql.Schema{{Name: "AVG((SELECT COUNT(*) FROM r ci WHERE i.n <= ci.n))", Type: types.MustCreateColumnDecimalType(23, 4)}, {Name: "COUNT(*)", Type: types.Int64}},
+		Expected:        []sql.Row{{"8.5000", int64(8)}},
+	},
+	{
+		// The recursive term reads the working rows of its own evaluation each time the join rebuilds it, even when
+		// another evaluation of the same CTE, in the subquery, runs in between.
+		Query: `WITH RECURSIVE r(n) AS (
+		SELECT 1
+		UNION ALL
+		SELECT /*+ JOIN_ORDER(d, r) */ r.n + d.x FROM (SELECT 1 x UNION ALL SELECT 10) d JOIN r ON r.n >= d.x - 100 WHERE r.n < 30
+		)
+		SELECT COUNT(*), SUM(n), SUM(c) FROM (SELECT n, (SELECT COUNT(*) FROM r r2 WHERE r2.n <= r1.n) c FROM r r1) t`,
+		ExpectedColumns: sql.Schema{{Name: "COUNT(*)", Type: types.Int64}, {Name: "SUM(n)", Type: types.MustCreateColumnDecimalType(41, 0)}, {Name: "SUM(c)", Type: types.MustCreateColumnDecimalType(41, 0)}},
+		Expected:        []sql.Row{{int64(769), "22745", "312047"}},
 	},
 
 	{
@@ -8371,20 +8498,22 @@ SELECT * FROM ladder;`,
 						(SELECT sum(c1) FROM two_pk WHERE c1 IN (SELECT c4 FROM two_pk WHERE c3 > opk.c5)) AS sum,
 						(SELECT avg(c1) FROM two_pk WHERE pk2 IN (SELECT pk2 FROM two_pk WHERE c1 < opk.c2)) AS avg
 					FROM one_pk opk ORDER BY pk`,
+		ExpectedColumns: sql.Schema{{Name: "pk", Type: types.Int16}, {Name: "sum", Type: types.MustCreateColumnDecimalType(25, 0)}, {Name: "avg", Type: types.MustCreateColumnDecimalType(7, 4)}},
 		Expected: []sql.Row{
-			{0, nil, 10.0},
-			{1, nil, 15.0},
-			{2, nil, 15.0},
-			{3, nil, 15.0},
+			{0, nil, "10.0000"},
+			{1, nil, "15.0000"},
+			{2, nil, "15.0000"},
+			{3, nil, "15.0000"},
 		},
 	},
 	{
 		Query: `SELECT column_0, sum(column_1) FROM
 			(values row(1,1), row(1,3), row(2,2), row(2,5), row(3,9)) a
 			group by 1 having avg(column_1) > 2 order by 1`,
+		ExpectedColumns: sql.Schema{{Name: "column_0", Type: types.Int8}, {Name: "sum(column_1)", Type: types.MustCreateColumnDecimalType(25, 0)}},
 		Expected: []sql.Row{
-			{2, 7.0},
-			{3, 9.0},
+			{2, "7"},
+			{3, "9"},
 		},
 	},
 	{
@@ -10164,12 +10293,14 @@ from typestable`,
 	},
 	// https://github.com/dolthub/dolt/issues/8058
 	{
-		Query:    "SELECT SUM(found) FROM ((SELECT 2 as found FROM dual)) as all_found;",
-		Expected: []sql.Row{{float64(2)}},
+		Query:           "SELECT SUM(found) FROM ((SELECT 2 as found FROM dual)) as all_found;",
+		ExpectedColumns: sql.Schema{{Name: "SUM(found)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+		Expected:        []sql.Row{{"2"}},
 	},
 	{
-		Query:    "SELECT SUM(found) FROM (((SELECT 2 as found FROM dual))) as all_found;",
-		Expected: []sql.Row{{float64(2)}},
+		Query:           "SELECT SUM(found) FROM (((SELECT 2 as found FROM dual))) as all_found;",
+		ExpectedColumns: sql.Schema{{Name: "SUM(found)", Type: types.MustCreateColumnDecimalType(25, 0)}},
+		Expected:        []sql.Row{{"2"}},
 	},
 	{
 		Query:    "SELECT EXISTS ((SELECT 1));",
@@ -10920,6 +11051,18 @@ var ErrorQueries = []QueryErrorTest{
 		ExpectedErr: sql.ErrColumnNotFound,
 	},
 	{
+		Query:       "SELECT mytable.s FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable)",
+		ExpectedErr: sql.ErrExpectedSingleRow,
+	},
+	{
+		Query:       "SELECT mytable.s FROM mytable WHERE (SELECT othertable.i2 FROM othertable) = mytable.i",
+		ExpectedErr: sql.ErrExpectedSingleRow,
+	},
+	{
+		Query:       "SELECT mytable.i FROM mytable WHERE mytable.i = (SELECT othertable.i2 FROM othertable WHERE othertable.s2 = 'third') AND mytable.s = (SELECT othertable.s2 FROM othertable)",
+		ExpectedErr: sql.ErrExpectedSingleRow,
+	},
+	{
 		Query:       "SELECT i FROM myhistorytable AS OF MAX(abc)",
 		ExpectedErr: sql.ErrInvalidAsOfExpression,
 	},
@@ -11181,7 +11324,7 @@ var ErrorQueries = []QueryErrorTest{
 	},
 	{
 		Query:       "select SUM(*) from dual;",
-		ExpectedErr: sql.ErrStarUnsupported,
+		ExpectedErr: sql.ErrSyntaxError,
 	},
 	{
 		Query:          "create table vb_tbl (vb varbinary(123456789));",
@@ -11425,6 +11568,8 @@ type WriteQueryTest struct {
 	SelectQuery string
 	// ExpectedSelect is the expected result of the SelectQuery
 	ExpectedSelect []sql.Row
+	// ExpectedSelectColumns, if set, is the expected schema of the SelectQuery result
+	ExpectedSelectColumns sql.Schema
 	// Bindings are the set of values to bind to the query
 	Bindings map[string]sqlparser.Expr
 	// Skip indicates whether this test should be skipped

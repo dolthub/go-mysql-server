@@ -59,6 +59,113 @@ func TestFuncDeps_Project(t *testing.T) {
 	})
 }
 
+// TestFuncDeps_PartialKeys checks that a key of one side of a join, which determines only that side's columns, is not
+// taken to be a key of a projection or filter of the join.
+func TestFuncDeps_PartialKeys(t *testing.T) {
+	// SELECT ... FROM ab, cd WHERE a = 3, where a and c are primary keys, so ab has at most one row
+	newJoin := func() *FuncDepSet {
+		ab := &FuncDepSet{all: cols(1, 2)}
+		ab.AddNotNullable(cols(1))
+		ab.AddConstants(cols(1))
+		ab.AddStrictKey(cols(1))
+		assert.True(t, ab.HasMax1Row())
+
+		cd := &FuncDepSet{all: cols(3, 4)}
+		cd.AddNotNullable(cols(3))
+		cd.AddStrictKey(cols(3))
+
+		join := NewCrossJoinFDs(ab, cd)
+		assert.False(t, join.HasMax1Row())
+		return join
+	}
+
+	t.Run("project the other side's non-key column", func(t *testing.T) {
+		proj := NewProjectFDs(newJoin(), cols(4), false)
+		assert.False(t, proj.HasMax1Row())
+		assert.Equal(t, "", proj.String())
+	})
+	t.Run("project the one-row side's columns", func(t *testing.T) {
+		// ab's row repeats for each row of cd
+		proj := NewProjectFDs(newJoin(), cols(1, 2), false)
+		assert.False(t, proj.HasMax1Row())
+		assert.Equal(t, "constant(1)", proj.String())
+	})
+	t.Run("project keeps a key of all columns first", func(t *testing.T) {
+		proj := NewProjectFDs(newJoin(), cols(1, 2, 3), false)
+		assert.False(t, proj.HasMax1Row())
+		assert.Equal(t, "key(3); constant(1); fd()/(1,2); fd(3)/(3)", proj.String())
+	})
+	t.Run("filter and project of a left join keep its key", func(t *testing.T) {
+		// ab LEFT JOIN cd ON b = d, where a and c are primary keys
+		ab := &FuncDepSet{all: cols(1, 2)}
+		ab.AddNotNullable(cols(1))
+		ab.AddStrictKey(cols(1))
+		cd := &FuncDepSet{all: cols(3, 4)}
+		cd.AddNotNullable(cols(3))
+		cd.AddStrictKey(cols(3))
+
+		join := NewLeftJoinFDs(ab, cd, [][2]ColumnId{{2, 4}})
+		assert.True(t, join.ColsAreStrictKey(cols(1, 3)))
+
+		filter := NewFilterFDs(join, ColSet{}, ColSet{}, nil)
+		assert.True(t, filter.ColsAreStrictKey(cols(1, 3)))
+
+		proj := NewProjectFDs(join, cols(1, 3), false)
+		assert.True(t, proj.ColsAreStrictKey(cols(1, 3)))
+	})
+	t.Run("filter and project of a left join with a one-row side keep its key", func(t *testing.T) {
+		// ab LEFT JOIN cd ON b = d WHERE a = 1
+		ab := &FuncDepSet{all: cols(1, 2)}
+		ab.AddNotNullable(cols(1))
+		ab.AddConstants(cols(1))
+		ab.AddStrictKey(cols(1))
+		cd := &FuncDepSet{all: cols(3, 4)}
+		cd.AddNotNullable(cols(3))
+		cd.AddStrictKey(cols(3))
+
+		join := NewLeftJoinFDs(ab, cd, [][2]ColumnId{{2, 4}})
+		filter := NewFilterFDs(join, ColSet{}, ColSet{}, nil)
+		assert.True(t, filter.ColsAreStrictKey(cols(3)))
+		proj := NewProjectFDs(join, cols(2, 3), false)
+		assert.True(t, proj.ColsAreStrictKey(cols(3)))
+	})
+	t.Run("filter", func(t *testing.T) {
+		filter := NewFilterFDs(newJoin(), cols(4), ColSet{}, nil)
+		assert.False(t, filter.HasMax1Row())
+		assert.Equal(t, "key(3); constant(1); fd()/(1,2); fd(3)/(3,4)", filter.String())
+	})
+}
+
+// TestFuncDeps_JoinWithoutKey checks that a join with a table that has no key, whose rows can repeat, is not taken to
+// have at most one row, even if all of its columns are constant.
+func TestFuncDeps_JoinWithoutKey(t *testing.T) {
+	oneRow := &FuncDepSet{all: cols(1, 2)}
+	oneRow.AddNotNullable(cols(1))
+	oneRow.AddConstants(cols(1))
+	oneRow.AddStrictKey(cols(1))
+	assert.True(t, oneRow.HasMax1Row())
+	keyless := &FuncDepSet{all: cols(3)}
+	keyless.AddConstants(cols(3))
+
+	filters := [][2]ColumnId{{1, 3}}
+	joins := map[string]*FuncDepSet{
+		"cross":              NewCrossJoinFDs(oneRow, keyless),
+		"inner":              NewInnerJoinFDs(oneRow, keyless, filters),
+		"left":               NewLeftJoinFDs(oneRow, keyless, filters),
+		"left, keyless left": NewLeftJoinFDs(keyless, oneRow, [][2]ColumnId{{3, 1}}),
+	}
+	for name, join := range joins {
+		t.Run(name, func(t *testing.T) {
+			assert.False(t, join.HasMax1Row())
+			assert.False(t, NewProjectFDs(join, cols(3), false).HasMax1Row())
+			assert.False(t, NewFilterFDs(join, ColSet{}, cols(1, 2, 3), nil).HasMax1Row())
+		})
+	}
+
+	// removing the repeated rows leaves one
+	assert.True(t, NewProjectFDs(joins["cross"], cols(1), true).HasMax1Row())
+}
+
 func TestFuncDeps_CrossJoin(t *testing.T) {
 	// create table abcde (a primary key, b int, c int not null, d int not null, e int not null)
 	// create table mnpq (m primary key, n int, p int not null, q int not null)

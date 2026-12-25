@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dolthub/go-mysql-server/sql/expression"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -75,7 +77,7 @@ func (j JSONArrayInsert) IsNullable(ctx *sql.Context) bool {
 func (j JSONArrayInsert) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	doc, err := getMutableJSONVal(ctx, row, j.doc)
 	if err != nil || doc == nil {
-		return nil, getJsonFunctionError("json_array_insert", 1, err)
+		return nil, expression.JsonFunctionError("json_array_insert", 1, err)
 	}
 
 	pairs := make([]pathValPair, 0, len(j.pathVals)/2)
@@ -88,8 +90,9 @@ func (j JSONArrayInsert) Eval(ctx *sql.Context, row sql.Row) (interface{}, error
 	}
 
 	// Apply the path-value pairs to the document.
+	var updater types.JSONUpdater
 	for _, pair := range pairs {
-		doc, _, err = doc.ArrayInsert(ctx, pair.path, pair.val)
+		doc, _, err = updater.ArrayInsert(ctx, doc, pair.path, pair.val)
 		if err != nil {
 			return nil, err
 		}

@@ -233,7 +233,7 @@ func TestShowProcessList(t *testing.T) {
 	p.UpdateTableProgress(1, "b", 2)
 	p.UpdateTableProgress(2, "foo", 1)
 
-	n := plan.NewShowProcessList()
+	n := plan.NewShowProcessList(true)
 
 	iter, err := rowexec.NewBuilder(nil, sql.EngineOverrides{}).Build(ctx, n, nil)
 	require.NoError(err)
@@ -556,6 +556,7 @@ func TestTableFunctions(t *testing.T) {
 		memory.IntSequenceTable{},
 		memory.LookupSequenceTable{},
 		memory.PointLookupTable{},
+		memory.RequiredLookupTable{},
 		memory.TableFunc{},
 		memory.ExponentialDistTable{},
 		memory.NormalDistTable{})
@@ -588,6 +589,41 @@ func TestExternalProcedures(t *testing.T) {
 			enginetest.TestScriptWithEngine(t, e, harness, script)
 		}()
 	}
+}
+
+// TestExternalProcedureWithUnresolvableCurrentDatabase calls an external stored procedure while the current database
+// can't be resolved. An integrator's procedure might be what repairs that.
+func TestExternalProcedureWithUnresolvableCurrentDatabase(t *testing.T) {
+	harness := enginetest.NewDefaultMemoryHarness()
+	if harness.IsUsingServer() {
+		t.Skip("sets an unresolvable current database directly on the sql.Context, which can't be done over the wire")
+	}
+	harness.Setup(setup.MydbData)
+	e, err := harness.NewEngine(t)
+	require.NoError(t, err)
+	defer e.Close()
+
+	ctx := enginetest.NewContext(harness)
+	ctx.SetCurrentDatabase("missing")
+	query := func(q string) ([]sql.Row, error) {
+		_, iter, _, err := e.Query(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		return sql.RowIterToRows(ctx, iter)
+	}
+
+	_, err = query("SET @outparam = 5")
+	require.NoError(t, err)
+	_, err = query("CALL memory_inout_add(@outparam, 11)")
+	require.NoError(t, err)
+	rows, err := query("SELECT @outparam")
+	require.NoError(t, err)
+	require.Equal(t, []sql.Row{{int64(16)}}, rows)
+
+	// A procedure that isn't external belongs to the current database
+	_, err = query("CALL not_external()")
+	require.True(t, sql.ErrDatabaseNotFound.Is(err), "unexpected error: %v", err)
 }
 
 func TestCallAsOf(t *testing.T) {
@@ -1303,4 +1339,128 @@ func TestInvalidGeneratedExpressions(t *testing.T) {
 	for _, script := range queries.InvalidGeneratedExpressionScripts {
 		enginetest.TestScript(t, enginetest.NewDefaultMemoryHarness(), script)
 	}
+}
+
+type closeCountingTable struct {
+	name   string
+	schema sql.Schema
+	rows   []sql.Row
+	opened int
+	closed int
+}
+
+func (ct *closeCountingTable) Name() string                     { return ct.name }
+func (ct *closeCountingTable) String() string                   { return ct.name }
+func (ct *closeCountingTable) Schema(_ *sql.Context) sql.Schema { return ct.schema }
+func (ct *closeCountingTable) Collation() sql.CollationID       { return sql.Collation_Default }
+
+type closeCountingDB struct {
+	*memory.Database
+	extraTable sql.Table
+}
+
+func (db *closeCountingDB) GetTableInsensitive(ctx *sql.Context, tblName string) (sql.Table, bool, error) {
+	if strings.EqualFold(tblName, db.extraTable.Name()) {
+		return db.extraTable, true, nil
+	}
+
+	return db.Database.GetTableInsensitive(ctx, tblName)
+}
+
+type singlePartition struct{}
+
+func (singlePartition) Key() []byte { return []byte("0") }
+
+func (ct *closeCountingTable) Partitions(_ *sql.Context) (sql.PartitionIter, error) {
+	return sql.PartitionsToPartitionIter(singlePartition{}), nil
+}
+
+func (ct *closeCountingTable) PartitionRows(_ *sql.Context, _ sql.Partition) (sql.RowIter, error) {
+	ct.opened++
+	return &closeCountingIter{
+		RowIter: sql.RowsToRowIter(ct.rows...),
+		onClose: func() { ct.closed++ },
+	}, nil
+}
+
+type closeCountingIter struct {
+	sql.RowIter
+	onClose func()
+	done    bool
+}
+
+func (ci *closeCountingIter) Close(ctx *sql.Context) error {
+	if !ci.done {
+		ci.done = true
+		ci.onClose()
+	}
+
+	return ci.RowIter.Close(ctx)
+}
+
+func TestStoredFunctionClosesCursorsOnExit(t *testing.T) {
+	tracked := &closeCountingTable{
+		name: "cur_tbl",
+		schema: sql.Schema{
+			{Name: "id", Type: types.Int32, Source: "cur_tbl"},
+		},
+		rows: []sql.Row{{int32(1)}, {int32(2)}, {int32(3)}},
+	}
+
+	memDB := memory.NewDatabase("mydb")
+	db := &closeCountingDB{Database: memDB, extraTable: tracked}
+	pro := memory.NewDBProvider(db)
+	engine := sqle.NewDefault(pro)
+	defer engine.Close()
+
+	newCtx := func() *sql.Context {
+		sess := memory.NewSession(sql.NewBaseSessionWithVariables(engine.Variables()), pro)
+		ctx := sql.NewContext(context.Background(), sql.WithSession(sess))
+		ctx.SetCurrentDatabase("mydb")
+		return ctx
+	}
+
+	exec := func(query string) ([]sql.Row, error) {
+		ctx := newCtx()
+		_, iter, _, err := engine.Query(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+
+		return sql.RowIterToRows(ctx, iter)
+	}
+
+	_, err := exec(`CREATE FUNCTION f_cur_ret() RETURNS INT READS SQL DATA
+BEGIN
+	DECLARE v INT DEFAULT 0;
+	DECLARE c CURSOR FOR SELECT id FROM cur_tbl;
+	OPEN c;
+	FETCH c INTO v;
+	RETURN v;
+END`)
+	require.NoError(t, err)
+
+	_, err = exec(`CREATE FUNCTION f_cur_err() RETURNS INT READS SQL DATA
+BEGIN
+	DECLARE v INT DEFAULT 0;
+	DECLARE c CURSOR FOR SELECT id FROM cur_tbl;
+	OPEN c;
+	FETCH c INTO v;
+	SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fail';
+	RETURN v;
+END`)
+	require.NoError(t, err)
+
+	tracked.opened, tracked.closed = 0, 0
+	rows, err := exec("SELECT f_cur_ret()")
+	require.NoError(t, err)
+	require.Equal(t, []sql.Row{{int32(1)}}, rows)
+	require.Equal(t, 1, tracked.opened)
+	require.Equal(t, 1, tracked.closed)
+
+	tracked.opened, tracked.closed = 0, 0
+	_, err = exec("SELECT f_cur_err()")
+	require.Error(t, err)
+	require.Equal(t, 1, tracked.opened)
+	require.Equal(t, 1, tracked.closed)
 }

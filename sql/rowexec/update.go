@@ -19,11 +19,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dolthub/vitess/go/vt/proto/query"
 	go_errors "gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/hash"
 	"github.com/dolthub/go-mysql-server/sql/plan"
+	"github.com/dolthub/go-mysql-server/sql/sets"
 )
 
 type updateIter struct {
@@ -65,7 +67,7 @@ func (u *updateIter) Next(ctx *sql.Context) (sql.Row, error) {
 				}
 			}
 
-			err := u.validateNullability(ctx, newRow, u.schema)
+			err := u.validateNullability(ctx, newRow)
 			if err != nil {
 				return nil, u.ignoreOrError(ctx, newRow, err)
 			}
@@ -103,11 +105,13 @@ var _ sql.UpdateExpressionApplier = mysqlUpdateExpressionApplier{}
 // errors for IGNORE, and then applies derived updates when the row changed.
 func (mysqlUpdateExpressionApplier) ApplyRowUpdate(ctx *sql.Context, updateExprs *sql.UpdateExprs, tableSchema sql.Schema, row sql.Row, ignore bool) (sql.Row, error) {
 	oldRow := row
+	prevWarningCount := ctx.Session.WarningCount()
 	for _, updateExpr := range updateExprs.ExplicitUpdateExprs() {
 		val, err := updateExpr.Eval(ctx, row)
 		if err != nil {
 			var wtce sql.WrappedTypeConversionError
-			if !ignore || !errors.As(err, &wtce) {
+			// MySQL always errors on invalid JSON text even under IGNORE rather than substituting a zero value.
+			if !ignore || !errors.As(err, &wtce) || tableSchema[wtce.OffendingIdx].Type.Type() == query.Type_JSON {
 				return nil, err
 			}
 			val = convertDataAndWarn(ctx, tableSchema, row.Copy(), wtce.OffendingIdx, wtce.OffendingVal, wtce.Err)
@@ -117,6 +121,9 @@ func (mysqlUpdateExpressionApplier) ApplyRowUpdate(ctx *sql.Context, updateExprs
 		if !ok {
 			return nil, plan.ErrUpdateUnexpectedSetResult.New(val)
 		}
+	}
+	if err := packetOverflowError(ctx, prevWarningCount, ignore); err != nil {
+		return nil, err
 	}
 
 	if updateExprs.HasDerivedUpdates() {
@@ -141,21 +148,8 @@ func (mysqlUpdateExpressionApplier) ApplyRowUpdate(ctx *sql.Context, updateExprs
 	return row, nil
 }
 
-func (u *updateIter) validateNullability(ctx *sql.Context, row sql.Row, schema sql.Schema) error {
-	for idx := 0; idx < len(row); idx++ {
-		col := schema[idx]
-		if !col.Nullable && row[idx] == nil {
-			// In the case of an IGNORE we set the nil value to a default and add a warning
-			if u.ignore {
-				row[idx] = col.Type.Zero()
-				_ = warnOnIgnorableError(ctx, row, sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)) // will always return nil
-			} else {
-				return sql.ErrInsertIntoNonNullableProvidedNull.New(col.Name)
-			}
-
-		}
-	}
-	return nil
+func (u *updateIter) validateNullability(ctx *sql.Context, row sql.Row) error {
+	return validateNullability(ctx, u.schema, row, u.ignore, sets.FastIntSet{})
 }
 
 func (u *updateIter) Close(ctx *sql.Context) error {
@@ -366,11 +360,11 @@ func (u *updateJoinIter) shouldUpdateDirectionalJoin(ctx *sql.Context, joinRow, 
 	//  indexes in the join condition would no longer match the correct columns. We also need to consider how to handle
 	//  updateJoins where a LeftOuterJoin is filtered by a null right side. JoinCond could also be nil.
 	//  https://github.com/dolthub/dolt/issues/10614
-	val, err := jn.JoinCond().Eval(ctx, joinRow)
+	val, err := sql.EvaluateCondition(ctx, jn.JoinCond(), joinRow)
 	if err != nil {
 		return true, err
 	}
-	if v, ok := val.(bool); ok && v && !isIndexedAccess(jn) {
+	if sql.IsTrue(val) && !isIndexedAccess(jn) {
 		return true, nil
 	}
 

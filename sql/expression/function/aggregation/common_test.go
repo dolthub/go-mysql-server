@@ -17,6 +17,7 @@ package aggregation
 import (
 	"testing"
 
+	"github.com/cockroachdb/apd/v3"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -40,6 +41,29 @@ func evalBuffer(t *testing.T, buf sql.AggregationBuffer) interface{} {
 	v, err := buf.Eval(ctx)
 	require.NoError(t, err)
 	return v
+}
+
+// decimalsAsStrings returns |v| with each *apd.Decimal, alone or in a row or rows, replaced by
+// its string form, so expected values can spell out their scale.
+func decimalsAsStrings(v interface{}) interface{} {
+	switch v := v.(type) {
+	case *apd.Decimal:
+		return v.String()
+	case sql.Row:
+		res := make(sql.Row, len(v))
+		for i := range v {
+			res[i] = decimalsAsStrings(v[i])
+		}
+		return res
+	case []sql.Row:
+		res := make([]sql.Row, len(v))
+		for i := range v {
+			res[i] = decimalsAsStrings(v[i]).(sql.Row)
+		}
+		return res
+	default:
+		return v
+	}
 }
 
 func aggregate(t *testing.T, agg sql.Aggregation, rows ...sql.Row) interface{} {

@@ -52,7 +52,7 @@ func requireFilterResult(t *testing.T, ctx *sql.Context, expected, actual interf
 		require.Equal(t, expectedString, actualString, msgAndArgs...)
 		return
 	}
-	require.Equal(t, expected, actual, msgAndArgs...)
+	require.Equal(t, expected, decimalsAsStrings(actual), msgAndArgs...)
 }
 
 func TestFilterBuffer(t *testing.T) {
@@ -70,7 +70,7 @@ func TestFilterBuffer(t *testing.T) {
 		{
 			name:     "sum",
 			agg:      NewSum(filterTestValue()),
-			expected: float64(6),
+			expected: "6",
 		},
 		{
 			// JSON_ARRAYAGG keeps NULL inputs, so only rows that do not match the condition may be dropped.
@@ -140,7 +140,7 @@ func TestFilterWindowFunction(t *testing.T) {
 				{Start: 3, End: 5},
 				{Start: 2, End: 6},
 			},
-			expected: []interface{}{float64(6), float64(1), nil, float64(5)},
+			expected: []interface{}{"6", "1", nil, "5"},
 		},
 		{
 			name: "json_arrayagg",

@@ -83,6 +83,34 @@ func TestTimeFormatEval(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "5", res)
 
+	for _, tt := range []struct {
+		value, format string
+		expected      any
+	}{
+		{"100:00:00", "%H %k %h %I %l", "100 100 04 04 4"},
+		{"13:05:00", "%l:%i %p", "1:05 PM"},
+		{"00:05:00", "%l %h", "12 12"},
+		{"838:59:59", "%T", "838:59:59"},
+		{"25:05:00", "%T|%r", "25:05:00|01:05:00 AM"},
+		{"-01:30:00", "%H:%i", "-01:30"},
+		{"-01:30:00", "%T", "-01:30:00"},
+		{"-838:59:59", "%H %k %l", "-838 838 10"},
+		{"850:00:00", "%T", "838:59:59"},
+		{"-850:00:00", "%T", "-838:59:59"},
+		{"2024-02-29 12:34:56.5", "%T.%f", "12:34:56.500000"},
+		{" 10:11:12 ", "%T", "10:11:12"},
+		{"not a time", "%H", nil},
+		{"-01:30:00", "", nil},
+		{"01:30:00", "", nil},
+	} {
+		timeFormat = NewTimeFormat(ctx, expression.NewLiteral(tt.value, types.Time), expression.NewLiteral(tt.format, types.Text))
+		res, err = timeFormat.Eval(nil, nil)
+		assert.NoError(t, err)
+		assert.Equal(t, tt.expected, res, "TIME_FORMAT('%s', '%s')", tt.value, tt.format)
+	}
+
+	assert.True(t, timeFormat.IsNullable(ctx))
+
 	timeFormat = NewTimeFormat(ctx, timeLit, nil)
 	res, err = timeFormat.Eval(nil, nil)
 	assert.NoError(t, err)
@@ -111,7 +139,6 @@ func TestTimeFormatErrors(t *testing.T) {
 		value  interface{}
 		format interface{}
 	}{
-		{"invalid time", "not a time", "%H"},
 		{"non-string format", "04:05:06", 1},
 		{"incomplete format specifier", "04:05:06", "%"},
 	}

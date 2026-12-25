@@ -117,7 +117,7 @@ func (b *Builder) buildSelect(inScope *scope, s *ast.Select) (outScope *scope) {
 	// so we can build the FROM clause
 	needsAggregation := b.needsAggregation(fromScope, s)
 	if needsAggregation {
-		outScope = b.buildAggregation(fromScope, projScope, groupingCols, having)
+		outScope = b.buildAggregation(fromScope, projScope, groupingCols, s.GroupByRollup, having)
 	} else if fromScope.windowFuncs != nil {
 		outScope = b.buildWindow(fromScope, projScope)
 	} else {
@@ -269,6 +269,18 @@ func (b *Builder) currentDb() sql.Database {
 		b.currentDatabase = privilegedDatabase.Unwrap()
 	}
 	return b.currentDatabase
+}
+
+// tryCurrentDb is like currentDb, but returns nil instead of an error when the current database can't be resolved.
+func (b *Builder) tryCurrentDb() sql.Database {
+	if b.currentDatabase == nil {
+		database, err := b.cat.Database(b.ctx, b.ctx.GetCurrentDatabase())
+		if err != nil {
+			return nil
+		}
+		b.currentDatabase = database
+	}
+	return b.currentDb()
 }
 
 // isSchemaDb return true if the current database is sql.SchemaDatabase,

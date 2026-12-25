@@ -146,7 +146,7 @@ func (a *AlterEvent) String() string {
 
 	if a.AlterComment {
 		if a.Comment != "" {
-			stmt = fmt.Sprintf("%s COMMENT %s", stmt, a.Comment)
+			stmt = fmt.Sprintf("%s COMMENT '%s'", stmt, sql.EscapeSpecialCharactersInComment(a.Comment))
 		}
 	}
 
@@ -237,7 +237,8 @@ func (a *AlterEvent) RowIter(ctx *sql.Context, row sql.Row) (sql.RowIter, error)
 	}
 	var err error
 	ed := a.Event
-	eventAlteredTime := ctx.QueryTime()
+	// Event times are stored in UTC, including the alteration time that a missing STARTS defaults to.
+	eventAlteredTime := ctx.QueryTime().Truncate(time.Second).UTC()
 	sysTz := sql.SystemTimezoneOffset()
 	ed.LastAltered = eventAlteredTime
 	ed.Definer = a.Definer
@@ -287,16 +288,24 @@ func (a *AlterEvent) RowIter(ctx *sql.Context, row sql.Row) (sql.RowIter, error)
 		ed.Name = a.RenameToName
 	}
 	if a.AlterStatus {
-		// TODO: support DISABLE ON SLAVE event status
-		if a.Status == sql.EventStatus_DisableOnSlave && ctx != nil && ctx.Session != nil {
-			ctx.Session.Warn(&sql.Warning{
-				Level:   "Warning",
-				Code:    mysql.ERNotSupportedYet,
-				Message: fmt.Sprintf("DISABLE ON SLAVE status is not supported yet, used DISABLE status instead."),
-			})
+		switch a.Status {
+		case sql.EventStatus_Enable:
+			// If event status was previously NOT Enabled, enable if the next execution time does not overflow Datetime
+			if ed.Status != sql.EventStatus_Enable.String() {
+				if _, _, overflowed, err := ed.NextExecutionTime(eventAlteredTime); err != nil {
+					return nil, err
+				} else if overflowed {
+					ctx.Warn(mysql.ErrWrongValueForType, "%s", sql.ErrDatetimeFieldOverflow.New().Error())
+				} else {
+					ed.Status = sql.EventStatus_Enable.String()
+				}
+			}
+		case sql.EventStatus_Disable:
 			ed.Status = sql.EventStatus_Disable.String()
-		} else {
-			ed.Status = a.Status.String()
+		case sql.EventStatus_DisableOnSlave:
+			// TODO: support DISABLE ON SLAVE event status
+			ctx.Warn(mysql.ERNotSupportedYet, "%s", sql.ErrDisableOnSlaveUnsupported.New().Error())
+			ed.Status = sql.EventStatus_Disable.String()
 		}
 	}
 	if a.AlterComment {
@@ -318,22 +327,22 @@ func (a *AlterEvent) RowIter(ctx *sql.Context, row sql.Row) (sql.RowIter, error)
 
 // Expressions implements the sql.Expressioner interface.
 func (a *AlterEvent) Expressions() []sql.Expression {
-	if a.AlterOnSchedule {
-		if a.At != nil {
-			return []sql.Expression{a.At}
-		} else {
-			if a.Starts == nil && a.Ends == nil {
-				return []sql.Expression{a.Every}
-			} else if a.Starts == nil {
-				return []sql.Expression{a.Every, a.Ends}
-			} else if a.Ends == nil {
-				return []sql.Expression{a.Every, a.Starts}
-			} else {
-				return []sql.Expression{a.Every, a.Starts, a.Ends}
-			}
-		}
+	if !a.AlterOnSchedule {
+		return nil
 	}
-	return nil
+	if a.At != nil {
+		return []sql.Expression{a.At}
+	}
+	if a.Starts == nil && a.Ends == nil {
+		return []sql.Expression{a.Every}
+	}
+	if a.Starts == nil {
+		return []sql.Expression{a.Every, a.Ends}
+	}
+	if a.Ends == nil {
+		return []sql.Expression{a.Every, a.Starts}
+	}
+	return []sql.Expression{a.Every, a.Starts, a.Ends}
 }
 
 // WithExpressions implements the sql.Expressioner interface.

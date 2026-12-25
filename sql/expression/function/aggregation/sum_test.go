@@ -15,12 +15,14 @@
 package aggregation
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 func TestSum(t *testing.T) {
@@ -178,4 +180,25 @@ func TestSumWithDistinct(t *testing.T) {
 			require.Equal(tt.expected, result)
 		})
 	}
+}
+
+func TestSum_IntegersPastInt64(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	sum := NewSum(expression.NewGetField(0, types.Int64, "col1", true))
+	require.Equal(t, types.MustCreateColumnDecimalType(41, 0), sum.Type(ctx))
+	buf, err := sum.NewBuffer(ctx)
+	require.NoError(t, err)
+	for _, v := range []int64{math.MaxInt64, math.MaxInt64, 2, math.MinInt64, -1} {
+		require.NoError(t, buf.Update(ctx, sql.NewRow(v)))
+	}
+	require.Equal(t, "9223372036854775807", decimalsAsStrings(evalBuffer(t, buf)))
+
+	sum = NewSum(expression.NewGetField(0, types.Uint64, "col1", true))
+	require.Equal(t, types.MustCreateColumnDecimalType(42, 0), sum.Type(ctx))
+	buf, err = sum.NewBuffer(ctx)
+	require.NoError(t, err)
+	for _, v := range []uint64{math.MaxUint64, 1, math.MaxUint64} {
+		require.NoError(t, buf.Update(ctx, sql.NewRow(v)))
+	}
+	require.Equal(t, "36893488147419103231", decimalsAsStrings(evalBuffer(t, buf)))
 }
