@@ -1077,15 +1077,24 @@ func (e *edge) calcTES(edges []edge) {
 		e.tes = e.tes.Union(e.op.rightVertices)
 	}
 
-	// left join can't be moved such that we transpose left-dependencies
+	// left join can't be moved such that we transpose left-dependencies, and it
+	// can't be applied to only a part of its right input. The edges above it take
+	// over its TES below, but not its conflict rules, so the TES has to hold both
+	// inputs.
 	if e.op.joinType.IsLeftOuter() {
-		e.tes = e.tes.Union(e.op.leftVertices)
+		e.tes = e.op.leftVertices.Union(e.op.rightVertices)
 	}
 
 	// CD-C algorithm
 	// Note: the ordering of the transform(eA, eB) functions are important.
 	// eA is the subtree child edge targeted for rearrangement. If the ordering
 	// is switched, the output is nondeterministic.
+	//
+	// The conflict rules use the TES of eA, not only its SES. A left join can't
+	// be applied before both of its inputs are complete, and its TES includes
+	// them. An edge above it that uses its right input has to wait for the same
+	// tables. Otherwise that edge could join the right input first, and the
+	// condition of the left join would be lost.
 
 	// iterate every eA in STO(left(eB))
 	eB := e
@@ -1100,9 +1109,9 @@ func (e *edge) calcTES(edges []edge) {
 			// The edges are not associative, so add a conflict rule mapping from the
 			// right input relations of the child to its left input relations.
 			rule := conflictRule{from: eA.op.rightVertices}
-			if eA.op.leftVertices.Intersects(eA.ses) {
+			if eA.op.leftVertices.Intersects(eA.tes) {
 				// A less restrictive conflict rule can be added in this case.
-				rule.to = eA.op.leftVertices.Intersection(eA.ses)
+				rule.to = eA.op.leftVertices.Intersection(eA.tes)
 			} else {
 				rule.to = eA.op.leftVertices
 			}
@@ -1112,9 +1121,9 @@ func (e *edge) calcTES(edges []edge) {
 			// Left-asscom does not hold, so add a conflict rule mapping from the
 			// left input relations of the child to its right input relations.
 			rule := conflictRule{from: eA.op.leftVertices}
-			if eA.op.rightVertices.Intersects(eA.ses) {
+			if eA.op.rightVertices.Intersects(eA.tes) {
 				// A less restrictive conflict rule can be added in this case.
-				rule.to = eA.op.rightVertices.Intersection(eA.ses)
+				rule.to = eA.op.rightVertices.Intersection(eA.tes)
 			} else {
 				rule.to = eA.op.rightVertices
 			}
@@ -1133,9 +1142,9 @@ func (e *edge) calcTES(edges []edge) {
 			// The edges are not associative, so add a conflict rule mapping from the
 			// left input relations of the child to its right input relations.
 			rule := conflictRule{from: eA.op.leftVertices}
-			if eA.op.rightVertices.Intersects(eA.ses) {
+			if eA.op.rightVertices.Intersects(eA.tes) {
 				// A less restrictive conflict rule can be added in this case.
-				rule.to = eA.op.rightVertices.Intersection(eA.ses)
+				rule.to = eA.op.rightVertices.Intersection(eA.tes)
 			} else {
 				rule.to = eA.op.rightVertices
 			}
@@ -1145,9 +1154,9 @@ func (e *edge) calcTES(edges []edge) {
 			// Right-asscom does not hold, so add a conflict rule mapping from the
 			// right input relations of the child to its left input relations.
 			rule := conflictRule{from: eA.op.rightVertices}
-			if eA.op.leftVertices.Intersects(eA.ses) {
+			if eA.op.leftVertices.Intersects(eA.tes) {
 				// A less restrictive conflict rule can be added in this case.
-				rule.to = eA.op.leftVertices.Intersection(eA.ses)
+				rule.to = eA.op.leftVertices.Intersection(eA.tes)
 			} else {
 				rule.to = eA.op.leftVertices
 			}

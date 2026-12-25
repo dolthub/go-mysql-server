@@ -95,6 +95,48 @@ type joinOpTest struct {
 	tests []JoinOpTests
 }
 
+// leftJoinReorderSetup creates tables for leftJoinReorderTests, without indexes.
+var leftJoinReorderSetup = []string{
+	"CREATE TABLE l (id INT, b INT, c INT);",
+	"CREATE TABLE d (id INT, v INT);",
+	"CREATE TABLE m (id INT, b INT);",
+	"CREATE TABLE p (id INT, c INT);",
+	"INSERT INTO l VALUES (1, 1, 1), (2, 1, 2), (3, 2, 1), (4, 2, NULL);",
+	"INSERT INTO d VALUES (1, 7), (2, 8), (3, 7);",
+	"INSERT INTO m VALUES (1, 1), (2, 1), (3, 2), (4, 2);",
+	"INSERT INTO p VALUES (1, 1), (2, 3);",
+}
+
+// leftJoinReorderTests have a left join with several tables on one side, and above it an inner join whose ON condition
+// uses the right side of the left join. The condition of the left join is lost if its right side is joined to only
+// some of the tables on its left side, or if only some of the tables on its right side are joined first.
+var leftJoinReorderTests = []JoinOpTests{
+	{
+		Query:    "SELECT l.id, d.id, m.id, p.id FROM l JOIN m ON m.b = l.b LEFT JOIN d ON d.id = l.id JOIN p ON p.c = l.c AND d.v = 7",
+		Expected: []sql.Row{{1, 1, 1, 1}, {1, 1, 2, 1}, {3, 3, 3, 1}, {3, 3, 4, 1}},
+	},
+	{
+		Query:    "SELECT l.id, d.id, m.id, p.id FROM d RIGHT JOIN (l JOIN m ON m.b = l.b) ON d.id = l.id JOIN p ON p.c = l.c AND d.v = 7",
+		Expected: []sql.Row{{1, 1, 1, 1}, {1, 1, 2, 1}, {3, 3, 3, 1}, {3, 3, 4, 1}},
+	},
+	{
+		Query:    "SELECT l.id, d.id, m.id, p.id FROM l JOIN m ON m.b = l.b LEFT JOIN d ON d.id = l.id JOIN p ON p.c = l.c",
+		Expected: []sql.Row{{1, 1, 1, 1}, {1, 1, 2, 1}, {3, 3, 3, 1}, {3, 3, 4, 1}},
+	},
+	{
+		Query:    "SELECT l.id, d.id, m.id, m2.id, p.id FROM l LEFT JOIN (m JOIN m m2 ON m2.id = m.id JOIN d ON d.id = m2.id) ON d.id = l.id JOIN p ON p.c = l.c AND d.v = 7",
+		Expected: []sql.Row{{1, 1, 1, 1, 1}, {3, 3, 3, 3, 1}},
+	},
+	{
+		Query:    "SELECT l.id, d.id, m.id, m2.id, p.id FROM (m JOIN m m2 ON m2.id = m.id JOIN d ON d.id = m2.id) RIGHT JOIN l ON d.id = l.id JOIN p ON p.c = l.c AND d.v = 7",
+		Expected: []sql.Row{{1, 1, 1, 1, 1}, {3, 3, 3, 3, 1}},
+	},
+	{
+		Query:    "SELECT l.id, d.id, m.id, m2.id, p.id FROM l LEFT JOIN (m JOIN m m2 ON m2.id = m.id JOIN d ON d.id = m2.id) ON d.id = l.id LEFT JOIN p ON p.c = l.c AND d.v = 7",
+		Expected: []sql.Row{{1, 1, 1, 1, 1}, {2, 2, 2, 2, nil}, {3, 3, 3, 3, 1}, {4, nil, nil, nil, nil}},
+	},
+}
+
 var EngineOnlyJoinOpTests = []joinOpTest{
 	{
 		name: "required indexes avoid invalid plans",
@@ -372,6 +414,27 @@ var DefaultJoinOpTests = []joinOpTest{
 				Expected: []sql.Row{{0, 2, 0, 1, 0, 2}},
 			},
 		},
+	},
+	{
+		name:  "inner join condition on the right side of a left join over several tables",
+		setup: [][]string{leftJoinReorderSetup},
+		tests: leftJoinReorderTests,
+	},
+	{
+		name: "inner join condition on the right side of a left join over several tables, with indexes",
+		setup: [][]string{
+			leftJoinReorderSetup,
+			{
+				"CREATE UNIQUE INDEX l_id ON l (id);",
+				"CREATE INDEX l_b ON l (b);",
+				"CREATE INDEX l_c ON l (c);",
+				"CREATE UNIQUE INDEX d_id ON d (id);",
+				"CREATE INDEX d_v ON d (v);",
+				"CREATE INDEX m_b ON m (b);",
+				"CREATE INDEX p_c ON p (c);",
+			},
+		},
+		tests: leftJoinReorderTests,
 	},
 	{
 		name: "unique covering source index",

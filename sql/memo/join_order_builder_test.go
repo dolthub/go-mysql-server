@@ -347,6 +347,76 @@ func TestJoinOrderBuilder_populateSubgraph(t *testing.T) {
 			},
 		},
 		{
+			// The left join needs both A and B, so the inner join that uses C needs them too.
+			name: "inner join on the right side of a left join",
+			join: plan.NewInnerJoin(
+				ctx,
+				plan.NewLeftOuterJoin(
+					ctx,
+					plan.NewInnerJoin(
+						ctx,
+						tableNode(db, "a"),
+						tableNode(db, "b"),
+						newEq("a.x=b.x"),
+					),
+					tableNode(db, "c"),
+					newEq("a.y=c.y"),
+				),
+				tableNode(db, "d"),
+				newEq("c.z=d.z"),
+			),
+			expEdges: []edge{
+				newEdge2(plan.JoinTypeInner, "1100", "1100", "1000", "0100", nil,
+					newEq("a.x=b.x"),
+					""), // A x B
+				newEdge2(plan.JoinTypeLeftOuter, "1010", "1110", "1100", "0010", nil,
+					newEq("a.y=c.y"),
+					""), // (AB) x C
+				newEdge2(plan.JoinTypeInner, "0011", "1111", "1110", "0001", nil,
+					newEq("c.z=d.z"),
+					""), // (ABC) x D
+			},
+		},
+		{
+			// The left join needs B, C and D, so the inner join that uses D needs them too.
+			name: "inner join on one of several tables on the right side of a left join",
+			join: plan.NewInnerJoin(
+				ctx,
+				plan.NewLeftOuterJoin(
+					ctx,
+					tableNode(db, "a"),
+					plan.NewInnerJoin(
+						ctx,
+						plan.NewInnerJoin(
+							ctx,
+							tableNode(db, "b"),
+							tableNode(db, "c"),
+							newEq("b.x=c.x"),
+						),
+						tableNode(db, "d"),
+						newEq("c.y=d.y"),
+					),
+					newEq("a.z=d.z"),
+				),
+				tableNode(db, "e"),
+				newEq("d.x=e.x"),
+			),
+			expEdges: []edge{
+				newEdge2(plan.JoinTypeInner, "01100", "01100", "01000", "00100", nil,
+					newEq("b.x=c.x"),
+					""), // B x C
+				newEdge2(plan.JoinTypeInner, "00110", "00110", "01100", "00010", nil,
+					newEq("c.y=d.y"),
+					""), // (BC) x D
+				newEdge2(plan.JoinTypeLeftOuter, "10010", "11110", "10000", "01110", nil,
+					newEq("a.z=d.z"),
+					""), // A x (BCD)
+				newEdge2(plan.JoinTypeInner, "00011", "11111", "11110", "00001", nil,
+					newEq("d.x=e.x"),
+					""), // (ABCD) x E
+			},
+		},
+		{
 			// SELECT *
 			// FROM (SELECT * FROM A CROSS JOIN B)
 			// LEFT JOIN C
