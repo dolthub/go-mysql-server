@@ -120,6 +120,49 @@ var SubqueriesScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "GROUP BY alias in a subquery with an outer column of the same name",
+		SetUpScript: []string{
+			"CREATE TABLE group_alias_outer (c INT PRIMARY KEY);",
+			"INSERT INTO group_alias_outer VALUES (7), (8);",
+			"CREATE TABLE group_alias_inner (v INT PRIMARY KEY);",
+			"INSERT INTO group_alias_inner VALUES (1), (2), (3);",
+			"CREATE TABLE group_alias_local (c INT PRIMARY KEY, v INT);",
+			"INSERT INTO group_alias_local VALUES (1, 10), (2, 10), (3, 20);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT s.c, (SELECT COUNT(*) FROM (SELECT v + 0 AS c FROM group_alias_inner GROUP BY c) q) AS k FROM group_alias_outer s ORDER BY s.c;",
+				Expected: []sql.Row{{7, int64(3)}, {8, int64(3)}},
+			},
+			{
+				Query:    "SELECT s.c FROM group_alias_outer s WHERE EXISTS (SELECT v + 0 AS c FROM group_alias_inner GROUP BY c HAVING COUNT(*) = 1) ORDER BY s.c;",
+				Expected: []sql.Row{{7}, {8}},
+			},
+			{
+				// A column in the subquery's FROM clause still wins over its select alias.
+				Query:    "SELECT s.c, (SELECT COUNT(*) FROM (SELECT v AS c FROM group_alias_local GROUP BY c) q) AS k FROM group_alias_outer s ORDER BY s.c;",
+				Expected: []sql.Row{{7, int64(3)}, {8, int64(3)}},
+			},
+			{
+				// With no local column or alias of that name, GROUP BY can still use the outer column.
+				Query:    "SELECT s.c, (SELECT COUNT(*) FROM (SELECT 1 AS z FROM group_alias_inner GROUP BY c) q) AS k FROM group_alias_outer s ORDER BY s.c;",
+				Expected: []sql.Row{{7, int64(1)}, {8, int64(1)}},
+			},
+			{
+				Query:    "SELECT s.c, (SELECT COUNT(*) FROM (SELECT v + 0 AS c FROM group_alias_inner GROUP BY s.c) q) AS k FROM group_alias_outer s ORDER BY s.c;",
+				Expected: []sql.Row{{7, int64(1)}, {8, int64(1)}},
+			},
+			{
+				Query:    "SELECT s.c FROM group_alias_outer s WHERE EXISTS (SELECT v + 0 AS c FROM group_alias_inner GROUP BY v HAVING c = 3) ORDER BY s.c;",
+				Expected: []sql.Row{{7}, {8}},
+			},
+			{
+				Query:    "SELECT s.c, (SELECT COUNT(*) FROM (SELECT v + 0 AS c FROM group_alias_inner GROUP BY c WITH ROLLUP) q) AS k FROM group_alias_outer s ORDER BY s.c;",
+				Expected: []sql.Row{{7, int64(4)}, {8, int64(4)}},
+			},
+		},
+	},
+	{
 		// The rows of a table without a key can repeat, so a join with one must not be treated as having a key, which
 		// would leave out the Distinct that keeps outer rows from repeating.
 		Name: "IN subqueries joining a table without a key",
