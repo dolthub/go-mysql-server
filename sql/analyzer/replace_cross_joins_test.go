@@ -299,5 +299,52 @@ func TestConvertCrossJoin(t *testing.T) {
 	}
 	tests = append(tests, nested...)
 
+	// A cross join is only replaced if no outer join between it and the filter can NULL-complement it.
+	table := func(name string) sql.Node {
+		return plan.NewTableAlias(name, plan.NewResolvedTable(tableB, nil, nil))
+	}
+	onCD := expression.NewEquals(
+		expression.NewGetFieldWithTable(0, 0, types.Int64, "db", "c", "x", false),
+		expression.NewGetFieldWithTable(0, 0, types.Int64, "db", "d", "y", false),
+	)
+	for _, tt := range []struct {
+		op                  plan.JoinType
+		moveLeft, moveRight bool
+	}{
+		{op: plan.JoinTypeInner, moveLeft: true, moveRight: true},
+		{op: plan.JoinTypeLeftOuter, moveLeft: true},
+		{op: plan.JoinTypeLateralLeft, moveLeft: true},
+		{op: plan.JoinTypeRightOuter, moveRight: true},
+		{op: plan.JoinTypeFullOuter},
+	} {
+		left := plan.NewCrossJoin(ctx, plan.NewResolvedTable(tableA, nil, nil), table("b"))
+		right := plan.NewCrossJoin(ctx, table("c"), table("d"))
+		onAB, onBC := expression.NewEquals(fieldAx, fieldBy), expression.NewEquals(
+			expression.NewGetFieldWithTable(0, 0, types.Int64, "db", "b", "x", false),
+			expression.NewGetFieldWithTable(0, 0, types.Int64, "db", "c", "x", false),
+		)
+		newLeft, newRight := left, right
+		var kept []sql.Expression
+		if tt.moveLeft {
+			newLeft = plan.NewInnerJoin(ctx, left.Left(), left.Right(), onAB)
+		} else {
+			kept = append(kept, onAB)
+		}
+		if tt.moveRight {
+			newRight = plan.NewInnerJoin(ctx, right.Left(), right.Right(), onCD)
+		} else {
+			kept = append(kept, onCD)
+		}
+		var expected sql.Node = plan.NewJoin(ctx, newLeft, newRight, tt.op, onBC)
+		if len(kept) > 0 {
+			expected = plan.NewFilter(ctx, expression.JoinAnd(kept...), expected)
+		}
+		tests = append(tests, analyzerFnTestCase{
+			name:     "cross joins below " + tt.op.String(),
+			node:     plan.NewFilter(ctx, expression.NewAnd(onAB, onCD), plan.NewJoin(ctx, left, right, tt.op, onBC)),
+			expected: expected,
+		})
+	}
+
 	runTestCases(t, ctx, tests, NewDefault(sql.NewDatabaseProvider()), getRule(replaceCrossJoinsId))
 }
