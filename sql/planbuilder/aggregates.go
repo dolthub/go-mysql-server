@@ -162,13 +162,22 @@ func (b *Builder) buildGroupingCols(fromScope, projScope *scope, groupby ast.Gro
 		switch e := e.(type) {
 		case *ast.ColName:
 			var ok bool
-			// GROUP BY binds to column references before projections.
+			// GROUP BY binds to this query's columns before its select aliases, and to both
+			// before a column of the same name in an outer query.
 			dbName := strings.ToLower(e.Qualifier.DbQualifier.String())
 			tblName := strings.ToLower(e.Qualifier.Name.String())
 			colName := strings.ToLower(e.Name.String())
-			col, ok = fromScope.resolveColumn(dbName, tblName, colName, true, false)
+			if tblName == "" && fromScope.procActive() {
+				col, ok = fromScope.proc.GetVar(colName)
+			}
 			if !ok {
-				col, ok = projScope.resolveColumn(dbName, tblName, colName, true, true)
+				col, ok = fromScope.resolveColumnInternal(dbName, tblName, colName, false, false, false)
+			}
+			if !ok {
+				col, ok = projScope.resolveColumnInternal(dbName, tblName, colName, false, true, false)
+			}
+			if !ok {
+				col, ok = fromScope.resolveColumn(dbName, tblName, colName, true, false)
 			}
 
 			if !ok {

@@ -101,6 +101,14 @@ type scope struct {
 // expression id. |chooseFirst| is indicated for accepting ambiguous having and
 // group by columns.
 func (s *scope) resolveColumn(db, table, col string, checkParent, chooseFirst bool) (scopeColumn, bool) {
+	return s.resolveColumnInternal(db, table, col, checkParent, chooseFirst, true)
+}
+
+// resolveColumnInternal is resolveColumn with control over the unqualified
+// trigger column fallback. Callers that still have another namespace to check
+// before that fallback, such as the select aliases for a GROUP BY column,
+// pass false and retry with resolveColumn if the other namespace misses.
+func (s *scope) resolveColumnInternal(db, table, col string, checkParent, chooseFirst, allowUnqualifiedTriggerColumn bool) (scopeColumn, bool) {
 	// procedure params take precedence
 	if table == "" && checkParent && s.procActive() {
 		col, ok := s.proc.GetVar(col)
@@ -160,12 +168,12 @@ func (s *scope) resolveColumn(db, table, col string, checkParent, chooseFirst bo
 	}
 
 	if s.groupBy != nil {
-		if c, ok := s.groupBy.outScope.resolveColumn(db, table, col, false, false); ok {
+		if c, ok := s.groupBy.outScope.resolveColumnInternal(db, table, col, false, false, allowUnqualifiedTriggerColumn); ok {
 			return c, true
 		}
 	}
 
-	if !s.b.TriggerCtx().Call && len(s.b.TriggerCtx().UnresolvedTables) > 0 {
+	if (allowUnqualifiedTriggerColumn || table != "") && !s.b.TriggerCtx().Call && len(s.b.TriggerCtx().UnresolvedTables) > 0 {
 		c, ok := s.triggerCol(table, col)
 		if ok {
 			return c, true
@@ -180,7 +188,7 @@ func (s *scope) resolveColumn(db, table, col string, checkParent, chooseFirst bo
 	if parent == nil {
 		return scopeColumn{}, false
 	}
-	c, foundCand := parent.resolveColumn(db, table, col, true, false)
+	c, foundCand := parent.resolveColumnInternal(db, table, col, true, false, allowUnqualifiedTriggerColumn)
 	if !foundCand {
 		return scopeColumn{}, false
 	}
