@@ -134,7 +134,96 @@ var EngineOnlyJoinOpTests = []joinOpTest{
 	},
 }
 
+// outerJoinOnFilterSetup creates tables for outerJoinOnFilterTests, without indexes.
+var outerJoinOnFilterSetup = []string{
+	"CREATE TABLE l (id INT, b INT);",
+	"CREATE TABLE d (id INT, s VARCHAR(10));",
+	"CREATE TABLE m (id INT, b INT);",
+	"INSERT INTO l VALUES (1, 1), (2, 1), (3, 2), (4, 2), (5, NULL);",
+	"INSERT INTO d VALUES (1, 'x'), (2, 'y'), (3, 'z');",
+	"INSERT INTO m VALUES (1, 1), (2, 2), (3, 2);",
+}
+
+// outerJoinOnFilterTests have an inner join whose ON condition uses the nullable side of an outer join below it. The
+// condition is lost if the outer join is moved above the inner join.
+var outerJoinOnFilterTests = []JoinOpTests{
+	{
+		Query:    "SELECT l.id, d.s, m.id FROM l LEFT JOIN d ON d.id = l.id JOIN m ON m.b = l.b AND d.s IN ('x', 'z')",
+		Expected: []sql.Row{{1, "x", 1}, {3, "z", 2}, {3, "z", 3}},
+	},
+	{
+		Query:    "SELECT l.id, d.s, m.id FROM l LEFT JOIN d ON d.id = l.id JOIN m ON m.b = l.b AND d.s IS NULL",
+		Expected: []sql.Row{{4, nil, 2}, {4, nil, 3}},
+	},
+	{
+		Query:    "SELECT l.id, d.s, m.id FROM l LEFT JOIN d ON d.id = l.id JOIN m ON m.b = l.b AND m.id < d.id",
+		Expected: []sql.Row{{2, "y", 1}, {3, "z", 2}},
+	},
+	{
+		Query:    "SELECT l.id, d.s, m.id FROM d RIGHT JOIN l ON d.id = l.id JOIN m ON m.b = l.b AND d.s IN ('x', 'z')",
+		Expected: []sql.Row{{1, "x", 1}, {3, "z", 2}, {3, "z", 3}},
+	},
+	{
+		Query:    "SELECT l.id, d.s, m.id FROM m JOIN (l LEFT JOIN d ON d.id = l.id) ON m.b = l.b AND d.s IN ('x', 'z')",
+		Expected: []sql.Row{{1, "x", 1}, {3, "z", 2}, {3, "z", 3}},
+	},
+	{
+		Query:    "SELECT l.id, d.s, m.id, d2.s FROM l LEFT JOIN d ON d.id = l.id JOIN m ON m.b = l.b AND d.s <> 'x' LEFT JOIN d d2 ON d2.id = m.id",
+		Expected: []sql.Row{{2, "y", 1, "x"}, {3, "z", 2, "y"}, {3, "z", 3, "z"}},
+	},
+	{
+		// The same condition in the WHERE clause.
+		Query:    "SELECT l.id, d.s, m.id FROM l LEFT JOIN d ON d.id = l.id JOIN m ON m.b = l.b WHERE d.s IN ('x', 'z')",
+		Expected: []sql.Row{{1, "x", 1}, {3, "z", 2}, {3, "z", 3}},
+	},
+	{
+		// The same condition in the ON condition of the outer join does not remove rows.
+		Query:    "SELECT l.id, d.s, m.id FROM l LEFT JOIN d ON d.id = l.id AND d.s IN ('x', 'z') JOIN m ON m.b = l.b",
+		Expected: []sql.Row{{1, "x", 1}, {2, nil, 1}, {3, "z", 2}, {3, "z", 3}, {4, nil, 2}, {4, nil, 3}},
+	},
+}
+
 var DefaultJoinOpTests = []joinOpTest{
+	{
+		// https://github.com/dolthub/dolt/issues/13032
+		name: "inner join condition on the nullable side of nested outer joins",
+		setup: [][]string{
+			{
+				"CREATE TABLE t0 (c0 INT);",
+				"CREATE TABLE t1 (c0 INT);",
+				"CREATE TABLE t2 (c0 INT, c1 INT);",
+				"CREATE TABLE t3 (c0 INT);",
+				"INSERT INTO t2 VALUES (NULL, 1);",
+				"INSERT INTO t3 VALUES (1);",
+			},
+		},
+		tests: []JoinOpTests{
+			{
+				Query:    "SELECT t0.c0, t2.c1, t3.c0 FROM (t2 LEFT JOIN (t0 LEFT JOIN t1 ON TRUE) ON t0.c0 = t2.c0) INNER JOIN t3 ON (t2.c1 = t3.c0 AND t0.c0 IS NOT NULL)",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
+		name:  "inner join condition on the nullable side of an outer join",
+		setup: [][]string{outerJoinOnFilterSetup},
+		tests: outerJoinOnFilterTests,
+	},
+	{
+		name: "inner join condition on the nullable side of an outer join, with indexes",
+		setup: [][]string{
+			outerJoinOnFilterSetup,
+			{
+				"CREATE UNIQUE INDEX l_id ON l (id);",
+				"CREATE INDEX l_b ON l (b);",
+				"CREATE UNIQUE INDEX d_id ON d (id);",
+				"CREATE INDEX d_s ON d (s);",
+				"CREATE UNIQUE INDEX m_id ON m (id);",
+				"CREATE INDEX m_b ON m (b);",
+			},
+		},
+		tests: outerJoinOnFilterTests,
+	},
 	{
 		// https://github.com/dolthub/dolt/issues/12106
 		name: "NULL literal in a join key",

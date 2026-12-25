@@ -141,6 +141,40 @@ func TestJoinOrderBuilder(t *testing.T) {
 `,
 		},
 		{
+			// The left join of a and b can move above the join with c, but not above the join with d, whose condition
+			// uses b. The transitive filter a.z = b.z does not keep the left join from moving.
+			name: "inner join filter on the nullable side of a left join",
+			in: plan.NewInnerJoin(
+				ctx,
+				plan.NewInnerJoin(
+					ctx,
+					tableNode(db, "c"),
+					plan.NewLeftOuterJoin(
+						ctx,
+						tableNode(db, "a"),
+						tableNode(db, "b"),
+						newEq("a.x = b.x"),
+					),
+					newEq("a.y = c.y"),
+				),
+				tableNode(db, "d"),
+				expression.NewAnd(newEq("d.z = b.z"), newEq("d.z = a.z")),
+			),
+			plans: `memo:
+├── G1: (tablescan: c)
+├── G2: (tablescan: a)
+├── G3: (tablescan: b)
+├── G4: (leftjoin 2[a] 3[b])
+├── G5: (leftjoin 8 3[b]) (innerjoin 4 1[c]) (innerjoin 1[c] 4)
+├── G6: (tablescan: d)
+├── G7: (innerjoin 6[d] 5) (innerjoin 11 1[c]) (innerjoin 1[c] 11) (innerjoin 5 6[d])
+├── G8: (innerjoin 2[a] 1[c]) (innerjoin 1[c] 2[a])
+├── G9: 
+├── G10: 
+└── G11: (innerjoin 6[d] 4) (innerjoin 4 6[d])
+`,
+		},
+		{
 			name: "test fast reordering algorithm",
 			// Optimized plan appears as G11 - (innerjoin 1 12)
 			in: plan.NewInnerJoin(
