@@ -862,8 +862,7 @@ func Call(ctx *sql.Context, iNode InterpreterNode) (sql.RowIter, *InterpreterSta
 		// As in MySQL, the procedure's database is the current database while its body runs, so the statements of the
 		// body, which are bound as they run, resolve unqualified names in it, and DATABASE() returns it.
 		if prevDb := ctx.GetCurrentDatabase(); dbName != "" && !strings.EqualFold(prevDb, dbName) {
-			ctx.SetCurrentDatabase(dbName)
-			defer ctx.SetCurrentDatabase(prevDb)
+			defer ctx.EnterDatabase(dbName)()
 		}
 	}
 	for {
@@ -1041,8 +1040,7 @@ func CallFunction(
 		// Unqualified table and routine references inside the function resolve against its defining database.
 		prevDb := ctx.GetCurrentDatabase()
 		if dbName != "" && !strings.EqualFold(prevDb, dbName) {
-			ctx.SetCurrentDatabase(dbName)
-			defer ctx.SetCurrentDatabase(prevDb)
+			defer ctx.EnterDatabase(dbName)()
 		}
 
 		stack := NewInterpreterStack()
