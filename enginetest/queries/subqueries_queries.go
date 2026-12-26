@@ -23,6 +23,23 @@ import (
 // SubqueriesScriptTests contains self-contained subqueries script tests.
 var SubqueriesScriptTests = []ScriptTest{
 	{
+		Name: "boolean IN subqueries",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, v INT);",
+			"INSERT INTO t VALUES (1, 2), (2, 3);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT TRUE IN (SELECT TRUE), FALSE IN (SELECT FALSE), TRUE IN (SELECT FALSE);",
+				Expected: []sql.Row{{true, true, false}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE (v = 2) IN (SELECT v = 2 FROM t) ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}},
+			},
+		},
+	},
+	{
 		// Aliases keep their column id when their child is replaced, which must not let IN and NOT IN subqueries that
 		// project an alias be unnested into joins that cannot reference the alias.
 		Name: "IN and NOT IN subqueries projecting an alias",
