@@ -863,6 +863,13 @@ func (b *Builder) buildCreateView(inScope *scope, subQuery string, fullQuery str
 		}
 	}
 
+	db, ok := b.resolveDbForTable(c.ViewSpec.ViewName)
+	if !ok {
+		b.handleErr(sql.ErrDatabaseSchemaNotFound.New(c.Table.SchemaQualifier.String()))
+	}
+	// The view is read in its own database, whatever the session's current database is.
+	defer b.withDefinitionDatabase(db)()
+
 	outScope = inScope.push()
 	selectStr := c.SubStatementStr
 	if selectStr == "" {
@@ -922,10 +929,6 @@ func (b *Builder) buildCreateView(inScope *scope, subQuery string, fullQuery str
 
 	queryAlias = queryAlias.WithScopeMapping(scopeMapping).WithColumns(cols).(*plan.SubqueryAlias)
 
-	db, ok := b.resolveDbForTable(c.ViewSpec.ViewName)
-	if !ok {
-		b.handleErr(sql.ErrDatabaseSchemaNotFound.New(c.Table.SchemaQualifier.String()))
-	}
 	createView := plan.NewCreateView(db, c.ViewSpec.ViewName.Name.String(), queryAlias, c.IfNotExists, c.OrReplace, subQuery, c.ViewSpec.Algorithm, definer, c.ViewSpec.Security)
 	outScope.node = b.modifySchemaTarget(queryScope, createView, createView.Definition.Schema(b.ctx))
 

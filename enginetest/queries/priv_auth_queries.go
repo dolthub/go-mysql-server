@@ -242,6 +242,81 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
+		// The session's current database is mydb, where tester has every privilege, but the views are in otherdb.
+		Name: "Unqualified names in a view definition are checked in the view's database",
+		SetUpScript: []string{
+			"CREATE DATABASE otherdb;",
+			"CREATE TABLE otherdb.victim (pk INT PRIMARY KEY);",
+			"CREATE TABLE otherdb.readable (pk INT PRIMARY KEY);",
+			"INSERT INTO otherdb.victim VALUES (1);",
+			"INSERT INTO otherdb.readable VALUES (3);",
+			"CREATE TABLE victim (pk INT PRIMARY KEY);",
+			"INSERT INTO victim VALUES (2);",
+			"CREATE USER tester@localhost;",
+			"GRANT ALL ON mydb.* TO tester@localhost;",
+			"GRANT CREATE VIEW, DROP ON otherdb.* TO tester@localhost;",
+			"GRANT SELECT ON otherdb.readable TO tester@localhost;",
+			"GRANT SELECT ON otherdb.v1 TO tester@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE VIEW otherdb.v1 AS SELECT pk FROM victim;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE OR REPLACE VIEW otherdb.v1 AS SELECT pk FROM victim;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE VIEW otherdb.v1 AS SELECT r.pk FROM readable r JOIN victim v;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE VIEW otherdb.v1 AS SELECT (SELECT MAX(pk) FROM victim) AS pk;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE VIEW otherdb.v1 AS SELECT pk FROM readable UNION SELECT pk FROM victim;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				// readable is only in otherdb
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE VIEW otherdb.v1 AS SELECT pk FROM readable;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE VIEW otherdb.v2 AS SELECT pk FROM mydb.victim;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM otherdb.v1;",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM otherdb.v2;",
+				Expected: []sql.Row{{2}},
+			},
+		},
+	},
+	{
 		// The session's current database is mydb, where tester has every privilege, but the triggers are in otherdb.
 		Name: "Unqualified names in a trigger body are checked in the trigger's database",
 		SetUpScript: []string{
