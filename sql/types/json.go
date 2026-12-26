@@ -90,6 +90,8 @@ func convertJSONValue(v interface{}) (interface{}, sql.ConvertInRange, error) {
 // Convert implements Type interface.
 func (t JsonType) Convert(c context.Context, v interface{}) (interface{}, sql.ConvertInRange, error) {
 	switch v := v.(type) {
+	case nil:
+		return nil, sql.InRange, nil
 	case sql.JSONWrapper:
 		return v, sql.InRange, nil
 	case []byte:

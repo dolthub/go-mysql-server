@@ -1760,4 +1760,30 @@ var JsonScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/13011
+		Name: "row comparison distinguishes a missing JSON value from a JSON null",
+		SetUpScript: []string{
+			"create table t (id int primary key, j json);",
+			`insert into t values (1, '{"o": "u"}'), (2, '{"x": null, "o": "u"}');`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `select b.id, (a.j->'$.x', a.j->'$.o') = (b.j->'$.x', b.j->'$.o') from t a, t b where a.id = 1 order by b.id;`,
+				Expected: []sql.Row{{1, nil}, {2, nil}},
+			},
+			{
+				Query:    `select b.id, (a.j->'$.x', a.j->'$.o') <=> (b.j->'$.x', b.j->'$.o') from t a, t b where a.id = 1 order by b.id;`,
+				Expected: []sql.Row{{1, true}, {2, false}},
+			},
+			{
+				Query:    `select b.id, (a.j->'$.x', a.j->'$.o') = (b.j->'$.x', b.j->'$.o') from t a, t b where a.id = 2 order by b.id;`,
+				Expected: []sql.Row{{1, nil}, {2, true}},
+			},
+			{
+				Query:    `select count(*) from t a where a.id = 1 and (a.j->'$.x', a.j->'$.o') in (select b.j->'$.x', b.j->'$.o' from t b where b.id = 2);`,
+				Expected: []sql.Row{{0}},
+			},
+		},
+	},
 }
