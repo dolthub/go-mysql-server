@@ -23,6 +23,64 @@ import (
 )
 
 var TriggerTests = []ScriptTest{
+	{
+		// https://github.com/dolthub/dolt/issues/13114
+		Name: "subqueries in insert values in a trigger",
+		SetUpScript: []string{
+			"create table u (o int)",
+			"create table z (o int)",
+			"insert into u values (1), (2), (3)",
+			"insert into z values (2), (3)",
+			"create table w (id int)",
+			"create table a (id int, joined int, correlated int, correlated_join int)",
+			"create table b (id int, r int)",
+			`create trigger tr after insert on w for each row
+begin
+	insert into a values (
+		new.id,
+		(select count(*) from u join z on z.o = u.o),
+		(select count(*) from z where z.o = new.id),
+		(select count(*) from u join z on z.o = u.o where u.o = new.id));
+	insert into b (r, id) values ((select count(*) from u left join z on z.o = u.o where u.o >= new.id), new.id);
+end`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into w values (1), (3)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select * from a order by id",
+				Expected: []sql.Row{{1, 2, 0, 0}, {3, 2, 1, 1}},
+			},
+			{
+				Query:    "select * from b order by id",
+				Expected: []sql.Row{{1, 3}, {3, 1}},
+			},
+		},
+	},
+	{
+		Name: "default expressions in insert values in a trigger",
+		SetUpScript: []string{
+			"create table w (id int)",
+			"create table d (k int default (id + 1), id int, c int default 5)",
+			`create trigger tr after insert on w for each row
+begin
+	insert into d (k, id, c) values (default, new.id * 10, default);
+	insert into d (id) values (new.id * 100);
+end`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into w values (1), (3)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "select id, k, c from d order by id",
+				Expected: []sql.Row{{10, 11, 5}, {30, 31, 5}, {100, 101, 5}, {300, 301, 5}},
+			},
+		},
+	},
 	// INSERT triggers
 	{
 		// https://github.com/dolthub/dolt/issues/12988
