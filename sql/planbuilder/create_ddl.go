@@ -86,7 +86,7 @@ func (b *Builder) buildCreateTrigger(inScope *scope, subQuery string, fullQuery 
 			triggerCtx.Active = prevTriggerCtxActive
 		}()
 		// The body runs in the trigger's database, whatever the session's current database is.
-		defer b.withTriggerDatabase(db)()
+		defer b.withDefinitionDatabase(db)()
 
 		// todo scope with new and old columns provided
 		// insert/update have "new"

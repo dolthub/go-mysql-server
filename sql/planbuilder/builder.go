@@ -228,9 +228,22 @@ func (b *Builder) SetCurrentDatabase(db sql.Database) {
 	b.ViewCtx().DbName = db.Name()
 }
 
-// withTriggerDatabase makes |db| the database that unqualified names resolve in, and are checked for privileges in, until
-// |restore| is called.
-func (b *Builder) withTriggerDatabase(db sql.Database) (restore func()) {
+// withDefinitionDatabase makes |db| the database that unqualified names resolve in, and are checked for privileges in,
+// while binding a new definition in |db|, until |restore| is called.
+//
+// It does nothing when the names already resolve in the database that a stored definition was loaded from, or in a
+// session database with the same privileges as |db|. Either may be another revision of the database that the definition
+// names.
+func (b *Builder) withDefinitionDatabase(db sql.Database) (restore func()) {
+	if b.ViewCtx().DbName != "" {
+		return func() {}
+	}
+	if name := b.ctx.GetCurrentDatabase(); name != "" {
+		sessionDb, err := b.cat.Database(b.ctx, name)
+		if err == nil && strings.EqualFold(plan.CheckPrivilegeNameForDatabase(sessionDb), plan.CheckPrivilegeNameForDatabase(db)) {
+			return func() {}
+		}
+	}
 	outerDb, outerDbName, outerState := b.currentDatabase, b.ViewCtx().DbName, b.authQueryState
 	b.SetCurrentDatabase(db)
 	if state, ok := b.authQueryState.(defaultAuthorizationQueryState); ok {
