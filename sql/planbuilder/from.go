@@ -341,8 +341,12 @@ func (b *Builder) buildDataSource(inScope *scope, te ast.TableExpr) (outScope *s
 			}
 			if tAlias != "" {
 				outScope.setTableAlias(tAlias)
+				if _, ok := outScope.node.(*plan.UnresolvedTable); ok {
+					// Columns of a table that a trigger definition has not resolved are matched by the name it is given here.
+					b.TriggerCtx().UnresolvedTables = append(b.TriggerCtx().UnresolvedTables, tAlias)
+				}
 				var err error
-				outScope.node, err = b.f.buildTableAlias(tAlias, outScope.node.(plan.TableIdNode))
+				outScope.node, err = b.f.buildTableAlias(tAlias, outScope.node)
 				if err != nil {
 					b.handleErr(err)
 				}

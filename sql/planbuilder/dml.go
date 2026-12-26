@@ -571,10 +571,17 @@ func (b *Builder) buildDelete(inScope *scope, d *ast.Delete) (outScope *scope) {
 		hasExplicitTargets = true
 		targets = make([]sql.Node, len(d.Targets))
 		sources := plan.GetTableSourcesById(outScope.node)
+		unresolved := unresolvedSources(outScope.node)
 		for i, tableName := range d.Targets {
 			tabName := tableName.Name.String()
 			var target sql.Node
-			if id, ok := outScope.tables[strings.ToLower(tabName)]; ok {
+			for _, source := range unresolved {
+				if strings.EqualFold(source.name, tabName) {
+					b.checkUnresolvedWritePrivilege(source.table, ast.AuthType_DELETE)
+					target = source.node
+				}
+			}
+			if id, ok := outScope.tables[strings.ToLower(tabName)]; ok && (target == nil || sources[id] != nil) {
 				// Find the target by id, since an alias can reuse the name of another table in the join.
 				target = sources[id]
 				rt, ok := baseTableOfSource(target)
@@ -584,7 +591,7 @@ func (b *Builder) buildDelete(inScope *scope, d *ast.Delete) (outScope *scope) {
 				if rt != nil {
 					b.checkWritePrivilege(rt, ast.AuthType_DELETE)
 				}
-			} else {
+			} else if target == nil {
 				tableScope, ok := b.buildResolvedTableForTablename(inScope, tableName, nil)
 				if !ok {
 					b.handleErr(sql.ErrTableNotFound.New(tabName))
@@ -646,6 +653,7 @@ func (b *Builder) buildUpdate(inScope *scope, u *ast.Update) (outScope *scope) {
 	update.IsProcNested = b.ProcCtx().DbName != ""
 
 	tablesToUpdate := b.resolveUpdateTargets(update.Child, outScope.node)
+	b.checkUnresolvedUpdateTargets(u.Exprs, outScope.node)
 
 	var checks []*sql.CheckConstraint
 	if hasJoinNode(b.ctx, outScope.node) {
@@ -709,7 +717,7 @@ func (b *Builder) resolveUpdateTargets(update sql.Node, from sql.Node) []updateT
 	for name, id := range plan.GetUpdateTargetIds(b.ctx, update) {
 		source, ok := sources[id]
 		if !ok && !b.TriggerCtx().Call && len(b.TriggerCtx().UnresolvedTables) > 0 {
-			// A trigger definition may update a table that does not exist yet.
+			// A trigger definition may update a table that does not exist yet. checkUnresolvedUpdateTargets checks these.
 			continue
 		}
 		rt, ok := baseTableOfSource(source)
@@ -738,6 +746,50 @@ func baseTableOfSource(n sql.Node) (*plan.ResolvedTable, bool) {
 		return nil, true
 	default:
 		return nil, false
+	}
+}
+
+// unresolvedSource is a table source that a trigger definition has not resolved, along with the name, possibly an alias,
+// that the statement uses for it.
+type unresolvedSource struct {
+	name  string
+	node  sql.Node
+	table *plan.UnresolvedTable
+}
+
+// unresolvedSources returns the table sources of |from| that a trigger definition has not resolved. Like
+// plan.GetTableSourcesById, it does not look inside derived tables.
+func unresolvedSources(from sql.Node) []unresolvedSource {
+	var ret []unresolvedSource
+	transform.Inspect(from, func(n sql.Node) bool {
+		switch n := n.(type) {
+		case *plan.UnresolvedTable:
+			ret = append(ret, unresolvedSource{name: n.Name(), node: n, table: n})
+			return false
+		case *plan.TableAlias:
+			if ut, ok := n.Child.(*plan.UnresolvedTable); ok {
+				ret = append(ret, unresolvedSource{name: n.Name(), node: n, table: ut})
+			}
+			return false
+		case plan.TableIdNode:
+			return false
+		}
+		return true
+	})
+	return ret
+}
+
+// checkUnresolvedUpdateTargets checks the UPDATE privilege on the unresolved sources of |from| that |exprs| may write.
+// The columns of an unresolved table are unknown, so an assignment to an unqualified column may write any of them.
+func (b *Builder) checkUnresolvedUpdateTargets(exprs ast.AssignmentExprs, from sql.Node) {
+	for _, source := range unresolvedSources(from) {
+		for _, expr := range exprs {
+			qualifier := expr.Name.Qualifier.Name.String()
+			if qualifier == "" || strings.EqualFold(qualifier, source.name) {
+				b.checkUnresolvedWritePrivilege(source.table, ast.AuthType_UPDATE)
+				break
+			}
+		}
 	}
 }
 
@@ -770,6 +822,21 @@ func isSingleTable(te ast.TableExprs) bool {
 // checkWritePrivilege checks the |authType| privilege, UPDATE or DELETE, on |rt|, a table that an UPDATE or DELETE
 // writes. This checks the table that is written rather than the name that resolved to it.
 func (b *Builder) checkWritePrivilege(rt *plan.ResolvedTable, authType string) {
+	b.checkWritePrivilegeByName(rt.SqlDatabase, rt.Name(), authType)
+}
+
+// checkUnresolvedWritePrivilege checks the |authType| privilege, UPDATE or DELETE, on |ut|, a table that does not exist
+// when a trigger that writes it is defined. Privileges aren't checked when a trigger fires, so they are checked here.
+func (b *Builder) checkUnresolvedWritePrivilege(ut *plan.UnresolvedTable, authType string) {
+	db, err := b.cat.Database(b.ctx, ut.Database().Name())
+	if err != nil {
+		b.handleErr(err)
+	}
+	b.checkWritePrivilegeByName(db, ut.Name(), authType)
+}
+
+// checkWritePrivilegeByName checks the |authType| privilege, UPDATE or DELETE, on the table named |table| in |db|.
+func (b *Builder) checkWritePrivilegeByName(db sql.Database, table string, authType string) {
 	if !b.authEnabled {
 		return
 	}
@@ -781,7 +848,7 @@ func (b *Builder) checkWritePrivilege(rt *plan.ResolvedTable, authType string) {
 	auth := ast.AuthInformation{
 		AuthType:    authType,
 		TargetType:  ast.AuthTargetType_SingleTableIdentifier,
-		TargetNames: []string{plan.CheckPrivilegeNameForDatabase(rt.SqlDatabase), rt.Name()},
+		TargetNames: []string{plan.CheckPrivilegeNameForDatabase(db), table},
 	}
 	if err := b.cat.AuthorizationHandler().HandleAuth(b.ctx, b.authQueryState, auth); err != nil {
 		b.handleErr(err)
