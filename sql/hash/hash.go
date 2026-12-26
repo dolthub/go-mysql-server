@@ -135,6 +135,13 @@ func HashOf(ctx *sql.Context, sch sql.Schema, row sql.Row) (uint64, error) {
 			}
 		}
 		switch v := v.(type) {
+		case bool:
+			// Boolean expressions and their TINYINT(1) conversions must hash alike.
+			if v {
+				_, err = hash.WriteString("1")
+			} else {
+				_, err = hash.WriteString("0")
+			}
 		case int:
 			_, err = hash.WriteString(strconv.FormatInt(int64(v), 10))
 		case int8:

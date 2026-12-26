@@ -58,6 +58,20 @@ func BenchmarkParallelHashOf(b *testing.B) {
 	})
 }
 
+func TestHashOfBooleans(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	sch := sql.Schema{{Type: types.Boolean}}
+	for _, b := range []bool{true, false} {
+		converted, _, err := types.Boolean.Convert(ctx, b)
+		require.NoError(t, err)
+		want, err := HashOf(ctx, sch, sql.NewRow(converted))
+		require.NoError(t, err)
+		got, err := HashOf(ctx, sch, sql.NewRow(b))
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+}
+
 func TestHashOfDecimals(t *testing.T) {
 	tests := []struct {
 		left  string
