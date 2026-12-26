@@ -228,6 +228,20 @@ func (b *Builder) SetCurrentDatabase(db sql.Database) {
 	b.ViewCtx().DbName = db.Name()
 }
 
+// withTriggerDatabase makes |db| the database that unqualified names resolve in, and are checked for privileges in, until
+// |restore| is called.
+func (b *Builder) withTriggerDatabase(db sql.Database) (restore func()) {
+	outerDb, outerDbName, outerState := b.currentDatabase, b.ViewCtx().DbName, b.authQueryState
+	b.SetCurrentDatabase(db)
+	if state, ok := b.authQueryState.(defaultAuthorizationQueryState); ok {
+		state.defaultDb = plan.CheckPrivilegeNameForDatabase(db)
+		b.authQueryState = state
+	}
+	return func() {
+		b.currentDatabase, b.ViewCtx().DbName, b.authQueryState = outerDb, outerDbName, outerState
+	}
+}
+
 // defaultDbName returns the name of the database that unqualified names resolve in: that of the view or trigger being
 // bound, or else the session's current database, which may be empty.
 func (b *Builder) defaultDbName() string {
