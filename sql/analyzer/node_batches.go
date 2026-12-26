@@ -162,7 +162,7 @@ func getBatchesForNode(scope *plan.Scope, node sql.Node, qFlags *sql.QueryFlags)
 			return nil, false
 		}
 		// Scope checks to prevent this from applying to subqueries
-		if (scope == nil || scope.RecursionDepth() < 1) && (qFlags == nil || !qFlags.SubqueryIsSet()) && isSimpleSelect(n) {
+		if (scope == nil || scope.RecursionDepth() < 1) && !qFlags.SubqueryIsSet() && isSimpleSelect(n) {
 			return []*Batch{
 				{
 					Desc:       "onceBeforeDefault",

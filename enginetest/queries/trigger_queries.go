@@ -4648,6 +4648,76 @@ end;
 			},
 		},
 	},
+	{
+		Name: "insert from select with subqueries in trigger",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY)",
+			"CREATE TABLE nums (n INT PRIMARY KEY)",
+			"CREATE TABLE log (tag VARCHAR(20), id INT, r INT)",
+			"INSERT INTO nums VALUES (2), (3)",
+			`CREATE TRIGGER trig AFTER INSERT ON t FOR EACH ROW
+BEGIN
+	INSERT INTO log SELECT 'no from', NEW.id, (SELECT COUNT(*) FROM nums WHERE n = NEW.id);
+	INSERT INTO log SELECT 'not correlated', NEW.id, (SELECT COUNT(*) FROM nums);
+	INSERT INTO log SELECT 'from', NEW.id * 10 + n, (SELECT COUNT(*) FROM nums x WHERE x.n = nums.n AND x.n = NEW.id) FROM nums;
+	INSERT INTO log SELECT 'where', NEW.id, n FROM nums WHERE n = (SELECT MAX(x.n) FROM nums x WHERE x.n <= NEW.id);
+	INSERT INTO log SELECT 'exists', NEW.id, 1 WHERE EXISTS (SELECT 1 FROM nums WHERE n = NEW.id);
+	INSERT INTO log (r, id, tag) SELECT (SELECT COUNT(*) FROM nums WHERE n = NEW.id), NEW.id, 'reordered';
+END`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "INSERT INTO t VALUES (1), (3)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query: "SELECT * FROM log ORDER BY tag, id",
+				Expected: []sql.Row{
+					{"exists", 3, 1},
+					{"from", 12, 0},
+					{"from", 13, 0},
+					{"from", 32, 0},
+					{"from", 33, 1},
+					{"no from", 1, 0},
+					{"no from", 3, 1},
+					{"not correlated", 1, 2},
+					{"not correlated", 3, 2},
+					{"reordered", 1, 0},
+					{"reordered", 3, 1},
+					{"where", 3, 3},
+				},
+			},
+		},
+	},
+	{
+		Name: "select into and cursor with subqueries in trigger",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY)",
+			"CREATE TABLE nums (n INT PRIMARY KEY)",
+			"CREATE TABLE log (id INT PRIMARY KEY, a INT, b INT)",
+			"INSERT INTO nums VALUES (2), (3)",
+			`CREATE TRIGGER trig AFTER INSERT ON t FOR EACH ROW
+BEGIN
+	DECLARE v INT;
+	DECLARE c CURSOR FOR SELECT (SELECT COUNT(*) FROM nums WHERE n = NEW.id);
+	SELECT (SELECT MAX(n) FROM nums WHERE n <= NEW.id) INTO @m;
+	OPEN c;
+	FETCH c INTO v;
+	CLOSE c;
+	INSERT INTO log VALUES (NEW.id, v, @m);
+END`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "INSERT INTO t VALUES (1), (3)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query:    "SELECT * FROM log ORDER BY id",
+				Expected: []sql.Row{{1, 0, nil}, {3, 1, 3}},
+			},
+		},
+	},
 }
 
 var TriggerCreateInSubroutineTests = []ScriptTest{

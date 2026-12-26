@@ -204,22 +204,26 @@ type triggerIter struct {
 
 // prependRowInPlanForTriggerExecution returns a transformation function that prepends the row given to any row source in a query
 // plan. Any source of rows, as well as any node that alters the schema of its children, will be wrapped so that its
-// result rows are prepended with the row given.
-func prependRowInPlanForTriggerExecution(ctx *sql.Context, row sql.Row) func(ctx *sql.Context, c transform.Context) (sql.Node, transform.TreeIdentity, error) {
+// result rows are prepended with the row given. |insertProject| is the projection that maps the source of an insert to the
+// columns of its table, if there is one. It doesn't refer to the trigger row, so its child must not be prepended.
+func prependRowInPlanForTriggerExecution(ctx *sql.Context, row sql.Row, insertProject *plan.Project) func(ctx *sql.Context, c transform.Context) (sql.Node, transform.TreeIdentity, error) {
 	return func(ctx *sql.Context, c transform.Context) (sql.Node, transform.TreeIdentity, error) {
 		switch n := c.Node.(type) {
 		case *plan.Project:
 			// Only prepend rows for projects that aren't the input to inserts and other triggers
-			switch c.Parent.(type) {
-			case *plan.InsertInto, *plan.Into, *plan.TriggerExecutor, *plan.DeclareCursor, *plan.Project:
+			switch parent := c.Parent.(type) {
+			case *plan.InsertInto, *plan.Into, *plan.TriggerExecutor, *plan.DeclareCursor:
 				return n, transform.SameTree, nil
-			default:
-				return plan.NewPrependNode(n, row), transform.NewTree, nil
+			case *plan.Project:
+				if parent == insertProject {
+					return n, transform.SameTree, nil
+				}
 			}
+			return plan.NewPrependNode(n, row), transform.NewTree, nil
 		case *plan.ResolvedTable, *plan.IndexedTableAccess:
 			return plan.NewPrependNode(n, row), transform.NewTree, nil
 		case *plan.Call:
-			newNode, same, err := transform.NodeWithCtx(ctx, n.Procedure, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, row))
+			newNode, same, err := transform.NodeWithCtx(ctx, n.Procedure, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, row, nil))
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
@@ -228,7 +232,7 @@ func prependRowInPlanForTriggerExecution(ctx *sql.Context, row sql.Row) func(ctx
 			}
 			return n.WithProcedure(newNode.(*plan.Procedure)), transform.NewTree, nil
 		case *plan.InsertInto:
-			newNode, same, err := transform.NodeWithCtx(ctx, n.Source, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, row))
+			newNode, same, err := transform.NodeWithCtx(ctx, n.Source, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, row, getInsertProject(n.Source)))
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
@@ -237,7 +241,7 @@ func prependRowInPlanForTriggerExecution(ctx *sql.Context, row sql.Row) func(ctx
 			}
 			return n.WithSource(newNode), transform.NewTree, nil
 		case *plan.SubqueryAlias:
-			newNode, same, err := transform.NodeWithCtx(ctx, n.Child, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, row))
+			newNode, same, err := transform.NodeWithCtx(ctx, n.Child, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, row, nil))
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
@@ -247,6 +251,20 @@ func prependRowInPlanForTriggerExecution(ctx *sql.Context, row sql.Row) func(ctx
 			return n.WithChild(newNode), transform.NewTree, nil
 		default:
 			return n, transform.SameTree, nil
+		}
+	}
+}
+
+// getInsertProject returns the projection at the top of the source of an insert, below any triggers on its table.
+func getInsertProject(source sql.Node) *plan.Project {
+	for {
+		switch n := source.(type) {
+		case *plan.TriggerExecutor:
+			source = n.Left()
+		case *plan.Project:
+			return n
+		default:
+			return nil
 		}
 	}
 }
@@ -273,7 +291,7 @@ func (t *triggerIter) Next(ctx *sql.Context) (row sql.Row, returnErr error) {
 	}
 
 	// Wrap the execution logic with the current child row before executing it.
-	logic, _, err := transform.NodeWithCtx(ctx, t.executionLogic, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, childRow))
+	logic, _, err := transform.NodeWithCtx(ctx, t.executionLogic, prependRowForTriggerExecutionSelector, prependRowInPlanForTriggerExecution(ctx, childRow, nil))
 	if err != nil {
 		return nil, err
 	}
