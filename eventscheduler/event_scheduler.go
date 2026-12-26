@@ -255,7 +255,7 @@ func (es *EventScheduler) SetStatus(status SchedulerStatus) error {
 		return nil
 	}
 	es.status = status
-	es.applyLocked()
+	es.updateLifecycleLocked()
 	return nil
 }
 
@@ -278,12 +278,12 @@ func (es *EventScheduler) SetSuspended(suspended bool) {
 		return
 	}
 	es.suspended = suspended
-	es.applyLocked()
+	es.updateLifecycleLocked()
 }
 
-// applyLocked starts or stops the executor after the status or suspension changed, so that it runs only while events
+// updateLifecycleLocked starts or stops the executor after the status or suspension changed, so that it runs only while events
 // should run. es.mu must be held.
-func (es *EventScheduler) applyLocked() {
+func (es *EventScheduler) updateLifecycleLocked() {
 	if !es.shouldRunLocked() {
 		es.stopExecutorLocked()
 		return
