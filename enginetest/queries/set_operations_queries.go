@@ -534,6 +534,14 @@ var SetOperationsScriptTests = []ScriptTest{
 
 			// Except tests
 			{
+				Query:    "select '' except select 'one';",
+				Expected: []sql.Row{{""}},
+			},
+			{
+				Query:    "select '' except all select 'one';",
+				Expected: []sql.Row{{""}},
+			},
+			{
 				Query: "table a except table b order by m, n;",
 				Expected: []sql.Row{
 					{2, 3},

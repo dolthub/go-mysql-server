@@ -779,7 +779,10 @@ func (ei *ExceptIter) Next(ctx *sql.Context) (sql.Row, error) {
 		ei.cache = make(map[uint64]int)
 		for {
 			res, err := ei.RIter.Next(ctx)
-			if err != nil && err != io.EOF {
+			if err != nil {
+				if err == io.EOF {
+					break
+				}
 				return nil, err
 			}
 
@@ -791,10 +794,6 @@ func (ei *ExceptIter) Next(ctx *sql.Context) (sql.Row, error) {
 				ei.cache[hash] = 0
 			}
 			ei.cache[hash]++
-
-			if err == io.EOF {
-				break
-			}
 		}
 		ei.cached = true
 	}
