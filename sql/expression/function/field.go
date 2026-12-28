@@ -159,6 +159,10 @@ func (f *Field) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
+	key, err = sql.UnwrapAny(ctx, key)
+	if err != nil {
+		return nil, err
+	}
 
 	var val interface{}
 	for i := 1; i < len(f.args); i++ {
@@ -176,6 +180,10 @@ func (f *Field) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		}
 
 		val, _, err = types.TypeAwareConversion(ctx, val, f.args[i].Type(ctx), types.LongText)
+		if err != nil {
+			return nil, err
+		}
+		val, err = sql.UnwrapAny(ctx, val)
 		if err != nil {
 			return nil, err
 		}
