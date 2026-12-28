@@ -66,38 +66,15 @@ func (t *AbsVal) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	case uint, uint64, uint32, uint16, uint8:
 		return x, nil
 	case int:
-		if x < 0 {
-			return -x, nil
-		} else {
-			return x, nil
-		}
+		return absInt64(int64(x), t.FunctionName())
 	case int64:
-		if x < 0 {
-			if x == math.MinInt64 {
-				return nil, sql.ErrValueOutOfRange.New("BIGINT", t.FunctionName())
-			}
-			return -x, nil
-		} else {
-			return x, nil
-		}
+		return absInt64(x, t.FunctionName())
 	case int32:
-		if x < 0 {
-			return -x, nil
-		} else {
-			return x, nil
-		}
+		return absInt64(int64(x), t.FunctionName())
 	case int16:
-		if x < 0 {
-			return -x, nil
-		} else {
-			return x, nil
-		}
+		return absInt64(int64(x), t.FunctionName())
 	case int8:
-		if x < 0 {
-			return -x, nil
-		} else {
-			return x, nil
-		}
+		return absInt64(int64(x), t.FunctionName())
 	case float64:
 		return math.Abs(x), nil
 	case float32:
@@ -148,10 +125,26 @@ func (t *AbsVal) WithChildren(ctx *sql.Context, children ...sql.Expression) (sql
 	return NewAbsVal(ctx, children[0]), nil
 }
 
+// absInt64 returns the absolute value of x as an int64. Signed integer
+// arguments are widened to BIGINT, matching MySQL's ABS return type, so the
+// smallest value of narrower integer types can be represented.
+func absInt64(x int64, functionName string) (int64, error) {
+	if x == math.MinInt64 {
+		return 0, sql.ErrValueOutOfRange.New("BIGINT", functionName)
+	}
+	if x < 0 {
+		return -x, nil
+	}
+	return x, nil
+}
+
 // Type implements the Expression interface.
 func (t *AbsVal) Type(ctx *sql.Context) sql.Type {
 	typ := t.Child.Type(ctx)
 	if types.IsNumber(typ) {
+		if types.IsSigned(typ) {
+			return types.Int64
+		}
 		return typ
 	}
 	return types.Float64

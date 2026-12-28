@@ -63,21 +63,24 @@ func TestAbsValue(t *testing.T) {
 	}
 
 	testCases := []struct {
-		name       string
-		typeToConv map[sql.Type]toTypeFunc
-		val        float64
-		expected   float64
-		err        error
+		name         string
+		typeToConv   map[sql.Type]toTypeFunc
+		expectedConv toTypeFunc
+		val          float64
+		expected     float64
+		err          error
 	}{
 		{
 			"signed types positive int",
 			signedTypes,
+			toInt64,
 			5.0,
 			5.0,
 			nil,
 		}, {
 			"signed types negative int",
 			signedTypes,
+			toInt64,
 			-5.0,
 			5.0,
 			nil,
@@ -85,6 +88,7 @@ func TestAbsValue(t *testing.T) {
 		{
 			"unsigned types positive int",
 			unsignedTypes,
+			nil,
 			5.0,
 			5.0,
 			nil,
@@ -92,12 +96,14 @@ func TestAbsValue(t *testing.T) {
 		{
 			"float positive int",
 			floatTypes,
+			nil,
 			5.0,
 			5.0,
 			nil,
 		}, {
 			"float negative int",
 			floatTypes,
+			nil,
 			-5.0,
 			5.0,
 			nil,
@@ -114,7 +120,11 @@ func TestAbsValue(t *testing.T) {
 
 				if test.err == nil {
 					require.NoError(t, err)
-					require.Equal(t, conv(test.expected), res)
+					expectedConv := test.expectedConv
+					if expectedConv == nil {
+						expectedConv = conv
+					}
+					require.Equal(t, expectedConv(test.expected), res)
 				} else {
 					require.Error(t, err)
 				}
@@ -127,4 +137,30 @@ func TestAbsMinInt64(t *testing.T) {
 	f := NewAbsVal(sql.NewEmptyContext(), expression.NewGetField(0, types.Int64, "value", false))
 	_, err := f.Eval(sql.NewEmptyContext(), sql.NewRow(int64(math.MinInt64)))
 	require.True(t, sql.ErrValueOutOfRange.Is(err))
+}
+
+func TestAbsSmallestSignedValues(t *testing.T) {
+	tests := []struct {
+		name string
+		typ  sql.Type
+		val  interface{}
+		want int64
+	}{
+		{"tinyint minimum", types.Int8, int8(-128), 128},
+		{"smallint minimum", types.Int16, int16(-32768), 32768},
+		{"mediumint minimum", types.Int24, int32(-8388608), 8388608},
+		{"int minimum", types.Int32, int32(-2147483648), 2147483648},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := sql.NewEmptyContext()
+			f := NewAbsVal(ctx, expression.NewGetField(0, tt.typ, "value", false))
+			require.True(t, f.Type(ctx).Equals(types.Int64))
+
+			res, err := f.Eval(ctx, sql.NewRow(tt.val))
+			require.NoError(t, err)
+			require.Equal(t, tt.want, res)
+		})
+	}
 }
