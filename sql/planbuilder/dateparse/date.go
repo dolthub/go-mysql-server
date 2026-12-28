@@ -7,425 +7,512 @@ import (
 )
 
 var (
-	dateSpecifiers = []uint8{'a', 'b', 'c', 'D', 'd', 'e', 'j', 'M', 'm', 'U', 'u', 'V', 'v', 'W', 'w', 'X', 'x', 'Y', 'y'}
-	timeSpecifiers = []uint8{'f', 'H', 'h', 'I', 'i', 'k', 'l', 'p', 'r', 'S', 's', 'T'}
+	monthNames = []string{
+		"January", "February", "March", "April", "May", "June",
+		"July", "August", "September", "October", "November", "December",
+	}
+	monthAbbrevs = []string{
+		"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+	}
+	weekdayNames = []string{
+		"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+	}
+	weekdayAbbrevs = []string{
+		"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+	}
 )
 
-// HasDateOrTime returns whether the format string contains date or time specifiers.
-func HasDateOrTime(format string) (hasDate bool, hasTime bool, err error) {
-	_, specifiers, err := parsersFromFormatString(format)
-	if err != nil {
-		return false, false, err
-	}
-
-	for _, s := range dateSpecifiers {
-		if _, ok := specifiers[s]; ok {
-			hasDate = true
-			break
-		}
-	}
-
-	for _, s := range timeSpecifiers {
-		if _, ok := specifiers[s]; ok {
-			hasTime = true
-			break
-		}
-	}
-
-	return hasDate, hasTime, nil
+// ParsedDateTime holds raw calendar and clock fields extracted by ParseDateWithFormat.
+type ParsedDateTime struct {
+	Year        int
+	Month       int
+	Day         int
+	Hour        int
+	Minute      int
+	Second      int
+	Microsecond int
+	HasTrailing bool
 }
 
-// ParseDateWithFormat parses the date string according to the given
-// format string, as defined in the MySQL specification.
-//
-// Reference the MySQL docs for valid format specifiers.
-// This implementation attempts to match the spec to the extent possible.
-//
-// More info: https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_date-format
-//
-// Even more info: https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_str-to-date
-func ParseDateWithFormat(date, format string) (interface{}, error) {
-	parsers, specifiers, err := parsersFromFormatString(format)
-	if err != nil {
-		return nil, err
-	}
-
-	if _, hasAmPm := specifiers['p']; hasAmPm {
-		for _, specifier := range []uint8{'H', 'k', 'T'} {
-			if _, has24Hour := specifiers[specifier]; has24Hour {
-				return nil, fmt.Errorf("cannot use 24 hour time (H) with AM/PM (p)")
-			}
-		}
-	}
-
-	// trim all leading and trailing whitespace
-	date = strings.TrimSpace(date)
-
-	var dt datetime
-	target := date
-	for _, parser := range parsers {
-		target = takeAllSpaces(target)
-		rest, err := parser(&dt, target)
-		if err != nil {
-			return nil, err
-		}
-		target = rest
-	}
-
-	if dt.isEmpty() {
-		return nil, nil
-	}
-
-	// TODO: depending on if it's a date or time we should return a different type
-	var year, month, day, hours, minutes, seconds, milliseconds, microseconds, nanoseconds int
-	if dt.year != nil {
-		year = int(*dt.year)
-	}
-	if dt.month != nil {
-		month = int(*dt.month)
-	}
-	if dt.day != nil {
-		day = int(*dt.day)
-	}
-	if dt.dayOfYear != nil {
-		// offset from Jan 1st by the specified number of days
-		dayOffsetted := time.Date(year, time.January, 0, 0, 0, 0, 0, time.Local).AddDate(0, 0, int(*dt.dayOfYear))
-		month = int(dayOffsetted.Month())
-		day = dayOffsetted.Day()
-	}
-
-	if dt.hours != nil {
-		hours = int(*dt.hours)
-		if dt.twelveHourClock {
-			// MySQL range-checks the hour of a 12-hour specifier and then folds
-			// it onto the 24-hour clock: hour%12, plus 12 when the marker says
-			// PM. That keeps 12 AM at midnight and 12 PM at noon.
-			if hours < 1 || hours > 12 {
-				return nil, fmt.Errorf("hour %d is not in the range 1..12 required by a 12-hour specifier", hours)
-			}
-
-			hours = hours % 12
-			if dt.am != nil && !*dt.am {
-				hours += 12
-			}
-		}
-	}
-	if dt.minutes != nil {
-		minutes = int(*dt.minutes)
-	}
-	if dt.seconds != nil {
-		seconds = int(*dt.seconds)
-	}
-	if dt.milliseconds != nil {
-		milliseconds = int(*dt.milliseconds)
-	}
-	if dt.microseconds != nil {
-		microseconds = int(*dt.microseconds)
-	}
-	if dt.nanoseconds != nil {
-		nanoseconds = int(*dt.nanoseconds)
-	}
-	// convert partial seconds to nanoseconds
-	nanosecondDuration := time.Microsecond*time.Duration(microseconds) +
-		time.Millisecond*time.Duration(milliseconds) +
-		time.Nanosecond*time.Duration(nanoseconds)
-
-	return time.Date(year, time.Month(month), day, hours, minutes, seconds, int(nanosecondDuration), time.UTC), nil
+// ParseError reports a parse failure with the MySQL value kind ("datetime" or "time")
+// and input slice used in warning 1411.
+type ParseError struct {
+	ValueKind string
+	Input     string
+	Err       error
 }
 
-// Convert the user-defined format string into a slice of parser functions
-// which will later process the date string.
-//
-// Example format string: "%H:%i:%s".
-func parsersFromFormatString(format string) ([]parser, map[uint8]bool, error) {
-	parsers := make([]parser, 0, len(format))
-	var specifiersInFormat = make(map[uint8]bool)
-	for i := 0; i < len(format); i++ {
-		char := format[i]
-		if char == '%' {
-			if len(format) <= i+1 {
-				return nil, nil, fmt.Errorf("\"%%\" found at end of format string")
-			}
-			specifier := format[i+1]
-			specifiersInFormat[specifier] = true
-			parser, ok := formatSpecifiers[specifier]
-			if !ok {
-				return nil, nil, fmt.Errorf("unknown format specifier \"%c\"", specifier)
-			}
-			if parser == nil {
-				return nil, nil, fmt.Errorf("format specifier \"%c\" not yet supported", specifier)
-			}
-			parsers = append(parsers, wrapSpecifierParser(parser, specifier))
+func (e *ParseError) Error() string { return e.Err.Error() }
+func (e *ParseError) Unwrap() error { return e.Err }
 
-			// both the '%' and the specifier are consumed
-			i++
+// ParseDateWithFormat parses val according to MySQL STR_TO_DATE format rules.
+func ParseDateWithFormat(val, format string) (ParsedDateTime, error) {
+	var st parseState
+	rest, err := extractDateTime(&st, val, format)
+	if err != nil {
+		return ParsedDateTime{}, err
+	}
+
+	if len(skipSpaces(rest)) > 0 {
+		st.dt.HasTrailing = true
+	}
+
+	if st.usaTime {
+		if st.dt.Hour > 12 || st.dt.Hour < 1 {
+			return ParsedDateTime{}, fmt.Errorf("hour %d is not in the range 1..12 required by a 12-hour specifier", st.dt.Hour)
+		}
+		st.dt.Hour = (st.dt.Hour % 12) + st.daypart
+	}
+
+	if st.yearday > 0 {
+		if st.dt.Year > 0 {
+			resolved := time.Date(st.dt.Year, time.January, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, st.yearday-1)
+			if resolved.Year() > 9999 {
+				return ParsedDateTime{}, fmt.Errorf("year %d out of range", resolved.Year())
+			}
+			st.dt.Year = resolved.Year()
+			st.dt.Month = int(resolved.Month())
+			st.dt.Day = resolved.Day()
+		} else if st.yearday >= 366 {
+			// MySQL treats year 0 as 365 days, so day-of-year 366 rolls into 0001-01-01.
+			resolved := time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, st.yearday-366)
+			st.dt.Year = resolved.Year()
+			st.dt.Month = int(resolved.Month())
+			st.dt.Day = resolved.Day()
+		}
+	}
+
+	if st.hasWeek && st.hasWeekday {
+		var year int
+		if st.strictWeekNumber {
+			if !st.hasStrictWeekYear || st.strictWeekYearSunday != st.sundayFirst {
+				return ParsedDateTime{}, fmt.Errorf("week specifier requires matching week-year specifier")
+			}
+			year = st.strictWeekYear
 		} else {
-			parsers = append(parsers, wrapLiteralParser(char))
-		}
-	}
-
-	return parsers, specifiersInFormat, nil
-}
-
-// Wrap a literal char parser, returning the corresponding
-// typed error on failures.
-func wrapLiteralParser(literal byte) parser {
-	return func(result *datetime, chars string) (rest string, err error) {
-		rest, err = literalParser(literal)(result, chars)
-		if err != nil {
-			return "", ParseLiteralErr{
-				Literal: literal,
-				Tokens:  chars,
-				err:     err,
+			if st.hasStrictWeekYear {
+				return ParsedDateTime{}, fmt.Errorf("week specifier cannot be combined with week-year specifier")
 			}
+			year = st.dt.Year
 		}
-		return rest, nil
+		if year == 0 {
+			return ParsedDateTime{}, fmt.Errorf("week date requires non-zero year")
+		}
+		resolved := resolveWeekDate(year, st.weekNumber, st.weekday, st.sundayFirst)
+		if resolved.Year() <= 0 || resolved.Year() > 9999 {
+			return ParsedDateTime{}, fmt.Errorf("week date year %d out of range", resolved.Year())
+		}
+		st.dt.Year = resolved.Year()
+		st.dt.Month = int(resolved.Month())
+		st.dt.Day = resolved.Day()
 	}
+
+	if st.dt.Year > 9999 || st.dt.Month > 12 || st.dt.Hour > 23 || st.dt.Minute > 59 || st.dt.Second > 59 {
+		return ParsedDateTime{}, fmt.Errorf("datetime field out of range")
+	}
+	if st.dt.Month > 0 && st.dt.Day > daysInMonth(st.dt.Year, st.dt.Month) {
+		return ParsedDateTime{}, fmt.Errorf("day %d out of range for %04d-%02d", st.dt.Day, st.dt.Year, st.dt.Month)
+	}
+
+	return st.dt, nil
 }
 
-// Wrap a format specifier parser, returning the corresponding
-// typed error on failures.
-func wrapSpecifierParser(p parser, specifier byte) parser {
-	return func(result *datetime, chars string) (rest string, err error) {
-		rest, err = p(result, chars)
-		if err != nil {
-			return "", ParseSpecifierErr{
-				Specifier: specifier,
-				Tokens:    chars,
-				err:       err,
+type parseState struct {
+	dt                   ParsedDateTime
+	usaTime              bool
+	daypart              int
+	yearday              int
+	hasWeekday           bool
+	weekday              int
+	hasWeek              bool
+	weekNumber           int
+	strictWeekNumber     bool
+	sundayFirst          bool
+	hasStrictWeekYear    bool
+	strictWeekYear       int
+	strictWeekYearSunday bool
+}
+
+func extractDateTime(st *parseState, val, format string) (string, error) {
+	for {
+		val = skipSpaces(val)
+		format = skipSpaces(format)
+		if len(val) == 0 || len(format) == 0 {
+			return val, nil
+		}
+
+		if format[0] == '%' && len(format) > 1 {
+			spec := format[1]
+			format = format[2:]
+
+			var err error
+			switch spec {
+			case 'Y':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 4)
+				if err != nil {
+					return "", err
+				}
+				if consumed <= 2 {
+					n = expandTwoDigitYear(n)
+				}
+				st.dt.Year = n
+				val = val[consumed:]
+			case 'y':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				st.dt.Year = expandTwoDigitYear(n)
+				val = val[consumed:]
+			case 'm', 'c':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				if n > 12 {
+					return "", fmt.Errorf("month %d out of range", n)
+				}
+				st.dt.Month = n
+				val = val[consumed:]
+			case 'd', 'e':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				st.dt.Day = n
+				val = val[consumed:]
+			case 'D':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				st.dt.Day = n
+				val = val[consumed:]
+				if len(val) >= 2 {
+					val = val[2:]
+				} else {
+					val = ""
+				}
+			case 'H', 'k':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				st.dt.Hour = n
+				val = val[consumed:]
+			case 'h', 'I', 'l':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				st.dt.Hour = n
+				st.usaTime = true
+				val = val[consumed:]
+			case 'i':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				st.dt.Minute = n
+				val = val[consumed:]
+			case 's', 'S':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				st.dt.Second = n
+				val = val[consumed:]
+			case 'f':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 6)
+				if err != nil {
+					return "", err
+				}
+				for k := consumed; k < 6; k++ {
+					n *= 10
+				}
+				st.dt.Microsecond = n
+				val = val[consumed:]
+			case 'p':
+				if !st.usaTime || st.dt.Hour > 12 || st.dt.Hour < 1 {
+					return "", fmt.Errorf("AM/PM requires 12-hour clock")
+				}
+				if len(val) < 2 {
+					return "", fmt.Errorf("expected AM or PM")
+				}
+				if strings.EqualFold(val[:2], "pm") {
+					st.daypart = 12
+				} else if !strings.EqualFold(val[:2], "am") {
+					return "", fmt.Errorf("expected AM or PM")
+				}
+				val = val[2:]
+			case 'M':
+				var idx, consumed int
+				idx, consumed, err = matchPrefixName(val, monthNames)
+				if err != nil {
+					return "", err
+				}
+				st.dt.Month = idx + 1
+				val = val[consumed:]
+			case 'b':
+				var idx, consumed int
+				idx, consumed, err = matchPrefixName(val, monthAbbrevs)
+				if err != nil {
+					return "", err
+				}
+				st.dt.Month = idx + 1
+				val = val[consumed:]
+			case 'a':
+				var idx, consumed int
+				idx, consumed, err = matchPrefixName(val, weekdayAbbrevs)
+				if err != nil {
+					return "", err
+				}
+				st.hasWeekday = true
+				st.weekday = idx
+				val = val[consumed:]
+			case 'W':
+				var idx, consumed int
+				idx, consumed, err = matchPrefixName(val, weekdayNames)
+				if err != nil {
+					return "", err
+				}
+				st.hasWeekday = true
+				st.weekday = idx
+				val = val[consumed:]
+			case 'w':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 1)
+				if err != nil {
+					return "", err
+				}
+				if n > 6 {
+					return "", fmt.Errorf("weekday %d out of range", n)
+				}
+				st.hasWeekday = true
+				st.weekday = n
+				val = val[consumed:]
+			case 'U', 'u':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				if n > 53 {
+					return "", fmt.Errorf("week %d out of range", n)
+				}
+				if st.hasStrictWeekYear {
+					return "", fmt.Errorf("cannot combine %%%c with week-year specifier", spec)
+				}
+				st.hasWeek = true
+				st.weekNumber = n
+				st.strictWeekNumber = false
+				st.sundayFirst = (spec == 'U')
+				val = val[consumed:]
+			case 'V', 'v':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 2)
+				if err != nil {
+					return "", err
+				}
+				if n == 0 || n > 53 {
+					return "", fmt.Errorf("week %d out of range", n)
+				}
+				sunday := (spec == 'V')
+				if st.hasStrictWeekYear && st.strictWeekYearSunday != sunday {
+					return "", fmt.Errorf("week specifier %%%c does not match week-year specifier", spec)
+				}
+				st.hasWeek = true
+				st.weekNumber = n
+				st.strictWeekNumber = true
+				st.sundayFirst = sunday
+				val = val[consumed:]
+			case 'X', 'x':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 4)
+				if err != nil {
+					return "", err
+				}
+				sunday := (spec == 'X')
+				if st.hasWeek && (!st.strictWeekNumber || st.sundayFirst != sunday) {
+					return "", fmt.Errorf("week-year specifier %%%c does not match week specifier", spec)
+				}
+				st.hasStrictWeekYear = true
+				st.strictWeekYear = n
+				st.strictWeekYearSunday = sunday
+				val = val[consumed:]
+			case '.':
+				i := 0
+				for i < len(val) && isASCIIPunct(val[i]) {
+					i++
+				}
+				val = val[i:]
+			case '@':
+				i := 0
+				for i < len(val) && isASCIIAlpha(val[i]) {
+					i++
+				}
+				val = val[i:]
+			case '#':
+				i := 0
+				for i < len(val) && val[i] >= '0' && val[i] <= '9' {
+					i++
+				}
+				val = val[i:]
+			case 'j':
+				var n, consumed int
+				n, consumed, err = parseUint(val, 3)
+				if err != nil {
+					return "", err
+				}
+				if n == 0 {
+					return "", fmt.Errorf("day of year 0 out of range")
+				}
+				st.yearday = n
+				val = val[consumed:]
+			case 'T':
+				subVal := val
+				val, err = extractDateTime(st, val, "%H:%i:%S")
+				if err != nil {
+					return "", &ParseError{ValueKind: "time", Input: subVal, Err: err}
+				}
+			case 'r':
+				subVal := val
+				val, err = extractDateTime(st, val, "%I:%i:%S %p")
+				if err != nil {
+					return "", &ParseError{ValueKind: "time", Input: subVal, Err: err}
+				}
+			default:
+				return "", fmt.Errorf("unsupported format specifier %q", spec)
 			}
-		}
-		return rest, nil
-	}
-}
-
-// datetime defines the fields parsed by format specifiers.
-// Some combinations of values are invalid and cannot be mapped
-// unambiguously to time.Time.
-//
-// Unspecified values are nil.
-type datetime struct {
-	day   *uint
-	month *time.Month
-	year  *uint
-
-	dayOfYear  *uint
-	weekOfYear *uint
-
-	// this is completely ignored, but we still parse it for correctness
-	weekday *time.Weekday
-
-	// true => AM, false => PM, nil => unspecified
-	am *bool
-
-	// twelveHourClock is set when the hour came from a 12-hour specifier
-	// (%h, %I, %l or %r) rather than a 24-hour one. MySQL calls this
-	// usa_time; it decides whether the hour is range-checked against 1..12
-	// and whether the AM/PM marker is applied to it.
-	twelveHourClock bool
-
-	hours        *uint
-	minutes      *uint
-	seconds      *uint
-	milliseconds *uint
-	microseconds *uint
-	nanoseconds  *uint
-}
-
-func (dt *datetime) isEmpty() bool {
-	if dt.day == nil && dt.month == nil && dt.year == nil && dt.dayOfYear == nil && dt.weekOfYear == nil && dt.weekday == nil && dt.am == nil && dt.hours == nil && dt.minutes == nil && dt.seconds == nil && dt.milliseconds == nil && dt.microseconds == nil && dt.nanoseconds == nil {
-		return true
-	}
-	return false
-}
-
-// ParseSpecifierErr defines a error when attempting to parse
-// the date string input according to a specified format directive.
-type ParseSpecifierErr struct {
-	err       error
-	Tokens    string
-	Specifier byte
-}
-
-func (p ParseSpecifierErr) Unwrap() error { return p.err }
-
-func (p ParseSpecifierErr) Error() string {
-	return fmt.Sprintf("specifier %%%c failed to parse \"%s\": %s", p.Specifier, p.Tokens, p.err.Error())
-}
-
-// ParseLiteralErr defines a error when attempting to parse
-// the date string input according to a literal character specified
-// in the format string.
-type ParseLiteralErr struct {
-	err     error
-	Tokens  string
-	Literal byte
-}
-
-func (p ParseLiteralErr) Unwrap() error { return p.err }
-
-func (p ParseLiteralErr) Error() string {
-	return fmt.Sprintf("literal %c not matched in \"%s\": %s", p.Literal, p.Tokens, p.err.Error())
-}
-
-// formatSpecifiers defines the formatting directives for parsing and formatting dates.
-//
-// Reference: https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html#function_date-format
-var formatSpecifiers = map[byte]parser{
-	// %a	Abbreviated weekday name (Sun..Sat)
-	'a': parseWeekdayAbbreviation,
-	// %b	Abbreviated month name (Jan..Dec)
-	'b': parseMonthAbbreviation,
-	// %c	Month, numeric (0..12)
-	'c': parseMonthNumeric,
-	// %D	Day of the month with English suffix (0th, 1st, 2nd, 3rd, …)
-	'D': parseDayNumericWithEnglishSuffix,
-	// %d	Day of the month, numeric (00..31)
-	'd': parseDayOfMonth2DigitNumeric,
-	// %e	Day of the month, numeric (0..31)
-	'e': parseDayOfMonthNumeric,
-	// %f	Microseconds (000000..999999)
-	'f': parseMicrosecondsNumeric,
-	// %H	Hour (00..23)
-	'H': parse24HourNumeric,
-	// %h	Hour (01..12)
-	'h': parse12HourNumeric,
-	// %I	Hour (01..12)
-	'I': parse12HourNumeric,
-	// %i	Minutes, numeric (00..59)
-	'i': parseMinuteNumeric,
-	// %j	Day of year (001..366)
-	'j': parseDayOfYearNumeric,
-	// %k	Hour (0..23)
-	'k': parse24HourNumeric,
-	// %l	Hour (1..12)
-	'l': parse12HourNumeric,
-	// %M	Month name (January..December)
-	'M': parseMonthName,
-	// %m	Month, numeric (00..12)
-	'm': parseMonth2DigitNumeric,
-	// %p	AM or PM
-	'p': parseAmPm,
-	// %r	Time, 12-hour (hh:mm:ss followed by AM or PM)
-	'r': parse12HourTimestamp,
-	// %S	Seconds (00..59)
-	'S': parseSecondsNumeric,
-	// %s	Seconds (00..59)
-	's': parseSecondsNumeric,
-	// %T	Time, 24-hour (hh:mm:ss)
-	'T': parse24HourTimestamp,
-	'U': nil,
-	'u': nil,
-	'V': nil,
-	'v': nil,
-	'W': nil,
-	'w': nil,
-	'X': nil,
-	'x': nil,
-	// %Y	Year, numeric, four digits
-	'Y': parseYear4DigitNumeric,
-	// %y	Year, numeric (two digits)
-	'y': parseYear2DigitNumeric,
-	'%': literalParser('%'),
-}
-
-func boolPtr(a bool) *bool { return &a }
-
-// Convert a week abbreviation to a defined weekday.
-func weekdayAbbrev(abbrev string) (time.Weekday, bool) {
-	switch strings.ToLower(abbrev) {
-	case "sun":
-		return time.Sunday, true
-	case "mon":
-		return time.Monday, true
-	case "tue":
-		return time.Tuesday, true
-	case "wed":
-		return time.Wednesday, true
-	case "thu":
-		return time.Thursday, true
-	case "fri":
-		return time.Friday, true
-	case "sat":
-		return time.Saturday, true
-	}
-	return 0, false
-}
-
-// Convert a month abbreviation to a defined month.
-func monthAbbrev(abbrev string) (time.Month, bool) {
-	switch strings.ToLower(abbrev) {
-	case "jan":
-		return time.January, true
-	case "feb":
-		return time.February, true
-	case "mar":
-		return time.March, true
-	case "apr":
-		return time.April, true
-	case "may":
-		return time.May, true
-	case "jun":
-		return time.June, true
-	case "jul":
-		return time.July, true
-	case "aug":
-		return time.August, true
-	case "sep":
-		return time.September, true
-	case "oct":
-		return time.October, true
-	case "nov":
-		return time.November, true
-	case "dec":
-		return time.December, true
-	}
-	return 0, false
-}
-
-// TODO: allow this to match partial months
-// janu should match january
-func monthName(name string) (month time.Month, charCount int, ok bool) {
-	for i := 1; i < 13; i++ {
-		m := time.Month(i)
-		if strings.HasPrefix(strings.ToLower(name), strings.ToLower(m.String())) {
-			return m, len(m.String()), true
+		} else {
+			if val[0] != format[0] {
+				return "", fmt.Errorf("expected literal %q, got %q", format[0], val[0])
+			}
+			val = val[1:]
+			format = format[1:]
 		}
 	}
-	return 0, 0, false
 }
 
-// MySQL specification, valid format specifiers.
-// Specifier	Description
-// %a			Abbreviated weekday name (Sun..Sat)
-// %b			Abbreviated month name (Jan..Dec)
-// %c			Month, numeric (0..12)
-// %D			Day of the month with English suffix (0th, 1st, 2nd, 3rd, …)
-// %d			Day of the month, numeric (00..31)
-// %e			Day of the month, numeric (0..31)
-// %f			Microseconds (000000..999999)
-// %H			Hour (00..23)
-// %h			Hour (01..12)
-// %I			Hour (01..12)
-// %i			Minutes, numeric (00..59)
-// %j			Day of year (001..366)
-// %k			Hour (0..23)
-// %l			Hour (1..12)
-// %M			Month name (January..December)
-// %m			Month, numeric (00..12)
-// %p			AM or PM
-// %r			Time, 12-hour (hh:mm:ss followed by AM or PM)
-// %S			Seconds (00..59)
-// %s			Seconds (00..59)
-// %T			Time, 24-hour (hh:mm:ss)
-// %U			Week (00..53), where Sunday is the first day of the week; WEEK() mode 0
-// %u			Week (00..53), where Monday is the first day of the week; WEEK() mode 1
-// %V			Week (01..53), where Sunday is the first day of the week; WEEK() mode 2; used with %X
-// %v			Week (01..53), where Monday is the first day of the week; WEEK() mode 3; used with %x
-// %W			Weekday name (Sunday..Saturday)
-// %w			Day of the week (0=Sunday..6=Saturday)
-// %X			Year for the week where Sunday is the first day of the week, numeric, four digits; used with %V
-// %x			Year for the week, where Monday is the first day of the week, numeric, four digits; used with %v
-// %Y			Year, numeric, four digits
-// %y			Year, numeric (two digits)
-// %%			A literal % character
+func skipSpaces(s string) string {
+	i := 0
+	for i < len(s) && isASCIISpace(s[i]) {
+		i++
+	}
+	return s[i:]
+}
+
+func isASCIISpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isASCIIPunct(b byte) bool {
+	return (b >= '!' && b <= '/') || (b >= ':' && b <= '@') || (b >= '[' && b <= '`') || (b >= '{' && b <= '~')
+}
+
+func resolveWeekDate(year, weekNumber, weekday int, sundayFirst bool) time.Time {
+	jan1 := time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC)
+	var offset int
+	if sundayFirst {
+		firstSunday := (7 - int(jan1.Weekday())) % 7
+		offset = firstSunday + (weekNumber-1)*7 + weekday
+	} else {
+		jan1Mon := (int(jan1.Weekday()) + 6) % 7
+		week1Start := -jan1Mon
+		if jan1Mon >= 4 {
+			week1Start = 7 - jan1Mon
+		}
+		monWday := (weekday + 6) % 7
+		offset = week1Start + (weekNumber-1)*7 + monWday
+	}
+	return jan1.AddDate(0, 0, offset)
+}
+
+// parseUint reads an unsigned decimal integer from at most maxBytes of s,
+// allowing an optional leading '+' that counts toward maxBytes.
+func parseUint(s string, maxBytes int) (int, int, error) {
+	if maxBytes > len(s) {
+		maxBytes = len(s)
+	}
+	if maxBytes == 0 {
+		return 0, 0, fmt.Errorf("expected number, found empty string")
+	}
+	i := 0
+	if s[0] == '+' {
+		i = 1
+	}
+	start := i
+	var n int
+	for i < maxBytes && s[i] >= '0' && s[i] <= '9' {
+		n = n*10 + int(s[i]-'0')
+		i++
+	}
+	if i == start {
+		return 0, 0, fmt.Errorf("expected number in %q", s)
+	}
+	return n, i, nil
+}
+
+func expandTwoDigitYear(n int) int {
+	if n >= 70 {
+		return n + 1900
+	}
+	return n + 2000
+}
+
+// matchPrefixName reads a maximal ASCII alphabetic word from s and matches it
+// case-insensitively as a unique prefix of one entry in names.
+func matchPrefixName(s string, names []string) (int, int, error) {
+	i := 0
+	for i < len(s) && isASCIIAlpha(s[i]) {
+		i++
+	}
+	if i == 0 {
+		return 0, 0, fmt.Errorf("expected name in %q", s)
+	}
+	word := strings.ToLower(s[:i])
+	matchIdx := -1
+	for idx, name := range names {
+		if strings.HasPrefix(strings.ToLower(name), word) {
+			if matchIdx >= 0 {
+				return 0, 0, fmt.Errorf("ambiguous name prefix %q", s[:i])
+			}
+			matchIdx = idx
+		}
+	}
+	if matchIdx < 0 {
+		return 0, 0, fmt.Errorf("unknown name %q", s[:i])
+	}
+	return matchIdx, i, nil
+}
+
+func daysInMonth(year, month int) int {
+	switch month {
+	case 1, 3, 5, 7, 8, 10, 12:
+		return 31
+	case 4, 6, 9, 11:
+		return 30
+	case 2:
+		if year != 0 && ((year%4 == 0 && year%100 != 0) || year%400 == 0) {
+			return 29
+		}
+		return 28
+	default:
+		return 0
+	}
+}

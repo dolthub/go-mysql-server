@@ -1,7 +1,11 @@
 package function
 
 import (
+	"errors"
 	"fmt"
+	"time"
+
+	"github.com/dolthub/vitess/go/mysql"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
@@ -46,37 +50,107 @@ func (s *StrToDate) String() string {
 	return fmt.Sprintf("%s(%s,%s)", s.FunctionName(), s.Date, s.Format)
 }
 
-// Type returns the expression type.
+// Type returns the expression type based on the format argument when constant,
+// or DATETIME(6) when the format is non-constant or NULL.
 func (s *StrToDate) Type(ctx *sql.Context) sql.Type {
-	// TODO: depending on the format, the return type can be a date, datetime or timestamp
-	//  just make best guess for now
-	formatLit, isLit := s.Format.(*expression.Literal)
-	if !isLit {
-		return types.Datetime
-	}
-	format, err := formatLit.Eval(nil, nil)
-	if err != nil {
-		return types.Datetime
-	}
-	formatStr, isStr := format.(string)
-	if !isStr {
-		return types.Datetime
+	if lit, ok := s.Format.(*expression.Literal); ok {
+		val := lit.Value()
+		if val == nil {
+			return types.DatetimeMaxPrecision
+		}
+		if formatStr, ok := val.(string); ok {
+			return typeFromFormatInfo(dateparse.ClassifyFormat(formatStr))
+		}
+		evalCtx := throwawayFormatEvalContext(ctx)
+		formatStr, _, err := types.ConvertToString(evalCtx, val, types.LongBlob, nil)
+		if err != nil {
+			return types.DatetimeMaxPrecision
+		}
+		return typeFromFormatInfo(dateparse.ClassifyFormat(formatStr))
 	}
 
-	hasDate, hasTime, err := dateparse.HasDateOrTime(formatStr)
+	if !isConstantFormatExpr(ctx, s.Format) {
+		return types.DatetimeMaxPrecision
+	}
+	evalCtx := throwawayFormatEvalContext(ctx)
+	format, err := s.Format.Eval(evalCtx, nil)
+	if err != nil || format == nil {
+		return types.DatetimeMaxPrecision
+	}
+	formatStr, _, err := types.ConvertToString(evalCtx, format, types.LongBlob, nil)
 	if err != nil {
-		return types.Datetime
+		return types.DatetimeMaxPrecision
 	}
-	if hasDate && hasTime {
+
+	return typeFromFormatInfo(dateparse.ClassifyFormat(formatStr))
+}
+
+func typeFromFormatInfo(info dateparse.FormatInfo) sql.Type {
+	switch info.Kind {
+	case dateparse.FormatKindDatetime:
+		if info.Fractional {
+			return types.DatetimeMaxPrecision
+		}
 		return types.Datetime
-	}
-	if hasDate {
+	case dateparse.FormatKindTime:
+		if info.Fractional {
+			return types.TimeMaxPrecision
+		}
+		return types.Time
+	default:
 		return types.Date
 	}
-	if hasTime {
-		return types.Time
+}
+
+func throwawayFormatEvalContext(ctx *sql.Context) *sql.Context {
+	if ctx != nil && ctx.Session != nil && ctx.Session.EngineVariables() != nil {
+		return sql.NewContextWithVariables(ctx, ctx.Session.EngineVariables())
 	}
-	return types.Datetime
+	return sql.NewEmptyContext()
+}
+
+func isConstantFormatExpr(ctx *sql.Context, expr sql.Expression) bool {
+	if expr == nil || !expr.Resolved() {
+		return false
+	}
+	if _, ok := expr.(*expression.Literal); ok {
+		return true
+	}
+	isConst := true
+	sql.Inspect(ctx, expr, func(_ *sql.Context, e sql.Expression) bool {
+		if e == nil {
+			return false
+		}
+		switch e.(type) {
+		case *expression.GetField,
+			*expression.UserVar,
+			*expression.SystemVar,
+			*expression.ProcedureParam,
+			*expression.BindVar,
+			*expression.UnresolvedColumn:
+			isConst = false
+			return false
+		default:
+			if _, ok := e.(sql.ExpressionWithNodes); ok {
+				isConst = false
+				return false
+			}
+			if nonDet, ok := e.(sql.NonDeterministicExpression); ok && nonDet.IsNonDeterministic() {
+				isConst = false
+				return false
+			}
+			if _, ok := e.(sql.Aggregation); ok {
+				isConst = false
+				return false
+			}
+			if _, ok := e.(sql.WindowAggregation); ok {
+				isConst = false
+				return false
+			}
+		}
+		return true
+	})
+	return isConst
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -129,13 +203,83 @@ func (s *StrToDate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	goTime, err := dateparse.ParseDateWithFormat(dateStr, formatStr)
+	parsed, err := dateparse.ParseDateWithFormat(dateStr, formatStr)
 	if err != nil {
-		ctx.Warn(1411, "Incorrect value: '%s' for function %s", dateStr, s.FunctionName())
+		var pe *dateparse.ParseError
+		if errors.As(err, &pe) {
+			ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect %s value: '%s' for function %s", pe.ValueKind, pe.Input, s.FunctionName())
+		} else {
+			ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect datetime value: '%s' for function %s", dateStr, s.FunctionName())
+		}
 		return nil, nil
 	}
 
-	// zero dates '0000-00-00' and '2010-00-13' are allowed,
-	// but depends on strict sql_mode with NO_ZERO_DATE or NO_ZERO_IN_DATE modes enabled.
-	return goTime, nil
+	var resType sql.Type = types.DatetimeMaxPrecision
+	if isConstantFormatExpr(ctx, s.Format) {
+		resType = typeFromFormatInfo(dateparse.ClassifyFormat(formatStr))
+	}
+	sqlMode := sql.LoadSqlMode(ctx)
+	if types.IsTimespan(resType) {
+		noZeroInDate := sqlMode.ModeEnabled(sql.NO_ZERO_IN_DATE) || sqlMode.ModeEnabled(sql.TRADITIONAL)
+		if noZeroInDate && parsed.Day != 0 && (parsed.Year == 0 || parsed.Month == 0) {
+			ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect datetime value: '%s' for function %s", dateStr, s.FunctionName())
+			return nil, nil
+		}
+		if parsed.HasTrailing {
+			ctx.WarnStrict(mysql.ERTruncatedWrongValue, "Truncated incorrect time value: '%s'", dateStr)
+		}
+		hours := int64(parsed.Day)*24 + int64(parsed.Hour)
+		totalMicros := hours*types.MicrosPerHour +
+			int64(parsed.Minute)*types.MicrosPerMin +
+			int64(parsed.Second)*types.MicrosPerSec +
+			int64(parsed.Microsecond)
+		return types.Timespan(totalMicros), nil
+	}
+
+	noZeroDate := sqlMode.ModeEnabled(sql.NO_ZERO_DATE) || sqlMode.ModeEnabled(sql.TRADITIONAL)
+	allZeroDate := parsed.Year == 0 && parsed.Month == 0 && parsed.Day == 0
+	if allZeroDate {
+		if noZeroDate {
+			ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect datetime value: '%s' for function %s", dateStr, s.FunctionName())
+			return nil, nil
+		}
+		if parsed.HasTrailing {
+			warnStrToDateTruncated(ctx, resType, dateStr)
+		}
+		return time.Date(0, 0, 0, parsed.Hour, parsed.Minute, parsed.Second, parsed.Microsecond*1000, time.UTC), nil
+	}
+	if parsed.Month == 0 || parsed.Day == 0 {
+		// time.Time cannot represent partial dates with zero month or zero day.
+		ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect datetime value: '%s' for function %s", dateStr, s.FunctionName())
+		return nil, nil
+	}
+	if parsed.Year == 0 && noZeroDate {
+		ctx.WarnStrict(mysql.ErrWrongValueForType, "Incorrect datetime value: '%s' for function %s", dateStr, s.FunctionName())
+		return nil, nil
+	}
+
+	if parsed.HasTrailing {
+		warnStrToDateTruncated(ctx, resType, dateStr)
+	}
+
+	return time.Date(
+		parsed.Year,
+		time.Month(parsed.Month),
+		parsed.Day,
+		parsed.Hour,
+		parsed.Minute,
+		parsed.Second,
+		parsed.Microsecond*1000,
+		time.UTC,
+	), nil
+}
+
+func warnStrToDateTruncated(ctx *sql.Context, resType sql.Type, dateStr string) {
+	kind := "datetime"
+	if types.IsDateType(resType) {
+		kind = "date"
+	} else if types.IsTimespan(resType) {
+		kind = "time"
+	}
+	ctx.WarnStrict(mysql.ERTruncatedWrongValue, "Truncated incorrect %s value: '%s'", kind, dateStr)
 }

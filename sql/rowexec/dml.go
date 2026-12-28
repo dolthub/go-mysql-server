@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/dolthub/vitess/go/mysql"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/fulltext"
 	"github.com/dolthub/go-mysql-server/sql/plan"
@@ -68,7 +70,7 @@ func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row
 	if err != nil {
 		return nil, err
 	}
-	if err = packetOverflowError(ctx, prevWarningCount, ii.Ignore); err != nil {
+	if err = strictDmlWarningError(ctx, prevWarningCount, ii.Ignore); err != nil {
 		return nil, err
 	}
 
@@ -126,8 +128,13 @@ func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row
 }
 
 func (b *BaseBuilder) buildDeleteFrom(ctx *sql.Context, n *plan.DeleteFrom, row sql.Row) (_ sql.RowIter, err error) {
+	prevWarningCount := ctx.Session.WarningCount()
 	iter, err := b.buildNodeExec(ctx, n.Child, row)
 	if err != nil {
+		return nil, err
+	}
+	if err = strictDmlWarningError(ctx, prevWarningCount, false); err != nil {
+		_ = iter.Close(ctx)
 		return nil, err
 	}
 
@@ -184,8 +191,14 @@ func (b *BaseBuilder) buildUpdate(ctx *sql.Context, n *plan.Update, row sql.Row)
 	}
 	updater := updatable.Updater(ctx)
 
+	prevWarningCount := ctx.Session.WarningCount()
 	iter, err := b.buildNodeExec(ctx, n.Child, row)
 	if err != nil {
+		_ = updater.Close(ctx)
+		return nil, err
+	}
+	if err = strictDmlWarningError(ctx, prevWarningCount, n.Ignore); err != nil {
+		_ = iter.Close(ctx)
 		_ = updater.Close(ctx)
 		return nil, err
 	}
@@ -691,14 +704,14 @@ func (b *BaseBuilder) buildOnDupUpdateSource(ctx *sql.Context, n *plan.OnDuplica
 	return &duplicateKeyUpdateIter{schema: n.Child.Schema(ctx), updateExprs: n.UpdateExprs, ignore: n.Ignore, row: row}, nil
 }
 
-// packetOverflowError promotes any warning 1301 recorded on |ctx| since
-// |prevWarningCount| to [sql.ErrAllowedPacketOverflowed] when |ignore| is
-// false and strict SQL mode is active.
+// strictDmlWarningError promotes strict-mode DML warnings (1301, 1411, 1292)
+// recorded on |ctx| since |prevWarningCount| to errors when |ignore| is false
+// and strict SQL mode is active.
 //
-// [sql.Expression.Eval] has no DML or IGNORE context and must return NULL with
-// warning 1301 so SELECT and outer expressions continue evaluating, leaving
-// DML iterators to promote the warning under strict mode.
-func packetOverflowError(ctx *sql.Context, prevWarningCount uint16, ignore bool) error {
+// [sql.Expression.Eval] has no DML or IGNORE context and must return NULL or a
+// truncated value with a warning so SELECT and outer expressions continue
+// evaluating, leaving DML iterators to promote the warning under strict mode.
+func strictDmlWarningError(ctx *sql.Context, prevWarningCount uint16, ignore bool) error {
 	if ignore || ctx.Session.WarningCount() <= prevWarningCount {
 		return nil
 	}
@@ -713,6 +726,15 @@ func packetOverflowError(ctx *sql.Context, prevWarningCount uint16, ignore bool)
 	for i := newCount - 1; i >= 0; i-- {
 		if warns[i].Code == 1301 {
 			return sql.ErrAllowedPacketOverflowed.New(warns[i].Message)
+		}
+		if !warns[i].StrictError {
+			continue
+		}
+		switch warns[i].Code {
+		case mysql.ErrWrongValueForType:
+			return mysql.NewSQLError(mysql.ErrWrongValueForType, mysql.SSUnknownSQLState, "%s", warns[i].Message)
+		case mysql.ERTruncatedWrongValue:
+			return mysql.NewSQLError(mysql.ERTruncatedWrongValue, "22007", "%s", warns[i].Message)
 		}
 	}
 	return nil
