@@ -89,9 +89,9 @@ func (b *baseWindowFunction) DefaultFramer() sql.WindowFramer {
 
 type SumAgg struct {
 	baseWindowFunction
-	// use prefix sums to quickly calculate arbitrary frame sum within partition
-	prefixSum []float64
-	// decPrefixSum is used instead of prefixSum when the summed expression is an exact number,
+	// sums sums the frames of an approximate number.
+	sums frameSum
+	// decPrefixSum is used instead of sums when the summed expression is an exact number,
 	// so the result is exact like the non-window SUM.
 	decPrefixSum   []*apd.Decimal
 	nullCnt        []int
@@ -133,14 +133,12 @@ func (a *SumAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.Dispose(ctx)
 	var err error
 	if types.IsExactNumber(a.expr.Type(ctx)) {
-		a.prefixSum = nil
 		a.scale = sumScale(ctx, a.expr)
 		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
 		return err
 	}
 	a.decPrefixSum = nil
-	a.prefixSum, a.nullCnt, err = floatPrefixSum(ctx, interval, buf, a.expr)
-	return err
+	return a.sums.reset(ctx, interval, buf, a.expr)
 }
 
 func (a *SumAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
@@ -149,17 +147,111 @@ func (a *SumAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 
 func (a *SumAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
 	// SUM returns NULL when the frame has no non-NULL values.
-	if computeNonNullCount(interval, a.partitionStart, a.nullCnt) == 0 {
-		return nil, nil
-	}
 	if a.decPrefixSum != nil {
+		if computeNonNullCount(interval, a.partitionStart, a.nullCnt) == 0 {
+			return nil, nil
+		}
 		return types.DecimalPadToScale(computeDecimalPrefixSum(interval, a.partitionStart, a.decPrefixSum), a.scale), nil
 	}
-	return computePrefixSum(interval, a.partitionStart, a.prefixSum), nil
+	sum, n := a.sums.compute(interval)
+	if n == 0 {
+		return nil, nil
+	}
+	return sum, nil
 }
 
-// decimalPrefixSum is floatPrefixSum for exact numeric expressions, which SUM and AVG add as
-// DECIMAL: summing in float64 turns 109.34 into 109.33999999999999.
+// frameSum sums a window's frames of approximate numbers for SUM and AVG; exact ones are summed as DECIMAL
+// (decimalPrefixSum), where a difference of prefix sums loses nothing. With windowing_use_high_precision on, the
+// default, a frame is summed from its first row in row order, as MySQL sums it: a frame that keeps the last frame's
+// start adds the rows that entered it to the last sum, and any other frame is summed again from its start. That is
+// linear for frames that keep their start or have a bounded width, and quadratic in the partition size for a frame
+// whose start moves while its end stays far, such as ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING, as in MySQL.
+// With the variable off, a frame's sum is the difference of two prefix sums, constant time per frame but carrying the
+// rounding of every value before the frame, so that a large value early in the partition can leave no digits in the
+// frames after it. A frame with rows excluded from it (EXCLUDE CURRENT ROW, GROUP or TIES) is summed again over its
+// rows in row order.
+type frameSum struct {
+	partitionStart int
+	// vals holds the partition's values, NULL and unconvertible values as 0, which adds nothing to a sum.
+	vals []float64
+	// nulls[i] is the number of NULL values among the partition's first i+1 rows.
+	nulls         []int
+	highPrecision bool
+	// prefix[i] is the sum of vals[0..i]; it is set only when highPrecision is off.
+	prefix []float64
+	// sum is the sum of the rows from start to end, as buffer indexes, when highPrecision is set.
+	start, end int
+	sum        float64
+}
+
+func (f *frameSum) reset(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer, e sql.Expression) error {
+	// A context bound to no engine knows no system variables, and gets MySQL's default.
+	f.highPrecision = true
+	if highPrecision, err := ctx.GetSessionVariable(ctx, "windowing_use_high_precision"); err == nil {
+		if f.highPrecision, err = sql.ConvertToBool(ctx, highPrecision); err != nil {
+			return err
+		}
+	} else if !sql.ErrUnknownSystemVariable.Is(err) {
+		return err
+	}
+	n := interval.End - interval.Start
+	f.partitionStart = interval.Start
+	f.vals, f.nulls = make([]float64, n), make([]int, n)
+	f.prefix = nil
+	f.start, f.end, f.sum = interval.Start, interval.Start, 0
+	var nulls int
+	for i := range n {
+		v, err := e.Eval(ctx, buf[interval.Start+i])
+		if err != nil {
+			return err
+		}
+		if v == nil {
+			nulls++
+		} else if x, _, err := types.Float64.Convert(ctx, v); err == nil && x != nil {
+			f.vals[i] = x.(float64)
+		}
+		f.nulls[i] = nulls
+	}
+	if !f.highPrecision {
+		f.prefix = make([]float64, n)
+		var sum float64
+		for i, x := range f.vals {
+			sum += x
+			f.prefix[i] = sum
+		}
+	}
+	return nil
+}
+
+// compute returns the sum of the frame's values and how many of them are not NULL.
+func (f *frameSum) compute(interval sql.WindowInterval) (float64, int) {
+	if interval.End <= interval.Start {
+		return 0, 0
+	}
+	n := computeNonNullCount(interval, f.partitionStart, f.nulls)
+	if !f.highPrecision {
+		return computePrefixSum(interval, f.partitionStart, f.prefix), n
+	}
+	if interval.Len() < interval.End-interval.Start {
+		var sum float64
+		for i := range interval.Indices() {
+			sum += f.vals[i-f.partitionStart]
+		}
+		return sum, n
+	}
+	if interval.Start != f.start || interval.End < f.end {
+		f.start, f.end, f.sum = interval.Start, interval.Start, 0
+	}
+	sum := f.sum
+	for _, x := range f.vals[f.end-f.partitionStart : interval.End-f.partitionStart] {
+		sum += x
+	}
+	f.end, f.sum = interval.End, sum
+	return sum, n
+}
+
+// decimalPrefixSum returns the partition's prefix sums and prefix counts of NULLs for exact numeric
+// expressions, which SUM and AVG add as DECIMAL: summing in float64 turns 109.34 into 109.33999999999999.
 func decimalPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer, e sql.Expression) ([]*apd.Decimal, []int, error) {
 	intervalLen := interval.End - interval.Start
 	sums := make([]*apd.Decimal, intervalLen)
@@ -169,9 +261,7 @@ func decimalPrefixSum(ctx *sql.Context, interval sql.WindowInterval, buf sql.Win
 	for i := 0; i < intervalLen; i++ {
 		v, err := e.Eval(ctx, buf[interval.Start+i])
 		if err != nil {
-			sums[i] = last
-			nulls[i] = nullCnt
-			continue
+			return nil, nil, err
 		}
 		if v == nil {
 			nullCnt += 1
@@ -264,11 +354,12 @@ func computeNonNullCount(interval sql.WindowInterval, partitionStart int, nullCn
 type AvgAgg struct {
 	baseWindowFunction
 
-	// use prefix sums to quickly calculate arbitrary frame sum within partition
-	prefixSum    []float64
-	decPrefixSum []*apd.Decimal
+	// sums sums the frames of an approximate number.
+	sums frameSum
 
-	// exclude nulls in average denominator
+	// decPrefixSum is used instead of sums when the averaged expression is an exact number.
+	decPrefixSum []*apd.Decimal
+	// nullCnt excludes nulls from the average's denominator beside decPrefixSum.
 	nullCnt []int
 
 	partitionStart int
@@ -307,13 +398,11 @@ func (a *AvgAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.partitionEnd = interval.End
 	var err error
 	if types.IsExactNumber(a.expr.Type(ctx)) {
-		a.prefixSum = nil
 		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
 		return err
 	}
 	a.decPrefixSum = nil
-	a.prefixSum, a.nullCnt, err = floatPrefixSum(ctx, interval, buf, a.expr)
-	return err
+	return a.sums.reset(ctx, interval, buf, a.expr)
 }
 
 func (a *AvgAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
@@ -321,16 +410,20 @@ func (a *AvgAgg) NewSlidingFrameInterval(added, dropped sql.WindowInterval) {
 }
 
 func (a *AvgAgg) Compute(ctx *sql.Context, interval sql.WindowInterval, buf sql.WindowBuffer) (interface{}, error) {
-	nonNullCnt := computeNonNullCount(interval, a.partitionStart, a.nullCnt)
 	// AVG returns NULL when the frame has no non-NULL values.
-	if nonNullCnt == 0 {
-		return nil, nil
-	}
 	if a.decPrefixSum != nil {
+		nonNullCnt := computeNonNullCount(interval, a.partitionStart, a.nullCnt)
+		if nonNullCnt == 0 {
+			return nil, nil
+		}
 		sum := computeDecimalPrefixSum(interval, a.partitionStart, a.decPrefixSum)
 		return decimalAverage(ctx, a.expr, sum, int64(nonNullCnt)), nil
 	}
-	return computePrefixSum(interval, a.partitionStart, a.prefixSum) / float64(nonNullCnt), nil
+	sum, n := a.sums.compute(interval)
+	if n == 0 {
+		return nil, nil
+	}
+	return sum / float64(n), nil
 }
 
 type BitAndAgg struct {
