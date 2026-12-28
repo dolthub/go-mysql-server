@@ -82,6 +82,9 @@ type BuilderOverrides struct {
 	// FunctionProvider is checked for functions before any other source. If this is nil, then only the
 	// DatabaseProvider's functions and the built-in functions will be used.
 	FunctionProvider FunctionProvider
+	// ColumnDefault returns the default that INSERT and UPDATE use for a column that has none of its own, or nil. This
+	// allows a column's type to supply a default without it being stored on the column.
+	ColumnDefault func(ctx *Context, col *Column) *ColumnDefaultValue
 }
 
 // InsertIgnoreMode controls which compatibility semantics an ignored insert uses.

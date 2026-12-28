@@ -389,3 +389,42 @@ end`,
 	_, err = exec(sessionCtx, "insert into t_fire values (1)")
 	require.True(t, sql.ErrCommitNotAllowedInSubStatement.Is(err), "unexpected error: %v", err)
 }
+
+func TestColumnDefaultOverride(t *testing.T) {
+	overrides := sql.EngineOverrides{Builder: sql.BuilderOverrides{
+		ColumnDefault: func(_ *sql.Context, col *sql.Column) *sql.ColumnDefaultValue {
+			if col.Name == "v" || col.Name == "own" {
+				return sql.NewUnresolvedColumnDefaultValue("7")
+			}
+			return nil
+		},
+	}}
+	pro := memory.NewDBProvider(memory.NewDatabase("mydb"))
+	engine := New(analyzer.NewBuilder(pro).AddOverrides(overrides).Build(), nil)
+	ctx := engine.NewContext(context.Background(), sql.WithSession(memory.NewSession(sql.NewBaseSessionWithVariables(engine.Variables()), pro)))
+	ctx.SetCurrentDatabase("mydb")
+
+	exec := func(query string) []sql.Row {
+		_, iter, _, err := engine.Query(ctx, query)
+		require.NoError(t, err, query)
+		rows, err := sql.RowIterToRows(ctx, iter)
+		require.NoError(t, err, query)
+		return rows
+	}
+
+	exec("create table t (pk int primary key, v int not null, own int default 3, other int)")
+	exec("insert into t (pk) values (1)")
+	exec("insert into t values (2, default, default, default), (3, 1, null, 1), (4, 1, 1, 1), (5, 1, 1, 1)")
+	exec("update t set v = default, own = default, other = default where pk = 4")
+	exec("insert into t values (5, 2, 2, 2) on duplicate key update v = default")
+	require.Equal(t, []sql.Row{
+		{int32(1), int32(7), int32(3), nil},
+		{int32(2), int32(7), int32(3), nil},
+		{int32(3), int32(1), nil, int32(1)},
+		{int32(4), int32(7), int32(3), nil},
+		{int32(5), int32(7), int32(1), int32(1)},
+	}, exec("select * from t order by pk"))
+
+	// The override's default is never stored on the column.
+	require.Equal(t, []sql.Row{{nil}}, exec("select column_default from information_schema.columns where table_name = 't' and column_name = 'v'"))
+}
