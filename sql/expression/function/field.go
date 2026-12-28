@@ -155,7 +155,11 @@ func (f *Field) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return int64(0), nil
 	}
 
-	key, _, err = types.TypeAwareConversion(ctx, key, f.args[0].Type(ctx), types.Text)
+	key, _, err = types.TypeAwareConversion(ctx, key, f.args[0].Type(ctx), types.LongText)
+	if err != nil {
+		return nil, err
+	}
+	key, err = sql.UnwrapAny(ctx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +179,11 @@ func (f *Field) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			continue
 		}
 
-		val, _, err = types.TypeAwareConversion(ctx, val, f.args[i].Type(ctx), types.Text)
+		val, _, err = types.TypeAwareConversion(ctx, val, f.args[i].Type(ctx), types.LongText)
+		if err != nil {
+			return nil, err
+		}
+		val, err = sql.UnwrapAny(ctx, val)
 		if err != nil {
 			return nil, err
 		}
