@@ -106,18 +106,18 @@ func (*DescribeQuery) CollationCoercibility(ctx *sql.Context) (collation sql.Col
 
 // DescribeSchema is the schema returned by a DescribeQuery node.
 var DescribeSchema = sql.Schema{
-	{Name: "id", Type: types.Uint64},
+	{Name: "id", Type: types.Uint64, Nullable: true},
 	{Name: "select_type", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 57)},
-	{Name: "table", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 192)},
-	{Name: "partitions", Type: types.Text},
-	{Name: "type", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 30)},
-	{Name: "possible_keys", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 12288)},
-	{Name: "key", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 192)},
-	{Name: "key_len", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 12288)},
-	{Name: "ref", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 3072)},
-	{Name: "rows", Type: types.Uint64},
-	{Name: "filtered", Type: types.Float64},
-	{Name: "Extra", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 765)},
+	{Name: "table", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 192), Nullable: true},
+	{Name: "partitions", Type: types.Text, Nullable: true},
+	{Name: "type", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 30), Nullable: true},
+	{Name: "possible_keys", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 12288), Nullable: true},
+	{Name: "key", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 192), Nullable: true},
+	{Name: "key_len", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 12288), Nullable: true},
+	{Name: "ref", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 3072), Nullable: true},
+	{Name: "rows", Type: types.Uint64, Nullable: true},
+	{Name: "filtered", Type: types.Float64, Nullable: true},
+	{Name: "Extra", Type: types.MustCreateStringWithDefaults(sqltypes.VarChar, 765), Nullable: true},
 }
 
 // DescribePlanSchema is the schema returned by a DescribeQuery node.
