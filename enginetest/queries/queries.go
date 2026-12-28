@@ -5325,6 +5325,19 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{1}, {2}},
 	},
 	{
+		// nested ORDER BY/LIMIT must use the nested operand's int ordering, not the outer varchar result type
+		Query:    "(select 9 as a union select 10 as a order by a limit 1) union select 'z'",
+		Expected: []sql.Row{{"9"}, {"z"}},
+	},
+	{
+		Query:    "(select 'b' as a union select 'a' as a order by a limit 1) union select 1",
+		Expected: []sql.Row{{"a"}, {"1"}},
+	},
+	{
+		Query:    "with c as ((select 1 as i union select 2 union select 3 order by i limit 1 offset 1) union all select 100) select * from c order by 1",
+		Expected: []sql.Row{{2}, {100}},
+	},
+	{
 		Query:       "select 1, 2, 3 union select 4, 5;",
 		ExpectedErr: planbuilder.ErrSelectsDifferentLength,
 	},
