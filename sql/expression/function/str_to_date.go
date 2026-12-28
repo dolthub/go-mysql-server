@@ -9,7 +9,6 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
-	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder/dateparse"
 	"github.com/dolthub/go-mysql-server/sql/types"
 )
@@ -54,13 +53,26 @@ func (s *StrToDate) String() string {
 // Type returns the expression type based on the format argument when constant,
 // or DATETIME(6) when the format is non-constant or NULL.
 func (s *StrToDate) Type(ctx *sql.Context) sql.Type {
+	if lit, ok := s.Format.(*expression.Literal); ok {
+		val := lit.Value()
+		if val == nil {
+			return types.DatetimeMaxPrecision
+		}
+		if formatStr, ok := val.(string); ok {
+			return typeFromFormatInfo(dateparse.ClassifyFormat(formatStr))
+		}
+		evalCtx := throwawayFormatEvalContext(ctx)
+		formatStr, _, err := types.ConvertToString(evalCtx, val, types.LongBlob, nil)
+		if err != nil {
+			return types.DatetimeMaxPrecision
+		}
+		return typeFromFormatInfo(dateparse.ClassifyFormat(formatStr))
+	}
+
 	if !isConstantFormatExpr(ctx, s.Format) {
 		return types.DatetimeMaxPrecision
 	}
-	evalCtx := ctx
-	if evalCtx == nil {
-		evalCtx = sql.NewEmptyContext()
-	}
+	evalCtx := throwawayFormatEvalContext(ctx)
 	format, err := s.Format.Eval(evalCtx, nil)
 	if err != nil || format == nil {
 		return types.DatetimeMaxPrecision
@@ -70,7 +82,10 @@ func (s *StrToDate) Type(ctx *sql.Context) sql.Type {
 		return types.DatetimeMaxPrecision
 	}
 
-	info := dateparse.ClassifyFormat(formatStr)
+	return typeFromFormatInfo(dateparse.ClassifyFormat(formatStr))
+}
+
+func typeFromFormatInfo(info dateparse.FormatInfo) sql.Type {
 	switch info.Kind {
 	case dateparse.FormatKindDatetime:
 		if info.Fractional {
@@ -87,9 +102,19 @@ func (s *StrToDate) Type(ctx *sql.Context) sql.Type {
 	}
 }
 
+func throwawayFormatEvalContext(ctx *sql.Context) *sql.Context {
+	if ctx != nil && ctx.Session != nil && ctx.Session.EngineVariables() != nil {
+		return sql.NewContextWithVariables(ctx, ctx.Session.EngineVariables())
+	}
+	return sql.NewEmptyContext()
+}
+
 func isConstantFormatExpr(ctx *sql.Context, expr sql.Expression) bool {
 	if expr == nil || !expr.Resolved() {
 		return false
+	}
+	if _, ok := expr.(*expression.Literal); ok {
+		return true
 	}
 	isConst := true
 	sql.Inspect(ctx, expr, func(_ *sql.Context, e sql.Expression) bool {
@@ -102,11 +127,14 @@ func isConstantFormatExpr(ctx *sql.Context, expr sql.Expression) bool {
 			*expression.SystemVar,
 			*expression.ProcedureParam,
 			*expression.BindVar,
-			*expression.UnresolvedColumn,
-			*plan.Subquery:
+			*expression.UnresolvedColumn:
 			isConst = false
 			return false
 		default:
+			if _, ok := e.(sql.ExpressionWithNodes); ok {
+				isConst = false
+				return false
+			}
 			if nonDet, ok := e.(sql.NonDeterministicExpression); ok && nonDet.IsNonDeterministic() {
 				isConst = false
 				return false
@@ -186,7 +214,10 @@ func (s *StrToDate) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	resType := s.Type(ctx)
+	var resType sql.Type = types.DatetimeMaxPrecision
+	if isConstantFormatExpr(ctx, s.Format) {
+		resType = typeFromFormatInfo(dateparse.ClassifyFormat(formatStr))
+	}
 	sqlMode := sql.LoadSqlMode(ctx)
 	if types.IsTimespan(resType) {
 		noZeroInDate := sqlMode.ModeEnabled(sql.NO_ZERO_IN_DATE) || sqlMode.ModeEnabled(sql.TRADITIONAL)

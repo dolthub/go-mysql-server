@@ -128,8 +128,13 @@ func (b *BaseBuilder) buildInsertInto(ctx *sql.Context, ii *plan.InsertInto, row
 }
 
 func (b *BaseBuilder) buildDeleteFrom(ctx *sql.Context, n *plan.DeleteFrom, row sql.Row) (_ sql.RowIter, err error) {
+	prevWarningCount := ctx.Session.WarningCount()
 	iter, err := b.buildNodeExec(ctx, n.Child, row)
 	if err != nil {
+		return nil, err
+	}
+	if err = strictDmlWarningError(ctx, prevWarningCount, false); err != nil {
+		_ = iter.Close(ctx)
 		return nil, err
 	}
 
@@ -186,8 +191,14 @@ func (b *BaseBuilder) buildUpdate(ctx *sql.Context, n *plan.Update, row sql.Row)
 	}
 	updater := updatable.Updater(ctx)
 
+	prevWarningCount := ctx.Session.WarningCount()
 	iter, err := b.buildNodeExec(ctx, n.Child, row)
 	if err != nil {
+		_ = updater.Close(ctx)
+		return nil, err
+	}
+	if err = strictDmlWarningError(ctx, prevWarningCount, n.Ignore); err != nil {
+		_ = iter.Close(ctx)
 		_ = updater.Close(ctx)
 		return nil, err
 	}

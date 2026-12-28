@@ -346,6 +346,22 @@ func TestStrToDateType(t *testing.T) {
 			require.True(t, tt.expected.Equals(fn.Type(ctx)), "expected %s, got %s", tt.expected, fn.Type(ctx))
 		})
 	}
+
+	t.Run("constant_format_type_does_not_leak_warnings", func(t *testing.T) {
+		warnCtx := sql.NewContextWithVariables(t.Context(), variables.NewEngineVariables())
+		// Cast of "1a" to signed emits warning 1292 when evaluated.
+		cond := expression.NewConvert(expression.NewLiteral("1a", types.Text), types.Int64, expression.ConvertToSigned)
+		ifFmt := NewIf(warnCtx, cond, expression.NewLiteral("%Y-%m-%d", types.Text), expression.NewLiteral("%H:%i:%s", types.Text))
+		fn := NewStrToDate(warnCtx, dateArg, ifFmt)
+
+		require.True(t, types.Date.Equals(fn.Type(warnCtx)))
+		require.Empty(t, warnCtx.Session.Warnings())
+
+		val, err := fn.Eval(warnCtx, nil)
+		require.NoError(t, err)
+		require.Equal(t, time.Date(2003, time.January, 2, 0, 0, 0, 0, time.UTC), val)
+		require.Len(t, warnCtx.Session.Warnings(), 1)
+	})
 }
 
 func setupTimezone(t *testing.T) {

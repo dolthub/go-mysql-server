@@ -65,14 +65,22 @@ func ParseDateWithFormat(val, format string) (ParsedDateTime, error) {
 		st.dt.Hour = (st.dt.Hour % 12) + st.daypart
 	}
 
-	if st.yearday > 0 && st.dt.Year > 0 {
-		resolved := time.Date(st.dt.Year, time.January, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, st.yearday-1)
-		if resolved.Year() > 9999 {
-			return ParsedDateTime{}, fmt.Errorf("year %d out of range", resolved.Year())
+	if st.yearday > 0 {
+		if st.dt.Year > 0 {
+			resolved := time.Date(st.dt.Year, time.January, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, st.yearday-1)
+			if resolved.Year() > 9999 {
+				return ParsedDateTime{}, fmt.Errorf("year %d out of range", resolved.Year())
+			}
+			st.dt.Year = resolved.Year()
+			st.dt.Month = int(resolved.Month())
+			st.dt.Day = resolved.Day()
+		} else if st.yearday >= 366 {
+			// MySQL treats year 0 as 365 days, so day-of-year 366 rolls into 0001-01-01.
+			resolved := time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, st.yearday-366)
+			st.dt.Year = resolved.Year()
+			st.dt.Month = int(resolved.Month())
+			st.dt.Day = resolved.Day()
 		}
-		st.dt.Year = resolved.Year()
-		st.dt.Month = int(resolved.Month())
-		st.dt.Day = resolved.Day()
 	}
 
 	if st.hasWeek && st.hasWeekday {

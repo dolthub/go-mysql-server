@@ -84,6 +84,11 @@ func TestParseDate(t *testing.T) {
 		{"date_by_year_offset_roll_year", "2003 366", "%Y %j", ParsedDateTime{Year: 2004, Month: 1, Day: 1}},
 		{"date_by_year_offset_999", "2003 999", "%Y %j", ParsedDateTime{Year: 2005, Month: 9, Day: 25}},
 		{"date_by_year_offset_trailing", "2003 1000", "%Y %j", ParsedDateTime{Year: 2003, Month: 4, Day: 10, HasTrailing: true}},
+		{"date_by_year_offset_year_zero_under_366", "0000 365", "%Y %j", ParsedDateTime{}},
+		{"date_by_year_offset_year_zero_roll_366", "0000 366", "%Y %j", ParsedDateTime{Year: 1, Month: 1, Day: 1}},
+		{"date_by_year_offset_year_zero_roll_367", "0000 367", "%Y %j", ParsedDateTime{Year: 1, Month: 1, Day: 2}},
+		{"date_by_year_offset_year_zero_roll_731", "0000 731", "%Y %j", ParsedDateTime{Year: 2, Month: 1, Day: 1}},
+		{"date_by_year_offset_no_year_roll_366", "366", "%j", ParsedDateTime{Year: 1, Month: 1, Day: 1}},
 
 		{"plus_sign", "2003-+1-02", "%Y-%m-%d", ParsedDateTime{Year: 2003, Month: 1, Day: 2}},
 		{"partial_no_year", "Jan 3", "%b %e", ParsedDateTime{Month: 1, Day: 3}},

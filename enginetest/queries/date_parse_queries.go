@@ -234,6 +234,14 @@ var DateParseQueries = []QueryTest{
 		Expected: []sql.Row{{time.Date(2004, time.January, 1, 0, 0, 0, 0, time.UTC)}},
 	},
 	{
+		Query:    "SELECT STR_TO_DATE('0000 366', '%Y %j')",
+		Expected: []sql.Row{{time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
+		Query:    "SELECT STR_TO_DATE('366', '%j')",
+		Expected: []sql.Row{{time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC)}},
+	},
+	{
 		Query:                 "SELECT STR_TO_DATE('2003 0', '%Y %j')",
 		Expected:              []sql.Row{{nil}},
 		ExpectedWarning:       1411,
@@ -451,6 +459,8 @@ var DateParseScripts = []ScriptTest{
 		Name: "STR_TO_DATE warnings and strict DML",
 		SetUpScript: []string{
 			"CREATE TABLE z (id INT PRIMARY KEY, d DATETIME(6))",
+			"CREATE TABLE z_idx (id INT PRIMARY KEY, d DATETIME(6), INDEX idx_d (d))",
+			"INSERT INTO z_idx VALUES (1, '2020-01-01 00:00:00'), (2, '2021-01-01 00:00:00')",
 		},
 		Assertions: []ScriptTestAssertion{
 			{
@@ -513,6 +523,20 @@ var DateParseScripts = []ScriptTest{
 			{
 				Query:          "DELETE FROM z WHERE d = STR_TO_DATE('2003-02-31', '%Y-%m-%d')",
 				ExpectedErrStr: "Incorrect datetime value: '2003-02-31' for function str_to_date (errno 1411) (sqlstate HY000)",
+			},
+			{
+				Query:          "UPDATE z_idx SET id = 99 WHERE d = STR_TO_DATE(IF(RAND() >= 0, '2003-02-31', ''), '%Y-%m-%d')",
+				ExpectedErrStr: "Incorrect datetime value: '2003-02-31' for function str_to_date (errno 1411) (sqlstate HY000)",
+			},
+			{
+				Query:          "DELETE FROM z_idx WHERE d = STR_TO_DATE(IF(RAND() >= 0, '2003-02-31', ''), '%Y-%m-%d')",
+				ExpectedErrStr: "Incorrect datetime value: '2003-02-31' for function str_to_date (errno 1411) (sqlstate HY000)",
+			},
+			{
+				Query:                 "UPDATE IGNORE z_idx SET id = 99 WHERE d = STR_TO_DATE(IF(RAND() >= 0, '2003-02-31', ''), '%Y-%m-%d')",
+				Expected:              []sql.Row{{types.OkResult{RowsAffected: 0, Info: plan.UpdateInfo{Matched: 0, Updated: 0}}}},
+				ExpectedWarning:       1411,
+				ExpectedWarningsCount: 2,
 			},
 			{
 				Query:                 "INSERT IGNORE INTO z VALUES (7, STR_TO_DATE('2003-02-31', '%Y-%m-%d'))",
