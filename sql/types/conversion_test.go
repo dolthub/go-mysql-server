@@ -16,6 +16,7 @@ package types
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -164,6 +165,7 @@ func TestColumnCharTypes(t *testing.T) {
 func TestGeneralizeTypes(t *testing.T) {
 	decimalType := MustCreateDecimalType(DecimalTypeMaxPrecision, DecimalTypeMaxScale)
 	uint64DecimalType := MustCreateDecimalType(DecimalTypeMaxPrecision, 0)
+	uint64SystemVariable := NewSystemUintType("max_join_size", 1, math.MaxUint64)
 
 	tests := []struct {
 		typeA    sql.Type
@@ -207,6 +209,8 @@ func TestGeneralizeTypes(t *testing.T) {
 		{Text, Float64, LongText},
 		{Int64, Text, LongText},
 		{Int8, Null, Int8},
+		{uint64SystemVariable, Int8, uint64DecimalType},
+		{Int8, uint64SystemVariable, uint64DecimalType},
 		{Time, Time, Time},
 		{Time, Date, Datetime},
 		{Date, Date, Date},
