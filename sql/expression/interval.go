@@ -16,6 +16,7 @@ package expression
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -150,6 +151,21 @@ func (i *Interval) EvalDelta(ctx *sql.Context, row sql.Row) (*TimeDelta, error) 
 		default:
 			return nil, errInvalidIntervalUnit.New(i.Unit)
 		}
+	} else if i.Unit == "SECOND" {
+		// MySQL preserves fractional seconds in a SECOND interval, e.g.
+		// DATE_ADD(t, INTERVAL 1.5 SECOND) adds 1.5 seconds rather than
+		// rounding to 2. Convert through float64 and split into whole
+		// seconds and microseconds.
+		fval, _, err := types.Float64.Convert(ctx, val)
+		if err != nil {
+			if !sql.ErrTruncatedIncorrect.Is(err) {
+				return nil, err
+			}
+			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+		}
+		totalMicroseconds := int64(math.Round(fval.(float64) * 1e6))
+		td.Seconds = totalMicroseconds / 1e6
+		td.Microseconds = totalMicroseconds % 1e6
 	} else {
 		val, _, err = types.Int64.Convert(ctx, val)
 		if err != nil {

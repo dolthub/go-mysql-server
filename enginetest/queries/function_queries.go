@@ -5534,6 +5534,16 @@ var FunctionQueryTests = []QueryTest{
 		ExpectedWarningsCount: 1,
 	},
 	{
+		// https://github.com/dolthub/go-mysql-server/issues/4503
+		Query:    "select extract(week from '2024-01-10'), week('2024-01-10')",
+		Expected: []sql.Row{{1, int32(1)}},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4503
+		Query:    "select date_add('2024-01-01 00:00:00', interval 1.5 second)",
+		Expected: []sql.Row{{"2024-01-01 00:00:01.500000"}},
+	},
+	{
 		Query: "select extract(week from 0)",
 		// This is 613566757 in MySQL but that value seems related to this bug https://bugs.mysql.com/bug.php?id=71414&files=1
 		Expected: []sql.Row{{1}},

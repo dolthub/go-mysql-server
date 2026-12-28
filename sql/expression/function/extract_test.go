@@ -75,6 +75,13 @@ func TestExtract(t *testing.T) {
 			expected: 46,
 		},
 		{
+			// EXTRACT(WEEK) matches WEEK() default mode 0; 2024-01-10 is week 1.
+			name:     "get week first week of year",
+			unit:     "WEEK",
+			dateTime: "2024-01-10 00:00:00",
+			expected: 1,
+		},
+		{
 			name:     "get day",
 			unit:     "DAY",
 			dateTime: "2023-11-12 11:22:33.445566",

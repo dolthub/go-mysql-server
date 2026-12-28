@@ -299,3 +299,21 @@ func TestIntervalEvalDelta(t *testing.T) {
 func date(year int, month time.Month, day, hour, min, sec, micro int) time.Time {
 	return time.Date(year, month, day, hour, min, sec, micro*int(time.Microsecond), time.Local)
 }
+
+func TestIntervalFractionalSecond(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	for _, tc := range []struct {
+		val      interface{}
+		expected TimeDelta
+	}{
+		{1.5, TimeDelta{Seconds: 1, Microseconds: 500000}},
+		{-1.5, TimeDelta{Seconds: -1, Microseconds: -500000}},
+		{int64(2), TimeDelta{Seconds: 2}},
+		{0.000001, TimeDelta{Microseconds: 1}},
+	} {
+		interval := NewInterval(NewLiteral(tc.val, types.Float64), "SECOND")
+		td, err := interval.EvalDelta(ctx, sql.NewRow())
+		require.NoError(t, err)
+		require.Equal(t, tc.expected, *td)
+	}
+}
