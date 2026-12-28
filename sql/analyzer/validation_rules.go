@@ -544,8 +544,13 @@ func expressionReferencesOnlyGroupBys(ctx *sql.Context, groupBys map[string]bool
 	var col string
 	valid := true
 	sql.Inspect(ctx, expr, func(ctx *sql.Context, expr sql.Expression) bool {
+		// An aggregate function with an OVER clause is a window function: it runs over the grouped rows, so its arguments
+		// and its PARTITION BY and ORDER BY expressions are validated like those of any other window function.
+		if agg, ok := expr.(sql.Aggregation); ok && agg.Window() == nil {
+			return false
+		}
 		switch expr := expr.(type) {
-		case nil, sql.Aggregation, *expression.Literal, *function.AnyValue:
+		case nil, *expression.Literal, *function.AnyValue:
 			return false
 		case *plan.Subquery:
 			validSubquery, subqueryCol := subqueryReferencesOnlyGroupByDeps(ctx, expr, groupByDeps, groupByDepNames, groupByOutputs)

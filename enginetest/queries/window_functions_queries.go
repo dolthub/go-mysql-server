@@ -18,6 +18,7 @@ import (
 	"github.com/dolthub/vitess/go/sqltypes"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/analyzer/analyzererrors"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/aggregation"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -232,6 +233,63 @@ var WindowFunctionsScriptTests = []ScriptTest{
 				Expected: []sql.Row{
 					{1}, {2},
 				},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/3856
+		Name: "ONLY_FULL_GROUP_BY validates the arguments and window of a windowed aggregate",
+		// PostgreSQL does not support the sql_mode setting required by this MySQL regression.
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"SET sql_mode = 'ONLY_FULL_GROUP_BY'",
+			"CREATE TABLE windowed_aggregate (id INT PRIMARY KEY, grp INT, val INT)",
+			"INSERT INTO windowed_aggregate VALUES (1,1,1), (2,1,2), (3,2,1)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT grp, SUM(val), ROW_NUMBER() OVER (ORDER BY grp) FROM windowed_aggregate AS a GROUP BY grp HAVING EXISTS (SELECT 1 WHERE SUM(a.val) = 1) ORDER BY grp",
+				Expected: []sql.Row{{2, "1", int64(1)}},
+			},
+			{
+				Query:    "SELECT grp, COUNT(*) OVER () FROM windowed_aggregate GROUP BY grp ORDER BY grp",
+				Expected: []sql.Row{{1, int64(2)}, {2, int64(2)}},
+			},
+			{
+				Query:    "SELECT grp, SUM(grp) OVER (ORDER BY grp) FROM windowed_aggregate GROUP BY grp ORDER BY grp",
+				Expected: []sql.Row{{1, "1"}, {2, "3"}},
+			},
+			{
+				Query:    "SELECT grp, SUM(SUM(val)) OVER (ORDER BY MAX(id)) FROM windowed_aggregate GROUP BY grp ORDER BY grp",
+				Expected: []sql.Row{{1, "3"}, {2, "4"}},
+			},
+			{
+				Query:    "SELECT id, SUM(val) OVER (ORDER BY id) FROM windowed_aggregate GROUP BY id ORDER BY id",
+				Expected: []sql.Row{{1, "1"}, {2, "3"}, {3, "4"}},
+			},
+			{
+				Query:    "SELECT SUM(val), SUM(SUM(val)) OVER () FROM windowed_aggregate",
+				Expected: []sql.Row{{"4", "4"}},
+			},
+			{
+				Query:       "SELECT grp, SUM(val) OVER (PARTITION BY grp) FROM windowed_aggregate GROUP BY grp",
+				ExpectedErr: analyzererrors.ErrValidationGroupBy,
+			},
+			{
+				Query:       "SELECT grp, COUNT(*) OVER (PARTITION BY val) FROM windowed_aggregate GROUP BY grp",
+				ExpectedErr: analyzererrors.ErrValidationGroupBy,
+			},
+			{
+				Query:       "SELECT grp, COUNT(*) OVER (ORDER BY id) FROM windowed_aggregate GROUP BY grp",
+				ExpectedErr: analyzererrors.ErrValidationGroupBy,
+			},
+			{
+				Query:       "SELECT grp FROM windowed_aggregate GROUP BY grp ORDER BY SUM(val) OVER ()",
+				ExpectedErr: analyzererrors.ErrValidationGroupByOrderBy,
+			},
+			{
+				Query:       "SELECT SUM(val), SUM(val) OVER () FROM windowed_aggregate",
+				ExpectedErr: sql.ErrNonAggregatedColumnWithoutGroupBy,
 			},
 		},
 	},
