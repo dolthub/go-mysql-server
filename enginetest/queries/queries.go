@@ -9286,6 +9286,12 @@ from typestable`,
 		},
 	},
 	{
+		Query: "select bit_count(9223372036854775808), bit_count(18446744073709551615);",
+		Expected: []sql.Row{
+			{1, 64},
+		},
+	},
+	{
 		Query: "select atan(i), atan2(i, i + 2) from mytable;",
 		Expected: []sql.Row{
 			{math.Atan2(1, 1), math.Atan2(1, 3)},

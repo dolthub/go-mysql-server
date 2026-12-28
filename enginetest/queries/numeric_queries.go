@@ -26,6 +26,29 @@ import (
 // NumericScriptTests contains self-contained numeric script tests.
 var NumericScriptTests = []ScriptTest{
 	{
+		// https://github.com/dolthub/go-mysql-server/issues/4501
+		Name:    "numeric functions above the bigint maximum",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE big_nums (u BIGINT UNSIGNED, d DECIMAL(30,2));",
+			"INSERT INTO big_nums VALUES (18446744073709551615, 99999999999999999999.99);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT ROUND(u), TRUNCATE(u, 0), CEIL(u), FLOOR(u) FROM big_nums",
+				Expected: []sql.Row{{uint64(math.MaxUint64), uint64(math.MaxUint64), uint64(math.MaxUint64), uint64(math.MaxUint64)}},
+			},
+			{
+				Query:    "SELECT CAST(CEIL(d) AS CHAR), CAST(FLOOR(d) AS CHAR) FROM big_nums",
+				Expected: []sql.Row{{"100000000000000000000", "99999999999999999999"}},
+			},
+			{
+				Query:    "SELECT BIT_COUNT(u) FROM big_nums",
+				Expected: []sql.Row{{64}},
+			},
+		},
+	},
+	{
 		Name: "comparisons between signed and unsigned integers are exact",
 		SetUpScript: []string{
 			"CREATE TABLE tsu (i BIGINT, u BIGINT UNSIGNED);",

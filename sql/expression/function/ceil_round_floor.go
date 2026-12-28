@@ -32,7 +32,9 @@ import (
 // Floating-point types or non-numeric types return DOUBLE
 // DECIMAL values return DECIMAL
 func numericRetType(inputType sql.Type) sql.Type {
-	if types.IsSigned(inputType) || types.IsUnsigned(inputType) {
+	if types.IsUnsigned(inputType) {
+		return types.Uint64
+	} else if types.IsSigned(inputType) {
 		return types.Int64
 	} else if types.IsFloat(inputType) {
 		return types.Float64
@@ -42,6 +44,25 @@ func numericRetType(inputType sql.Type) sql.Type {
 		return types.Float64 // DOUBLE for non-numeric types
 	}
 
+	return types.Float64
+}
+
+func intValRetType(inputType sql.Type) sql.Type {
+	if types.IsUnsigned(inputType) {
+		return types.Uint64
+	}
+	if dt, ok := inputType.(sql.DecimalType); ok && types.IsColumnDecimal(inputType) {
+		precision := dt.Precision() - dt.Scale()
+		if dt.Scale() > 0 {
+			precision++
+		}
+		if precision > 18 {
+			return types.MustCreateDecimalType(precision, 0)
+		}
+	}
+	if types.IsNumber(inputType) {
+		return types.Int64
+	}
 	return types.Float64
 }
 
@@ -70,14 +91,7 @@ func (c *Ceil) Description() string {
 
 // Type implements the Expression interface.
 func (c *Ceil) Type(ctx *sql.Context) sql.Type {
-	childType := c.Child.Type(ctx)
-	if types.IsUnsigned(childType) {
-		return types.Uint64
-	}
-	if types.IsNumber(childType) {
-		return types.Int64
-	}
-	return types.Float64
+	return intValRetType(c.Child.Type(ctx))
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.
@@ -127,6 +141,9 @@ func (c *Ceil) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		if err != nil {
 			return nil, err
 		}
+		if result.IsZero() {
+			result.Negative = false
+		}
 		child = result
 	}
 	child, _, _ = c.Type(ctx).Convert(ctx, child)
@@ -158,14 +175,7 @@ func (f *Floor) Description() string {
 
 // Type implements the Expression interface.
 func (f *Floor) Type(ctx *sql.Context) sql.Type {
-	childType := f.Child.Type(ctx)
-	if types.IsUnsigned(childType) {
-		return types.Uint64
-	}
-	if types.IsNumber(childType) {
-		return types.Int64
-	}
-	return types.Float64
+	return intValRetType(f.Child.Type(ctx))
 }
 
 // CollationCoercibility implements the interface sql.CollationCoercible.

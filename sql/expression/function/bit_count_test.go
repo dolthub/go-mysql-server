@@ -39,6 +39,16 @@ func TestBitCount(t *testing.T) {
 			err:  false,
 		},
 		{
+			name: "unsigned above bigint max",
+			arg:  expression.NewLiteral(uint64(9223372036854775808), types.Uint64),
+			exp:  int32(1),
+		},
+		{
+			name: "unsigned max",
+			arg:  expression.NewLiteral(uint64(18446744073709551615), types.Uint64),
+			exp:  int32(64),
+		},
+		{
 			name: "zero",
 			arg:  expression.NewLiteral(int64(0), types.Int64),
 			exp:  int32(0),

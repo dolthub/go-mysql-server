@@ -96,6 +96,8 @@ func (b *BitCount) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		for _, v := range val {
 			res += countBits(uint64(v))
 		}
+	case uint64:
+		res = countBits(val)
 	default:
 		num, _, err := types.Int64.Convert(ctx, child)
 		if err != nil {

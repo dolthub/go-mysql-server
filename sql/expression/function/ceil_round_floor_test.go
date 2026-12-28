@@ -15,6 +15,7 @@
 package function
 
 import (
+	"math"
 	"testing"
 
 	"github.com/cockroachdb/apd/v3"
@@ -705,4 +706,58 @@ func TestRound(t *testing.T) {
 			require.Equal(t, tt.exp, res)
 		})
 	}
+}
+
+func TestNumericFunctionsAboveBigintMax(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+
+	unsigned := expression.NewLiteral(uint64(math.MaxUint64), types.Uint64)
+	round, err := NewRound(ctx, unsigned)
+	require.NoError(t, err)
+	for _, f := range []sql.Expression{
+		round,
+		NewTruncate(ctx, unsigned, expression.NewLiteral(int32(0), types.Int32)),
+		NewCeil(ctx, unsigned),
+		NewFloor(ctx, unsigned),
+	} {
+		require.Equal(t, types.Uint64, f.Type(ctx), f.String())
+		res, err := f.Eval(ctx, nil)
+		require.NoError(t, err)
+		require.Equal(t, uint64(math.MaxUint64), res, f.String())
+	}
+
+	dec, _, err := apd.NewFromString("99999999999999999999.99")
+	require.NoError(t, err)
+	column := func(precision uint8) sql.Expression {
+		dt, err := types.CreateColumnDecimalType(precision, 2)
+		require.NoError(t, err)
+		return expression.NewGetField(0, dt, "d", false)
+	}
+	field := column(30)
+	for _, tt := range []struct {
+		f   sql.Expression
+		exp string
+	}{
+		{NewCeil(ctx, field), "100000000000000000000"},
+		{NewFloor(ctx, field), "99999999999999999999"},
+	} {
+		require.Equal(t, types.MustCreateDecimalType(29, 0), tt.f.Type(ctx))
+		res, err := tt.f.Eval(ctx, sql.NewRow(dec))
+		require.NoError(t, err)
+		require.Equal(t, tt.exp, res.(*apd.Decimal).String())
+	}
+
+	for precision, exp := range map[uint8]sql.Type{
+		19: types.Int64,
+		20: types.MustCreateDecimalType(19, 0),
+	} {
+		f := NewCeil(ctx, column(precision))
+		require.Equal(t, exp, f.Type(ctx))
+	}
+
+	negative, _, err := apd.NewFromString("-0.50")
+	require.NoError(t, err)
+	res, err := NewCeil(ctx, field).Eval(ctx, sql.NewRow(negative))
+	require.NoError(t, err)
+	require.Equal(t, "0", res.(*apd.Decimal).String())
 }
