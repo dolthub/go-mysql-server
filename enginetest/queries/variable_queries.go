@@ -138,6 +138,22 @@ var VariableQueries = []ScriptTest{
 		},
 	},
 	{
+		Name: "sql_select_limit applies to the outer set operation, not a nested one",
+		SetUpScript: []string{
+			"set sql_select_limit = 1",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "(select 1 as a union select 2 union select 3 order by a desc limit 3) union select 0",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				Query:    "(select 1 as a union select 2 union select 3 order by a desc limit 3) union select 0 limit 2",
+				Expected: []sql.Row{{3}, {2}},
+			},
+		},
+	},
+	{
 		Name: "set system variables mixed case",
 		SetUpScript: []string{
 			"set @@auto_increment_INCREMENT = 100, sql_select_LIMIT = 1",
