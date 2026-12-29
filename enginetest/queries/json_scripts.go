@@ -1773,7 +1773,8 @@ var JsonScripts = []ScriptTest{
 			`INSERT INTO jp VALUES
 				(1, '{"a": [10, 20, 30, 40], "b": {"c": 1, "d": 2}, "": "empty", "k\\"q": "quote", "k\\\\b": "slash"}'),
 				(2, '{"a": 5, "b": null, "c": {"x": {"c": 9}}, "d": []}'),
-				(3, '42')`,
+				(3, '42'),
+				(4, '[{"a": 1, "b": 2}, {"c": 3}, null]')`,
 		},
 		Assertions: []ScriptTestAssertion{
 			{
@@ -1815,6 +1816,75 @@ var JsonScripts = []ScriptTest{
 			{
 				Query:          `SELECT JSON_EXTRACT(doc, '$.a[2 to 1]') FROM jp WHERE id = 1`,
 				ExpectedErrStr: "failed to extract from expression 'jp.doc'; Invalid JSON path expression. Range start cannot be greater than range end in $.a[2 to 1]",
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$[*].*') FROM jp WHERE id = 4`,
+				Expected: []sql.Row{{1, types.MustJSON(`[1, 2, 3]`)}},
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$.*[*]') FROM jp WHERE id = 1`,
+				Expected: []sql.Row{{1, types.MustJSON(`[10, 20, 30, 40]`)}},
+			},
+		},
+	},
+	{
+		Name: "MySQL JSON path extraction features",
+		SetUpScript: []string{
+			"CREATE TABLE jp (id INT PRIMARY KEY, doc JSON)",
+			`INSERT INTO jp VALUES
+				(1, '{"a": [10, 20, 30, 40], "b": {"c": 1, "d": 2}, "": "empty", "k\\"q": "quote", "k\\\\b": "slash"}'),
+				(2, '{"a": 5, "b": null, "c": {"x": {"c": 9}}, "d": []}'),
+				(3, '42'),
+				(4, '[{"a": 1, "b": 2}, {"c": 3}, null]')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$.a[last]'), JSON_EXTRACT(doc, '$.a[last-1]') FROM jp WHERE id = 1`,
+				Expected: []sql.Row{{1, types.MustJSON(`40`), types.MustJSON(`30`)}},
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$.a[1 to 2]'), JSON_EXTRACT(doc, '$.a[last-1 to last]') FROM jp WHERE id = 1`,
+				Expected: []sql.Row{{1, types.MustJSON(`[20, 30]`), types.MustJSON(`[30, 40]`)}},
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$.b.*') FROM jp WHERE id = 1`,
+				Expected: []sql.Row{{1, types.MustJSON(`[1, 2]`)}},
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$.""'), JSON_EXTRACT(doc, '$."k\\"q"'), JSON_EXTRACT(doc, '$."k\\\\b"') FROM jp WHERE id = 1`,
+				Expected: []sql.Row{{1, types.MustJSON(`"empty"`), types.MustJSON(`"quote"`), types.MustJSON(`"slash"`)}},
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$**.c') FROM jp WHERE id = 2`,
+				Expected: []sql.Row{{2, types.MustJSON(`[{"x": {"c": 9}}, 9]`)}},
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$.a[0]'), JSON_EXTRACT(doc, '$.a[1]'), JSON_EXTRACT(doc, '$.b[0]'), JSON_EXTRACT(doc, '$.d[0]') FROM jp WHERE id = 2`,
+				Expected: []sql.Row{{2, types.MustJSON(`5`), nil, types.MustJSON(`null`), nil}},
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$[0]'), JSON_EXTRACT(doc, '$[last]'), JSON_EXTRACT(doc, '$[0 to 0]'), JSON_EXTRACT(doc, '$[*]') FROM jp WHERE id = 3`,
+				Expected: []sql.Row{{3, types.MustJSON(`42`), types.MustJSON(`42`), types.MustJSON(`[42]`), nil}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('[1, 2]', '$**[0]')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 2]`)}},
+			},
+			{
+				Query:          `SELECT JSON_EXTRACT(doc, '$.a[-1]') FROM jp WHERE id = 1`,
+				ExpectedErrStr: "failed to extract from expression 'jp.doc'; Invalid JSON path expression. Expected non-negative integer at character 4 of $.a[-1]",
+			},
+			{
+				Query:          `SELECT JSON_EXTRACT(doc, '$.a[2 to 1]') FROM jp WHERE id = 1`,
+				ExpectedErrStr: "failed to extract from expression 'jp.doc'; Invalid JSON path expression. Range start cannot be greater than range end in $.a[2 to 1]",
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$[*].*') FROM jp WHERE id = 4`,
+				Expected: []sql.Row{{1, types.MustJSON(`[1, 2, 3]`)}},
+			},
+			{
+				Query:    `SELECT id, JSON_EXTRACT(doc, '$.*[*]') FROM jp WHERE id = 1`,
+				Expected: []sql.Row{{1, types.MustJSON(`[10, 20, 30, 40]`)}},
 			},
 		},
 	},
