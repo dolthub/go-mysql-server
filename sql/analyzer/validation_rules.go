@@ -1050,11 +1050,7 @@ func validateReadOnlyTransaction(ctx *sql.Context, a *Analyzer, n sql.Node, scop
 
 	isTempTable := func(table sql.Table) bool {
 		tt, isTempTable := table.(sql.TemporaryTable)
-		if !isTempTable {
-			valid = false
-		}
-
-		return tt.IsTemporary()
+		return isTempTable && tt.IsTemporary()
 	}
 
 	temporaryTableSearch := func(ctx *sql.Context, node sql.Node) bool {
