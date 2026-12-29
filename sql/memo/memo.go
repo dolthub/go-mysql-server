@@ -245,17 +245,22 @@ func (m *Memo) MemoizeMergeJoin(ctx *sql.Context, grp, left, right *ExprGroup, l
 		m.HandleErr(err)
 	}
 
+	leftExpr, rightExpr, ok := equalityOperands(filter[0], false)
+	if !ok {
+		leftExpr, rightExpr = eq.Left(), eq.Right()
+	}
+
 	var leftCompareExprs []sql.Expression
 	var rightCompareExprs []sql.Expression
 
-	leftTuple, isTuple := eq.Left().(expression.Tuple)
+	leftTuple, isTuple := leftExpr.(expression.Tuple)
 	if isTuple {
-		rightTuple, _ := eq.Right().(expression.Tuple)
+		rightTuple, _ := rightExpr.(expression.Tuple)
 		leftCompareExprs = leftTuple.Children()
 		rightCompareExprs = rightTuple.Children()
 	} else {
-		leftCompareExprs = []sql.Expression{eq.Left()}
-		rightCompareExprs = []sql.Expression{eq.Right()}
+		leftCompareExprs = []sql.Expression{leftExpr}
+		rightCompareExprs = []sql.Expression{rightExpr}
 	}
 
 	if grp == nil {

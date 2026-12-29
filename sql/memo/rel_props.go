@@ -232,14 +232,9 @@ func (p *relProps) populateFds(ctx *sql.Context) {
 		var constant sql.ColSet
 		var equiv [][2]sql.ColumnId
 		for _, f := range rel.Filters {
-			switch f := f.(type) {
-			case expression.Equality:
-				if !f.RepresentsEquality() {
-					continue
-				}
-
-				if l, ok := f.Left().(*expression.GetField); ok {
-					switch r := f.Right().(type) {
+			if left, right, ok := equalityOperands(f, false); ok {
+				if l, ok := left.(*expression.GetField); ok {
+					switch r := right.(type) {
 					case *expression.GetField:
 						equiv = append(equiv, [2]sql.ColumnId{l.Id(), r.Id()})
 					case *expression.Literal:
@@ -249,8 +244,8 @@ func (p *relProps) populateFds(ctx *sql.Context) {
 						}
 					}
 				}
-				if r, ok := f.Right().(*expression.GetField); ok {
-					switch l := f.Left().(type) {
+				if r, ok := right.(*expression.GetField); ok {
+					switch l := left.(type) {
 					case *expression.GetField:
 						equiv = append(equiv, [2]sql.ColumnId{l.Id(), r.Id()})
 					case *expression.Literal:
@@ -260,6 +255,9 @@ func (p *relProps) populateFds(ctx *sql.Context) {
 						}
 					}
 				}
+				continue
+			}
+			switch f := f.(type) {
 			case *expression.Not:
 				child, ok := f.Child.(sql.IsNullExpression)
 				if ok {
@@ -571,21 +569,40 @@ func allTableCols(ctx *sql.Context, rel SourceRel) sql.Schema {
 	return rel.OutputCols(ctx)
 }
 
+// equalityOperands extracts the compared operands of an equality expression.
+// Expressions implementing sql.IndexComparisonExpression are consulted first so
+// integrators (such as Doltgres) that wrap indexable GetFields in type-conversion
+// expressions can expose the underlying operands consistently with keyForExpr.
+func equalityOperands(f sql.Expression, allowNullSafe bool) (sql.Expression, sql.Expression, bool) {
+	if allowNullSafe {
+		if nse, ok := f.(*expression.NullSafeEquals); ok {
+			return nse.Left(), nse.Right(), true
+		}
+	}
+	if ic, ok := f.(sql.IndexComparisonExpression); ok {
+		if op, left, right, ok := ic.IndexScanOperation(); ok {
+			if op == sql.IndexScanOpEq {
+				return left, right, true
+			}
+			return nil, nil, false
+		}
+	}
+	if eq, ok := f.(expression.Equality); ok && eq.RepresentsEquality() {
+		return eq.Left(), eq.Right(), true
+	}
+	return nil, nil, false
+}
+
 // getEquivs collects column equivalencies in the format sql.EquivSet expects.
 func getEquivs(filters []sql.Expression) [][2]sql.ColumnId {
 	var ret [][2]sql.ColumnId
 	for _, f := range filters {
-		var l, r *expression.GetField
-		switch f := f.(type) {
-		case *expression.NullSafeEquals:
-			l, _ = f.Left().(*expression.GetField)
-			r, _ = f.Right().(*expression.GetField)
-		case expression.Equality:
-			if f.RepresentsEquality() {
-				l, _ = f.Left().(*expression.GetField)
-				r, _ = f.Right().(*expression.GetField)
-			}
+		left, right, ok := equalityOperands(f, true)
+		if !ok {
+			continue
 		}
+		l, _ := left.(*expression.GetField)
+		r, _ := right.(*expression.GetField)
 		if l != nil && r != nil {
 			ret = append(ret, [2]sql.ColumnId{l.Id(), r.Id()})
 		}

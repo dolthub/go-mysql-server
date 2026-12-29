@@ -294,3 +294,176 @@ func TestJoinOfTwoEmptyEstimatesIsEmpty(t *testing.T) {
 		require.Equal(t, uint64(0), m.statsForRel(ctx, rel).RowCount(), op.String())
 	}
 }
+
+// wrappedFieldExpr simulates an integrator cast wrapper (such as Doltgres's GMSCast) around a GetField.
+type wrappedFieldExpr struct {
+	child sql.Expression
+}
+
+func (w wrappedFieldExpr) Resolved() bool                   { return w.child.Resolved() }
+func (w wrappedFieldExpr) String() string                   { return "wrap(" + w.child.String() + ")" }
+func (w wrappedFieldExpr) Type(ctx *sql.Context) sql.Type   { return w.child.Type(ctx) }
+func (w wrappedFieldExpr) IsNullable(ctx *sql.Context) bool { return w.child.IsNullable(ctx) }
+func (w wrappedFieldExpr) Eval(ctx *sql.Context, r sql.Row) (any, error) {
+	return w.child.Eval(ctx, r)
+}
+func (w wrappedFieldExpr) Children() []sql.Expression { return []sql.Expression{w.child} }
+func (w wrappedFieldExpr) WithChildren(_ *sql.Context, children ...sql.Expression) (sql.Expression, error) {
+	return wrappedFieldExpr{child: children[0]}, nil
+}
+
+// mockIndexComparisonEquality simulates an integrator equality operator (such as Doltgres's BinaryOperator)
+// whose Left()/Right() may hold wrapped GetFields while IndexScanOperation() exposes unwrapped operands.
+type mockIndexComparisonEquality struct {
+	op          sql.IndexScanOp
+	scanOk      bool
+	left, right sql.Expression
+	unwrappedL  sql.Expression
+	unwrappedR  sql.Expression
+}
+
+var _ expression.Equality = mockIndexComparisonEquality{}
+var _ sql.IndexComparisonExpression = mockIndexComparisonEquality{}
+
+func (m mockIndexComparisonEquality) Resolved() bool { return true }
+func (m mockIndexComparisonEquality) String() string {
+	return m.left.String() + " = " + m.right.String()
+}
+func (m mockIndexComparisonEquality) Type(*sql.Context) sql.Type              { return types.Boolean }
+func (m mockIndexComparisonEquality) IsNullable(*sql.Context) bool            { return true }
+func (m mockIndexComparisonEquality) Eval(*sql.Context, sql.Row) (any, error) { return true, nil }
+func (m mockIndexComparisonEquality) Children() []sql.Expression {
+	return []sql.Expression{m.left, m.right}
+}
+func (m mockIndexComparisonEquality) WithChildren(_ *sql.Context, children ...sql.Expression) (sql.Expression, error) {
+	m.left, m.right = children[0], children[1]
+	return m, nil
+}
+func (m mockIndexComparisonEquality) Left() sql.Expression  { return m.left }
+func (m mockIndexComparisonEquality) Right() sql.Expression { return m.right }
+func (m mockIndexComparisonEquality) RepresentsEquality() bool {
+	return m.op == sql.IndexScanOpEq
+}
+func (m mockIndexComparisonEquality) SwapParameters(*sql.Context) (expression.Equality, error) {
+	return mockIndexComparisonEquality{
+		op:         m.op,
+		scanOk:     m.scanOk,
+		left:       m.right,
+		right:      m.left,
+		unwrappedL: m.unwrappedR,
+		unwrappedR: m.unwrappedL,
+	}, nil
+}
+func (m mockIndexComparisonEquality) ToComparer(*sql.Context) (expression.Comparer, error) {
+	return nil, nil
+}
+func (m mockIndexComparisonEquality) IndexScanOperation() (sql.IndexScanOp, sql.Expression, sql.Expression, bool) {
+	return m.op, m.unwrappedL, m.unwrappedR, m.scanOk
+}
+
+func TestIndexComparisonExpressionEquivalencesAndInjectiveLookup(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	gf1 := expression.NewGetFieldWithTable(1, 1, types.Int64, "", "t1", "a", false)
+	gf2 := expression.NewGetFieldWithTable(2, 2, types.Int64, "", "t2", "b", false)
+	wrappedGf2 := wrappedFieldExpr{child: gf2}
+	lit := expression.NewLiteral(int64(42), types.Int64)
+
+	eqWrapped := mockIndexComparisonEquality{
+		op:         sql.IndexScanOpEq,
+		scanOk:     true,
+		left:       gf1,
+		right:      wrappedGf2,
+		unwrappedL: gf1,
+		unwrappedR: gf2,
+	}
+	ltWrapped := mockIndexComparisonEquality{
+		op:         sql.IndexScanOpLt,
+		scanOk:     true,
+		left:       gf1,
+		right:      wrappedGf2,
+		unwrappedL: gf1,
+		unwrappedR: gf2,
+	}
+	eqFallback := mockIndexComparisonEquality{
+		op:     sql.IndexScanOpEq,
+		scanOk: false,
+		left:   gf1,
+		right:  gf2,
+	}
+
+	// getEquivs should unwrap IndexComparisonExpression equality operands, ignore non-equality ops,
+	// and fall back to Equality when IndexScanOperation returns ok=false.
+	require.Equal(t, [][2]sql.ColumnId{{1, 2}}, getEquivs([]sql.Expression{eqWrapped}))
+	require.Empty(t, getEquivs([]sql.Expression{ltWrapped}))
+	require.Equal(t, [][2]sql.ColumnId{{1, 2}}, getEquivs([]sql.Expression{eqFallback}))
+
+	// NullSafeEquals is allowed in join equivs but not in Filter FD constant/not-null derivation.
+	nse := expression.NewNullSafeEquals(gf1, gf2)
+	_, _, ok := equalityOperands(nse, true)
+	require.True(t, ok)
+	_, _, ok = equalityOperands(nse, false)
+	require.False(t, ok)
+
+	// Filter populateFds should record equivalences and constants/not-null from IndexComparisonExpression.
+	m := NewMemo(ctx, nil, nil, nil, nil)
+	src := &TableScan{
+		sourceBase: &sourceBase{relBase: &relBase{}},
+		Table: plan.NewResolvedTable(
+			&dummyTable{
+				schema: sql.NewPrimaryKeySchema(sql.Schema{
+					{Name: "a", Source: "t1", Type: types.Int64, Nullable: true},
+					{Name: "b", Source: "t1", Type: types.Int64, Nullable: true},
+				}, 0),
+			}, nil, nil).WithId(1).WithColumns(sql.NewColSet(1, 2)),
+	}
+	srcGrp := m.memoizeSourceRel(ctx, src)
+	filterLitEq := mockIndexComparisonEquality{
+		op:         sql.IndexScanOpEq,
+		scanOk:     true,
+		left:       wrappedGf2,
+		right:      lit,
+		unwrappedL: gf2,
+		unwrappedR: lit,
+	}
+	filterGrp := m.MemoizeFilter(ctx, nil, srcGrp, []sql.Expression{eqWrapped, filterLitEq, ltWrapped})
+	filterFds := filterGrp.RelProps.FuncDeps(ctx)
+	require.True(t, filterFds.EquivalenceClosure(sql.NewColSet(1)).Contains(2))
+	require.True(t, filterFds.Constants().Contains(2))
+	require.True(t, filterFds.NotNull().Contains(2))
+
+	// isInjectiveLookup must recognize unique-index lookup injectivity when the join filter
+	// wraps the index column in an integrator cast exposed via IndexComparisonExpression.
+	leftScan := &TableScan{
+		sourceBase: &sourceBase{relBase: &relBase{}},
+		Table: plan.NewResolvedTable(
+			&dummyTable{
+				schema: sql.NewPrimaryKeySchema(sql.Schema{
+					{Name: "a", Source: "t1", Type: types.Int64, Nullable: false},
+				}, 0),
+			}, nil, nil).WithId(1).WithColumns(sql.NewColSet(1)),
+	}
+	rightScan := &TableScan{
+		sourceBase: &sourceBase{relBase: &relBase{}},
+		Table: plan.NewResolvedTable(
+			&dummyTable{
+				schema: sql.NewPrimaryKeySchema(sql.Schema{
+					{Name: "b", Source: "t2", Type: types.Int64, Nullable: false},
+				}, 0),
+			}, nil, nil).WithId(2).WithColumns(sql.NewColSet(2)),
+	}
+	leftGrp := m.memoizeSourceRel(ctx, leftScan)
+	rightGrp := m.memoizeSourceRel(ctx, rightScan)
+	joinGrp := m.MemoizeInnerJoin(ctx, nil, leftGrp, rightGrp, plan.JoinTypeInner, []sql.Expression{eqWrapped})
+	innerJoin := joinGrp.First.(*InnerJoin)
+	rightIdx := rightScan.Indexes()[0]
+	require.True(t, isInjectiveLookup(ctx, rightIdx, innerJoin.JoinBase, []sql.Expression{gf1}, []bool{false}))
+
+	// hasEqEdge should also recognize wrapped IndexComparisonExpression equalities.
+	jb := NewJoinOrderBuilder(m)
+	jb.edges = []edge{{filters: []sql.Expression{eqWrapped}}}
+	jb.innerEdges.Add(0)
+	require.True(t, jb.hasEqEdge(1, 2))
+	require.True(t, jb.hasEqEdge(2, 1))
+	jb.edges = []edge{{filters: []sql.Expression{ltWrapped}}}
+	require.False(t, jb.hasEqEdge(1, 2))
+}

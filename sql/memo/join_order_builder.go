@@ -372,21 +372,12 @@ func (j *joinOrderBuilder) ensureClosure(ctx *sql.Context, grp *ExprGroup) {
 func (j *joinOrderBuilder) hasEqEdge(leftCol, rightCol sql.ColumnId) bool {
 	for idx, ok := j.innerEdges.Next(0); ok; idx, ok = j.innerEdges.Next(idx + 1) {
 		for _, f := range j.edges[idx].filters {
-			var l *expression.GetField
-			var r *expression.GetField
-			switch f := f.(type) {
-			case *expression.Equals:
-				l, _ = f.Left().(*expression.GetField)
-				r, _ = f.Right().(*expression.GetField)
-			case *expression.NullSafeEquals:
-				l, _ = f.Left().(*expression.GetField)
-				r, _ = f.Right().(*expression.GetField)
-			case expression.Equality:
-				if f.RepresentsEquality() {
-					l, _ = f.Left().(*expression.GetField)
-					r, _ = f.Right().(*expression.GetField)
-				}
+			left, right, ok := equalityOperands(f, true)
+			if !ok {
+				continue
 			}
+			l, _ := left.(*expression.GetField)
+			r, _ := right.(*expression.GetField)
 			if l == nil || r == nil {
 				continue
 			}
