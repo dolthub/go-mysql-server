@@ -111,6 +111,11 @@ func (j *JSONArray) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			return nil, err
 		}
 
+		val, err = sql.UnwrapAny(ctx, val)
+		if err != nil {
+			return nil, err
+		}
+
 		switch v := val.(type) {
 		case sql.JSONWrapper:
 			val, err = v.ToInterface(ctx)

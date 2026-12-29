@@ -22,6 +22,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/testutils"
 )
 
 func TestJSONArray(t *testing.T) {
@@ -74,6 +75,7 @@ func TestJSONArray(t *testing.T) {
 		{f4, sql.Row{100, true, nil, "four"}, types.JSONDocument{Val: []interface{}{100, true, nil, "four"}}, nil},
 		{f4, sql.Row{100.44, `{"name":null,"id":{"number":998,"type":"A"}}`, nil, `four`},
 			types.JSONDocument{Val: []interface{}{100.44, "{\"name\":null,\"id\":{\"number\":998,\"type\":\"A\"}}", nil, "four"}}, nil},
+		{f2, sql.Row{testutils.NewMockStringWrapper("stored text"), "inline"}, types.JSONDocument{Val: []interface{}{"stored text", "inline"}}, nil},
 	}
 
 	for _, tt := range testCases {

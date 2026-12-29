@@ -29,6 +29,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/planbuilder"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/testutils"
 )
 
 // ErrorWrapper is a wrapped type that errors when unwrapped. This can be used to test that certain operations
@@ -337,4 +338,22 @@ func mustCompressBlob(t *testing.T, data []byte) []byte {
 	require.NoError(t, zw.Close())
 	header := binary.LittleEndian.AppendUint32(nil, uint32(len(data)))
 	return append(header, buf.Bytes()...)
+}
+
+func TestWrapperJsonArray(t *testing.T) {
+	// https://github.com/dolthub/dolt/issues/13133
+	ctx, db, harness, e := setupWrapperTests(t)
+
+	schema := sql.NewPrimaryKeySchema(sql.Schema{
+		&sql.Column{Name: "pk", Source: "test", Type: types.Int64, Nullable: false, PrimaryKey: true},
+		&sql.Column{Name: "s", Source: "test", Type: types.LongText, Nullable: true},
+	})
+	testTable := memory.NewTable(ctx, db.BaseDatabase, "test", schema, nil)
+	db.AddTable("test", testTable)
+	require.NoError(t, testTable.Insert(ctx, sql.Row{int64(1), testutils.NewMockStringWrapper("abc")}))
+
+	TestQueryWithContext(t, ctx, e, harness, "SELECT JSON_ARRAY(s) FROM test;",
+		[]sql.Row{{types.MustJSON(`["abc"]`)}}, nil, nil, nil)
+	TestQueryWithContext(t, ctx, e, harness, "SELECT JSON_SEARCH(JSON_ARRAY(s), 'one', 'a%') FROM test;",
+		[]sql.Row{{types.MustJSON(`"$[0]"`)}}, nil, nil, nil)
 }
