@@ -1863,6 +1863,26 @@ var JsonScripts = []ScriptTest{
 				Query:    `SELECT JSON_EXTRACT(doc, '$."k\\\\b"'), JSON_LENGTH(doc) FROM esc`,
 				Expected: []sql.Row{{types.MustJSON(`"new"`), 1}},
 			},
+			{
+				Query:    `SELECT JSON_ARRAY_APPEND('{"k\\\\b": [1]}', '$."k\\\\b"', 2)`,
+				Expected: []sql.Row{{types.MustJSON(`{"k\\b": [1, 2]}`)}},
+			},
+			{
+				Query:    `SELECT JSON_ARRAY_INSERT('{"k\\\\b": [1, 3]}', '$."k\\\\b"[1]', 2)`,
+				Expected: []sql.Row{{types.MustJSON(`{"k\\b": [1, 2, 3]}`)}},
+			},
+			{
+				Query:    `SELECT JSON_SET('{"k\\"q": "old"}', '$."k\\"q"', 'new')`,
+				Expected: []sql.Row{{types.MustJSON(`{"k\"q": "new"}`)}},
+			},
+			{
+				Query:    `SELECT JSON_SET('{"": "old"}', '$.""', 'new')`,
+				Expected: []sql.Row{{types.MustJSON(`{"": "new"}`)}},
+			},
+			{
+				Query:    `SELECT JSON_SET('{"a": "old"}', '$."\\u0061"', 'new')`,
+				Expected: []sql.Row{{types.MustJSON(`{"a": "new"}`)}},
+			},
 		},
 	},
 	{
@@ -1894,6 +1914,126 @@ var JsonScripts = []ScriptTest{
 			{
 				Query:    "SELECT JSON_EXTRACT('{\"a\u20ac\": 1}', '$.a\u20ac')",
 				Expected: []sql.Row{{types.MustJSON(`1`)}},
+			},
+		},
+	},
+	{
+		// MySQL accepts .* followed directly by ** ($.***.a).
+		Name: "JSON path member wildcard followed immediately by ellipsis",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_EXTRACT('{"b": {"x": {"a": 99}}}', '$.***.a')`,
+				Expected: []sql.Row{{types.MustJSON(`[99]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"b": {"a": 99}}', '$.***.a')`,
+				Expected: []sql.Row{{types.MustJSON(`[99]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a": 99}', '$.***.a')`,
+				Expected: []sql.Row{{nil}},
+			},
+		},
+	},
+	{
+		// MySQL disables auto-wrapping for JSON_KEYS and rejects wildcards and ranges with error 3149.
+		Name: "JSON_KEYS auto-wrap and wildcard handling",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_KEYS('{"a": 1}', '$[0]')`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `SELECT JSON_KEYS('{"a": 1}', '$[last]')`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:    `SELECT JSON_KEYS('{"a": {"x": 1}}', '$.a[0]')`,
+				Expected: []sql.Row{{nil}},
+			},
+			{
+				Query:          `SELECT JSON_KEYS('{"a": {"x": 1}}', '$.*')`,
+				ExpectedErrStr: "In this situation, path expressions may not contain the * and ** tokens or an array range.",
+			},
+			{
+				Query:          `SELECT JSON_KEYS('[{"x": 1}]', '$[*]')`,
+				ExpectedErrStr: "In this situation, path expressions may not contain the * and ** tokens or an array range.",
+			},
+			{
+				Query:          `SELECT JSON_KEYS('{"a": {"x": 1}}', '$**.a')`,
+				ExpectedErrStr: "In this situation, path expressions may not contain the * and ** tokens or an array range.",
+			},
+			{
+				Query:          `SELECT JSON_KEYS('[{"x": 1}]', '$[0 to 0]')`,
+				ExpectedErrStr: "In this situation, path expressions may not contain the * and ** tokens or an array range.",
+			},
+		},
+	},
+	{
+		// MySQL rejects wildcards and array ranges in JSON_CONTAINS with error 3149.
+		Name: "JSON_CONTAINS rejects wildcard and range paths",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          `SELECT JSON_CONTAINS('{"a": 1}', '1', '$.*')`,
+				ExpectedErrStr: "In this situation, path expressions may not contain the * and ** tokens or an array range.",
+			},
+			{
+				Query:          `SELECT JSON_CONTAINS('{"a": {"b": 1}}', '1', '$**.b')`,
+				ExpectedErrStr: "In this situation, path expressions may not contain the * and ** tokens or an array range.",
+			},
+			{
+				Query:          `SELECT JSON_CONTAINS('[1, 2]', '1', '$[0 to 1]')`,
+				ExpectedErrStr: "In this situation, path expressions may not contain the * and ** tokens or an array range.",
+			},
+		},
+	},
+	{
+		// Multi-path JSON_EXTRACT flattens results from multi-match paths while preserving single-match arrays.
+		Name: "JSON_EXTRACT multi-path flattening with wildcards and ranges",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a": [1, 2], "b": 3}', '$.a[*]', '$.b')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 2, 3]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a": [1, 2], "b": [3, 4]}', '$.a[0 to 1]', '$.b[0 to 1]')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 2, 3, 4]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a": [1]}', '$.a[*]', '$.missing')`,
+				Expected: []sql.Row{{types.MustJSON(`[1]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a": [1, 2]}', '$.a[*]', '$.a[0]')`,
+				Expected: []sql.Row{{types.MustJSON(`[1, 2, 1]`)}},
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT('{"a": [1, 2], "b": 3}', '$.a', '$.b')`,
+				Expected: []sql.Row{{types.MustJSON(`[[1, 2], 3]`)}},
+			},
+		},
+	},
+	{
+		// MySQL unwraps a single wildcard match in JSON_VALUE and returns NULL on multiple matches.
+		Name: "JSON_VALUE with wildcard paths",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_VALUE('[1]', '$[*]')`,
+				Expected: []sql.Row{{"1"}},
+			},
+			{
+				Query:    `SELECT JSON_VALUE('[1, 2]', '$[*]')`,
+				Expected: []sql.Row{{nil}},
+			},
+		},
+	},
+	{
+		// MySQL returns the resolved concrete document path for JSON_SEARCH with **.
+		Name: "JSON_SEARCH with ellipsis path",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_SEARCH('{"a": {"x": "foo"}, "b": {"x": "bar"}}', 'all', 'foo', NULL, '$**.x')`,
+				Expected: []sql.Row{{types.MustJSON(`"$.a.x"`)}},
 			},
 		},
 	},
