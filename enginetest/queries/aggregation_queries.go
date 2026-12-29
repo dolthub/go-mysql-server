@@ -1213,7 +1213,7 @@ var AggregationScriptTests = []ScriptTest{
 			{
 				Query: "select sum(d), sum(dt), sum(dt6), sum(ts), sum(ts6) from t;",
 				Expected: []sql.Row{
-					{float64(61110736), float64(61110609578001), float64(61110609466890.888888), float64(60120736578001), float64(60120736466890.888888)},
+					{"61110736", "61110609578001", "61110609466890.888888", "60120736578001", "60120736466890.888888"},
 				},
 			},
 			{

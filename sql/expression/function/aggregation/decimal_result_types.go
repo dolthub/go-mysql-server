@@ -33,9 +33,13 @@ func avgType(ctx *sql.Context, e sql.Expression) sql.Type {
 	return widenedDecimalType(ctx, e, 4, 4)
 }
 
+func isExactAggType(t sql.Type) bool {
+	return types.IsExactNumber(t) || types.IsTime(t) || types.IsTimespan(t)
+}
+
 func widenedDecimalType(ctx *sql.Context, e sql.Expression, extraPrecision, extraScale int) sql.Type {
 	t := e.Type(ctx)
-	if !types.IsExactNumber(t) {
+	if !isExactAggType(t) {
 		return types.Float64
 	}
 	dt, err := types.WidenDecimalType(ctx, t, extraPrecision, extraScale)
@@ -50,8 +54,17 @@ func widenedDecimalType(ctx *sql.Context, e sql.Expression, extraPrecision, extr
 // type to whatever consumes the value. Like MySQL, it truncates the extra digits.
 func decimalAverage(ctx *sql.Context, e sql.Expression, sum *apd.Decimal, count int64) *apd.Decimal {
 	argScale := int32(-sum.Exponent)
-	if dt, ok := e.Type(ctx).(sql.DecimalType); ok {
+	switch dt := e.Type(ctx).(type) {
+	case sql.DecimalType:
 		argScale = int32(dt.Scale())
+	case sql.DatetimeType:
+		if types.IsDateType(dt) {
+			argScale = 0
+		} else {
+			argScale = int32(dt.Precision())
+		}
+	case types.TimeType:
+		argScale = int32(dt.Precision())
 	}
 	const digitsPerWord = 9
 	scale := (argScale + 4 + digitsPerWord - 1) / digitsPerWord * digitsPerWord

@@ -766,6 +766,13 @@ func decimalDigits(ctx *sql.Context, t sql.Type) (intDigits, fracDigits uint8) {
 		return 0, 0
 	case sql.DecimalType:
 		return dt.Precision() - dt.Scale(), dt.Scale()
+	case sql.DatetimeType:
+		if IsDateType(dt) {
+			return MaxDateWholeScale, 0
+		}
+		return MaxDatetimeWholeScale, uint8(dt.Precision())
+	case TimeType:
+		return MaxTimeWholeScale, uint8(dt.Precision())
 	default:
 		digits := int(t.MaxTextResponseByteLength(ctx))
 		if IsSigned(t) && digits > 0 {

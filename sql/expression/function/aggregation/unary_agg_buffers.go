@@ -31,7 +31,7 @@ func NewSumBuffer(ctx *sql.Context, child sql.Expression) *sumBuffer {
 		expr:    child,
 		sum:     float64(0),
 		isnil:   true,
-		isExact: types.IsExactNumber(child.Type(ctx)),
+		isExact: isExactAggType(child.Type(ctx)),
 		scale:   sumScale(ctx, child),
 	}
 }
@@ -68,13 +68,10 @@ func (m *sumBuffer) PerformSum(ctx *sql.Context, v any) {
 			return
 		}
 	}
-	// TODO: To handle datetime conversions properly this needs to use types.TypeAwareConversion
-	//  Additionally, this could be rewritten to be cleaner and more efficient.
-	//  Tracking issue: https://github.com/dolthub/dolt/issues/10278
-	// Exact arguments are summed as DECIMAL. Their values may arrive as integers, or as strings
-	// for DECIMAL literals.
+	// Exact arguments are summed as DECIMAL. Their values may arrive as integers, temporals,
+	// or strings for DECIMAL literals.
 	if _, isDecimal := v.(*apd.Decimal); !isDecimal && m.isExact {
-		val, _, err := types.InternalDecimalType.Convert(ctx, v)
+		val, _, err := types.TypeAwareConversion(ctx, v, m.expr.Type(ctx), types.InternalDecimalType)
 		if err == nil {
 			v = val
 		}

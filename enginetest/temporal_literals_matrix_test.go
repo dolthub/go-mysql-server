@@ -54,7 +54,7 @@ type temporalMatrixKey struct {
 // parsing, timezones, sql_mode, text/hash/string functions, conditionals, temporal functions,
 // numeric/boolean/cast contexts, comparisons, IN/BETWEEN, indexed lookups, JSON, DML/DDL,
 // user variables, views/CTAS, stored procedures, prepared statements, aggregates, and UNIONs.
-// All 74 remaining differences from MySQL 8.4.13 are isolated in temporalMatrixKnownDiffs below.
+// All 72 remaining differences from MySQL 8.4.13 are isolated in temporalMatrixKnownDiffs below.
 func TestTemporalLiteralsMatrix(t *testing.T) {
 	if os.Getenv("SERVER_ENGINE_TEST") == "true" {
 		t.Skip("ServerEngine parameterizes SQL literals and truncates TIMESTAMP(N) precision in the client harness")
@@ -170,10 +170,6 @@ var temporalMatrixKnownDiffs = []temporalMatrixKnownDiff{
 	{category: "3_temporal_funcs", query: "SELECT SUBTIME(dt, '01:00:00') FROM t_temp WHERE id = 1", mysql: "2020-02-29 11:34:56", gms: "ERR", skip: true},
 	{category: "3_temporal_funcs", query: "SELECT CONCAT(SUBTIME(dt, '01:00:00'), 'z') FROM t_temp WHERE id = 1", mysql: "2020-02-29 11:34:56z", gms: "ERR", skip: true},
 	{category: "8_agg_union_join_extra", query: "SELECT id, JSON_OBJECTAGG(id, d) OVER () FROM t_temp WHERE id IN (1, 2) ORDER BY id", mysql: "1 | {\"1\": \"2020-02-29\", \"2\": \"0001-01-01\"} ; 2 | {\"1\": \"2020-02-29\", \"2\": \"0001-01-01\"}", gms: "ERR", skip: true},
-
-	// SUM/AVG on DATE/TIME return float64 instead of DECIMAL (2 queries)
-	{category: "8_agg_union_join_extra", query: "SELECT SUM(d), SUM(tm) FROM t_temp WHERE id IN (1, 3)", mysql: "40400530 | 123456", gms: "4.040053e+07 | 123456", skip: true},
-	{category: "8_agg_union_join_extra", query: "SELECT AVG(d), AVG(tm) FROM t_temp WHERE id IN (1, 3)", mysql: "20200265.0000 | 61728.0000", gms: "2.0200265e+07 | 61728", skip: true},
 
 	// CAST(negative TIME AS DATE) retains non-zero time-of-day on time.Time, causing TIMESTAMPDIFF(DAY, ...) to return 0 instead of -1 (3 queries)
 	{category: "4_numeric_bool_cast", query: "SELECT TIMESTAMPDIFF(DAY, CURDATE(), CAST(TIME'-01:02:03' AS DATE))", mysql: "-1", gms: "0", skip: true},

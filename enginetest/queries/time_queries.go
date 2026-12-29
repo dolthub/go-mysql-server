@@ -1980,13 +1980,13 @@ var TemporalScriptTests = []ScriptTest{
 			},
 			{
 				Query:    "SELECT SUM(t), AVG(t), BIT_OR(t), BIT_AND(t), BIT_XOR(t), SUM(t3), AVG(t3), STDDEV_POP(t) FROM time_num;",
-				Expected: []sql.Row{{float64(113253), float64(56626.5), uint64(18446744073709550181), uint64(114688), uint64(18446744073709435493), float64(113253.333), float64(56626.6665), float64(66829.5)}},
+				Expected: []sql.Row{{"113253", "56626.5000", uint64(18446744073709550181), uint64(114688), uint64(18446744073709435493), "113253.333", "56626.6665000", float64(66829.5)}},
 			},
 			{
 				Query: "SELECT id, SUM(t) OVER (), AVG(t) OVER (), BIT_OR(t) OVER () FROM time_num ORDER BY id;",
 				Expected: []sql.Row{
-					{1, float64(113253), float64(56626.5), uint64(18446744073709550181)},
-					{2, float64(113253), float64(56626.5), uint64(18446744073709550181)},
+					{1, "113253", "56626.5000", uint64(18446744073709550181)},
+					{2, "113253", "56626.5000", uint64(18446744073709550181)},
 				},
 			},
 			{
@@ -2041,7 +2041,7 @@ var TemporalScriptTests = []ScriptTest{
 			{
 				Query: "SELECT SUM(d), AVG(d), BIT_OR(d), BIT_AND(d), BIT_XOR(d), STDDEV_POP(d) FROM dd_arith;",
 				Expected: []sql.Row{
-					{float64(20210330), float64(10105165), uint64(20201333), uint64(8997), uint64(20192336), float64(10095064)},
+					{"20210330", "10105165.0000", uint64(20201333), uint64(8997), uint64(20192336), float64(10095064)},
 				},
 			},
 		},

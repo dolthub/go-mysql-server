@@ -132,7 +132,7 @@ func (a *SumAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.partitionStart, a.partitionEnd = interval.Start, interval.End
 	a.Dispose(ctx)
 	var err error
-	if types.IsExactNumber(a.expr.Type(ctx)) {
+	if isExactAggType(a.expr.Type(ctx)) {
 		a.prefixSum = nil
 		a.scale = sumScale(ctx, a.expr)
 		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
@@ -306,7 +306,7 @@ func (a *AvgAgg) StartPartition(ctx *sql.Context, interval sql.WindowInterval, b
 	a.partitionStart = interval.Start
 	a.partitionEnd = interval.End
 	var err error
-	if types.IsExactNumber(a.expr.Type(ctx)) {
+	if isExactAggType(a.expr.Type(ctx)) {
 		a.prefixSum = nil
 		a.decPrefixSum, a.nullCnt, err = decimalPrefixSum(ctx, interval, buf, a.expr)
 		return err
