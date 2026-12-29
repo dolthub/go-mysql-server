@@ -342,6 +342,13 @@ func (i *insertIter) next(ctx *sql.Context) (returnRow sql.Row, skipped bool, re
 				cErr = sql.ErrValueOutOfRangeForColumn.New(col.Name, i.rowNumber)
 			}
 			if sql.ErrTruncatedIncorrect.Is(cErr) {
+				// Without a strict mode, MySQL stores the part of the
+				// string it could read as a number, with a warning.
+				if sql.IsNumberType(col.Type) && !sql.LoadSqlMode(ctx).Strict() {
+					row[idx] = converted
+					ctx.Warn(mysql.ERWarnDataTruncated, "%s", types.ErrDataTruncatedForColumnAtRow.New(col.Name, i.rowNumber).Error())
+					continue
+				}
 				cErr = sql.ErrInvalidValue.New(val, col.Type)
 			}
 			if sql.ErrDeprecatedDelimiter.Is(cErr) {

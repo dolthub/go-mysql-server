@@ -17,6 +17,7 @@ package expression
 import (
 	"fmt"
 
+	"github.com/dolthub/vitess/go/mysql"
 	"gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -73,6 +74,12 @@ func (s *SetField) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	}
 	if val != nil {
 		convertedVal, _, err := types.TypeAwareConversion(ctx, val, s.RightChild.Type(ctx), getField.fieldType)
+		if sql.ErrTruncatedIncorrect.Is(err) && sql.IsNumberType(getField.fieldType) && !sql.LoadSqlMode(ctx).Strict() {
+			// Without a strict mode, MySQL stores the part of the
+			// string it could read as a number, with a warning.
+			ctx.Warn(mysql.ERWarnDataTruncated, "%s", sql.ErrDataTruncatedForColumn.New(getField.Name()).Error())
+			err = nil
+		}
 		if err != nil {
 			invalidVal := val
 			if convertedVal != nil {

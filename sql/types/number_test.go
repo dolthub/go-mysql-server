@@ -258,14 +258,14 @@ func TestNumberConvertRound(t *testing.T) {
 			typ:     Int64,
 			inp:     "",
 			exp:     int64(0),
-			err:     false,
+			err:     true,
 			inRange: sql.InRange,
 		},
 		{
 			typ:     Int64,
 			inp:     " \t",
 			exp:     int64(0),
-			err:     false,
+			err:     true,
 			inRange: sql.InRange,
 		},
 		{
@@ -357,14 +357,14 @@ func TestNumberConvertRound(t *testing.T) {
 			typ:     Uint64,
 			inp:     "",
 			exp:     uint64(0),
-			err:     false,
+			err:     true,
 			inRange: sql.InRange,
 		},
 		{
 			typ:     Uint64,
 			inp:     " \t",
 			exp:     uint64(0),
-			err:     false,
+			err:     true,
 			inRange: sql.InRange,
 		},
 		{

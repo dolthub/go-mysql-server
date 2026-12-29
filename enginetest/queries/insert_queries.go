@@ -2355,6 +2355,59 @@ var InsertScripts = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/10411
+		Dialect: "mysql",
+		Name:    "empty string in an integer column",
+		SetUpScript: []string{
+			"CREATE TABLE t (pk INT PRIMARY KEY, i INT, u INT UNSIGNED);",
+			"INSERT INTO t VALUES (1, 1, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "INSERT INTO t VALUES (2, '', 2);",
+				ExpectedErr: sql.ErrInvalidValue,
+			},
+			{
+				Query:       "INSERT INTO t VALUES (2, 2, '  ');",
+				ExpectedErr: sql.ErrInvalidValue,
+			},
+			{
+				Query:       "UPDATE t SET i = '' WHERE pk = 1;",
+				ExpectedErr: sql.ErrInvalidValue,
+			},
+			{
+				Query:    "SELECT * FROM t;",
+				Expected: []sql.Row{{1, 1, uint32(1)}},
+			},
+			{
+				Query:    "SET @@session.sql_mode = '';",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:                 "INSERT INTO t VALUES (2, '', ' ');",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       mysql.ERWarnDataTruncated,
+				ExpectedWarningsCount: 2,
+			},
+			{
+				Query:                 "INSERT INTO t VALUES (3, '12abc', '7 apples');",
+				Expected:              []sql.Row{{types.NewOkResult(1)}},
+				ExpectedWarning:       mysql.ERWarnDataTruncated,
+				ExpectedWarningsCount: 2,
+			},
+			{
+				Query:                 "UPDATE t SET i = '' WHERE pk = 1;",
+				Expected:              []sql.Row{{NewUpdateResult(1, 1)}},
+				ExpectedWarning:       mysql.ERWarnDataTruncated,
+				ExpectedWarningsCount: 1,
+			},
+			{
+				Query:    "SELECT * FROM t;",
+				Expected: []sql.Row{{1, 0, uint32(1)}, {2, 0, uint32(0)}, {3, 12, uint32(7)}},
+			},
+		},
+	},
+	{
 		Dialect: "mysql",
 		Name:    "non-strict INSERT...ON DUPLICATE KEY UPDATE setting an omitted NOT NULL column to NULL",
 		SetUpScript: []string{

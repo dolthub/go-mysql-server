@@ -1040,6 +1040,10 @@ func convertToInt64(t NumberTypeImpl_, v any, round Round) (int64, sql.ConvertIn
 		}
 		return i, sql.InRange, nil
 	case string:
+		if isBlankNumber(v) {
+			// MySQL reads an empty string as 0, but as a truncated value.
+			return 0, sql.InRange, sql.ErrTruncatedIncorrect.New(t, v)
+		}
 		var err error
 		if round {
 			// An integer column accepts a dangling exponent, as in "1E".
@@ -1171,6 +1175,10 @@ func convertToUint64(t NumberTypeImpl_, v any, round Round) (uint64, sql.Convert
 		}
 		return i, sql.InRange, nil
 	case string:
+		if isBlankNumber(v) {
+			// MySQL reads an empty string as 0, but as a truncated value.
+			return 0, sql.InRange, sql.ErrTruncatedIncorrect.New(t, v)
+		}
 		var err error
 		if round {
 			truncStr, didTrunc := TruncateStringToDouble(v, false)
@@ -1489,6 +1497,12 @@ const (
 
 // TruncateStringToInt trims any whitespace from s, then truncates the string to the left most characters that make
 // up a valid integer. Empty strings are converted "0". Additionally, returns a flag indicating if truncation occurred.
+// isBlankNumber reports whether |s| holds no characters but whitespace, so
+// that it has no digits to read as a number.
+func isBlankNumber(s string) bool {
+	return strings.Trim(s, NumericCutSet) == ""
+}
+
 func TruncateStringToInt(s string) (string, bool) {
 	var seenDigit bool
 	s = strings.Trim(s, IntCutSet)
