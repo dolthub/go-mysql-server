@@ -10141,10 +10141,21 @@ from typestable`,
 		ExpectedWarningsCount: 1,
 	},
 	{
-		// TODO: Handle erroring out of range values when casting https://github.com/dolthub/dolt/issues/10759
-		Skip:        true,
+		// https://github.com/dolthub/dolt/issues/10759
 		Query:       "select cast('61232343e124312434' as float);",
 		ExpectedErr: sql.ErrValueOutOfRange,
+	},
+	{
+		Query:       "select cast('5e40' as float);",
+		ExpectedErr: sql.ErrValueOutOfRange,
+	},
+	{
+		Query:       "select cast(-5e40 as float);",
+		ExpectedErr: sql.ErrValueOutOfRange,
+	},
+	{
+		Query:    "select cast('3.4e38' as float), cast('5e40' as double);",
+		Expected: []sql.Row{{float32(3.4e38), 5e40}},
 	},
 	{
 		// This diverges from MySQL. MySQL treats +Inf as Max Float64 while GMS treats it as +Inf to be

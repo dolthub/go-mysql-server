@@ -81,6 +81,27 @@ func TestConvert(t *testing.T) {
 			expectedErr: false,
 		},
 		{
+			name:        "convert string above the float range to float",
+			expression:  NewLiteral("5e40", types.LongText),
+			castTo:      ConvertToFloat,
+			expected:    nil,
+			expectedErr: true,
+		},
+		{
+			name:        "convert double below the float range to float",
+			expression:  NewLiteral(-5e40, types.Float64),
+			castTo:      ConvertToFloat,
+			expected:    nil,
+			expectedErr: true,
+		},
+		{
+			name:        "convert string above the float range to double",
+			expression:  NewLiteral("5e40", types.LongText),
+			castTo:      ConvertToDouble,
+			expected:    5e40,
+			expectedErr: false,
+		},
+		{
 			name:        "convert int32 to double",
 			row:         nil,
 			expression:  NewLiteral(int32(-5), types.Int32),

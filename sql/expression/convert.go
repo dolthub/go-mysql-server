@@ -316,6 +316,9 @@ func (c *Convert) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		if c.castToType == ConvertToJSON {
 			return nil, JsonFunctionError("cast_as_json", 1, err)
 		}
+		if sql.ErrValueOutOfRange.Is(err) {
+			return nil, err
+		}
 		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
 		return nil, nil
 	}
@@ -497,12 +500,18 @@ func convertValue(ctx *sql.Context, val any, castTo string, origType sql.Type, t
 	}
 
 	var inRange sql.ConvertInRange
+	origVal := val
 	val, inRange, err = types.TypeAwareConversion(ctx, val, origType, convType)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return convType.Zero(), nil
 		}
 		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
+	}
+	// MySQL errors on a FLOAT cast of a value that a float can't hold, rather than
+	// returning the largest float.
+	if castTo == ConvertToFloat && inRange != sql.InRange {
+		return nil, sql.ErrValueOutOfRange.New(origVal, "FLOAT")
 	}
 	if inRange != sql.InRange && castTo == ConvertToUnsigned {
 		ctx.Warn(1105, "Cast to unsigned converted negative integer to its positive complement")
