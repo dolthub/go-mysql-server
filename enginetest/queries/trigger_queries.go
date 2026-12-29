@@ -1098,6 +1098,76 @@ END;`,
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/13114
+		Name: "subquery with join in values in insert trigger",
+		SetUpScript: []string{
+			"CREATE TABLE u (o INT);",
+			"CREATE TABLE z (o INT);",
+			"CREATE TABLE w (id INT);",
+			"CREATE TABLE a (id INT, r INT);",
+			"INSERT INTO u VALUES (1), (2);",
+			"INSERT INTO z VALUES (2);",
+			"INSERT INTO a VALUES (10, (SELECT COUNT(*) FROM u JOIN z ON z.o = u.o));",
+			`
+CREATE TRIGGER 
+	tr 
+AFTER INSERT ON 
+	w 
+FOR EACH ROW 
+INSERT INTO a VALUES (
+	NEW.id, (
+		SELECT 
+			COUNT(*) 
+		FROM u 
+		JOIN z 
+		ON z.o = u.o
+	)
+);`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "INSERT INTO w VALUES (1);",
+				Expected: []sql.Row{
+					{types.NewOkResult(1)},
+				},
+			},
+			{
+				Query: "select * from a order by id",
+				Expected: []sql.Row{
+					{1, 1},
+					{10, 1},
+				},
+			},
+		},
+	},
+	{
+		Name: "default expressions in insert values in a trigger",
+		SetUpScript: []string{
+			"create table w (id int);",
+			"create table d (k int default (id + 1), id int, c int default 5);",
+			`create trigger tr after insert on w for each row
+begin
+	insert into d (k, id, c) values (default, new.id * 10, default);
+	insert into d (id) values (new.id * 100);
+end`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into w values (1), (3)",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query: "select id, k, c from d order by id",
+				Expected: []sql.Row{
+					{10, nil, 5},
+					{30, nil, 5},
+					{100, 101, 5},
+					{300, 301, 5},
+				},
+			},
+		},
+	},
 
 	// UPDATE triggers
 	{

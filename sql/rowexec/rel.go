@@ -97,9 +97,10 @@ func (b *BaseBuilder) buildValues(ctx *sql.Context, n *plan.Values, row sql.Row)
 		// A non-zero row means that we're executing in a trigger context, so we evaluate against the row provided
 		// TODO: this probably won't work with triggers that define explicit DEFAULT values
 		if len(row) > 0 {
+			evalRow := append(row, vals...) // subqueries within values expect both parent rows and values for tuple itself
 			for j, e := range et {
 				var err error
-				vals[j], err = e.Eval(ctx, row)
+				vals[j], err = e.Eval(ctx, evalRow)
 				if err != nil {
 					return nil, err
 				}
