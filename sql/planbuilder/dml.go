@@ -107,7 +107,7 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 	}
 	sch := destScope.node.Schema(b.ctx)
 	if rt != nil {
-		sch = b.resolveSchemaDefaults(destScope, rt.Schema(b.ctx))
+		sch = b.resolveWriteDefaults(destScope, rt.Schema(b.ctx))
 	}
 
 	insertRows := i.Rows
@@ -239,6 +239,19 @@ func (b *Builder) buildInsert(inScope *scope, i *ast.Insert) (outScope *scope) {
 	}
 
 	return
+}
+
+// resolveWriteDefaults resolves the defaults of |schema| for a write, including any supplied by the ColumnDefault override.
+func (b *Builder) resolveWriteDefaults(inScope *scope, schema sql.Schema) sql.Schema {
+	if b.overrides.ColumnDefault != nil {
+		schema = schema.Copy()
+		for _, col := range schema {
+			if col.Default == nil && col.Generated == nil {
+				col.Default = b.overrides.ColumnDefault(b.ctx, col)
+			}
+		}
+	}
+	return b.resolveSchemaDefaults(inScope, schema)
 }
 
 // validateInsertIgnoreTarget verifies that the requested columns identify a non-partial unique key.
@@ -623,7 +636,7 @@ func (b *Builder) buildUpdate(inScope *scope, u *ast.Update) (outScope *scope) {
 	_, foundJoin := outScope.node.(*plan.JoinNode)
 
 	// default expressions only resolve to target table
-	updateExprs := b.assignmentExprsToUpdateExprs(outScope, outScope, b.resolveSchemaDefaults(outScope, outScope.node.Schema(b.ctx)), u.Exprs)
+	updateExprs := b.assignmentExprsToUpdateExprs(outScope, outScope, b.resolveWriteDefaults(outScope, outScope.node.Schema(b.ctx)), u.Exprs)
 
 	b.buildWhere(outScope, u.Where)
 
