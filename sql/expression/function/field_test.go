@@ -22,6 +22,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
+	"github.com/dolthub/go-mysql-server/testutils"
 )
 
 func TestField(t *testing.T) {
@@ -65,6 +66,15 @@ func TestField(t *testing.T) {
 				expression.NewLiteral("abc", types.Int32),
 				expression.NewLiteral("def", types.Int32),
 				expression.NewLiteral("xyz", types.Int32),
+			},
+			exp: int64(2),
+		},
+		{
+			name: "wrapped strings",
+			args: []sql.Expression{
+				expression.NewLiteral(testutils.NewMockStringWrapper("def"), types.LongText),
+				expression.NewLiteral(testutils.NewMockStringWrapper("abc"), types.LongText),
+				expression.NewLiteral(testutils.NewMockStringWrapper("def"), types.LongText),
 			},
 			exp: int64(2),
 		},

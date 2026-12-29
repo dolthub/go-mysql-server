@@ -27,6 +27,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/types"
 	"github.com/dolthub/go-mysql-server/sql/variables"
+	"github.com/dolthub/go-mysql-server/testutils"
 )
 
 func TestAsciiFunc(t *testing.T) {
@@ -57,6 +58,19 @@ func TestOrdFunc(t *testing.T) {
 	tf.AddUnsignedVariations(int64(48), 0)
 	tf.AddFloatVariations(int64(54), 6.0)
 	tf.Test(t, nil, nil)
+}
+
+func TestAsciiAndOrdUnwrapStrings(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	wrapped := expression.NewLiteral(testutils.NewMockStringWrapper("string"), types.LongText)
+
+	ascii, err := NewAscii(ctx, wrapped).Eval(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, uint8(115), ascii)
+
+	ord, err := NewOrd(ctx, wrapped).Eval(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(115), ord)
 }
 
 func TestHexFunc(t *testing.T) {

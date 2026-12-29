@@ -553,6 +553,34 @@ var StringFunctionsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name:    "FIELD and QUOTE take arguments over 64 KB",
+		Dialect: "mysql",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT FIELD(REPEAT('a', 70000), 'b', REPEAT('a', 70000)), FIELD('b', REPEAT('a', 70000), 'b')",
+				Expected: []sql.Row{{2, 2}},
+			},
+			{
+				Query:    "SELECT LENGTH(QUOTE(REPEAT('a', 70000))), LENGTH(QUOTE(REPEAT('é', 40000)))",
+				Expected: []sql.Row{{70002, 80002}},
+			},
+		},
+	},
+	{
+		Name:    "ASCII, ORD and JSON_SEARCH take arguments over 64 KB",
+		Dialect: "mysql",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT ASCII(REPEAT('a', 70000)), ORD(REPEAT('a', 70000))",
+				Expected: []sql.Row{{uint64(97), 97}},
+			},
+			{
+				Query:    "SELECT JSON_SEARCH(JSON_ARRAY('b', REPEAT('a', 70000)), 'one', REPEAT('a', 70000)), JSON_SEARCH('[\"a\"]', 'one', REPEAT('a', 70000))",
+				Expected: []sql.Row{{types.MustJSON(`"$[1]"`), nil}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/12606
 		Name:    "FROM_BASE64 nullability, ENUM, SET, and utf16 columns",
 		Dialect: "mysql",

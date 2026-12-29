@@ -64,13 +64,10 @@ func (a *Ascii) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	str, _, err := types.Text.Convert(ctx, val)
-
+	s, _, err := types.ConvertToString(ctx, val, types.LongText, nil)
 	if err != nil {
 		return nil, err
 	}
-
-	s := str.(string)
 	if len(s) == 0 {
 		return uint8(0), nil
 	}
@@ -119,11 +116,10 @@ func (o *Ord) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 
-	str, _, err := types.Text.Convert(ctx, val)
+	s, _, err := types.ConvertToString(ctx, val, types.LongText, nil)
 	if err != nil {
 		return nil, err
 	}
-	s := str.(string)
 	if len(s) == 0 {
 		return int64(0), nil
 	}
@@ -626,7 +622,7 @@ func (q *Quote) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 
-	val, _, err := types.TypeAwareConversion(ctx, arg, q.Child.Type(ctx), types.Blob)
+	val, _, err := types.TypeAwareConversion(ctx, arg, q.Child.Type(ctx), types.LongBlob)
 	if err != nil {
 		return nil, err
 	}
