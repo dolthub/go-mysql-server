@@ -66,6 +66,12 @@ func (e *EmptyTable) Columns() sql.ColSet {
 	return e.cols
 }
 
+// HasColumnIds returns whether every column in the schema has been assigned a ColumnId. This is normally false, since
+// an EmptyTable created during analysis does not keep the ids of the columns it replaces.
+func (e *EmptyTable) HasColumnIds() bool {
+	return e.cols.Len() == len(e.schema)
+}
+
 func (e *EmptyTable) WithName(s string) sql.Node {
 	ret := *e
 	newSch := make(sql.Schema, len(ret.schema))

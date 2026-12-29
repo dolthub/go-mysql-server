@@ -791,6 +791,9 @@ func (p *relProps) outputColsForRel(ctx *sql.Context, r RelExpr) sql.ColSet {
 		return p.outputColsForRel(ctx, r.Next())
 	case *TableScan:
 		return r.TableIdNode().Columns()
+	case *EmptyTable:
+		// This is empty unless the node was assigned column ids, see plan.EmptyTable.
+		return r.TableIdNode().Columns()
 	default:
 		err := fmt.Errorf("unknown type for rel output cols: %T", r)
 		p.grp.m.HandleErr(err)

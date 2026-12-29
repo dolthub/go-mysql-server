@@ -764,9 +764,16 @@ func convertAntiToLeftJoin(ctx *sql.Context, m *memo.Memo) error {
 
 // leftColumnProjections returns a projection for every column output by |left|. It returns false if any of those columns
 // is not sourced from a table, such as a projected expression, since there is no table column to project in that case.
+// It also returns false if |left| contains an EmptyTable whose columns have no ids, since those columns would be missing
+// from the projection.
 func leftColumnProjections(ctx *sql.Context, left *memo.ExprGroup) ([]sql.Expression, bool) {
-	leftCols := left.RelProps.OutputCols(ctx)
 	tableNodes := left.RelProps.TableIdNodes()
+	for _, n := range tableNodes {
+		if et, ok := n.(*plan.EmptyTable); ok && !et.HasColumnIds() {
+			return nil, false
+		}
+	}
+	leftCols := left.RelProps.OutputCols(ctx)
 	var projections []sql.Expression
 	for colId, hasNext := leftCols.Next(1); hasNext; colId, hasNext = leftCols.Next(colId + 1) {
 		srcIdx := slices.IndexFunc(tableNodes, func(n plan.TableIdNode) bool {
