@@ -277,6 +277,9 @@ type TransactionCharacteristic int
 const (
 	ReadWrite TransactionCharacteristic = iota
 	ReadOnly
+	// SessionDefault marks a START TRANSACTION that names no access mode. It's resolved to one of the modes above before
+	// TransactionSession.StartTransaction is called.
+	SessionDefault
 )
 
 // Transaction is an opaque type implemented by an integrator to record necessary information at the start of a

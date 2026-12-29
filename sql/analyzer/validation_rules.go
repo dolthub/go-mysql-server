@@ -1041,6 +1041,17 @@ func validateReadOnlyTransaction(ctx *sql.Context, a *Analyzer, n sql.Node, scop
 		return n, transform.SameTree, nil
 	}
 
+	// These statements commit the current transaction and run in a new one, so only the session's default applies.
+	if implicitlyCommits(n, qFlags) {
+		readOnly, err := sql.IsSessionTransactionReadOnly(ctx, ctx.Session)
+		if err != nil {
+			return nil, transform.SameTree, err
+		}
+		if readOnly {
+			return nil, transform.SameTree, sql.ErrReadOnlyTransaction.New()
+		}
+	}
+
 	// If this is a normal read write transaction don't enforce read-only. Otherwise we must prevent an invalid query.
 	if !t.IsReadOnly() && !scope.EnforcesReadOnly() {
 		return n, transform.SameTree, nil
@@ -1083,6 +1094,10 @@ func validateReadOnlyTransaction(ctx *sql.Context, a *Analyzer, n sql.Node, scop
 				valid = false
 			}
 
+			return false
+		case *plan.DropTable:
+			// Dropping a temporary table is blocked too, since it doesn't commit the transaction.
+			valid = implicitlyCommits(n, qFlags)
 			return false
 		default:
 			// DDL statements have an implicit commits which makes them valid to be executed in READ ONLY transactions.

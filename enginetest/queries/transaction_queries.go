@@ -1017,6 +1017,625 @@ var TransactionTests = []TransactionTest{
 		},
 	},
 	{
+		Name: "session transaction_read_only is enforced",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+			"insert into t values (0)",
+			"create view v as select id from t",
+			"create procedure p() insert into t values (77)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:            "/* client a */ create temporary table tmp (id int)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set session transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select @@session.transaction_read_only, @@session.tx_read_only",
+				Expected: []sql.Row{{1, 1}},
+			},
+			{
+				Query:       "/* client a */ insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ replace into t values (0)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ update t set id = 5",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ delete from t",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ call p()",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ create table t2 (x int)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ create table if not exists t (x int)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ create table t2 as select * from t",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ create table t2 like t",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ alter table t add column y int",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ rename table t to t9",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ create index i on t (id)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ truncate table t",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ drop table t",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ create view v2 as select 1",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ drop view v",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ create database newdb",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ drop procedure p",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ create trigger tr before insert on t for each row set @x = 1",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ create user u1",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ create temporary table tmp2 (id int)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ insert into tmp values (1)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select * from tmp",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "/* client a */ select * from v",
+				Expected: []sql.Row{{0}},
+			},
+			{
+				Query:            "/* client a */ start transaction",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ insert into t values (2)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ set session transaction read write",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ insert into t values (2)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select @@session.transaction_read_only, @@session.tx_read_only",
+				Expected: []sql.Row{{0, 0}},
+			},
+			{
+				Query:            "/* client a */ insert into t values (3)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select * from t order by id",
+				Expected: []sql.Row{{0}, {3}},
+			},
+			{
+				Query:            "/* client a */ set tx_read_only = 1",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select @@session.transaction_read_only, @@session.tx_read_only",
+				Expected: []sql.Row{{1, 1}},
+			},
+			{
+				Query:       "/* client a */ insert into t values (4)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ set transaction_read_only = default",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select @@session.transaction_read_only, @@session.tx_read_only",
+				Expected: []sql.Row{{0, 0}},
+			},
+			{
+				Query:            "/* client a */ insert into t values (4)",
+				SkipResultsCheck: true,
+			},
+		},
+	},
+	{
+		Name: "explicit access mode overrides transaction_read_only",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+			"insert into t values (0)",
+			"create table log (id int)",
+			"create trigger tr after insert on t for each row begin insert into log values (new.id); end",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:            "/* client a */ set session transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ start transaction read write",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (1)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select * from log",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:            "/* client a */ start transaction read write",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ create table t2 (x int)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ rollback",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ start transaction read write",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ create temporary table tmp (x int)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ drop temporary table tmp",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ create temporary table tmp (x int)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ drop temporary table tmp",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ set transaction read write",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (2)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ insert into t values (3)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:    "/* client a */ select * from t order by id",
+				Expected: []sql.Row{{0}, {1}, {2}},
+			},
+		},
+	},
+	{
+		Name: "SET TRANSACTION READ ONLY applies to one transaction",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+			"insert into t values (0)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select @@transaction_read_only, @@tx_read_only",
+				Expected: []sql.Row{{0, 0}},
+			},
+			{
+				Query:       "/* client a */ insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ start transaction",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:       "/* client a */ set transaction read write",
+				ExpectedErr: sql.ErrCantChangeTransactionCharacteristics,
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (1)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set @x = 1",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select 1",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:       "/* client a */ insert into t values (2)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:    "/* client a */ select * from t order by id",
+				Expected: []sql.Row{{0}, {1}},
+			},
+			{
+				Query:            "/* client a */ insert into t values (2)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set @x = (select max(id) from t)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (3)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (4)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ rollback",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (5)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ start transaction read write",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (6)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (7)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ create temporary table tmp (x int)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ create table t2 (x int)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (8)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set session transaction read write",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (11)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client b */ insert into t values (9)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ insert into t values (10)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+		},
+	},
+	{
+		Name: "transaction_read_only with autocommit off",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+			"insert into t values (0)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:            "/* client a */ set autocommit = off",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set session transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set session transaction read write",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (1)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set session transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (2)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ insert into t values (3)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ rollback",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set session transaction read write",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ insert into t values (3)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:    "/* client a */ select count(*) from t",
+				Expected: []sql.Row{{3}},
+			},
+			{
+				Query:       "/* client a */ insert into t values (3)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ insert into t values (3)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set @x = 1",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ rollback",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select * from t order by id",
+				Expected: []sql.Row{{0}, {1}, {2}},
+			},
+		},
+	},
+	{
+		Name:        "DROP TEMPORARY TABLE is rejected in a read only transaction",
+		SetUpScript: []string{},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:            "/* client a */ create temporary table tmp (id int)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ start transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ drop temporary table tmp",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ rollback",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "/* client a */ drop temporary table tmp",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "/* client a */ rollback",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ drop temporary table tmp",
+				SkipResultsCheck: true,
+			},
+		},
+	},
+	{
+		Name: "SET doesn't start a transaction with autocommit off",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+			"insert into t values (0)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:            "/* client a */ set autocommit = off",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client b */ insert into t values (1)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set @x = 1",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client b */ insert into t values (2)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select * from t order by id",
+				Expected: []sql.Row{{0}, {1}, {2}},
+			},
+			{
+				Query:            "/* client b */ insert into t values (3)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set @x = 2",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select * from t order by id",
+				Expected: []sql.Row{{0}, {1}, {2}},
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client a */ set @x = (select max(id) from t)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "/* client b */ insert into t values (4)",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select * from t order by id",
+				Expected: []sql.Row{{0}, {1}, {2}, {3}},
+			},
+			{
+				Query:            "/* client a */ commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "/* client a */ select * from t order by id",
+				Expected: []sql.Row{{0}, {1}, {2}, {3}, {4}},
+			},
+		},
+	},
+	{
 		Name: "Insert error with auto commit off",
 		SetUpScript: []string{
 			"create table t1 (pk int primary key, val int)",

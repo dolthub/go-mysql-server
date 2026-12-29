@@ -729,6 +729,9 @@ var (
 	// ErrReadOnlyTransaction is returned when a write query is executed in a READ ONLY transaction.
 	ErrReadOnlyTransaction = errors.NewKind("cannot execute statement in a READ ONLY transaction")
 
+	// ErrCantChangeTransactionCharacteristics is returned when SET TRANSACTION runs inside an explicit transaction.
+	ErrCantChangeTransactionCharacteristics = errors.NewKind("Transaction characteristics can't be changed while a transaction is in progress")
+
 	// ErrLockDeadlock is the go-mysql-server equivalent of ER_LOCK_DEADLOCK. Transactions throwing this error
 	// are automatically rolled back. Clients receiving this error must retry the transaction.
 	ErrLockDeadlock = errors.NewKind("serialization failure: %s, try restarting transaction.")
@@ -1292,6 +1295,8 @@ func CastSQLError(err error) *mysql.SQLError {
 		code = mysql.ERCantDropFieldOrKey
 	case ErrReadOnlyTransaction.Is(err):
 		code = mysql.ERCantExecuteInReadOnlyTransaction
+	case ErrCantChangeTransactionCharacteristics.Is(err):
+		code = 1568 // TODO: Needs to be added to vitess
 	case ErrCantDropIndex.Is(err):
 		code = mysql.ERDropIndexFK
 	case ErrIncorrectValue.Is(err):

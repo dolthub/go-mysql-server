@@ -112,6 +112,100 @@ type ServerAuthenticationTestAssertion struct {
 // account is used with any queries in the SetUpScript.
 var UserPrivTests = []UserPrivilegeTest{
 	{
+		// Each assertion runs in a new session, which inherits the global value.
+		Name: "Account statements are rejected when transaction_read_only is set",
+		SetUpScript: []string{
+			"CREATE USER u1@localhost",
+			"CREATE ROLE r1",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SET GLOBAL TRANSACTION READ ONLY",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT @@session.transaction_read_only",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "CREATE USER u2@localhost",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "ALTER USER u1@localhost IDENTIFIED BY 'x'",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "RENAME USER u1@localhost TO u3@localhost",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "DROP USER u1@localhost",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "CREATE ROLE r2",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "DROP ROLE r1",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "GRANT SELECT ON mydb.* TO u1@localhost",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "REVOKE SELECT ON mydb.* FROM u1@localhost",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "GRANT r1 TO u1@localhost",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				User:        "root",
+				Host:        "localhost",
+				Query:       "REVOKE r1 FROM u1@localhost",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SET GLOBAL TRANSACTION READ WRITE",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "CREATE USER u2@localhost",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+		},
+	},
+	{
 		// A multi-table UPDATE or DELETE needs the UPDATE or DELETE privilege only on the tables it writes, and the SELECT
 		// privilege on the tables it only reads.
 		Name: "Multi-table UPDATE and DELETE need only SELECT on tables that are read",

@@ -105,10 +105,19 @@ func (b *BaseBuilder) buildStartTransaction(ctx *sql.Context, n *plan.StartTrans
 		}
 	}
 
-	transaction, err := ts.StartTransaction(ctx, n.TransChar)
+	characteristic, err := ctx.Session.NextTransactionCharacteristic(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if n.TransChar != sql.SessionDefault {
+		characteristic = n.TransChar
+	}
+
+	transaction, err := ts.StartTransaction(ctx, characteristic)
+	if err != nil {
+		return nil, err
+	}
+	ctx.Session.ConsumeNextTransactionCharacteristic()
 
 	ctx.SetTransaction(transaction)
 	// until this transaction is committed or rolled back, don't begin or commit any transactions automatically
@@ -156,6 +165,7 @@ func (b *BaseBuilder) buildCommit(ctx *sql.Context, n *plan.Commit, row sql.Row)
 
 	ctx.SetIgnoreAutoCommit(false)
 	ctx.SetTransaction(nil)
+	ctx.Session.ConsumeNextTransactionCharacteristic()
 
 	return sql.RowsToRowIter(), nil
 }
@@ -214,6 +224,7 @@ func (b *BaseBuilder) buildRollback(ctx *sql.Context, n *plan.Rollback, row sql.
 	// Like Commit, Rollback ends the current transaction and a new one begins with the next statement
 	ctx.SetIgnoreAutoCommit(false)
 	ctx.SetTransaction(nil)
+	ctx.Session.ConsumeNextTransactionCharacteristic()
 
 	return sql.RowsToRowIter(), nil
 }

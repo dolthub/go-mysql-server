@@ -398,9 +398,12 @@ func (b *Builder) buildSubquery(inScope *scope, stmt ast.Statement, subQuery str
 		return b.buildUse(inScope, n)
 	case *ast.Begin:
 		outScope = inScope.push()
-		transChar := sql.ReadWrite
-		if n.TransactionCharacteristic == ast.TxReadOnly {
+		transChar := sql.SessionDefault
+		switch n.TransactionCharacteristic {
+		case ast.TxReadOnly:
 			transChar = sql.ReadOnly
+		case ast.TxReadWrite:
+			transChar = sql.ReadWrite
 		}
 
 		outScope.node = plan.NewStartTransaction(transChar)

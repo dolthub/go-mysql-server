@@ -520,7 +520,16 @@ func setSystemVar(ctx *sql.Context, sysVar *expression.SystemVar, right sql.Expr
 	// Setting `character_set_connection` and `collation_connection` will set the corresponding variable
 	// Setting `character_set_server` and `collation_server` will set the corresponding variable
 	// Setting `transaction_isolation` and `tx_isolation` will set the corresponding variable
+	// Setting `transaction_read_only` and `tx_read_only` will set the corresponding variable
 	switch strings.ToLower(sysVar.Name) {
+	case sql.TransactionReadOnlySessionVar:
+		if scope, ok := sysVar.Scope.(*sql.MysqlScope); ok && scope.Type != sql.SystemVariableScope_NextTransaction {
+			return scope.SetValue(ctx, "tx_read_only", val)
+		}
+	case "tx_read_only":
+		if _, ok := sysVar.Scope.(*sql.MysqlScope); ok {
+			return sysVar.Scope.SetValue(ctx, sql.TransactionReadOnlySessionVar, val)
+		}
 	case "transaction_isolation":
 		if _, ok := sysVar.Scope.(*sql.MysqlScope); ok {
 			return sysVar.Scope.SetValue(ctx, "tx_isolation", val)
