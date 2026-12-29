@@ -766,6 +766,13 @@ func decimalDigits(ctx *sql.Context, t sql.Type) (intDigits, fracDigits uint8) {
 		return 0, 0
 	case sql.DecimalType:
 		return dt.Precision() - dt.Scale(), dt.Scale()
+	case sql.DatetimeType:
+		if IsDateType(dt) {
+			return MaxDateWholeScale, 0
+		}
+		return MaxDatetimeWholeScale, uint8(dt.Precision())
+	case TimeType:
+		return MaxTimeWholeScale, uint8(dt.Precision())
 	default:
 		digits := int(t.MaxTextResponseByteLength(ctx))
 		if IsSigned(t) && digits > 0 {
@@ -826,7 +833,13 @@ func typeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type,
 		if dtType, ok := origType.(sql.DatetimeType); ok {
 			if timeVal, ok := val.(time.Time); ok {
 				switch {
-				case IsInteger(convType) || IsFloat(convType):
+				case IsInteger(convType):
+					if dt, ok := origType.(datetimeType); ok {
+						val, err = dt.toNumericInt64(timeVal)
+					} else {
+						val, err = dtType.ToFloat64(timeVal)
+					}
+				case IsFloat(convType):
 					val, err = dtType.ToFloat64(timeVal)
 				case IsDecimal(convType):
 					val, err = dtType.ToDecimal(timeVal)
@@ -843,7 +856,11 @@ func typeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type,
 			if timeVal, ok := val.(Timespan); ok {
 				switch {
 				case IsInteger(convType):
-					val = timeType.(TimespanType_).toInt64(timeVal)
+					if tt, ok := origType.(TimespanType_); ok {
+						val = tt.toNumericInt64(timeVal)
+					} else {
+						val, err = timeType.ToFloat64(timeVal)
+					}
 				case IsFloat(convType):
 					val, err = timeType.ToFloat64(timeVal)
 				case IsDecimal(convType):

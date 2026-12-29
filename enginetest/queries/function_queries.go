@@ -4267,8 +4267,6 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query:    "select abs(time('12:23:43'))",
 		Expected: []sql.Row{{float64(122343)}},
-		// https://github.com/dolthub/dolt/issues/10278
-		Skip: true,
 	},
 	// Date Manipulation Function Tests
 	{

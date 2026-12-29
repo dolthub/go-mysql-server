@@ -77,7 +77,7 @@ func evalInt64(ctx *sql.Context, expr sql.Expression, row sql.Row) (int64, bool,
 	if err != nil || v == nil {
 		return 0, false, err
 	}
-	c, _, err := types.Int64.Convert(ctx, v)
+	c, _, err := types.TypeAwareConversion(ctx, v, expr.Type(ctx), types.Int64)
 	if err != nil {
 		ctx.Warn(mysql.ERTruncatedWrongValue, "%s", err.Error())
 	}
