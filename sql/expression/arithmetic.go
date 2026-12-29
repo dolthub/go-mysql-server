@@ -155,8 +155,8 @@ func (a *Arithmetic) getReturnType(ctx *sql.Context) sql.Type {
 			precision = dt.Precision()
 		}
 		if i, ok := interval.(*Interval); ok {
-			if strings.HasSuffix(i.Unit, "MICROSECOND") {
-				precision = 6
+			if prec := i.FractionalPrecision(ctx); prec > precision {
+				precision = prec
 			}
 		} else {
 			// External TimeDeltaExpression implementations can supply microseconds.

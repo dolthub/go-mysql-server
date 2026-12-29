@@ -15,6 +15,7 @@
 package expression
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -294,6 +295,43 @@ func TestIntervalEvalDelta(t *testing.T) {
 			require.Equal(tt.expected, *result)
 		})
 	}
+}
+
+func TestIntervalFractionalSecond(t *testing.T) {
+	decimalVal := func(s string) any {
+		dt, err := types.CreateDecimalType(20, 6)
+		require.NoError(t, err)
+		v, _, err := dt.Convert(sql.NewEmptyContext(), s)
+		require.NoError(t, err)
+		return v
+	}
+
+	for _, tt := range []struct {
+		literal  any
+		typ      sql.Type
+		expected TimeDelta
+		prec     int
+	}{
+		{"1.5", types.LongText, TimeDelta{Seconds: 1, Microseconds: 500000}, 1},
+		{decimalVal("1.5"), types.MustCreateDecimalType(20, 6), TimeDelta{Seconds: 1, Microseconds: 500000}, 6},
+		{"0.000001", types.LongText, TimeDelta{Microseconds: 1}, 6},
+		{"-1.25", types.LongText, TimeDelta{Seconds: -1, Microseconds: -250000}, 2},
+	} {
+		t.Run(fmt.Sprintf("%v", tt.literal), func(t *testing.T) {
+			interval := NewInterval(NewLiteral(tt.literal, tt.typ), "SECOND")
+			delta, err := interval.EvalDelta(sql.NewEmptyContext(), nil)
+			require.NoError(t, err)
+			require.Equal(t, tt.expected, *delta)
+			require.Equal(t, tt.prec, interval.FractionalPrecision(sql.NewEmptyContext()))
+		})
+	}
+
+	// Whole-number SECOND intervals keep zero fractional precision.
+	whole := NewInterval(NewLiteral(int64(2), types.Int64), "SECOND")
+	require.Equal(t, 0, whole.FractionalPrecision(sql.NewEmptyContext()))
+	delta, err := whole.EvalDelta(sql.NewEmptyContext(), nil)
+	require.NoError(t, err)
+	require.Equal(t, TimeDelta{Seconds: 2}, *delta)
 }
 
 func date(year int, month time.Month, day, hour, min, sec, micro int) time.Time {

@@ -206,6 +206,21 @@ func TestExtract(t *testing.T) {
 		})
 	}
 
+	t.Run("extract week uses the WEEK default mode", func(t *testing.T) {
+		require := require.New(t)
+		ctx := sql.NewEmptyContext()
+		ex := NewExtract(ctx, expression.NewLiteral("WEEK", types.LongText), expression.NewLiteral("2024-01-10", types.LongText))
+		v, err := ex.Eval(ctx, nil)
+		require.NoError(err)
+		require.Equal(1, v)
+
+		week, err := NewWeek(ctx, expression.NewLiteral("2024-01-10", types.LongText))
+		require.NoError(err)
+		wv, err := week.Eval(ctx, nil)
+		require.NoError(err)
+		require.Equal(int64(wv.(int32)), int64(v.(int)))
+	})
+
 	t.Run("test extract null datetime", func(t *testing.T) {
 		require := require.New(t)
 		f := NewExtract(sql.NewEmptyContext(), expression.NewLiteral("DAY", types.LongText), expression.NewLiteral(nil, types.Null))

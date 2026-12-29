@@ -146,12 +146,7 @@ func (td *Extract) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			return nil, sql.ErrInvalidArgumentDetails.New("WEEK", "invalid day")
 		}
 		yr := int32(yyyy)
-		yearForWeek, week := calcWeek(yr, int32(mm), int32(dd), weekBehaviourYear)
-		if yearForWeek < yr {
-			week = 0
-		} else if yearForWeek > yr {
-			week = 53
-		}
+		_, week := calcWeek(yr, int32(mm), int32(dd), weekMode(0))
 		return int(week), nil
 	case "YEAR":
 		return year(dateTime), nil

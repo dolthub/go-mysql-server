@@ -76,6 +76,25 @@ var TimeQueryTests = []ScriptTest{
 	},
 
 	{
+		Name: "date_add fractional second interval and extract week default mode",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT DATE_ADD('2024-01-01 00:00:00', INTERVAL 1.5 SECOND)",
+				Expected: []sql.Row{{"2024-01-01 00:00:01.500000"}},
+			},
+			{
+				Query:           "SELECT CAST('2024-01-01 00:00:00' AS DATETIME) + INTERVAL 1.5 SECOND, DATE_SUB(CAST('2024-01-01 00:00:00' AS DATETIME), INTERVAL 0.25 SECOND)",
+				Expected:        []sql.Row{{time.Date(2024, 1, 1, 0, 0, 1, 500000000, time.UTC), time.Date(2023, 12, 31, 23, 59, 59, 750000000, time.UTC)}},
+				ExpectedColumns: sql.Schema{{Name: "CAST('2024-01-01 00:00:00' AS DATETIME) + INTERVAL 1.5 SECOND", Type: types.MustCreateDatetimeType(types.Datetime.Type(), 1)}, {Name: "DATE_SUB(CAST('2024-01-01 00:00:00' AS DATETIME), INTERVAL 0.25 SECOND)", Type: types.MustCreateDatetimeType(types.Datetime.Type(), 2)}},
+			},
+			{
+				Query:    "SELECT EXTRACT(WEEK FROM '2024-01-10'), WEEK('2024-01-10')",
+				Expected: []sql.Row{{int64(1), int32(1)}},
+			},
+		},
+	},
+
+	{
 		// time zone tests the current time set as July 23, 2025 at 9:43:21am America/Phoenix (-7:00) (does not observe
 		// daylight savings time so time zone does not change)
 		Name:        "time zone tests",

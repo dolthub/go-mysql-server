@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cockroachdb/apd/v3"
 	"github.com/dolthub/vitess/go/mysql"
 	errors "gopkg.in/src-d/go-errors.v1"
 
@@ -52,6 +53,90 @@ var _ sql.CollationCoercible = (*Interval)(nil)
 // NewInterval creates a new interval expression.
 func NewInterval(child sql.Expression, unit string) *Interval {
 	return &Interval{UnaryExpressionStub{Child: child}, strings.ToUpper(unit)}
+}
+
+// FractionalPrecision returns the fractional-seconds precision, from 0 to 6, that this interval
+// requires. Intervals with a MICROSECOND component require 6 digits; a SECOND interval requires
+// the precision of its (possibly fractional) value.
+func (i *Interval) FractionalPrecision(ctx *sql.Context) int {
+	if i.Unit == "SECOND" {
+		return secondIntervalPrecision(ctx, i.Child)
+	}
+	if strings.HasSuffix(i.Unit, "MICROSECOND") {
+		return types.MaxDatetimePrecision
+	}
+	return 0
+}
+
+// secondIntervalPrecision returns the fractional-second precision of a SECOND interval's value
+// expression. Integer values have no fractional part; decimal values use their scale, and
+// floating-point values are treated as full-precision.
+func secondIntervalPrecision(ctx *sql.Context, child sql.Expression) int {
+	if child == nil {
+		return 0
+	}
+	if lit, ok := child.(*Literal); ok {
+		switch v := lit.Val.(type) {
+		case string:
+			if idx := strings.Index(v, "."); idx >= 0 && idx+1 < len(v) {
+				digits := len(v) - idx - 1
+				if digits > types.MaxDatetimePrecision {
+					digits = types.MaxDatetimePrecision
+				}
+				return digits
+			}
+			return 0
+		}
+	}
+	t := child.Type(ctx)
+	if dec, ok := t.(sql.DecimalType); ok && dec.IsDecimalType() {
+		scale := int(dec.Scale())
+		if scale > types.MaxDatetimePrecision {
+			scale = types.MaxDatetimePrecision
+		}
+		return scale
+	}
+	if types.IsFloat(t) {
+		return types.MaxDatetimePrecision
+	}
+	return 0
+}
+
+// evalFractionalSecond splits a possibly fractional number of seconds into whole seconds and
+// microseconds, truncating toward zero the same way MySQL's decimal interval parser does. It
+// reports ok=false when the value is a whole number of seconds (or cannot be represented as a
+// decimal), in which case the caller handles it as an integer interval.
+func evalFractionalSecond(val any) (secs int64, micros int64, ok bool, err error) {
+	switch val.(type) {
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return 0, 0, false, nil
+	}
+	dec, err := types.InternalDecimalType.ConvertToDecimal(val)
+	if err != nil || dec == nil {
+		return 0, 0, false, nil
+	}
+	var integ, frac, microsDec, microsVal apd.Decimal
+	dec.Modf(&integ, &frac)
+	if frac.IsZero() {
+		return 0, 0, false, nil
+	}
+	secs, err = integ.Int64()
+	if err != nil {
+		return 0, 0, false, err
+	}
+	microsCtx := apd.BaseContext.WithPrecision(60)
+	microsCtx.Rounding = apd.RoundDown
+	if _, err = apd.BaseContext.Mul(&microsDec, &frac, apd.New(1_000_000, 0)); err != nil {
+		return 0, 0, false, err
+	}
+	if _, err = microsCtx.Quantize(&microsVal, &microsDec, 0); err != nil {
+		return 0, 0, false, err
+	}
+	micros, err = microsVal.Int64()
+	if err != nil {
+		return 0, 0, false, err
+	}
+	return secs, micros, true, nil
 }
 
 // Type implements the sql.Expression interface.
@@ -151,6 +236,16 @@ func (i *Interval) EvalDelta(ctx *sql.Context, row sql.Row) (*TimeDelta, error) 
 			return nil, errInvalidIntervalUnit.New(i.Unit)
 		}
 	} else {
+		if i.Unit == "SECOND" {
+			if secs, micros, ok, err := evalFractionalSecond(val); err != nil {
+				return nil, err
+			} else if ok {
+				td.Seconds = secs
+				td.Microseconds = micros
+				return &td, nil
+			}
+		}
+
 		val, _, err = types.Int64.Convert(ctx, val)
 		if err != nil {
 			if !sql.ErrTruncatedIncorrect.Is(err) {

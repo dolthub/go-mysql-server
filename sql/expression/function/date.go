@@ -578,15 +578,15 @@ func dateOffsetType(ctx *sql.Context, input sql.Expression, interval *expression
 		return types.Null
 	}
 
-	hasMicrosecond := strings.Contains(interval.Unit, "MICROSECOND")
+	intervalPrec := interval.FractionalPrecision(ctx)
 
 	if types.IsDatetimeType(inputType) || types.IsTimestampType(inputType) {
 		prec := 0
 		if dt, ok := inputType.(sql.DatetimeType); ok {
 			prec = dt.Precision()
 		}
-		if hasMicrosecond {
-			prec = types.MaxDatetimePrecision
+		if intervalPrec > prec {
+			prec = intervalPrec
 		}
 		return types.MustCreateDatetimeType(sqltypes.Datetime, prec)
 	}
@@ -603,8 +603,8 @@ func dateOffsetType(ctx *sql.Context, input sql.Expression, interval *expression
 	// handle input of Date type
 	if isInputDate {
 		if isHms || isMixed {
-			if hasMicrosecond {
-				return types.DatetimeMaxPrecision
+			if intervalPrec > 0 {
+				return types.MustCreateDatetimeType(sqltypes.Datetime, intervalPrec)
 			}
 			return types.Datetime
 		} else {
@@ -618,8 +618,8 @@ func dateOffsetType(ctx *sql.Context, input sql.Expression, interval *expression
 		if tt, ok := inputType.(types.TimeType); ok {
 			prec = tt.Precision()
 		}
-		if hasMicrosecond {
-			prec = types.MaxDatetimePrecision
+		if intervalPrec > prec {
+			prec = intervalPrec
 		}
 		if isYmd || isMixed {
 			return types.MustCreateDatetimeType(sqltypes.Datetime, prec)
