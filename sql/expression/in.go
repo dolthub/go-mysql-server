@@ -307,6 +307,14 @@ func (hit *HashInTuple) Eval(ctx *sql.Context, row sql.Row) (interface{}, error)
 	}
 	if convInRange == sql.InRange {
 		key, inRange, err := hash.HashOfSimple(ctx, leftVal, hit.cmpType)
+		if err != nil && types.IsText(lType) && types.IsTime(hit.cmpType) {
+			leftVal, lType = zeroInvalidDateText(ctx, hit.in.Left(), leftVal, lType, hit.cmpType)
+			leftVal, err = convertValue(ctx, leftVal, ConvertToDatetime, lType, types.MaxDatetimePrecision, 0)
+			if err != nil {
+				return nil, err
+			}
+			key, inRange, err = hash.HashOfSimple(ctx, leftVal, hit.cmpType)
+		}
 		if err != nil {
 			return nil, err
 		}

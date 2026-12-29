@@ -182,11 +182,6 @@ var temporalMatrixKnownDiffs = []temporalMatrixKnownDiff{
 	{category: "5_comparisons", query: "SELECT TIME'12:34:56.5' = '2020-02-29 00:00:00', TIME'12:34:56.5' < '2020-02-29 00:00:00', TIME'12:34:56.5' > '2020-02-29 00:00:00'", mysql: "0 | 1 | 0", gms: "0 | 0 | 1", skip: true},
 	{category: "5_comparisons", query: "SELECT TIME'12:34:56.5' = '2020-02-29 12:34:56', TIME'12:34:56.5' < '2020-02-29 12:34:56', TIME'12:34:56.5' > '2020-02-29 12:34:56'", mysql: "0 | 1 | 0", gms: "0 | 0 | 1", skip: true},
 
-	// VARCHAR column vs DATE literal errors on non-date rows like 'abc' instead of warning (3 queries)
-	{category: "5_indexed_lookups", query: "SELECT id FROM t_idx WHERE s = DATE'2020-02-29' ORDER BY id", mysql: "1 ; 2 ; 3", gms: "ERR", skip: true},
-	{category: "5_indexed_lookups", query: "SELECT id FROM t_idx WHERE s >= DATE'2020-02-29' ORDER BY id", mysql: "1 ; 2 ; 3 ; 4", gms: "ERR", skip: true},
-	{category: "5_indexed_lookups", query: "SELECT id FROM t_idx WHERE s <= DATE'2020-02-29' ORDER BY id", mysql: "1 ; 2 ; 3 ; 5", gms: "ERR", skip: true},
-
 	// JSON_TYPE reports DATETIME instead of TIMESTAMP for CAST(TIMESTAMP AS JSON) (1 query)
 	{category: "6_json", query: "SELECT JSON_TYPE(CAST(ts AS JSON)) FROM t_temp WHERE id = 1", mysql: "TIMESTAMP", gms: "DATETIME", skip: true},
 
