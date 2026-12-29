@@ -813,8 +813,9 @@ func (t TimespanType_) getNumericParts(val Timespan) (int64, int64) {
 	return whole, m
 }
 
-// toInt64 rounds |val| half away from zero to whole seconds before forming [-]HHMMSS.
-func (t TimespanType_) toInt64(val Timespan) int64 {
+// toNumericInt64 returns val in MySQL's integer TIME format ([-]HHMMSS),
+// rounding fractional seconds >= 0.5s away from zero.
+func (t TimespanType_) toNumericInt64(val Timespan) int64 {
 	micros := val.AsMicroseconds()
 	var secs int64
 	if micros >= 0 {

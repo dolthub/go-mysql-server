@@ -835,7 +835,7 @@ func typeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type,
 				switch {
 				case IsInteger(convType):
 					if dt, ok := origType.(datetimeType); ok {
-						val, err = dt.toInt64(timeVal)
+						val, err = dt.toNumericInt64(timeVal)
 					} else {
 						val, err = dtType.ToFloat64(timeVal)
 					}
@@ -857,7 +857,7 @@ func typeAwareConversion(ctx *sql.Context, val any, origType, convType sql.Type,
 				switch {
 				case IsInteger(convType):
 					if tt, ok := origType.(TimespanType_); ok {
-						val = tt.toInt64(timeVal)
+						val = tt.toNumericInt64(timeVal)
 					} else {
 						val, err = timeType.ToFloat64(timeVal)
 					}
