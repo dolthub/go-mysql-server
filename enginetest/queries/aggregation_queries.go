@@ -1212,6 +1212,13 @@ var AggregationScriptTests = []ScriptTest{
 		Assertions: []ScriptTestAssertion{
 			{
 				Query: "select sum(d), sum(dt), sum(dt6), sum(ts), sum(ts6) from t;",
+				ExpectedColumns: sql.Schema{
+					{Name: "sum(d)", Type: types.MustCreateColumnDecimalType(30, 0)},
+					{Name: "sum(dt)", Type: types.MustCreateColumnDecimalType(36, 0)},
+					{Name: "sum(dt6)", Type: types.MustCreateColumnDecimalType(42, 6)},
+					{Name: "sum(ts)", Type: types.MustCreateColumnDecimalType(36, 0)},
+					{Name: "sum(ts6)", Type: types.MustCreateColumnDecimalType(42, 6)},
+				},
 				Expected: []sql.Row{
 					{"61110736", "61110609578001", "61110609466890.888888", "60120736578001", "60120736466890.888888"},
 				},

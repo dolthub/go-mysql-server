@@ -1979,11 +1979,27 @@ var TemporalScriptTests = []ScriptTest{
 				},
 			},
 			{
-				Query:    "SELECT SUM(t), AVG(t), BIT_OR(t), BIT_AND(t), BIT_XOR(t), SUM(t3), AVG(t3), STDDEV_POP(t) FROM time_num;",
+				Query: "SELECT SUM(t), AVG(t), BIT_OR(t), BIT_AND(t), BIT_XOR(t), SUM(t3), AVG(t3), STDDEV_POP(t) FROM time_num;",
+				ExpectedColumns: sql.Schema{
+					{Name: "SUM(t)", Type: types.MustCreateColumnDecimalType(29, 0)},
+					{Name: "AVG(t)", Type: types.MustCreateColumnDecimalType(11, 4)},
+					{Name: "BIT_OR(t)", Type: types.Uint64},
+					{Name: "BIT_AND(t)", Type: types.Uint64},
+					{Name: "BIT_XOR(t)", Type: types.Uint64},
+					{Name: "SUM(t3)", Type: types.MustCreateColumnDecimalType(32, 3)},
+					{Name: "AVG(t3)", Type: types.MustCreateColumnDecimalType(14, 7)},
+					{Name: "STDDEV_POP(t)", Type: types.Float64},
+				},
 				Expected: []sql.Row{{"113253", "56626.5000", uint64(18446744073709550181), uint64(114688), uint64(18446744073709435493), "113253.333", "56626.6665000", float64(66829.5)}},
 			},
 			{
 				Query: "SELECT id, SUM(t) OVER (), AVG(t) OVER (), BIT_OR(t) OVER () FROM time_num ORDER BY id;",
+				ExpectedColumns: sql.Schema{
+					{Name: "id", Type: types.Int32},
+					{Name: "SUM(t) OVER ()", Type: types.MustCreateColumnDecimalType(29, 0)},
+					{Name: "AVG(t) OVER ()", Type: types.MustCreateColumnDecimalType(11, 4)},
+					{Name: "BIT_OR(t) OVER ()", Type: types.Uint64},
+				},
 				Expected: []sql.Row{
 					{1, "113253", "56626.5000", uint64(18446744073709550181)},
 					{2, "113253", "56626.5000", uint64(18446744073709550181)},
@@ -2040,6 +2056,14 @@ var TemporalScriptTests = []ScriptTest{
 			},
 			{
 				Query: "SELECT SUM(d), AVG(d), BIT_OR(d), BIT_AND(d), BIT_XOR(d), STDDEV_POP(d) FROM dd_arith;",
+				ExpectedColumns: sql.Schema{
+					{Name: "SUM(d)", Type: types.MustCreateColumnDecimalType(30, 0)},
+					{Name: "AVG(d)", Type: types.MustCreateColumnDecimalType(12, 4)},
+					{Name: "BIT_OR(d)", Type: types.Uint64},
+					{Name: "BIT_AND(d)", Type: types.Uint64},
+					{Name: "BIT_XOR(d)", Type: types.Uint64},
+					{Name: "STDDEV_POP(d)", Type: types.Float64},
+				},
 				Expected: []sql.Row{
 					{"20210330", "10105165.0000", uint64(20201333), uint64(8997), uint64(20192336), float64(10095064)},
 				},
