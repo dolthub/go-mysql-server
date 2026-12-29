@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dolthub/vitess/go/mysql"
 	"gopkg.in/src-d/go-errors.v1"
 
 	"github.com/dolthub/go-mysql-server/sql"
@@ -291,7 +292,45 @@ func (c *comparison) evalLeftAndRight(ctx *sql.Context, row sql.Row) (interface{
 }
 
 func (c *comparison) castLeftAndRight(ctx *sql.Context, left, right any) (any, any, sql.Type, error) {
-	return castLeftAndRight(ctx, c.Left().Type(ctx), c.Right().Type(ctx), left, right)
+	lTyp, rTyp := c.Left().Type(ctx), c.Right().Type(ctx)
+	l, r, compareType, err := castLeftAndRight(ctx, lTyp, rTyp, left, right)
+	if !sql.ErrIncorrectValue.Is(err) {
+		return l, r, compareType, err
+	}
+	left, lTyp = zeroInvalidDateText(ctx, c.Left(), left, lTyp, rTyp)
+	right, rTyp = zeroInvalidDateText(ctx, c.Right(), right, rTyp, lTyp)
+	return castLeftAndRight(ctx, lTyp, rTyp, left, right)
+}
+
+// zeroInvalidDateText returns the zero date and its type if |val|, the value of |expr|, is text that isn't a valid date
+// and is being compared with a date. Otherwise it returns |val| and |typ|.
+//
+// As in MySQL, this only applies to text read from a column, since an invalid constant is an error. It records a
+// warning that strict mode DML promotes to an error.
+func zeroInvalidDateText(ctx *sql.Context, expr sql.Expression, val any, typ, otherTyp sql.Type) (any, sql.Type) {
+	if !types.IsText(typ) || !types.IsTime(otherTyp) || !readsColumn(ctx, expr) {
+		return val, typ
+	}
+	unwrapped, err := sql.UnwrapAny(ctx, val)
+	if err != nil {
+		return val, typ
+	}
+	if _, _, err = types.DatetimeMaxPrecision.Convert(ctx, unwrapped); !sql.ErrIncorrectValue.Is(err) {
+		return val, typ
+	}
+	ctx.WarnStrict(mysql.ERTruncatedWrongValue, "Truncated incorrect date value: '%s'", unwrapped)
+	return types.ZeroTime, types.DatetimeMaxPrecision
+}
+
+func readsColumn(ctx *sql.Context, expr sql.Expression) bool {
+	found := false
+	sql.Inspect(ctx, expr, func(_ *sql.Context, e sql.Expression) bool {
+		if _, ok := e.(*GetField); ok {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 // convertForTimeComparison converts |val| to a Timespan for TIME comparisons.
@@ -652,7 +691,14 @@ func (e *NullSafeEquals) Compare(ctx *sql.Context, row sql.Row) (int, error) {
 		return 0, err
 	}
 
-	return nullSafeCompare(ctx, e.Left().Type(ctx), e.Right().Type(ctx), left, right)
+	lTyp, rTyp := e.Left().Type(ctx), e.Right().Type(ctx)
+	cmp, err := nullSafeCompare(ctx, lTyp, rTyp, left, right)
+	if !sql.ErrIncorrectValue.Is(err) {
+		return cmp, err
+	}
+	left, lTyp = zeroInvalidDateText(ctx, e.Left(), left, lTyp, rTyp)
+	right, rTyp = zeroInvalidDateText(ctx, e.Right(), right, rTyp, lTyp)
+	return nullSafeCompare(ctx, lTyp, rTyp, left, right)
 }
 
 // nullSafeCompare compares |left| and |right|, where two NULLs compare equal and a NULL never equals a non-NULL value.

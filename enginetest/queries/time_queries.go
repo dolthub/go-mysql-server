@@ -683,6 +683,95 @@ var TemporalScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name:    "text column that is not a valid date compared with a date",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (id int primary key, v varchar(20), d date);",
+			"insert into t values (1, '2026-01-02', '2026-01-02'), (2, 'n/a', '2026-01-02'), (3, '', '2026-01-02'), (4, null, '2026-01-02');",
+			"insert into t values (5, curdate(), null);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:                 "select id from t where v = date'2026-01-02';",
+				Expected:              []sql.Row{{1}},
+				ExpectedWarningsCount: 2,
+				ExpectedWarning:       mysql.ERTruncatedWrongValue,
+			},
+			{
+				Query:    "select id from t where v = curdate();",
+				Expected: []sql.Row{{5}},
+			},
+			{
+				Query:    "select id from t where v < date'2026-01-02' order by id;",
+				Expected: []sql.Row{{2}, {3}},
+			},
+			{
+				Query:    "select id from t where v <=> date'2026-01-02';",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "select id from t where v in (date'2026-01-02', date'2020-01-01');",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "select x in (date'2026-01-02', date'2020-01-01') from (select ' 2026-01-02 ' x) s;",
+				Expected: []sql.Row{{true}},
+			},
+			{
+				Query:    "select id from t where v between date'2020-01-01' and date'2026-01-02';",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "select id from t where v = d;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:          "select id from t where d = 'n/a';",
+				ExpectedErrStr: "Incorrect datetime(6) value: 'n/a'",
+			},
+			{
+				Query:          "select 'n/a' = curdate();",
+				ExpectedErrStr: "Incorrect datetime(6) value: 'n/a'",
+			},
+			{
+				Query:          "delete from t where v < curdate();",
+				ExpectedErrStr: "Truncated incorrect date value: 'n/a' (errno 1292) (sqlstate 22007)",
+			},
+			{
+				Query:          "update t set d = null where v < curdate();",
+				ExpectedErrStr: "Truncated incorrect date value: 'n/a' (errno 1292) (sqlstate 22007)",
+			},
+			{
+				Query:    "select id, d is null from t order by id;",
+				Expected: []sql.Row{{1, false}, {2, false}, {3, false}, {4, false}, {5, true}},
+			},
+		},
+	},
+	{
+		// The assertions hold on any day.
+		Name:    "curdate is a date",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (id int primary key, ts timestamp, d date);",
+			"insert into t values (1, '2026-08-20 18:00:00', '2026-08-20');",
+			"create table today as select curdate() a, current_date() b, ifnull(ts, curdate()) c, ifnull(d, curdate()) dd from t;",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select column_name, data_type from information_schema.columns where table_name = 'today' order by ordinal_position;",
+				Expected: []sql.Row{{"a", "date"}, {"b", "date"}, {"c", "datetime"}, {"dd", "date"}},
+			},
+			{
+				Query:    "select ifnull(ts, curdate()) > '2026-7-1', ifnull(d, curdate()) > '2026-7-1' from t;",
+				Expected: []sql.Row{{true, true}},
+			},
+			{
+				Query:    "select curdate() = date(now()), curdate() + 0 = date_format(now(), '%Y%m%d') + 0;",
+				Expected: []sql.Row{{true, true}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11512
 		Name:    "HOUR preserves extended TIME column values",
 		Dialect: "mysql",
