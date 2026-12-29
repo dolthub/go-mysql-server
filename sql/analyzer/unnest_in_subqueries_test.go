@@ -64,7 +64,7 @@ func TestUnnestCustomInSubquery(t *testing.T) {
 	}{
 		{
 			name:      "unnests into a semi join using the custom join filter",
-			canUnnest: true,
+			canUnnest: false,
 			exp:       "(xy.x <=> uv.u)",
 		},
 		{

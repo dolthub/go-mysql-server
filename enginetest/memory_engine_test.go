@@ -249,7 +249,9 @@ func TestUnbuildableIndex(t *testing.T) {
 			},
 			Assertions: []queries.ScriptTestAssertion{
 				{
-					Query: "SELECT i FROM mytable2 WHERE i IN (SELECT i FROM mytable2) ORDER BY i",
+					// TODO: This test only passes because the coster doesn't pick the plan.
+					//  It has nothing to do with a failing index builder.
+					Query: "SELECT /*+ SEMI_JOIN(mytable2, mytable2_1) */ i FROM mytable2 WHERE i IN (SELECT i FROM mytable2) ORDER BY i",
 					Expected: []sql.Row{
 						{1},
 						{2},
