@@ -128,7 +128,7 @@ func (l *LogBase) Eval(
 		return nil, nil
 	}
 
-	val, _, err := types.Float64.Convert(ctx, v)
+	val, _, err := types.TypeAwareConversion(ctx, v, l.Child.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -211,7 +211,7 @@ func (l *Log) Eval(
 	if left == nil {
 		return nil, nil
 	}
-	lhs, _, err := types.Float64.Convert(ctx, left)
+	lhs, _, err := types.TypeAwareConversion(ctx, left, l.LeftChild.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err
@@ -226,7 +226,7 @@ func (l *Log) Eval(
 	if right == nil {
 		return nil, nil
 	}
-	rhs, _, err := types.Float64.Convert(ctx, right)
+	rhs, _, err := types.TypeAwareConversion(ctx, right, l.RightChild.Type(ctx), types.Float64)
 	if err != nil {
 		if !sql.ErrTruncatedIncorrect.Is(err) {
 			return nil, err

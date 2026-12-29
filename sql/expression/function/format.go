@@ -92,7 +92,7 @@ func (f *Format) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, err
 	}
 	var numValue float64
-	numVal, _, err = types.Float64.Convert(ctx, numVal)
+	numVal, _, err = types.TypeAwareConversion(ctx, numVal, f.NumValue.Type(ctx), types.Float64)
 	if err != nil {
 		ctx.Warn(1292, "Truncated incorrect DOUBLE value: %s", numVal)
 	}

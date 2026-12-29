@@ -107,7 +107,7 @@ func (c *Ceil) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 	if !types.IsNumber(c.Child.Type(ctx)) {
-		child, _, err = types.Float64.Convert(ctx, child)
+		child, _, err = types.TypeAwareConversion(ctx, child, c.Child.Type(ctx), types.Float64)
 		if err != nil {
 			if !sql.ErrTruncatedIncorrect.Is(err) {
 				return nil, err
@@ -195,7 +195,7 @@ func (f *Floor) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 		return nil, nil
 	}
 	if !types.IsNumber(f.Child.Type(ctx)) {
-		child, _, err = types.Float64.Convert(ctx, child)
+		child, _, err = types.TypeAwareConversion(ctx, child, f.Child.Type(ctx), types.Float64)
 		if err != nil {
 			if !sql.ErrTruncatedIncorrect.Is(err) {
 				return nil, err

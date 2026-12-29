@@ -133,31 +133,9 @@ func (b *Builder) buildSetOpTree(inScope *scope, u *ast.SetOp) (*scope, *plan.Se
 
 	limit := b.buildLimit(inScope, u.Limit)
 	offset := b.buildOffset(inScope, u.Limit)
-	n, ok := leftScope.node.(*plan.SetOp)
-	if ok {
-		if len(n.SortConditions) > 0 {
-			if len(sortConditions) > 0 {
-				err := sql.ErrConflictingExternalQuery.New()
-				b.handleErr(err)
-			}
-			sortConditions = n.SortConditions
-		}
-		if n.Limit != nil {
-			if limit != nil {
-				err := fmt.Errorf("conflicing external LIMIT")
-				b.handleErr(err)
-			}
-			limit = n.Limit
-		}
-		if n.Offset != nil {
-			if offset != nil {
-				err := fmt.Errorf("conflicing external OFFSET")
-				b.handleErr(err)
-			}
-			offset = n.Offset
-		}
-		leftScope.node = plan.NewSetOp(n.SetOpType, n.Left(), n.Right(), n.Distinct, nil, nil, nil).WithColumns(n.Columns()).WithId(n.Id())
-	}
+	// A nested set operation's ORDER BY, LIMIT and OFFSET are scoped to that
+	// nested operand (e.g. `(a UNION b ORDER BY x LIMIT 1) EXCEPT c LIMIT 2`),
+	// so they stay on the nested [plan.SetOp] rather than merging into this one.
 
 	ret := plan.NewSetOp(setOpType, leftScope.node, rightScope.node, distinct, limit, offset, sortConditions).WithId(tabId).WithColumns(colSet)
 	setOp := ret.(*plan.SetOp)
@@ -253,9 +231,6 @@ type columnConversion struct {
 	length int
 	// scale is the DECIMAL scale passed to buildConvert.
 	scale int
-	// integersAsDecimal is set when a DECIMAL target only exists to hold mixed
-	// sign integers. Unlike a real DECIMAL, it joins with a float as DOUBLE.
-	integersAsDecimal bool
 }
 
 // joinSetOpColumns joins the column types across every operand of |root|. It
@@ -298,9 +273,6 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 	for i := range schema {
 		colType := schema[i].Type
 		conv := &cols[i]
-		if types.IsDecimal(colType) {
-			conv.integersAsDecimal = false
-		}
 		if conv.target.Equals(colType) {
 			continue
 		}
@@ -327,15 +299,10 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 			*conv = c
 			continue
 		}
-		target := conv.target
-		if conv.integersAsDecimal && types.IsDecimal(target) && types.IsFloat(colType) {
-			target = types.Int64
-		}
-		c, err := joinSetOpType(ctx, target, colType)
+		c, err := joinSetOpType(ctx, conv.target, colType)
 		if err != nil {
 			return err
 		}
-		c.integersAsDecimal = c.integersAsDecimal || conv.integersAsDecimal
 		*conv = c
 	}
 	return nil
@@ -404,31 +371,29 @@ func joinSetOpType(ctx *sql.Context, l, r sql.Type) (columnConversion, error) {
 	kind := expression.GetConvertToType(l, r)
 	hasFloat := types.IsFloat(l) || types.IsFloat(r)
 
-	integersAsDecimal := kind == expression.ConvertToSigned && isMixedSignBigintUnsigned(l, r)
-	if integersAsDecimal {
+	if kind == expression.ConvertToSigned && isMixedSignBigintUnsigned(l, r) {
 		// CAST AS SIGNED would wrap BIGINT UNSIGNED values above MaxInt64 (e.g.
 		// 18446744073709551615 becomes -1). MySQL combines BIGINT UNSIGNED with
 		// a signed integer as DECIMAL(20,0), which holds both ranges.
 		kind = expression.ConvertToDecimal
 	}
 
-	if kind == expression.ConvertToChar && types.IsNumber(l) && types.IsNumber(r) && hasFloat {
-		// Combine floats with other numbers as DOUBLE instead of strings.
-		// DECIMAL and float stay DECIMAL because SUM of integers returns float.
+	if hasFloat && types.IsNumber(l) && types.IsNumber(r) {
+		// As in MySQL, a float joins any other number as DOUBLE. A DECIMAL would turn doubles
+		// outside its range into 0.
 		return columnConversion{target: types.Float64, kind: expression.ConvertToDouble}, nil
 	}
-	if kind == expression.ConvertToDecimal && !hasFloat {
+	if kind == expression.ConvertToDecimal {
 		// Align both sides to one scale so equal values like 5 and 5.00 match.
 		dt, err := types.JoinDecimal(ctx, l, r)
 		if err != nil {
 			return columnConversion{}, err
 		}
 		return columnConversion{
-			target:            dt,
-			kind:              kind,
-			length:            int(dt.Precision()),
-			scale:             int(dt.Scale()),
-			integersAsDecimal: integersAsDecimal,
+			target: dt,
+			kind:   kind,
+			length: int(dt.Precision()),
+			scale:  int(dt.Scale()),
 		}, nil
 	}
 	joined, err := expression.CreateConvertType(kind, 0, 0)

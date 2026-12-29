@@ -4267,8 +4267,6 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query:    "select abs(time('12:23:43'))",
 		Expected: []sql.Row{{float64(122343)}},
-		// https://github.com/dolthub/dolt/issues/10278
-		Skip: true,
 	},
 	// Date Manipulation Function Tests
 	{
@@ -4824,6 +4822,18 @@ var FunctionQueryTests = []QueryTest{
 	{
 		Query:    "select week('0000-01-01')",
 		Expected: []sql.Row{{1}},
+	},
+	{
+		Query:    "select week('2023-01-01', 0), week('2023-01-01', 1), week('2023-01-01', 2), week('2023-01-01', 3)",
+		Expected: []sql.Row{{1, 0, 1, 52}},
+	},
+	{
+		Query:    "select week('2000-12-31', 4), week('2000-12-31', 5), week('2000-12-31', 6), week('2000-12-31', 7)",
+		Expected: []sql.Row{{53, 52, 1, 52}},
+	},
+	{
+		Query:    "select week('2024-12-30', 2), week('2024-12-30', 3), week('2000-01-01', 2), week('2000-01-01', 7)",
+		Expected: []sql.Row{{52, 1, 52, 52}},
 	},
 	{
 		Query:                 "select weekday(0)",

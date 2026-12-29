@@ -31,7 +31,7 @@ func NewSumBuffer(ctx *sql.Context, child sql.Expression) *sumBuffer {
 		expr:    child,
 		sum:     float64(0),
 		isnil:   true,
-		isExact: types.IsExactNumber(child.Type(ctx)),
+		isExact: isExactAggType(child.Type(ctx)),
 		scale:   sumScale(ctx, child),
 	}
 }
@@ -68,13 +68,10 @@ func (m *sumBuffer) PerformSum(ctx *sql.Context, v any) {
 			return
 		}
 	}
-	// TODO: To handle datetime conversions properly this needs to use types.TypeAwareConversion
-	//  Additionally, this could be rewritten to be cleaner and more efficient.
-	//  Tracking issue: https://github.com/dolthub/dolt/issues/10278
-	// Exact arguments are summed as DECIMAL. Their values may arrive as integers, or as strings
-	// for DECIMAL literals.
+	// Exact arguments are summed as DECIMAL. Their values may arrive as integers, temporals,
+	// or strings for DECIMAL literals.
 	if _, isDecimal := v.(*apd.Decimal); !isDecimal && m.isExact {
-		val, _, err := types.InternalDecimalType.Convert(ctx, v)
+		val, _, err := types.TypeAwareConversion(ctx, v, m.expr.Type(ctx), types.InternalDecimalType)
 		if err == nil {
 			v = val
 		}
@@ -117,7 +114,7 @@ func (m *sumBuffer) PerformSum(ctx *sql.Context, v any) {
 		_, _ = sql.DecimalCtx.Add(curSum, curSum, n)
 		m.sum = curSum
 	default:
-		val, _, err := types.Float64.Convert(ctx, n)
+		val, _, err := types.TypeAwareConversion(ctx, n, m.expr.Type(ctx), types.Float64)
 		if err != nil {
 			val = float64(0)
 		}
@@ -318,7 +315,7 @@ func (b *bitAndBuffer) Update(ctx *sql.Context, row sql.Row) error {
 		return nil
 	}
 
-	v, _, err = types.Uint64.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, b.expr.Type(ctx), types.Uint64)
 	if err != nil {
 		v = uint64(0)
 	}
@@ -369,7 +366,7 @@ func (b *bitOrBuffer) Update(ctx *sql.Context, row sql.Row) error {
 		return nil
 	}
 
-	v, _, err = types.Uint64.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, b.expr.Type(ctx), types.Uint64)
 	if err != nil {
 		v = uint64(0)
 	}
@@ -420,7 +417,7 @@ func (b *bitXorBuffer) Update(ctx *sql.Context, row sql.Row) error {
 		return nil
 	}
 
-	v, _, err = types.Uint64.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, b.expr.Type(ctx), types.Uint64)
 	if err != nil {
 		v = uint64(0)
 	}
@@ -797,7 +794,7 @@ func (vb *varBaseBuffer) Update(ctx *sql.Context, row sql.Row) error {
 	if err != nil {
 		return err
 	}
-	v, _, err = types.Float64.Convert(ctx, v)
+	v, _, err = types.TypeAwareConversion(ctx, v, vb.expr.Type(ctx), types.Float64)
 	if err != nil {
 		v = 0.0
 		ctx.Warn(1292, "Truncated incorrect DOUBLE value: %s", v)

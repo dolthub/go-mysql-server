@@ -224,7 +224,7 @@ func (j *JSONSearch) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	if search == nil {
 		return nil, nil
 	}
-	searchStr, _, err := types.ConvertToString(ctx, search, types.Text, nil)
+	searchStr, _, err := types.ConvertToString(ctx, search, types.LongText, nil)
 	if err != nil {
 		return nil, err
 	}

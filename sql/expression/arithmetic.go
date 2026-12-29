@@ -198,7 +198,7 @@ func (a *Arithmetic) getReturnType(ctx *sql.Context) sql.Type {
 		rTyp = types.Int64
 	}
 
-	// Datetime(0)/Timestamp(0) is treated as Int64, otherwise as Decimal
+	// Datetime(0)/Timestamp(0) and Time(0) are treated as Int64, otherwise as Decimal
 	if types.IsDatetimeType(lTyp) || types.IsTimestampType(lTyp) {
 		if dtType, ok := lTyp.(sql.DatetimeType); ok {
 			scale := uint8(dtType.Precision())
@@ -207,6 +207,13 @@ func (a *Arithmetic) getReturnType(ctx *sql.Context) sql.Type {
 			} else {
 				lTyp = types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, scale)
 			}
+		}
+	} else if timeType, ok := lTyp.(types.TimeType); ok {
+		scale := uint8(timeType.Precision())
+		if scale == 0 {
+			lTyp = types.Int64
+		} else {
+			lTyp = types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, scale)
 		}
 	}
 	if types.IsDatetimeType(rTyp) || types.IsTimestampType(rTyp) {
@@ -217,6 +224,13 @@ func (a *Arithmetic) getReturnType(ctx *sql.Context) sql.Type {
 			} else {
 				rTyp = types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, scale)
 			}
+		}
+	} else if timeType, ok := rTyp.(types.TimeType); ok {
+		scale := uint8(timeType.Precision())
+		if scale == 0 {
+			rTyp = types.Int64
+		} else {
+			rTyp = types.MustCreateDecimalType(types.DecimalTypeMaxPrecision, scale)
 		}
 	}
 
@@ -693,11 +707,11 @@ func isOutermostArithmeticOp(e sql.Expression, opScale int32) bool {
 // convertValueToType returns |val| converted into type |typ|.
 // TODO: Simplify this and convertValueToDecimal to just use types.TypeAwareConversion
 func convertValueToType(ctx *sql.Context, val any, origType, convType sql.Type) (res any) {
-	if dtTyp, ok := origType.(sql.DatetimeType); ok && !types.IsTime(convType) {
+	if (types.IsTime(origType) && !types.IsTime(convType)) || (types.IsTimespan(origType) && !types.IsTimespan(convType)) {
 		var err error
-		val, _, err = types.TypeAwareConversion(ctx, val, dtTyp, convType)
+		val, _, err = types.TypeAwareConversion(ctx, val, origType, convType)
 		if err != nil {
-			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New(dtTyp.String(), val).Error())
+			ctx.Warn(mysql.ERTruncatedWrongValue, "%s", sql.ErrTruncatedIncorrect.New(origType.String(), val).Error())
 		}
 	}
 	var cVal any
@@ -976,9 +990,10 @@ func (e *UnaryMinus) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	if !types.IsNumber(e.Child.Type(ctx)) {
 		if b, ok := child.([]byte); ok && !e.hexLiteral {
-			child = string(b)
+			child, _, err = types.Float64.Convert(ctx, string(b))
+		} else {
+			child, _, err = types.TypeAwareConversion(ctx, child, e.Child.Type(ctx), types.Float64)
 		}
-		child, _, err = types.Float64.Convert(ctx, child)
 		if err != nil {
 			if !sql.ErrTruncatedIncorrect.Is(err) {
 				child = 0.0

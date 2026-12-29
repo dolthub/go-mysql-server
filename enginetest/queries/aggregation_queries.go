@@ -1201,9 +1201,6 @@ var AggregationScriptTests = []ScriptTest{
 		},
 	},
 	{
-		// TODO: every aggregation function needs to use types.TypeAwareConversion
-		// Tracking issue: https://github.com/dolthub/dolt/issues/10278
-		Skip:    true,
 		Name:    "aggregations with date types",
 		Dialect: "mysql",
 		SetUpScript: []string{
@@ -1215,8 +1212,15 @@ var AggregationScriptTests = []ScriptTest{
 		Assertions: []ScriptTestAssertion{
 			{
 				Query: "select sum(d), sum(dt), sum(dt6), sum(ts), sum(ts6) from t;",
+				ExpectedColumns: sql.Schema{
+					{Name: "sum(d)", Type: types.MustCreateColumnDecimalType(30, 0)},
+					{Name: "sum(dt)", Type: types.MustCreateColumnDecimalType(36, 0)},
+					{Name: "sum(dt6)", Type: types.MustCreateColumnDecimalType(42, 6)},
+					{Name: "sum(ts)", Type: types.MustCreateColumnDecimalType(36, 0)},
+					{Name: "sum(ts6)", Type: types.MustCreateColumnDecimalType(42, 6)},
+				},
 				Expected: []sql.Row{
-					{float64(61110736), float64(61110609578001), float64(61110609466890.888888), float64(60120736578001), float64(60120736466890.888888)},
+					{"61110736", "61110609578001", "61110609466890.888888", "60120736578001", "60120736466890.888888"},
 				},
 			},
 			{

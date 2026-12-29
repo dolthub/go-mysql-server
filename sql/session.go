@@ -271,6 +271,8 @@ type (
 		Level   string
 		Message string
 		Code    int
+		// StrictError marks a warning that strict-mode DML promotes to an error.
+		StrictError bool
 	}
 )
 
@@ -769,6 +771,19 @@ func (c *Context) Warn(code int, msg string, args ...interface{}) {
 		Level:   "Warning",
 		Code:    code,
 		Message: fmt.Sprintf(msg, args...),
+	})
+}
+
+// WarnStrict records a warning that strict-mode DML promotes to an error.
+func (c *Context) WarnStrict(code int, msg string, args ...interface{}) {
+	if c == nil || c.Session == nil {
+		return
+	}
+	c.Session.Warn(&Warning{
+		Level:       "Warning",
+		Code:        code,
+		Message:     fmt.Sprintf(msg, args...),
+		StrictError: true,
 	})
 }
 

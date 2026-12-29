@@ -4342,6 +4342,9 @@ func TestDateParse(t *testing.T, harness Harness) {
 	for _, tt := range queries.DateParseQueries {
 		TestQuery(t, harness, e, tt)
 	}
+	for _, script := range queries.DateParseScripts {
+		TestScript(t, harness, script)
+	}
 }
 
 func TestShowTableStatusPrepared(t *testing.T, harness Harness) {

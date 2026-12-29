@@ -51,6 +51,8 @@ const (
 	// MinNumericTimespan represents the smallest valid TIME value -838:59:59.999999 during number conversion
 	MinNumericTimespan = -MaxNumericTimespan
 
+	// MaxTimeWholeScale is the maximum number of digits needed to represent the whole portion of a TIME value (8385959)
+	MaxTimeWholeScale = 7
 	// MinTimeDatetimeStringLength is the minimum string length for a TIME value to be interpreted as a DATETIME
 	MinTimeDatetimeStringLength = 12
 	// MaxTimespanStringLength is the longest string representation of a valid TIME value (len(+111:22:33.123456))
@@ -811,7 +813,9 @@ func (t TimespanType_) getNumericParts(val Timespan) (int64, int64) {
 	return whole, m
 }
 
-func (t TimespanType_) toInt64(val Timespan) int64 {
+// toNumericInt64 returns val in MySQL's integer TIME format ([-]HHMMSS),
+// rounding fractional seconds >= 0.5s away from zero.
+func (t TimespanType_) toNumericInt64(val Timespan) int64 {
 	micros := val.AsMicroseconds()
 	var secs int64
 	if micros >= 0 {

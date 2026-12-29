@@ -5304,6 +5304,40 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{},
 	},
 	{
+		// https://github.com/dolthub/doltgresql/issues/4177
+		Query:    "((select 1 as a) intersect (select 1 as a) order by a limit 2) except (select 2 as a) limit 1",
+		Expected: []sql.Row{{1}},
+	},
+	{
+		Query:    "(select 1 as a union select 2 as a order by a desc limit 1) union select 1 as a order by a",
+		Expected: []sql.Row{{1}, {2}},
+	},
+	{
+		Query:    "(select 1 as a union select 2 as a union select 3 as a order by a limit 2 offset 1) except select 3 as a",
+		Expected: []sql.Row{{2}},
+	},
+	{
+		Query:    "(select 1 as a union select 2 as a order by a desc limit 1) union all (select 3 as a union select 4 as a order by a limit 1) order by a desc",
+		Expected: []sql.Row{{3}, {2}},
+	},
+	{
+		Query:    "with a(j) as (select 1), b(i) as (select 2) (select j from a union select i from b order by 1 desc) union select j from a order by 1 asc;",
+		Expected: []sql.Row{{1}, {2}},
+	},
+	{
+		// nested ORDER BY/LIMIT must use the nested operand's int ordering, not the outer varchar result type
+		Query:    "(select 9 as a union select 10 as a order by a limit 1) union select 'z'",
+		Expected: []sql.Row{{"9"}, {"z"}},
+	},
+	{
+		Query:    "(select 'b' as a union select 'a' as a order by a limit 1) union select 1",
+		Expected: []sql.Row{{"a"}, {"1"}},
+	},
+	{
+		Query:    "with c as ((select 1 as i union select 2 union select 3 order by i limit 1 offset 1) union all select 100) select * from c order by 1",
+		Expected: []sql.Row{{2}, {100}},
+	},
+	{
 		Query:       "select 1, 2, 3 union select 4, 5;",
 		ExpectedErr: planbuilder.ErrSelectsDifferentLength,
 	},
@@ -8050,15 +8084,15 @@ SELECT * FROM cte WHERE  d = 2;`,
 	},
 	{
 		Query:    "with a(j) as (select 1), b(i) as (select 2) (select t1.j as k from a t1 join a t2 on t1.j = t2.j union select i from b order by k desc limit 1) union select j from a;",
-		Expected: []sql.Row{{2}},
+		Expected: []sql.Row{{2}, {1}},
 	},
 	{
 		Query:    "with a(j) as (select 1 union select 2 union select 3), b(i) as (select 2 union select 3) (select t1.j as k from a t1 join a t2 on t1.j = t2.j union select i from b order by k desc limit 2) union select j from a;",
-		Expected: []sql.Row{{3}, {2}},
+		Expected: []sql.Row{{3}, {2}, {1}},
 	},
 	{
 		Query:    "with a(j) as (select 1), b(i) as (select 2) (select j from a union select i from b order by j desc limit 1) union select j from a;",
-		Expected: []sql.Row{{2}},
+		Expected: []sql.Row{{2}, {1}},
 	},
 	{
 		Query:    "with a(j) as (select 1), b(i) as (select 2) (select j from a union select i from b order by 1 limit 1) union select j from a;",
@@ -9951,10 +9985,9 @@ from typestable`,
 		},
 	},
 	{
-		Query:            "explain select 1",
-		SkipServerEngine: true,
+		Query: "explain select 1",
 		Expected: []sql.Row{
-			{1, "SELECT", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL", ""},
+			{uint64(1), "SELECT", nil, nil, nil, nil, nil, nil, nil, nil, nil, ""},
 		},
 	},
 	{
@@ -10494,11 +10527,6 @@ var BrokenQueries = []QueryTest{
 		Query:    "SELECT X'0a'",
 		Expected: []sql.Row{{"0x0A"}},
 	},
-	// Parsers for u, U, v, V, w, W, x and X are not supported yet.
-	{
-		Query:    "SELECT STR_TO_DATE('2013 32 Tuesday', '%X %V %W')", // Tuesday of 32th week
-		Expected: []sql.Row{{"2013-08-13"}},
-	},
 	{
 		Query: `SELECT STR_TO_DATE('01,5,2013 09:30:17','%d,%m,%Y %h:%i:%s %f') - (STR_TO_DATE('01,5,2013 09:30:17','%d,%m,%Y %h:%i:%s') - INTERVAL 1 SECOND)`,
 		Expected: []sql.Row{
@@ -10706,155 +10734,6 @@ var VersionedScripts = []ScriptTest{
 	},
 }
 
-var DateParseQueries = []QueryTest{
-	{
-		Query:    "SELECT STR_TO_DATE('Jan 3, 2000', '%b %e, %Y')",
-		Expected: []sql.Row{{time.Date(2000, time.January, 3, 0, 0, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('01,5,2013', '%d,%m,%Y')",
-		Expected: []sql.Row{{time.Date(2013, time.May, 1, 0, 0, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE(FIRST_VALUE(NULL) OVER (), '%Y-%m-%d')",
-		Expected: []sql.Row{{nil}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('May 1, 2013','%M %d,%Y')",
-		Expected: []sql.Row{{time.Date(2013, time.May, 1, 0, 0, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('a09:30:17','a%h:%i:%s')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 9, 30, 17, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('A09:30:17','A%h:%i:%s')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 9, 30, 17, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('a09:30:17','%h:%i:%s')",
-		Expected: []sql.Row{{nil}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('A09:30:17','a%h:%i:%s')",
-		Expected: []sql.Row{{nil}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('09:30:17a','%h:%i:%s')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 9, 30, 17, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('09:30:17 pm','%h:%i:%s %p')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 21, 30, 17, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT FIRST_VALUE(STR_TO_DATE('01:02 PM','%h:%i %p')) OVER ()",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 13, 2, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('9','%m')",
-		Expected: []sql.Row{{time.Date(0, time.August, 31, 0, 0, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('9','%s')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 0, 0, 9, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('01/02/99 314', '%m/%e/%y %f')",
-		Expected: []sql.Row{{time.Date(1999, time.January, 2, 0, 0, 0, 314000, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('01/02/99 0', '%m/%e/%y %f')",
-		Expected: []sql.Row{{time.Date(1999, time.January, 2, 0, 0, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('01/02/99 05:14:12 PM', '%m/%e/%y %r')",
-		Expected: []sql.Row{{time.Date(1999, time.January, 2, 17, 14, 12, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('May 3, 10:23:00 2000', '%b %e, %H:%i:%s %Y')",
-		Expected: []sql.Row{{time.Date(2000, time.May, 3, 10, 23, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('May 3, 10:23:00 PM 2000', '%b %e, %h:%i:%s %p %Y')",
-		Expected: []sql.Row{{time.Date(2000, time.May, 3, 22, 23, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('May 3, 10:23:00 PM 2000', '%b %e, %H:%i:%s %p %Y')", // cannot use 24 hour time (%H) with AM/PM (%p)
-		Expected: []sql.Row{{nil}},
-	},
-	{
-		Query:                 "SELECT STR_TO_DATE('23:02:03.123 PM', '%H:%i:%s.%f %p')",
-		Expected:              []sql.Row{{nil}},
-		ExpectedWarning:       1411,
-		ExpectedWarningsCount: 1,
-	},
-	{
-		Query:                 "SELECT STR_TO_DATE('23 PM', '%k %p')",
-		Expected:              []sql.Row{{nil}},
-		ExpectedWarning:       1411,
-		ExpectedWarningsCount: 1,
-	},
-	{
-		Query:                 "SELECT STR_TO_DATE('23:02:03 PM', '%k:%i:%s %p')",
-		Expected:              []sql.Row{{nil}},
-		ExpectedWarning:       1411,
-		ExpectedWarningsCount: 1,
-	},
-	{
-		Query:                 "SELECT STR_TO_DATE('23:02:03 PM', '%T %p')",
-		Expected:              []sql.Row{{nil}},
-		ExpectedWarning:       1411,
-		ExpectedWarningsCount: 1,
-	},
-	{
-		Query:                 "SELECT STR_TO_DATE('01:02:03 AM', '%T %p')",
-		Expected:              []sql.Row{{nil}},
-		ExpectedWarning:       1411,
-		ExpectedWarningsCount: 1,
-	},
-	{
-		Query:                 "SELECT STR_TO_DATE('PM 23:02:03', '%p %T')",
-		Expected:              []sql.Row{{nil}},
-		ExpectedWarning:       1411,
-		ExpectedWarningsCount: 1,
-	},
-	{
-		// The PM marker used to be parsed and then dropped, so this came back as 01:02.
-		Query:    "SELECT STR_TO_DATE('01:02 PM','%h:%i %p')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 13, 2, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('12:02 PM','%h:%i %p')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 12, 2, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('12:02 AM','%h:%i %p')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 0, 2, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('01:02 AM','%h:%i %p')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 1, 2, 0, 0, time.UTC)}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('12:14:12 AM','%r')",
-		Expected: []sql.Row{{time.Date(-1, time.November, 30, 0, 14, 12, 0, time.UTC)}},
-	},
-	{
-		// %h is a 1..12 specifier, so an hour outside that range is not a time.
-		Query:    "SELECT STR_TO_DATE('13:02 PM','%h:%i %p')",
-		Expected: []sql.Row{{nil}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('abc','abc')",
-		Expected: []sql.Row{{nil}},
-	},
-	{
-		Query:    "SELECT STR_TO_DATE('invalid', 'notvalid')",
-		Expected: []sql.Row{{nil}},
-	},
-}
-
 type QueryErrorTest struct {
 	Query          string
 	Bindings       map[string]sqlparser.Expr
@@ -10918,10 +10797,6 @@ var ErrorQueries = []QueryErrorTest{
 	{
 		Query:       "select table_name from information_schema.statistics AS OF '2023-08-31' WHERE table_schema='mydb'",
 		ExpectedErr: sql.ErrAsOfNotSupported,
-	},
-	{
-		Query:       "with a(j) as (select 1), b(i) as (select 2) (select j from a union select i from b order by 1 desc) union select j from a order by 1 asc;",
-		ExpectedErr: sql.ErrConflictingExternalQuery,
 	},
 	{
 		// Test for: https://github.com/dolthub/dolt/issues/3247

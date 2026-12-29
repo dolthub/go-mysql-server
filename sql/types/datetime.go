@@ -384,6 +384,19 @@ func (t datetimeType) getNumericParts(val time.Time) (int64, int64, error) {
 	return whole, nsec, nil
 }
 
+// toNumericInt64 returns val in MySQL's integer format (YYYYMMDD for DATE,
+// YYYYMMDDHHMMSS for DATETIME/TIMESTAMP), rounding fractional seconds >= 0.5s up.
+func (t datetimeType) toNumericInt64(val time.Time) (int64, error) {
+	if t.baseType != sqltypes.Date && val.Nanosecond() >= 500_000_000 {
+		val = val.Truncate(time.Second).Add(time.Second)
+	}
+	whole, _, err := t.getNumericParts(val)
+	if err != nil {
+		return 0, err
+	}
+	return whole, nil
+}
+
 // ToFloat64 implements the sql.DatetimeType interface.
 // It converts time.Time{} into float64 according to MySQL's behavior.
 func (t datetimeType) ToFloat64(val time.Time) (float64, error) {

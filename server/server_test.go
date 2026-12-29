@@ -264,3 +264,38 @@ func TestConnectionWatcherDisabled(t *testing.T) {
 		return runningQueries(engine) == 0
 	}, 2*time.Second, 50*time.Millisecond, "query was cancelled despite watcher being disabled")
 }
+
+func TestServer_ExplainNullColumns(t *testing.T) {
+	t.Parallel()
+
+	_, host, port := startWatcherTestServer(t, server.Config{})
+	db, err := sql.Open("mysql", fmt.Sprintf("root@tcp(%s:%d)/mydb", host, port))
+	require.NoError(t, err)
+	defer db.Close()
+
+	// The text protocol is used without arguments, the binary protocol with them.
+	for _, args := range [][]any{nil, {1}} {
+		query := "EXPLAIN SELECT 1"
+		if args != nil {
+			query = "EXPLAIN SELECT ?"
+		}
+		rows, err := db.Query(query, args...)
+		require.NoError(t, err)
+		defer rows.Close()
+
+		require.True(t, rows.Next(), "%v", rows.Err())
+		var id uint64
+		var selectType, extra string
+		var texts [7]sql.NullString
+		var rowCount sql.NullInt64
+		var filtered sql.NullFloat64
+		require.NoError(t, rows.Scan(&id, &selectType, &texts[0], &texts[1], &texts[2], &texts[3], &texts[4], &texts[5], &texts[6], &rowCount, &filtered, &extra))
+		require.Equal(t, uint64(1), id)
+		require.Equal(t, "SELECT", selectType)
+		require.Equal(t, [7]sql.NullString{}, texts)
+		require.False(t, rowCount.Valid)
+		require.False(t, filtered.Valid)
+		require.False(t, rows.Next())
+		require.NoError(t, rows.Err())
+	}
+}
