@@ -1827,4 +1827,74 @@ var JsonScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		// Every expected result here was checked against MySQL 8.4.
+		Name: "JSON write functions address the same key as JSON_EXTRACT for escaped paths",
+		SetUpScript: []string{
+			"CREATE TABLE esc (id INT PRIMARY KEY, doc JSON)",
+			`INSERT INTO esc VALUES (1, '{"k\\\\b": "old"}')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT JSON_EXTRACT(JSON_SET('{}', '$."a\\\\b"', 1), '$."a\\\\b"')`,
+				Expected: []sql.Row{{types.MustJSON(`1`)}},
+			},
+			{
+				Query:    `SELECT JSON_SET(doc, '$."k\\\\b"', 'new') FROM esc`,
+				Expected: []sql.Row{{types.MustJSON(`{"k\\b": "new"}`)}},
+			},
+			{
+				Query:    `SELECT JSON_INSERT(doc, '$."k\\\\b"', 'new') FROM esc`,
+				Expected: []sql.Row{{types.MustJSON(`{"k\\b": "old"}`)}},
+			},
+			{
+				Query:    `SELECT JSON_REPLACE(doc, '$."k\\\\b"', 'new') FROM esc`,
+				Expected: []sql.Row{{types.MustJSON(`{"k\\b": "new"}`)}},
+			},
+			{
+				Query:    `SELECT JSON_REMOVE(doc, '$."k\\\\b"') FROM esc`,
+				Expected: []sql.Row{{types.MustJSON(`{}`)}},
+			},
+			{
+				Query:            `UPDATE esc SET doc = JSON_SET(doc, '$."k\\\\b"', 'new')`,
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    `SELECT JSON_EXTRACT(doc, '$."k\\\\b"'), JSON_LENGTH(doc) FROM esc`,
+				Expected: []sql.Row{{types.MustJSON(`"new"`), 1}},
+			},
+		},
+	},
+	{
+		// MySQL rejects these paths with ER_INVALID_JSON_PATH (3143).
+		Name: "JSON_TABLE reports invalid JSON paths",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:          `SELECT * FROM JSON_TABLE('{"my-rows": [1, 2]}', '$.my-rows[*]' COLUMNS (v INT PATH '$')) t`,
+				ExpectedErrStr: "Invalid JSON path expression. Invalid member name at character 2 of $.my-rows[*]",
+			},
+			{
+				Query:          `SELECT * FROM JSON_TABLE('{"my-key": 5}', '$' COLUMNS (v INT PATH '$.my-key')) t`,
+				ExpectedErrStr: "Invalid JSON path expression. Invalid member name at character 2 of $.my-key",
+			},
+			{
+				Query:          `SELECT * FROM JSON_TABLE('{"my-key": 5}', '$' COLUMNS (e INT EXISTS PATH '$.my-key')) t`,
+				ExpectedErrStr: "Invalid JSON path expression. Invalid member name at character 2 of $.my-key",
+			},
+			{
+				Query:          `SELECT * FROM JSON_TABLE('{"my-rows": [1, 2]}', '$' COLUMNS (NESTED PATH '$.my-rows[*]' COLUMNS (v INT PATH '$'))) t`,
+				ExpectedErrStr: "Invalid JSON path expression. Invalid member name at character 2 of $.my-rows[*]",
+			},
+		},
+	},
+	{
+		// MySQL accepts the euro sign in an unquoted member name.
+		Name: "JSON path with a non-letter Unicode character in an unquoted member name",
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT JSON_EXTRACT('{\"a\u20ac\": 1}', '$.a\u20ac')",
+				Expected: []sql.Row{{types.MustJSON(`1`)}},
+			},
+		},
+	},
 }
