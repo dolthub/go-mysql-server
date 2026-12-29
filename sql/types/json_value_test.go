@@ -23,57 +23,83 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPathCannotMatch(t *testing.T) {
-	array := JsonArray{1.0, 2.0, 3.0}
-	objectWithArray := JsonObject{"a": JsonArray{1.0, 2.0}}
-	objectWithScalar := JsonObject{"a": 5.0}
-	objectWithObject := JsonObject{"a": JsonObject{"b": 9.0}}
-	objectWithNull := JsonObject{"a": nil}
+func TestLookupJSONValue(t *testing.T) {
+	ctx := context.Background()
+	array := JSONDocument{Val: JsonArray{1.0, 2.0, 3.0}}
+	objectWithArray := JSONDocument{Val: JsonObject{"a": JsonArray{1.0, 2.0}}}
+	objectWithScalar := JSONDocument{Val: JsonObject{"a": 5.0}}
+	objectWithObject := JSONDocument{Val: JsonObject{"a": JsonObject{"b": 9.0}}}
+	objectWithNull := JSONDocument{Val: JsonObject{"a": nil}}
+	scalar := JSONDocument{Val: 5.0}
+	jsonNull := JSONDocument{Val: nil}
 
 	tests := []struct {
-		name     string
-		document interface{}
-		path     string
-		want     bool
+		name      string
+		document  JSONDocument
+		path      string
+		want      interface{}
+		wantNil   bool
+		wantError bool
 	}{
-		// A member access lands on a non-object, so the result is certainly empty.
-		{"member on array", array, "$.a", true},
-		{"member wildcard on array", array, "$.*", true},
-		{"nested member on array", objectWithArray, "$.a.b", true},
-		{"nested wildcard on array", objectWithArray, "$.a.*", true},
-		{"member on scalar", objectWithScalar, "$.a.b", true},
-		{"member after index on array", objectWithArray, "$.a[0].b", true},
+		// Member access on non-object matches nothing.
+		{"member on array", array, "$.a", nil, true, false},
+		{"member wildcard on array", array, "$.*", nil, true, false},
+		{"nested member on array", objectWithArray, "$.a.b", nil, true, false},
+		{"nested wildcard on array", objectWithArray, "$.a.*", nil, true, false},
+		{"member on scalar", objectWithScalar, "$.a.b", nil, true, false},
+		{"member after index on array", objectWithArray, "$.a[0].b", nil, true, false},
 
-		// An index other than 0 lands on a non-array, which MySQL auto-wraps as a
-		// single-element array, so the result is certainly empty.
-		{"index 1 on scalar", objectWithScalar, "$.a[1]", true},
-		{"index 1 on null", objectWithNull, "$.a[1]", true},
-		{"index after index 0 on null", objectWithNull, "$.a[0][2]", true},
+		// MySQL auto-wraps non-arrays as single-element arrays.
+		{"index 0 on scalar value", scalar, "$[0]", 5.0, false, false},
+		{"index last on scalar value", scalar, "$[last]", 5.0, false, false},
+		{"index 1 on scalar value", scalar, "$[1]", nil, true, false},
+		{"index 0 on json null", jsonNull, "$[0]", nil, false, false},
+		{"index 1 on json null", jsonNull, "$[1]", nil, true, false},
+		{"index 0 auto-wraps nested scalar", objectWithScalar, "$.a[0]", 5.0, false, false},
+		{"index 1 on nested scalar", objectWithScalar, "$.a[1]", nil, true, false},
+		{"index 0 auto-wraps nested null", objectWithNull, "$.a[0]", nil, false, false},
+		{"index 1 on nested null", objectWithNull, "$.a[1]", nil, true, false},
+		{"index after index 0 on null", objectWithNull, "$.a[0][2]", nil, true, false},
 
-		// The path locates a value, so we must defer to the jsonpath library.
-		{"value is array", objectWithArray, "$.a", false},
-		{"member on object", objectWithObject, "$.a.b", false},
-		{"index into array", array, "$[0]", false},
-		{"index auto-wraps non-array", objectWithScalar, "$.a[0]", false},
-		{"index 0 auto-wraps null", objectWithNull, "$.a[0]", false},
+		// Normal lookups, wildcards, ranges, last, and ellipsis.
+		{"root only", array, "$", JsonArray{1.0, 2.0, 3.0}, false, false},
+		{"value is array", objectWithArray, "$.a", JsonArray{1.0, 2.0}, false, false},
+		{"member on object", objectWithObject, "$.a.b", 9.0, false, false},
+		{"index into array", array, "$[0]", 1.0, false, false},
+		{"last index into array", array, "$[last]", 3.0, false, false},
+		{"last-1 index into array", array, "$[last-1]", 2.0, false, false},
+		{"range on array", array, "$[0 to 1]", JsonArray{1.0, 2.0}, false, false},
+		{"array cell wildcard miss", array, "$[*].a", nil, true, false},
+		{"ellipsis", objectWithObject, "$**.b", JsonArray{9.0}, false, false},
 
-		// Malformed or unmodelled paths must fall back without panicking.
-		{"empty path", array, "", false},
-		{"root only", array, "$", false},
-		{"trailing dot", array, "$.", false},
-		{"trailing dot after member", objectWithArray, "$.a.", false},
-		{"unterminated bracket", array, "$[5", false},
-		{"empty bracket", array, "$[]", false},
-		{"open bracket only", array, "$[", false},
-		{"unterminated quote", objectWithObject, `$."a`, false},
-		{"array cell wildcard", array, "$[*].a", false},
-		{"ellipsis", objectWithObject, "$**.a", false},
-		{"index overflows int32", array, "$[99999999999999999999]", false},
+		// Malformed paths return errors.
+		{"empty path", array, "", nil, false, true},
+		{"trailing dot", array, "$.", nil, false, true},
+		{"trailing dot after member", objectWithArray, "$.a.", nil, false, true},
+		{"unterminated bracket", array, "$[5", nil, false, true},
+		{"empty bracket", array, "$[]", nil, false, true},
+		{"open bracket only", array, "$[", nil, false, true},
+		{"unterminated quote", objectWithObject, `$."a`, nil, false, true},
+		{"index overflows uint32", array, "$[99999999999999999999]", nil, false, true},
+		{"invalid path on json null", jsonNull, "invalid", nil, false, true},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			require.Equal(t, test.want, pathCannotMatch(test.document, test.path))
+			res, err := LookupJSONValue(ctx, test.document, test.path)
+			if test.wantError {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			if test.wantNil {
+				require.Nil(t, res)
+				return
+			}
+			require.NotNil(t, res)
+			got, err := res.ToInterface(ctx)
+			require.NoError(t, err)
+			require.Equal(t, test.want, got)
 		})
 	}
 }

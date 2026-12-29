@@ -375,36 +375,54 @@ func TestJsonPathErrors(t *testing.T) {
 	}
 }
 
-// TestJsonLookupTypeMismatch verifies that looking up a path that descends into
-// a value of the wrong type (an object key against a non-object, or an array
-// index against a non-array) resolves to SQL NULL rather than surfacing an error
-// from the underlying jsonpath library. This matches the behavior already used
-// for missing keys and out-of-range indices.
+// TestJsonLookupTypeMismatch verifies MySQL lookup semantics when descending
+// into values of a different JSON type: object keys on non-objects and non-zero
+// array indices on non-arrays resolve to SQL NULL, while array index 0
+// auto-wraps a non-array value as a single-element array.
 func TestJsonLookupTypeMismatch(t *testing.T) {
 	ctx := context.Background()
 
 	tests := []struct {
-		desc string
-		doc  string
-		path string
+		desc     string
+		doc      string
+		path     string
+		expected sql.JSONWrapper
 	}{
 		{
-			// Object key against a scalar (e.g. '{"a":1}' #> '{a,b}').
-			desc: "object key on scalar",
-			doc:  `{"a": 1}`,
-			path: `$."a"."b"`,
+			desc:     "object key on scalar",
+			doc:      `{"a": 1}`,
+			path:     `$."a"."b"`,
+			expected: nil,
 		},
 		{
-			// Array index against a scalar (e.g. '{"a":1}' #> '{a,0}').
-			desc: "array index on scalar",
-			doc:  `{"a": 1}`,
-			path: `$."a"[0]`,
+			desc:     "object key on array",
+			doc:      `{"a": [1, 2]}`,
+			path:     `$."a"."b"`,
+			expected: nil,
 		},
 		{
-			// Array index against an object.
-			desc: "array index on object",
-			doc:  `{"a": {"b": 2}}`,
-			path: `$."a"[0]`,
+			desc:     "array index 0 auto-wraps scalar",
+			doc:      `{"a": 1}`,
+			path:     `$."a"[0]`,
+			expected: types.MustJSON(`1`),
+		},
+		{
+			desc:     "array index 1 on scalar",
+			doc:      `{"a": 1}`,
+			path:     `$."a"[1]`,
+			expected: nil,
+		},
+		{
+			desc:     "array index 0 auto-wraps object",
+			doc:      `{"a": {"b": 2}}`,
+			path:     `$."a"[0]`,
+			expected: types.MustJSON(`{"b": 2}`),
+		},
+		{
+			desc:     "array index 1 on object",
+			doc:      `{"a": {"b": 2}}`,
+			path:     `$."a"[1]`,
+			expected: nil,
 		},
 	}
 
@@ -412,7 +430,11 @@ func TestJsonLookupTypeMismatch(t *testing.T) {
 		t.Run(test.desc, func(t *testing.T) {
 			result, err := types.MustJSON(test.doc).Lookup(ctx, test.path)
 			require.NoError(t, err)
-			require.Nil(t, result)
+			if test.expected == nil {
+				require.Nil(t, result)
+			} else {
+				require.Equal(t, test.expected, result)
+			}
 		})
 	}
 }
