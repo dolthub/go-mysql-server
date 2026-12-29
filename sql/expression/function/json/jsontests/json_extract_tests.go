@@ -103,7 +103,7 @@ func JsonExtractTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 		{f: f2, row: sql.Row{jsonInput, `$.f."key\"with\"dquotes"`}, expected: types.JSONDocument{Val: float64(2)}},
 		{f: f2, row: sql.Row{jsonInput, `$.f."key'with'squotes"`}, expected: types.JSONDocument{Val: float64(3)}},
 		{f: f2, row: sql.Row{jsonInput, `$.f."key\\with\\backslashes"`}, expected: types.JSONDocument{Val: float64(4)}},
-		{f: f2, row: sql.Row{jsonInput, ``}, expected: types.JSONDocument{Val: float64(5)}},
+		{f: f2, row: sql.Row{jsonInput, `$.f.""`}, expected: types.JSONDocument{Val: float64(5)}},
 		{f: f2, row: sql.Row{jsonInput, `$.a[last]`}, expected: types.JSONDocument{Val: float64(4)}},
 		{f: f2, row: sql.Row{jsonInput, `$.a[last-1]`}, expected: types.JSONDocument{Val: float64(3)}},
 		{f: f2, row: sql.Row{jsonInput, `$.a[1 to 2]`}, expected: types.JSONDocument{Val: []interface{}{float64(2), float64(3)}}},
