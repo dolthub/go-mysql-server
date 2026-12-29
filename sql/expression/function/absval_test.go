@@ -114,7 +114,13 @@ func TestAbsValue(t *testing.T) {
 
 				if test.err == nil {
 					require.NoError(t, err)
-					require.Equal(t, conv(test.expected), res)
+					expected := conv(test.expected)
+					if types.IsSigned(sqlType) {
+						expected = int64(test.expected)
+					} else if types.IsUnsigned(sqlType) {
+						expected = uint64(test.expected)
+					}
+					require.Equal(t, expected, res)
 				} else {
 					require.Error(t, err)
 				}
@@ -127,4 +133,28 @@ func TestAbsMinInt64(t *testing.T) {
 	f := NewAbsVal(sql.NewEmptyContext(), expression.NewGetField(0, types.Int64, "value", false))
 	_, err := f.Eval(sql.NewEmptyContext(), sql.NewRow(int64(math.MinInt64)))
 	require.True(t, sql.ErrValueOutOfRange.Is(err))
+}
+
+func TestAbsMinSignedIntegers(t *testing.T) {
+	tests := []struct {
+		name     string
+		typ      sql.Type
+		value    interface{}
+		expected int64
+	}{
+		{"tinyint", types.Int8, int8(math.MinInt8), 128},
+		{"smallint", types.Int16, int16(math.MinInt16), 32768},
+		{"mediumint", types.Int24, int32(-1 << 23), 1 << 23},
+		{"int", types.Int32, int32(math.MinInt32), 1 << 31},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := sql.NewEmptyContext()
+			f := NewAbsVal(ctx, expression.NewGetField(0, test.typ, "value", false))
+			require.Equal(t, types.Int64, f.Type(ctx))
+			res, err := f.Eval(ctx, sql.NewRow(test.value))
+			require.NoError(t, err)
+			require.Equal(t, test.expected, res)
+		})
+	}
 }

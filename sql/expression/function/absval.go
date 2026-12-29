@@ -63,41 +63,47 @@ func (t *AbsVal) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 
 	// Fucking Golang
 	switch x := val.(type) {
-	case uint, uint64, uint32, uint16, uint8:
+	case uint:
+		return uint64(x), nil
+	case uint64:
 		return x, nil
+	case uint32:
+		return uint64(x), nil
+	case uint16:
+		return uint64(x), nil
+	case uint8:
+		return uint64(x), nil
 	case int:
 		if x < 0 {
-			return -x, nil
-		} else {
-			return x, nil
+			if x == math.MinInt {
+				return nil, sql.ErrValueOutOfRange.New("BIGINT", t.FunctionName())
+			}
+			return int64(-x), nil
 		}
+		return int64(x), nil
 	case int64:
 		if x < 0 {
 			if x == math.MinInt64 {
 				return nil, sql.ErrValueOutOfRange.New("BIGINT", t.FunctionName())
 			}
 			return -x, nil
-		} else {
-			return x, nil
 		}
+		return x, nil
 	case int32:
 		if x < 0 {
-			return -x, nil
-		} else {
-			return x, nil
+			return int64(-int64(x)), nil
 		}
+		return int64(x), nil
 	case int16:
 		if x < 0 {
-			return -x, nil
-		} else {
-			return x, nil
+			return int64(-int64(x)), nil
 		}
+		return int64(x), nil
 	case int8:
 		if x < 0 {
-			return -x, nil
-		} else {
-			return x, nil
+			return int64(-int64(x)), nil
 		}
+		return int64(x), nil
 	case float64:
 		return math.Abs(x), nil
 	case float32:
@@ -152,6 +158,9 @@ func (t *AbsVal) WithChildren(ctx *sql.Context, children ...sql.Expression) (sql
 func (t *AbsVal) Type(ctx *sql.Context) sql.Type {
 	typ := t.Child.Type(ctx)
 	if types.IsNumber(typ) {
+		if types.IsInteger(typ) {
+			return typ.Promote()
+		}
 		return typ
 	}
 	return types.Float64

@@ -63,6 +63,26 @@ var NumericScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name:    "ABS of signed integer minimum values",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE abs_ints (x TINYINT, y SMALLINT, z MEDIUMINT, a INT);",
+			"INSERT INTO abs_ints VALUES (-128, -32768, -8388608, -2147483648);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT ABS(x), ABS(y), ABS(z), ABS(a) FROM abs_ints;",
+				Expected: []sql.Row{{int64(128), int64(32768), int64(8388608), int64(2147483648)}},
+				ExpectedColumns: sql.Schema{
+					{Name: "ABS(x)", Type: types.Int64},
+					{Name: "ABS(y)", Type: types.Int64},
+					{Name: "ABS(z)", Type: types.Int64},
+					{Name: "ABS(a)", Type: types.Int64},
+				},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/11906
 		Name:    "cast out-of-range bigint unsigned to signed",
 		Dialect: "mysql",
