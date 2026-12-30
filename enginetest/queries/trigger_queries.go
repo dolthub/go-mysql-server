@@ -1168,6 +1168,30 @@ end`,
 			},
 		},
 	},
+	{
+		Name: "subquery in values of a second insert in an insert trigger",
+		SetUpScript: []string{
+			"create table u (o int);",
+			"create table w (id int);",
+			"create table a (id int, r int);",
+			"insert into u values (1), (2);",
+			`create trigger tr after insert on w for each row
+begin
+	insert into a values (new.id, 5);
+	insert into a values (new.id + 1, (select max(o) from u));
+end`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into w values (1);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select id, r from a order by id;",
+				Expected: []sql.Row{{1, 5}, {2, 2}},
+			},
+		},
+	},
 
 	// UPDATE triggers
 	{
