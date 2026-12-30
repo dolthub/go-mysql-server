@@ -857,6 +857,12 @@ func addRightSemiJoins(ctx *sql.Context, m *memo.Memo, cat sql.Catalog) error {
 // and the list of table filters.
 func lookupCandidates(rel memo.RelExpr, limitOk bool) (sql.TableId, []*memo.Index, []sql.Expression) {
 	id, indexes, filters, _ := dfsLookupCandidates(rel, limitOk)
+	// Fulltext indexes store tokens and cannot look up or order whole join keys.
+	// Keep the source's indexes intact for MATCH ... AGAINST.
+	isFulltext := func(idx *memo.Index) bool { return idx.SqlIdx().IsFullText() }
+	if slices.ContainsFunc(indexes, isFulltext) {
+		indexes = slices.DeleteFunc(slices.Clone(indexes), isFulltext)
+	}
 	return id, indexes, filters
 }
 

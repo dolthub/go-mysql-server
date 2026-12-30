@@ -183,6 +183,40 @@ func TestIndexedJoinBindVarEqualityFilter(t *testing.T) {
 	})
 }
 
+func TestLookupCandidatesExcludeFulltextIndexes(t *testing.T) {
+	db := memory.NewDatabase("db")
+	ctx := newContext(memory.NewDBProvider(db))
+	table := func(name string, id sql.TableId, col sql.ColumnId) sql.Node {
+		tbl := memory.NewTable(ctx, db, name, sql.NewPrimaryKeySchema(sql.Schema{
+			{Name: "txt", Type: types.Text, Source: name},
+		}), nil)
+		cols := []sql.IndexColumn{{Name: "txt"}}
+		require.NoError(t, tbl.CreateIndex(ctx, sql.IndexDef{Name: "ft", Columns: cols, Constraint: sql.IndexConstraint_Fulltext}))
+		require.NoError(t, tbl.CreateIndex(ctx, sql.IndexDef{Name: "regular", Columns: cols}))
+		db.AddTable(name, tbl)
+		return plan.NewResolvedTable(tbl, db, nil).WithId(id).WithColumns(sql.NewColSet(col))
+	}
+
+	cond := expression.NewEquals(
+		expression.NewGetFieldWithTable(20, 10, types.Text, "db", "t1", "txt", false),
+		expression.NewGetFieldWithTable(21, 11, types.Text, "db", "t2", "txt", false),
+	)
+	joined := plan.NewInnerJoin(ctx, table("t1", 10, 20), table("t2", 11, 21), cond)
+	m := memo.NewMemo(ctx, memory.NewStatsProv(), nil, memo.NewDefaultCoster(), nil)
+	memo.NewJoinOrderBuilder(m).ReorderJoin(ctx, joined)
+
+	for _, child := range m.Root().First.Children() {
+		src := child.First.(*memo.TableScan)
+		_, indexes, _ := lookupCandidates(src, false)
+		require.Len(t, indexes, 1)
+		require.Equal(t, "regular", indexes[0].SqlIdx().ID())
+
+		// MATCH ... AGAINST still needs the fulltext index on the source.
+		require.Len(t, src.Indexes(), 2)
+		require.True(t, src.Indexes()[0].SqlIdx().IsFullText())
+	}
+}
+
 // TestMergeJoinPartialIndexEligibility verifies that merge joins only use a partial
 // index when the source relation includes the index predicate.
 func TestMergeJoinPartialIndexEligibility(t *testing.T) {

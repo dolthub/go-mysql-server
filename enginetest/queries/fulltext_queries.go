@@ -22,6 +22,20 @@ import (
 
 var FulltextTests = []ScriptTest{
 	{
+		Name: "Equality joins do not use fulltext indexes",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, txt VARCHAR(100), FULLTEXT INDEX idx_ft (txt));",
+			"INSERT INTO t VALUES (1, 'a'), (2, 'b');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:           "SELECT a.id, b.id FROM t AS a INNER JOIN t AS b ON a.txt = b.txt;",
+				Expected:        []sql.Row{{1, 1}, {2, 2}},
+				ExpectedIndexes: []string{},
+			},
+		},
+	},
+	{
 		Name: "Basic matching 1 PK",
 		SetUpScript: []string{
 			"CREATE TABLE test (pk BIGINT UNSIGNED PRIMARY KEY, v1 VARCHAR(200), v2 VARCHAR(200), FULLTEXT idx (v1, v2));",
