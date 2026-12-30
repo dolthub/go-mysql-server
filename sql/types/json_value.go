@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/cockroachdb/apd/v3"
@@ -171,6 +172,8 @@ func (doc JSONDocument) Clone(context.Context) sql.JSONWrapper {
 // LazyJSONDocument is an implementation of sql.JSONWrapper that wraps a JSON string and defers deserializing
 // it unless needed. This is more efficient for queries that interact with JSON values but don't care about their structure.
 type LazyJSONDocument struct {
+	// Scan at most once. Repeated lookups should amortize a full decode.
+	accessed      atomic.Bool
 	interfaceFunc func() (interface{}, error)
 	Bytes         []byte
 }
@@ -200,6 +203,7 @@ func (j *LazyJSONDocument) Clone(context.Context) sql.JSONWrapper {
 }
 
 func (j *LazyJSONDocument) ToInterface(context.Context) (interface{}, error) {
+	j.accessed.Store(true)
 	return j.interfaceFunc()
 }
 
@@ -229,6 +233,20 @@ func LookupJSONValue(ctx context.Context, j sql.JSONWrapper, path string) (sql.J
 
 	if searchableJson, ok := j.(SearchableJSON); ok {
 		return searchableJson.Lookup(ctx, path)
+	}
+
+	if lazy, ok := j.(*LazyJSONDocument); ok && !lazy.accessed.Load() && lazy.accessed.CompareAndSwap(false, true) {
+		if key, ok := topLevelMember(path); ok {
+			if raw, ok := scanTopLevelMember(lazy.Bytes, key); ok {
+				if raw == nil {
+					return nil, nil
+				}
+				var val interface{}
+				if err := JsonUnmarshal(raw, &val); err == nil {
+					return JSONDocument{Val: val}, nil
+				}
+			}
+		}
 	}
 
 	r, err := j.ToInterface(ctx)

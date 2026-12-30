@@ -26,6 +26,19 @@ import (
 
 var JsonScripts = []ScriptTest{
 	{
+		Name: "Extract a quoted top level member from a JSON column",
+		SetUpScript: []string{
+			"CREATE TABLE orders (id INT PRIMARY KEY, details JSON)",
+			`INSERT INTO orders VALUES (1, '{"shipping.zone":"west","shipping":{"zone":"east"}}'), (2, '{"shipping.zone":null}'), (3, '{}')`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    `SELECT id, JSON_TYPE(JSON_EXTRACT(details, '$."shipping.zone"')), JSON_EXTRACT(details, '$.shipping.zone') FROM orders ORDER BY id`,
+				Expected: []sql.Row{{1, "STRING", types.MustJSON(`"east"`)}, {2, "NULL", nil}, {3, nil, nil}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/10050
 		Name: "TextStorage converts to JSON when using dolt wrapper",
 		SetUpScript: []string{

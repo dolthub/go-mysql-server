@@ -17,6 +17,7 @@ package types
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -242,4 +243,98 @@ func TestJSONUpdaterCopiesOnce(t *testing.T) {
 		require.Equal(t, JsonObject{"a": JsonObject{"b": 1.0}}, object)
 		require.Equal(t, MustJSON(`{"x": {"a": {"b": 1, "c": 2, "d": 3}}}`).Val, doc.(JSONDocument).Val)
 	})
+}
+
+func TestLazyMemberLookup(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ doc, path string }{
+		{`{"a":1,"a":2}`, "$.a"},
+		{`{"a":1,"\u0061":null}`, "$.a"},
+		{`{"a":null}`, "$.a"},
+		{`{"b":null}`, "$.a"},
+		{`{ "nested": [ {"a":1}, "},\"[" ], "a": [true, {"k":2}] }`, "$.a"},
+		{`{"a.b":18446744073709551615}`, `$."a.b"`},
+		{`{"a":{"b":1}}`, "$.a.b"},
+		{`{"a":[1,2]}`, "$.a[0]"},
+		{`{"a":1}`, "$.*"},
+		{`[{"a":1}]`, "$.a"},
+		{`{"a":"foo"}`, "$.a"},
+		{`{"a":1,"b":1e999}`, "$.a"},
+		{`{"b":` + strings.Repeat("9", 310) + "}", "$.a"},
+		{`{"a":1,"b":]}`, "$.a"},
+		{`{"a":1} []`, "$.a"},
+	} {
+		var doc interface{}
+		wantErr := JsonUnmarshal([]byte(tc.doc), &doc)
+		got, err := LookupJSONValue(ctx, NewLazyJSONDocument([]byte(tc.doc)), tc.path)
+		if wantErr != nil {
+			require.EqualError(t, err, wantErr.Error(), tc.doc)
+			continue
+		}
+		require.NoError(t, err)
+		want, err := lookupJson(doc, tc.path)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "%s in %s", tc.path, tc.doc)
+	}
+}
+
+func TestLazyMemberUsesDecoderOnReuse(t *testing.T) {
+	ctx := context.Background()
+	doc := NewLazyJSONDocument([]byte(`{"a":1,"b":2}`)).(*LazyJSONDocument)
+	decode := doc.interfaceFunc
+	called := false
+	doc.interfaceFunc = func() (interface{}, error) {
+		called = true
+		return decode()
+	}
+
+	got, err := LookupJSONValue(ctx, doc, "$.a")
+	require.NoError(t, err)
+	require.Equal(t, JSONDocument{Val: 1.0}, got)
+	require.False(t, called)
+
+	got, err = LookupJSONValue(ctx, doc, "$.b")
+	require.NoError(t, err)
+	require.Equal(t, JSONDocument{Val: 2.0}, got)
+	require.True(t, called)
+}
+
+func BenchmarkLazyMember(b *testing.B) {
+	ctx := context.Background()
+	for _, size := range []struct {
+		name string
+		n    int
+	}{{"small", 1}, {"large", 96}} {
+		item := `{"sku":"blue \"linen\"","qty":2,"tags":["café",true]}`
+		data := []byte(`{"id":42,"items":[` + strings.Repeat(item+",", size.n-1) + item + `],"shipping.zone":"west","paid":true}`)
+		for _, tc := range []struct {
+			name, path string
+			want       interface{}
+		}{
+			{"early", "$.id", JSONDocument{Val: 42.0}},
+			{"late", "$.paid", JSONDocument{Val: true}},
+			{"quoted", `$."shipping.zone"`, JSONDocument{Val: "west"}},
+			{"miss", "$.absent", nil},
+			{"nested", "$.items[0].qty", JSONDocument{Val: 2.0}},
+		} {
+			b.Run(size.name+"/"+tc.name, func(b *testing.B) {
+				got, err := LookupJSONValue(ctx, NewLazyJSONDocument(data), tc.path)
+				require.NoError(b, err)
+				require.Equal(b, tc.want, got)
+				for b.Loop() {
+					if _, err := LookupJSONValue(ctx, NewLazyJSONDocument(data), tc.path); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+		b.Run(size.name+"/reused", func(b *testing.B) {
+			doc := NewLazyJSONDocument(data)
+			for b.Loop() {
+				if _, err := LookupJSONValue(ctx, doc, "$.id"); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
