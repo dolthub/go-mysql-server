@@ -1166,14 +1166,13 @@ end`,
 		},
 	},
 	{
-		Skip: true,
 		Name: "default expressions in insert values in a trigger",
 		SetUpScript: []string{
 			"create table w (id int);",
 			"create table d (k int default (id + 1), id int, c int default 5);",
 			`create trigger tr after insert on w for each row
 begin
-	insert into d (k, id, c) values (default, new.id * 10, default);
+	insert into d (id, k, c) values (new.id * 10, default, default);
 	insert into d (id) values (new.id * 100);
 end`,
 		},
@@ -1185,8 +1184,8 @@ end`,
 			{
 				Query: "select id, k, c from d order by id;",
 				Expected: []sql.Row{
-					{10, nil, 5},
-					{30, nil, 5},
+					{10, 11, 5},
+					{30, 31, 5},
 					{100, 101, 5},
 					{300, 301, 5},
 				},

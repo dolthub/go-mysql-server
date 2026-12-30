@@ -2399,6 +2399,30 @@ var InsertScripts = []ScriptTest{
 			},
 		},
 	},
+	{
+		// MySQL resolves explicit default in the order they appear
+		// Tracking issue: https://github.com/dolthub/dolt/issues/13170
+		Skip:    true,
+		Dialect: "mysql",
+		Name:    "default resolution order",
+		SetUpScript: []string{
+			"create table t (i int, j int default (i + 1));",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "insert into t (j, i) values (default, 1)",
+				Expected: []sql.Row{
+					{types.NewOkResult(1)},
+				},
+			},
+			{
+				Query: "select * from t;",
+				Expected: []sql.Row{
+					{1, nil},
+				},
+			},
+		},
+	},
 }
 
 var InsertDuplicateKeyKeyless = []ScriptTest{
