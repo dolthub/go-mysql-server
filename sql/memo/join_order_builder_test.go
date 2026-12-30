@@ -141,6 +141,40 @@ func TestJoinOrderBuilder(t *testing.T) {
 `,
 		},
 		{
+			// The left join of a and b can move above the join with c, but not above the join with d, whose condition
+			// uses b. The transitive filter a.z = b.z does not keep the left join from moving.
+			name: "inner join filter on the nullable side of a left join",
+			in: plan.NewInnerJoin(
+				ctx,
+				plan.NewInnerJoin(
+					ctx,
+					tableNode(db, "c"),
+					plan.NewLeftOuterJoin(
+						ctx,
+						tableNode(db, "a"),
+						tableNode(db, "b"),
+						newEq("a.x = b.x"),
+					),
+					newEq("a.y = c.y"),
+				),
+				tableNode(db, "d"),
+				expression.NewAnd(newEq("d.z = b.z"), newEq("d.z = a.z")),
+			),
+			plans: `memo:
+├── G1: (tablescan: c)
+├── G2: (tablescan: a)
+├── G3: (tablescan: b)
+├── G4: (leftjoin 2[a] 3[b])
+├── G5: (leftjoin 8 3[b]) (innerjoin 4 1[c]) (innerjoin 1[c] 4)
+├── G6: (tablescan: d)
+├── G7: (innerjoin 6[d] 5) (innerjoin 11 1[c]) (innerjoin 1[c] 11) (innerjoin 5 6[d])
+├── G8: (innerjoin 2[a] 1[c]) (innerjoin 1[c] 2[a])
+├── G9: 
+├── G10: 
+└── G11: (innerjoin 6[d] 4) (innerjoin 4 6[d])
+`,
+		},
+		{
 			name: "test fast reordering algorithm",
 			// Optimized plan appears as G11 - (innerjoin 1 12)
 			in: plan.NewInnerJoin(
@@ -310,6 +344,76 @@ func TestJoinOrderBuilder_populateSubgraph(t *testing.T) {
 				newEdge2(plan.JoinTypeLeftOuter, "0110", "1111", "1100", "0011", nil,
 					newEq("b.y=c.y"),
 					""), // (AB) x (CD)
+			},
+		},
+		{
+			// The left join needs both A and B, so the inner join that uses C needs them too.
+			name: "inner join on the right side of a left join",
+			join: plan.NewInnerJoin(
+				ctx,
+				plan.NewLeftOuterJoin(
+					ctx,
+					plan.NewInnerJoin(
+						ctx,
+						tableNode(db, "a"),
+						tableNode(db, "b"),
+						newEq("a.x=b.x"),
+					),
+					tableNode(db, "c"),
+					newEq("a.y=c.y"),
+				),
+				tableNode(db, "d"),
+				newEq("c.z=d.z"),
+			),
+			expEdges: []edge{
+				newEdge2(plan.JoinTypeInner, "1100", "1100", "1000", "0100", nil,
+					newEq("a.x=b.x"),
+					""), // A x B
+				newEdge2(plan.JoinTypeLeftOuter, "1010", "1110", "1100", "0010", nil,
+					newEq("a.y=c.y"),
+					""), // (AB) x C
+				newEdge2(plan.JoinTypeInner, "0011", "1111", "1110", "0001", nil,
+					newEq("c.z=d.z"),
+					""), // (ABC) x D
+			},
+		},
+		{
+			// The left join needs B, C and D, so the inner join that uses D needs them too.
+			name: "inner join on one of several tables on the right side of a left join",
+			join: plan.NewInnerJoin(
+				ctx,
+				plan.NewLeftOuterJoin(
+					ctx,
+					tableNode(db, "a"),
+					plan.NewInnerJoin(
+						ctx,
+						plan.NewInnerJoin(
+							ctx,
+							tableNode(db, "b"),
+							tableNode(db, "c"),
+							newEq("b.x=c.x"),
+						),
+						tableNode(db, "d"),
+						newEq("c.y=d.y"),
+					),
+					newEq("a.z=d.z"),
+				),
+				tableNode(db, "e"),
+				newEq("d.x=e.x"),
+			),
+			expEdges: []edge{
+				newEdge2(plan.JoinTypeInner, "01100", "01100", "01000", "00100", nil,
+					newEq("b.x=c.x"),
+					""), // B x C
+				newEdge2(plan.JoinTypeInner, "00110", "00110", "01100", "00010", nil,
+					newEq("c.y=d.y"),
+					""), // (BC) x D
+				newEdge2(plan.JoinTypeLeftOuter, "10010", "11110", "10000", "01110", nil,
+					newEq("a.z=d.z"),
+					""), // A x (BCD)
+				newEdge2(plan.JoinTypeInner, "00011", "11111", "11110", "00001", nil,
+					newEq("d.x=e.x"),
+					""), // (ABCD) x E
 			},
 		},
 		{
