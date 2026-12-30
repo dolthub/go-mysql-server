@@ -27,6 +27,7 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/stats"
 	"github.com/dolthub/go-mysql-server/sql/transform"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 // relProps are relational attributes shared by all plans in an expression
@@ -41,10 +42,13 @@ type relProps struct {
 	Offset       sql.Expression
 	grp          *ExprGroup
 	fds          *sql.FuncDepSet
-	tableNodes   []plan.TableIdNode
-	sort         sql.SortConditions
-	Distinct     distinctOp
-	DistinctOn   []sql.Expression
+	// transitiveEquivs are the column equivalences that hold through chains of filters. Unlike the equivalences in |fds|,
+	// they exclude equalities that convert a column to another type. See isTransitiveEquality.
+	transitiveEquivs *sql.EquivSets
+	tableNodes       []plan.TableIdNode
+	sort             sql.SortConditions
+	Distinct         distinctOp
+	DistinctOn       []sql.Expression
 }
 
 func newRelProps(ctx *sql.Context, rel RelExpr) *relProps {
@@ -93,6 +97,7 @@ func newRelProps(ctx *sql.Context, rel RelExpr) *relProps {
 
 	p.populateRequiredIdxCols()
 	p.populateFds(ctx)
+	p.populateTransitiveEquivs(ctx)
 	p.populateOutputTables()
 	p.populateInputTables()
 	return p
@@ -287,6 +292,27 @@ func (p *relProps) populateFds(ctx *sql.Context) {
 		rel.Group().m.HandleErr(fmt.Errorf("unsupported relProps type: %T", rel))
 	}
 	p.fds = fds
+}
+
+// populateTransitiveEquivs collects |transitiveEquivs| from the filters of this relation and its children.
+func (p *relProps) populateTransitiveEquivs(ctx *sql.Context) {
+	p.transitiveEquivs = &sql.EquivSets{}
+	switch rel := p.grp.First.(type) {
+	case JoinRel:
+		jp := rel.JoinPrivate()
+		addEquivSets(p.transitiveEquivs, jp.Left.RelProps.transitiveEquivs)
+		addEquivSets(p.transitiveEquivs, jp.Right.RelProps.transitiveEquivs)
+		addTransitiveEquivs(ctx, p.transitiveEquivs, jp.Filter)
+	case *Filter:
+		addEquivSets(p.transitiveEquivs, rel.Child.RelProps.transitiveEquivs)
+		addTransitiveEquivs(ctx, p.transitiveEquivs, rel.Filters)
+	case *Project:
+		addEquivSets(p.transitiveEquivs, rel.Child.RelProps.transitiveEquivs)
+	case *Distinct:
+		addEquivSets(p.transitiveEquivs, rel.Child.RelProps.transitiveEquivs)
+	case *Max1Row:
+		addEquivSets(p.transitiveEquivs, rel.Child.RelProps.transitiveEquivs)
+	}
 }
 
 func (m *Memo) CardMemoGroups(ctx *sql.Context, g *ExprGroup) {
@@ -593,21 +619,70 @@ func equalityOperands(f sql.Expression, allowNullSafe bool) (sql.Expression, sql
 	return nil, nil, false
 }
 
+// equalityColumns returns the columns compared by a filter that is an equality between two columns.
+func equalityColumns(f sql.Expression) (l, r *expression.GetField, ok bool) {
+	left, right, ok := equalityOperands(f, true)
+	if !ok {
+		return nil, nil, false
+	}
+	l, lOk := left.(*expression.GetField)
+	r, rOk := right.(*expression.GetField)
+	return l, r, lOk && rOk
+}
+
 // getEquivs collects column equivalencies in the format sql.EquivSet expects.
 func getEquivs(filters []sql.Expression) [][2]sql.ColumnId {
 	var ret [][2]sql.ColumnId
 	for _, f := range filters {
-		left, right, ok := equalityOperands(f, true)
-		if !ok {
-			continue
-		}
-		l, _ := left.(*expression.GetField)
-		r, _ := right.(*expression.GetField)
-		if l != nil && r != nil {
+		if l, r, ok := equalityColumns(f); ok {
 			ret = append(ret, [2]sql.ColumnId{l.Id(), r.Id()})
 		}
 	}
 	return ret
+}
+
+// addEquivSets adds every set in |src| to |dst|.
+func addEquivSets(dst, src *sql.EquivSets) {
+	for _, set := range src.Sets() {
+		dst.Add(set)
+	}
+}
+
+// addTransitiveEquivs adds the columns compared by each transitive equality in |filters| to |equivs|.
+func addTransitiveEquivs(ctx *sql.Context, equivs *sql.EquivSets, filters []sql.Expression) {
+	for _, f := range filters {
+		if l, r, ok := equalityColumns(f); ok && isTransitiveEquality(l.Type(ctx), r.Type(ctx)) {
+			equivs.Add(sql.NewColSet(l.Id(), r.Id()))
+		}
+	}
+}
+
+// isTransitiveEquality returns whether an equality between columns of the given types can be chained with others, such
+// that a = b and b = c imply a = c. This isn't true of comparisons that convert an operand to a type which can't
+// represent all of its values. For example, '1' = 1 and 1 = '01', but '1' != '01'.
+func isTransitiveEquality(a, b sql.Type) bool {
+	// Integrators define how their types compare with others, and an inferred filter can't reproduce that.
+	isExtended := types.IsExtendedType(a)
+	if isExtended != types.IsExtendedType(b) {
+		return false
+	}
+	if a.Equals(b) || (isExactNumeric(a) && isExactNumeric(b)) {
+		return true
+	}
+	if isExtended {
+		return false
+	}
+	if types.IsText(a) && types.IsText(b) {
+		aColl, aOk := a.(sql.TypeWithCollation)
+		bColl, bOk := b.(sql.TypeWithCollation)
+		return aOk && bOk && aColl.Collation() == bColl.Collation()
+	}
+	return types.IsTime(a) && types.IsTime(b)
+}
+
+// isExactNumeric returns whether |t| is a numeric type whose values are compared without rounding.
+func isExactNumeric(t sql.Type) bool {
+	return types.IsInteger(t) || sql.IsDecimalType(t)
 }
 
 func (p *relProps) FuncDeps(ctx *sql.Context) *sql.FuncDepSet {

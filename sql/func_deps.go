@@ -42,6 +42,16 @@ func (e *EquivSets) Sets() []ColSet {
 	return e.sets
 }
 
+// Equivalent returns whether |i| and |j| belong to the same equivalence set.
+func (e *EquivSets) Equivalent(i, j ColumnId) bool {
+	for _, set := range e.Sets() {
+		if set.Contains(i) {
+			return set.Contains(j)
+		}
+	}
+	return false
+}
+
 func (e *EquivSets) String() string {
 	if e == nil {
 		return "equiv()"

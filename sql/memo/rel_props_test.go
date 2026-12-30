@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dolthub/vitess/go/sqltypes"
+
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/plan"
@@ -466,4 +468,68 @@ func TestIndexComparisonExpressionEquivalencesAndInjectiveLookup(t *testing.T) {
 	require.True(t, jb.hasEqEdge(2, 1))
 	jb.edges = []edge{{filters: []sql.Expression{ltWrapped}}}
 	require.False(t, jb.hasEqEdge(1, 2))
+}
+
+func TestIsTransitiveEquality(t *testing.T) {
+	text := types.MustCreateStringWithDefaults(sqltypes.VarChar, 10)
+	binaryText := types.MustCreateString(sqltypes.VarChar, 10, sql.Collation_utf8mb4_bin)
+	for _, tt := range []struct {
+		name     string
+		a, b     sql.Type
+		expected bool
+	}{
+		{"same type", types.Float64, types.Float64, true},
+		{"integers", types.Int32, types.Uint64, true},
+		{"integer and decimal", types.Int64, types.MustCreateDecimalType(10, 2), true},
+		{"integer and float", types.Int64, types.Float64, false},
+		{"decimal and float", types.MustCreateDecimalType(65, 30), types.Float64, false},
+		{"strings", text, types.LongText, true},
+		{"strings with different collations", text, binaryText, false},
+		{"string and integer", text, types.Int64, false},
+		{"dates", types.Date, types.DatetimeMaxPrecision, true},
+		{"string and date", text, types.Date, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.expected, isTransitiveEquality(tt.a, tt.b))
+			require.Equal(t, tt.expected, isTransitiveEquality(tt.b, tt.a))
+		})
+	}
+}
+
+func TestFiltersAreImplied(t *testing.T) {
+	text := types.MustCreateStringWithDefaults(sqltypes.VarChar, 10)
+	for _, tt := range []struct {
+		name       string
+		middleType sql.Type
+		expected   bool
+	}{
+		{"same types", text, true},
+		{"lossy conversion", types.Int64, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := sql.NewEmptyContext()
+			a := expression.NewGetFieldWithTable(1, 1, text, "", "t1", "a", false)
+			b := expression.NewGetFieldWithTable(2, 2, tt.middleType, "", "t2", "b", false)
+			c := expression.NewGetFieldWithTable(3, 3, text, "", "t3", "c", false)
+
+			m := NewMemo(ctx, nil, nil, nil, nil)
+			scan := func(gf *expression.GetField) *ExprGroup {
+				return m.memoizeSourceRel(ctx, &TableScan{
+					sourceBase: &sourceBase{relBase: &relBase{}},
+					Table: plan.NewResolvedTable(&dummyTable{
+						schema: sql.NewPrimaryKeySchema(sql.Schema{{Name: gf.Name(), Source: gf.Table(), Type: gf.Type(ctx)}}, 0),
+					}, nil, nil).WithId(gf.TableId()).WithColumns(sql.NewColSet(gf.Id())),
+				})
+			}
+			ab := m.MemoizeInnerJoin(ctx, nil, scan(a), scan(b), plan.JoinTypeInner, []sql.Expression{expression.NewEquals(a, b)})
+			s1, s2 := vertexSet(0).Add(0).Add(1), vertexSet(0).Add(2)
+			jb := NewJoinOrderBuilder(m)
+			jb.plans[s1] = ab
+			jb.plans[s2] = scan(c)
+
+			applied := []sql.Expression{expression.NewEquals(b, c)}
+			unapplied := []sql.Expression{expression.NewEquals(a, c)}
+			require.Equal(t, tt.expected, jb.filtersAreImplied(ctx, s1, s2, applied, unapplied))
+		})
+	}
 }

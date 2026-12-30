@@ -870,6 +870,28 @@ on w = 0;`,
 
 var JoinScriptTests = []ScriptTest{
 	{
+		Name: "filters are not inferred from equalities that convert types",
+		SetUpScript: []string{
+			"CREATE TABLE s1 (s VARCHAR(10), k INT);",
+			"CREATE TABLE i1 (i INT, k INT);",
+			"CREATE TABLE s2 (s VARCHAR(10), k INT);",
+			"INSERT INTO s1 VALUES ('1', 1), ('02', 2), ('3', 3), ('5', 5);",
+			"INSERT INTO i1 VALUES (1, 1), (2, 2), (3, 3), (5, 5);",
+			"INSERT INTO s2 VALUES ('01', 1), ('2', 2), ('4', 3), ('5', 5);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT s1.k, i1.k, s2.k FROM s1 JOIN i1 ON s1.s = i1.i JOIN s2 ON i1.i = s2.s ORDER BY 1;",
+				Expected: []sql.Row{{1, 1, 1}, {2, 2, 2}, {5, 5, 5}},
+			},
+			{
+				// The last filter is not implied by the others.
+				Query:    "SELECT s1.k, i1.k, s2.k FROM s1 JOIN i1 ON s1.s = i1.i JOIN s2 ON i1.i = s2.s AND s1.s = s2.s ORDER BY 1;",
+				Expected: []sql.Row{{5, 5, 5}},
+			},
+		},
+	},
+	{
 		Name:        "Simple join query",
 		SetUpScript: []string{},
 		Assertions: []ScriptTestAssertion{

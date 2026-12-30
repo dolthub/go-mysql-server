@@ -353,13 +353,14 @@ func (j *joinOrderBuilder) buildSingleLookupPlan(ctx *sql.Context) bool {
 // ensureClosure adds the closure of all transitive equivalency groups
 // to the join tree. Each transitive edge will add an inner edge, filter,
 // and join group that inherit join type and tree depth from the original
-// join tree.
+// join tree. Equivalencies that depend on a lossy type conversion are
+// skipped, because the inferred filter could reject valid rows.
 func (j *joinOrderBuilder) ensureClosure(ctx *sql.Context, grp *ExprGroup) {
 	fds := grp.RelProps.FuncDeps(ctx)
 	for _, set := range fds.Equiv().Sets() {
 		for col1, hasNext1 := set.Next(1); hasNext1; col1, hasNext1 = set.Next(col1 + 1) {
 			for col2, hasNext2 := set.Next(col1 + 1); hasNext2; col2, hasNext2 = set.Next(col2 + 1) {
-				if !j.hasEqEdge(col1, col2) {
+				if grp.RelProps.transitiveEquivs.Equivalent(col1, col2) && !j.hasEqEdge(col1, col2) {
 					j.makeTransitiveEdge(ctx, col1, col2)
 				}
 			}
@@ -372,13 +373,8 @@ func (j *joinOrderBuilder) ensureClosure(ctx *sql.Context, grp *ExprGroup) {
 func (j *joinOrderBuilder) hasEqEdge(leftCol, rightCol sql.ColumnId) bool {
 	for idx, ok := j.innerEdges.Next(0); ok; idx, ok = j.innerEdges.Next(idx + 1) {
 		for _, f := range j.edges[idx].filters {
-			left, right, ok := equalityOperands(f, true)
+			l, r, ok := equalityColumns(f)
 			if !ok {
-				continue
-			}
-			l, _ := left.(*expression.GetField)
-			r, _ := right.(*expression.GetField)
-			if l == nil || r == nil {
 				continue
 			}
 			if (r.Id() == leftCol && l.Id() == rightCol) ||
@@ -763,9 +759,14 @@ func (j *joinOrderBuilder) filtersAreImplied(ctx *sql.Context, s1, s2 vertexSet,
 	for _, eq := range getEquivs(applied) {
 		fds.AddEquiv(eq[0], eq[1])
 	}
+	transitiveEquivs := &sql.EquivSets{}
+	addEquivSets(transitiveEquivs, j.plans[s1].RelProps.transitiveEquivs)
+	addEquivSets(transitiveEquivs, j.plans[s2].RelProps.transitiveEquivs)
+	addTransitiveEquivs(ctx, transitiveEquivs, applied)
 	for _, f := range unapplied {
-		eqs := getEquivs([]sql.Expression{f})
-		if len(eqs) != 1 || !fds.EquivalenceClosure(sql.NewColSet(eqs[0][0])).Contains(eqs[0][1]) {
+		l, r, ok := equalityColumns(f)
+		if !ok || !transitiveEquivs.Equivalent(l.Id(), r.Id()) ||
+			!fds.EquivalenceClosure(sql.NewColSet(l.Id())).Contains(r.Id()) {
 			return false
 		}
 	}
