@@ -50,7 +50,7 @@ func TestTime_Second(t *testing.T) {
 		{"time with surrounding spaces", sql.NewRow(" 10:11:12 "), 12, false, true},
 		{"truncated zero", sql.NewRow(" 00:00:00"), 0, false, true},
 		{"date without time", sql.NewRow("2024-02-29"), 24, false, true},
-		{"datetime with offset", sql.NewRow("2024-02-29 12:34:56+05:00"), 56, false, true},
+		{"datetime with offset", sql.NewRow("2024-02-29 12:34:56+05:00"), 56, false, false},
 		{"empty string", sql.NewRow(""), nil, false, true},
 		{"space only", sql.NewRow(" "), nil, false, true},
 		{"string wrapper", sql.NewRow(testutils.NewMockStringWrapper("13:04:05")), 5, false, false},

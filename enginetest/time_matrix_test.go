@@ -71,7 +71,7 @@ var timeMatrixFuncs = []struct {
 
 // TestTimeMatrix verifies TIME reading across 1,672 queries against MySQL 8.4 ground truth:
 // 129 literal/expression inputs x 8 functions, 60 typed-column cells x 8 functions, and 160 TIME comparisons.
-// All 38 remaining differences from MySQL 8.4 are isolated in timeMatrixKnownDiffs below with explicit skip flags.
+// All 20 remaining differences from MySQL 8.4 are isolated in timeMatrixKnownDiffs below with explicit skip flags.
 func TestTimeMatrix(t *testing.T) {
 	harness := enginetest.NewDefaultMemoryHarness()
 	harness.Setup(setup.MydbData)
@@ -190,29 +190,9 @@ func evalMatrixScalar(t *testing.T, engine enginetest.QueryEngine, ctx *sql.Cont
 	return sqlVal.ToString()
 }
 
-// timeMatrixKnownDiffs lists all 38 queries where GMS currently diverges from MySQL 8.4, grouped by root cause.
+// timeMatrixKnownDiffs lists all 20 queries where GMS currently diverges from MySQL 8.4, grouped by root cause.
 // Flip skip to false (or delete the entry) as bugs are fixed.
 var timeMatrixKnownDiffs = []timeMatrixKnownDiff{
-	// UTC offsets in datetime strings (parseDatetime offset handling) (18 queries)
-	{query: "SELECT HOUR('2024-02-29 12:34:56+05:00')", mysql: "7", gms: "12", skip: true},
-	{query: "SELECT HOUR('2024-02-29 12:34:56-05:00')", mysql: "17", gms: "NULL", skip: true},
-	{query: "SELECT MINUTE('2024-02-29 12:34:56-05:00')", mysql: "34", gms: "NULL", skip: true},
-	{query: "SELECT SECOND('2024-02-29 12:34:56-05:00')", mysql: "56", gms: "NULL", skip: true},
-	{query: "SELECT MICROSECOND('2024-02-29 12:34:56-05:00')", mysql: "0", gms: "NULL", skip: true},
-	{query: "SELECT TIME_TO_SEC('2024-02-29 12:34:56+05:00')", mysql: "27296", gms: "45296", skip: true},
-	{query: "SELECT TIME_TO_SEC('2024-02-29 12:34:56-05:00')", mysql: "63296", gms: "NULL", skip: true},
-	{query: "SELECT TIME_FORMAT('2024-02-29 12:34:56+05:00', '%H:%i:%s.%f')", mysql: "07:34:56.000000", gms: "12:34:56.000000", skip: true},
-	{query: "SELECT TIME_FORMAT('2024-02-29 12:34:56-05:00', '%H:%i:%s.%f')", mysql: "17:34:56.000000", gms: "NULL", skip: true},
-	{query: "SELECT CAST('2024-02-29 12:34:56+05:00' AS TIME(6))", mysql: "07:34:56.000000", gms: "12:34:56.000000", skip: true},
-	{query: "SELECT CAST('2024-02-29 12:34:56-05:00' AS TIME(6))", mysql: "17:34:56.000000", gms: "NULL", skip: true},
-	{query: "SELECT CAST('2024-02-29 12:34:56+05:00' AS TIME)", mysql: "07:34:56", gms: "12:34:56", skip: true},
-	{query: "SELECT CAST('2024-02-29 12:34:56-05:00' AS TIME)", mysql: "17:34:56", gms: "NULL", skip: true},
-	{query: "SELECT HOUR(c_vc) FROM t_vals WHERE id = 5", mysql: "7", gms: "12", skip: true},
-	{query: "SELECT TIME_TO_SEC(c_vc) FROM t_vals WHERE id = 5", mysql: "27296", gms: "45296", skip: true},
-	{query: "SELECT TIME_FORMAT(c_vc, '%H:%i:%s.%f') FROM t_vals WHERE id = 5", mysql: "07:34:56.000000", gms: "12:34:56.000000", skip: true},
-	{query: "SELECT CAST(c_vc AS TIME(6)) FROM t_vals WHERE id = 5", mysql: "07:34:56.000000", gms: "12:34:56.000000", skip: true},
-	{query: "SELECT CAST(c_vc AS TIME) FROM t_vals WHERE id = 5", mysql: "07:34:56", gms: "12:34:56", skip: true},
-
 	// ISO-8601 T/Z datetime strings (GMS parseDatetime accepts T/Z; MySQL STR_TO_TIME does not) (14 queries)
 	{query: "SELECT HOUR('2024-02-29T12:34:56')", mysql: "0", gms: "12", skip: true},
 	{query: "SELECT HOUR('2024-02-29T12:34:56Z')", mysql: "0", gms: "12", skip: true},
