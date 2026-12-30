@@ -1098,6 +1098,136 @@ END;`,
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/13114
+		Name: "subquery with join in values in insert trigger",
+		SetUpScript: []string{
+			"CREATE TABLE u (o INT);",
+			"CREATE TABLE z (o INT);",
+			"CREATE TABLE w (id INT);",
+			"CREATE TABLE a (id INT, r INT);",
+			"INSERT INTO u VALUES (1), (2);",
+			"INSERT INTO z VALUES (2);",
+			"INSERT INTO a VALUES (10, (SELECT COUNT(*) FROM u JOIN z ON z.o = u.o));",
+			`
+CREATE TRIGGER 
+	tr 
+AFTER INSERT ON 
+	w 
+FOR EACH ROW 
+INSERT INTO a VALUES (
+	NEW.id, (
+		SELECT 
+			COUNT(*) 
+		FROM u 
+		JOIN z 
+		ON z.o = u.o
+	)
+);`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query: "INSERT INTO w VALUES (1);",
+				Expected: []sql.Row{
+					{types.NewOkResult(1)},
+				},
+			},
+			{
+				Query: "select * from a order by id",
+				Expected: []sql.Row{
+					{1, 1},
+					{10, 1},
+				},
+			},
+		},
+	},
+	{
+		Name: "subquery in values of a second insert in an insert trigger",
+		SetUpScript: []string{
+			"create table u (o int);",
+			"create table w (id int);",
+			"create table a (id int, r int);",
+			"insert into u values (1), (2);",
+			`create trigger tr after insert on w for each row
+begin
+	insert into a values (new.id, 5);
+	insert into a values (new.id + 1, (select max(o) from u));
+end`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into w values (1);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select id, r from a order by id;",
+				Expected: []sql.Row{{1, 5}, {2, 2}},
+			},
+		},
+	},
+	{
+		Name: "default expressions in insert values in a trigger",
+		SetUpScript: []string{
+			"create table w (id int);",
+			"create table d (k int default (id + 1), id int, c int default 5);",
+			`create trigger tr after insert on w for each row
+begin
+	insert into d (id, k, c) values (new.id * 10, default, default);
+	insert into d (id) values (new.id * 100);
+end`,
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into w values (1), (3);",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				Query: "select id, k, c from d order by id;",
+				Expected: []sql.Row{
+					{10, 11, 5},
+					{30, 31, 5},
+					{100, 101, 5},
+					{300, 301, 5},
+				},
+			},
+		},
+	},
+	{
+		Name: "explicit default expression in insert trigger uses the inserted row's columns",
+		SetUpScript: []string{
+			"create table w (id int);",
+			"create table d (a int, id int, k int default (id + 1));",
+			"create trigger tr after insert on w for each row insert into d values (new.id, 5, default);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into w values (1);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select a, id, k from d;",
+				Expected: []sql.Row{{1, 5, 6}},
+			},
+		},
+	},
+	{
+		Name: "explicit default expression in insert trigger does not read the trigger row",
+		SetUpScript: []string{
+			"create table w (id int, x int);",
+			"create table d (a int, id int, k int default (id + 1));",
+			"create trigger tr after insert on w for each row insert into d values (new.id, 5, default);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "insert into w values (1, 700);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select a, id, k from d;",
+				Expected: []sql.Row{{1, 5, 6}},
+			},
+		},
+	},
 
 	// UPDATE triggers
 	{

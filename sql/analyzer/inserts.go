@@ -57,15 +57,16 @@ func resolveInsertRows(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Sc
 		// TriggerExecutor has already been analyzed
 		if _, isTrigExec := insert.Source.(*plan.TriggerExecutor); !isTrigExec && !insert.LiteralValueSource {
 			// Analyze the source of the insert independently
+			var sourceScope = scope
 			if _, ok := insert.Source.(*plan.Values); ok {
-				scope = scope.NewScope(plan.NewProject(
+				sourceScope = scope.NewScope(plan.NewProject(
 					ctx,
 					expression.SchemaToGetFields(insert.Source.Schema(ctx)[:len(insert.ColumnNames)], sql.ColSet{}),
 					plan.NewSubqueryAlias("dummy", "", insert.Source),
 				))
 			}
-			scope.SetInInsertSource(true)
-			source, _, err = a.analyzeWithSelector(ctx, insert.Source, scope, SelectAllBatches, newInsertSourceSelector(sel, !scope.IsEmpty()), qFlags)
+			sourceScope.SetInInsertSource(true)
+			source, _, err = a.analyzeWithSelector(ctx, insert.Source, sourceScope, SelectAllBatches, newInsertSourceSelector(sel, !scope.IsEmpty()), qFlags)
 			if err != nil {
 				return nil, transform.SameTree, err
 			}
