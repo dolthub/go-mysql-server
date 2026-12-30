@@ -485,6 +485,7 @@ func keyForExpr(
 		var key sql.Expression
 		var left sql.Expression
 		var right sql.Expression
+		var leftKey, rightKey sql.Expression
 		var nullable bool
 		switch e := f.(type) {
 		case sql.IndexComparisonExpression:
@@ -493,6 +494,11 @@ func keyForExpr(
 			op, left, right, ok = e.IndexScanOperation()
 			if !ok || op != sql.IndexScanOpEq {
 				continue
+			}
+			// |left| and |right| may omit type conversions. That is only valid for matching the indexed column: the key
+			// must be the value that the filter compares.
+			if be, ok := f.(expression.BinaryExpression); ok {
+				leftKey, rightKey = be.Left(), be.Right()
 			}
 		case expression.Equality:
 			if !e.RepresentsEquality() {
@@ -507,21 +513,24 @@ func keyForExpr(
 		default:
 			continue
 		}
+		if leftKey == nil || rightKey == nil {
+			leftKey, rightKey = left, right
+		}
 
 		if ref, ok := left.(*expression.GetField); ok && ref.Id() == targetCol &&
-			sql.IsConvertibleKeyType(left.Type(ctx), right.Type(ctx)) {
-			key = right
+			sql.IsConvertibleKeyType(left.Type(ctx), rightKey.Type(ctx)) {
+			key = rightKey
 		} else if ref, ok = right.(*expression.GetField); ok && ref.Id() == targetCol &&
-			sql.IsConvertibleKeyType(right.Type(ctx), left.Type(ctx)) {
-			key = left
+			sql.IsConvertibleKeyType(right.Type(ctx), leftKey.Type(ctx)) {
+			key = leftKey
 		} else if left != nil && right != nil {
 			// Check if targetCol is an indexed functional expression and if
 			// either side of the filter matches the generated expression.
 			if entry, ok := colIdToIdxExpr[targetCol]; ok {
 				if entry.matches(left) {
-					key = right
+					key = rightKey
 				} else if entry.matches(right) {
-					key = left
+					key = leftKey
 				}
 			}
 		}
