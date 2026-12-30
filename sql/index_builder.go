@@ -370,7 +370,10 @@ func IsConvertibleKeyType(colType Type, keyType Type) bool {
 			return colType.Equals(keyType)
 		}
 	case IsStringType(colType):
-		return !(IsNumberType(keyType) || IsDecimalType(keyType) || isTemporalKeyType(keyType))
+		// A string compares with a year as a number, as it does with a number itself, so no one string finds every
+		// match: '2026-10-14' equals YEAR 2026.
+		isYear := keyType != nil && keyType.Type() == sqltypes.Year
+		return !(IsNumberType(keyType) || IsDecimalType(keyType) || isTemporalKeyType(keyType) || isYear)
 	case isTemporalKeyType(colType):
 		return !(IsNumberType(keyType) || IsDecimalType(keyType))
 	case IsNumberType(colType) || IsDecimalType(colType):
