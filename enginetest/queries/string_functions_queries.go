@@ -21,6 +21,19 @@ import (
 
 // StringFunctionsScriptTests contains self-contained string functions script tests.
 var StringFunctionsScriptTests = []ScriptTest{
+	{
+		Name: "Binary LIKE matches ordered nonoverlapping literals",
+		SetUpScript: []string{
+			"CREATE TABLE products (id INT PRIMARY KEY, label TEXT COLLATE utf8mb4_0900_bin)",
+			"INSERT INTO products VALUES (1, 'café noir café'), (2, 'café'), (3, 'CAFÉ café'), (4, NULL)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT id FROM products WHERE label LIKE '%café%café%' ORDER BY id",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
 
 	{
 		// https://github.com/dolthub/dolt/issues/9794
