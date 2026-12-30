@@ -301,7 +301,14 @@ type IndexLookup struct {
 
 var emptyLookup = IndexLookup{}
 
+// IndexComparisonExpression is a comparison that can be evaluated with an index.
 type IndexComparisonExpression interface {
+	// IndexScanOperation returns the comparison's operator and operands, or false if it can't use an index. The operands
+	// may omit a type conversion that the comparison applies to a column, so that the column can be matched to an index.
+	// They must be in the same order as the expression's own operands, which are used to compute lookup keys.
+	//
+	// The planner treats columns compared with IndexScanOpEq as equivalent, so a conversion must only be omitted if it
+	// maps distinct column values to distinct results.
 	// TODO: IndexScanOp probably needs to be moved into this package as well
 	IndexScanOperation() (IndexScanOp, Expression, Expression, bool)
 }

@@ -356,6 +356,51 @@ func TestKeyForExpr(t *testing.T) {
 	}
 }
 
+// indexComparison is an equality whose IndexScanOperation omits the type conversions applied to its operands.
+type indexComparison struct {
+	*expression.Equals
+}
+
+var _ sql.IndexComparisonExpression = indexComparison{}
+
+// IndexScanOperation implements sql.IndexComparisonExpression.
+func (c indexComparison) IndexScanOperation() (sql.IndexScanOp, sql.Expression, sql.Expression, bool) {
+	unwrap := func(e sql.Expression) sql.Expression {
+		if convert, ok := e.(*expression.Convert); ok {
+			return convert.Child
+		}
+		return e
+	}
+	return sql.IndexScanOpEq, unwrap(c.Left()), unwrap(c.Right()), true
+}
+
+// TestKeyForExprKeepsConversions verifies that a conversion is ignored when matching the indexed column, but not when
+// computing the lookup key.
+func TestKeyForExprKeepsConversions(t *testing.T) {
+	ctx := sql.NewEmptyContext()
+	indexedCol := expression.NewGetFieldWithTable(1, 1, types.Int64, "db", "t", "c", true)
+	outerCol := expression.NewGetFieldWithTable(2, 2, types.Uint64, "db", "a", "c", true)
+	convertedIndexedCol := expression.NewConvert(indexedCol, types.Int64, expression.ConvertToSigned)
+	convertedOuterCol := expression.NewConvert(outerCol, types.Int64, expression.ConvertToSigned)
+
+	for _, tt := range []struct {
+		name        string
+		left, right sql.Expression
+		key         sql.Expression
+	}{
+		{"converted key", indexedCol, convertedOuterCol, convertedOuterCol},
+		{"converted key on the left", convertedOuterCol, indexedCol, convertedOuterCol},
+		{"converted indexed column", convertedIndexedCol, outerCol, outerCol},
+		{"both converted", convertedIndexedCol, convertedOuterCol, convertedOuterCol},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			filter := indexComparison{expression.NewEquals(tt.left, tt.right)}
+			key, _, _ := keyForExpr(ctx, indexedCol.Id(), indexedCol.TableId(), []sql.Expression{filter}, nil)
+			require.Same(t, tt.key, key)
+		})
+	}
+}
+
 // lookupJoinUsesIndex returns whether any lookup join in the memo looks rows up through the
 // index with the given id.
 func lookupJoinUsesIndex(ctx *sql.Context, t *testing.T, m *memo.Memo, indexId string) bool {
