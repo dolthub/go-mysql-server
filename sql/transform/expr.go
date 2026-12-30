@@ -20,6 +20,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 // Expr applies a transformation function to the given expression
@@ -218,8 +219,31 @@ func ExpressionToColumn(ctx *sql.Context, e sql.Expression, name string) *sql.Co
 		Name:           name,
 		Source:         table,
 		DatabaseSource: db,
-		Type:           e.Type(ctx),
+		Type:           ResultColumnType(ctx, e),
 		Nullable:       e.IsNullable(ctx),
+	}
+}
+
+// ResultColumnType returns the type of the result column for |e|. That is |e|'s type, except that only a column
+// reference keeps ZEROFILL: like MySQL, any other expression returns its values unpadded, even one like MAX(c) that
+// has the type of a ZEROFILL column.
+func ResultColumnType(ctx *sql.Context, e sql.Expression) sql.Type {
+	t := e.Type(ctx)
+	if types.IsZerofill(t) && !isColumnReference(e) {
+		return types.WithoutZerofill(t)
+	}
+	return t
+}
+
+// isColumnReference returns whether |e| is a column reference, possibly aliased.
+func isColumnReference(e sql.Expression) bool {
+	switch e := e.(type) {
+	case *expression.GetField:
+		return true
+	case *expression.Alias:
+		return isColumnReference(e.Child)
+	default:
+		return false
 	}
 }
 

@@ -150,46 +150,46 @@ func TestCreateNonColumnDecimal(t *testing.T) {
 		expectedType DecimalType_
 		expectedErr  bool
 	}{
-		{0, 0, DecimalType_{apd.New(1, 10), false, 10, 0}, false},
+		{0, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 10), definesColumn: false, precision: 10, scale: 0}, false},
 		{0, 1, DecimalType_{}, true},
 		{0, 5, DecimalType_{}, true},
 		{0, 10, DecimalType_{}, true},
 		{0, 30, DecimalType_{}, true},
 		{0, 65, DecimalType_{}, true},
 		{0, 66, DecimalType_{}, true},
-		{1, 0, DecimalType_{apd.New(1, 1), false, 1, 0}, false},
-		{1, 1, DecimalType_{apd.New(1, 0), false, 1, 1}, false},
+		{1, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 1), definesColumn: false, precision: 1, scale: 0}, false},
+		{1, 1, DecimalType_{exclusiveUpperBound: apd.New(1, 0), definesColumn: false, precision: 1, scale: 1}, false},
 		{1, 5, DecimalType_{}, true},
 		{1, 10, DecimalType_{}, true},
 		{1, 30, DecimalType_{}, true},
 		{1, 65, DecimalType_{}, true},
 		{1, 66, DecimalType_{}, true},
-		{5, 0, DecimalType_{apd.New(1, 5), false, 5, 0}, false},
-		{5, 1, DecimalType_{apd.New(1, 4), false, 5, 1}, false},
-		{5, 5, DecimalType_{apd.New(1, 0), false, 5, 5}, false},
+		{5, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 5), definesColumn: false, precision: 5, scale: 0}, false},
+		{5, 1, DecimalType_{exclusiveUpperBound: apd.New(1, 4), definesColumn: false, precision: 5, scale: 1}, false},
+		{5, 5, DecimalType_{exclusiveUpperBound: apd.New(1, 0), definesColumn: false, precision: 5, scale: 5}, false},
 		{5, 10, DecimalType_{}, true},
 		{5, 30, DecimalType_{}, true},
 		{5, 65, DecimalType_{}, true},
 		{5, 66, DecimalType_{}, true},
-		{10, 0, DecimalType_{apd.New(1, 10), false, 10, 0}, false},
-		{10, 1, DecimalType_{apd.New(1, 9), false, 10, 1}, false},
-		{10, 5, DecimalType_{apd.New(1, 5), false, 10, 5}, false},
-		{10, 10, DecimalType_{apd.New(1, 0), false, 10, 10}, false},
+		{10, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 10), definesColumn: false, precision: 10, scale: 0}, false},
+		{10, 1, DecimalType_{exclusiveUpperBound: apd.New(1, 9), definesColumn: false, precision: 10, scale: 1}, false},
+		{10, 5, DecimalType_{exclusiveUpperBound: apd.New(1, 5), definesColumn: false, precision: 10, scale: 5}, false},
+		{10, 10, DecimalType_{exclusiveUpperBound: apd.New(1, 0), definesColumn: false, precision: 10, scale: 10}, false},
 		{10, 30, DecimalType_{}, true},
 		{10, 65, DecimalType_{}, true},
 		{10, 66, DecimalType_{}, true},
-		{30, 0, DecimalType_{apd.New(1, 30), false, 30, 0}, false},
-		{30, 1, DecimalType_{apd.New(1, 29), false, 30, 1}, false},
-		{30, 5, DecimalType_{apd.New(1, 25), false, 30, 5}, false},
-		{30, 10, DecimalType_{apd.New(1, 20), false, 30, 10}, false},
-		{30, 30, DecimalType_{apd.New(1, 0), false, 30, 30}, false},
+		{30, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 30), definesColumn: false, precision: 30, scale: 0}, false},
+		{30, 1, DecimalType_{exclusiveUpperBound: apd.New(1, 29), definesColumn: false, precision: 30, scale: 1}, false},
+		{30, 5, DecimalType_{exclusiveUpperBound: apd.New(1, 25), definesColumn: false, precision: 30, scale: 5}, false},
+		{30, 10, DecimalType_{exclusiveUpperBound: apd.New(1, 20), definesColumn: false, precision: 30, scale: 10}, false},
+		{30, 30, DecimalType_{exclusiveUpperBound: apd.New(1, 0), definesColumn: false, precision: 30, scale: 30}, false},
 		{30, 65, DecimalType_{}, true},
 		{30, 66, DecimalType_{}, true},
-		{65, 0, DecimalType_{apd.New(1, 65), false, 65, 0}, false},
-		{65, 1, DecimalType_{apd.New(1, 64), false, 65, 1}, false},
-		{65, 5, DecimalType_{apd.New(1, 60), false, 65, 5}, false},
-		{65, 10, DecimalType_{apd.New(1, 55), false, 65, 10}, false},
-		{65, 30, DecimalType_{apd.New(1, 35), false, 65, 30}, false},
+		{65, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 65), definesColumn: false, precision: 65, scale: 0}, false},
+		{65, 1, DecimalType_{exclusiveUpperBound: apd.New(1, 64), definesColumn: false, precision: 65, scale: 1}, false},
+		{65, 5, DecimalType_{exclusiveUpperBound: apd.New(1, 60), definesColumn: false, precision: 65, scale: 5}, false},
+		{65, 10, DecimalType_{exclusiveUpperBound: apd.New(1, 55), definesColumn: false, precision: 65, scale: 10}, false},
+		{65, 30, DecimalType_{exclusiveUpperBound: apd.New(1, 35), definesColumn: false, precision: 65, scale: 30}, false},
 		{65, 65, DecimalType_{}, true},
 		{65, 66, DecimalType_{}, true},
 		{66, 00, DecimalType_{}, true},
@@ -221,46 +221,46 @@ func TestCreateColumnDecimal(t *testing.T) {
 		expectedType DecimalType_
 		expectedErr  bool
 	}{
-		{0, 0, DecimalType_{apd.New(1, 10), true, 10, 0}, false},
+		{0, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 10), definesColumn: true, precision: 10, scale: 0}, false},
 		{0, 1, DecimalType_{}, true},
 		{0, 5, DecimalType_{}, true},
 		{0, 10, DecimalType_{}, true},
 		{0, 30, DecimalType_{}, true},
 		{0, 65, DecimalType_{}, true},
 		{0, 66, DecimalType_{}, true},
-		{1, 0, DecimalType_{apd.New(1, 1), true, 1, 0}, false},
-		{1, 1, DecimalType_{apd.New(1, 0), true, 1, 1}, false},
+		{1, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 1), definesColumn: true, precision: 1, scale: 0}, false},
+		{1, 1, DecimalType_{exclusiveUpperBound: apd.New(1, 0), definesColumn: true, precision: 1, scale: 1}, false},
 		{1, 5, DecimalType_{}, true},
 		{1, 10, DecimalType_{}, true},
 		{1, 30, DecimalType_{}, true},
 		{1, 65, DecimalType_{}, true},
 		{1, 66, DecimalType_{}, true},
-		{5, 0, DecimalType_{apd.New(1, 5), true, 5, 0}, false},
-		{5, 1, DecimalType_{apd.New(1, 4), true, 5, 1}, false},
-		{5, 5, DecimalType_{apd.New(1, 0), true, 5, 5}, false},
+		{5, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 5), definesColumn: true, precision: 5, scale: 0}, false},
+		{5, 1, DecimalType_{exclusiveUpperBound: apd.New(1, 4), definesColumn: true, precision: 5, scale: 1}, false},
+		{5, 5, DecimalType_{exclusiveUpperBound: apd.New(1, 0), definesColumn: true, precision: 5, scale: 5}, false},
 		{5, 10, DecimalType_{}, true},
 		{5, 30, DecimalType_{}, true},
 		{5, 65, DecimalType_{}, true},
 		{5, 66, DecimalType_{}, true},
-		{10, 0, DecimalType_{apd.New(1, 10), true, 10, 0}, false},
-		{10, 1, DecimalType_{apd.New(1, 9), true, 10, 1}, false},
-		{10, 5, DecimalType_{apd.New(1, 5), true, 10, 5}, false},
-		{10, 10, DecimalType_{apd.New(1, 0), true, 10, 10}, false},
+		{10, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 10), definesColumn: true, precision: 10, scale: 0}, false},
+		{10, 1, DecimalType_{exclusiveUpperBound: apd.New(1, 9), definesColumn: true, precision: 10, scale: 1}, false},
+		{10, 5, DecimalType_{exclusiveUpperBound: apd.New(1, 5), definesColumn: true, precision: 10, scale: 5}, false},
+		{10, 10, DecimalType_{exclusiveUpperBound: apd.New(1, 0), definesColumn: true, precision: 10, scale: 10}, false},
 		{10, 30, DecimalType_{}, true},
 		{10, 65, DecimalType_{}, true},
 		{10, 66, DecimalType_{}, true},
-		{30, 0, DecimalType_{apd.New(1, 30), true, 30, 0}, false},
-		{30, 1, DecimalType_{apd.New(1, 29), true, 30, 1}, false},
-		{30, 5, DecimalType_{apd.New(1, 25), true, 30, 5}, false},
-		{30, 10, DecimalType_{apd.New(1, 20), true, 30, 10}, false},
-		{30, 30, DecimalType_{apd.New(1, 0), true, 30, 30}, false},
+		{30, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 30), definesColumn: true, precision: 30, scale: 0}, false},
+		{30, 1, DecimalType_{exclusiveUpperBound: apd.New(1, 29), definesColumn: true, precision: 30, scale: 1}, false},
+		{30, 5, DecimalType_{exclusiveUpperBound: apd.New(1, 25), definesColumn: true, precision: 30, scale: 5}, false},
+		{30, 10, DecimalType_{exclusiveUpperBound: apd.New(1, 20), definesColumn: true, precision: 30, scale: 10}, false},
+		{30, 30, DecimalType_{exclusiveUpperBound: apd.New(1, 0), definesColumn: true, precision: 30, scale: 30}, false},
 		{30, 65, DecimalType_{}, true},
 		{30, 66, DecimalType_{}, true},
-		{65, 0, DecimalType_{apd.New(1, 65), true, 65, 0}, false},
-		{65, 1, DecimalType_{apd.New(1, 64), true, 65, 1}, false},
-		{65, 5, DecimalType_{apd.New(1, 60), true, 65, 5}, false},
-		{65, 10, DecimalType_{apd.New(1, 55), true, 65, 10}, false},
-		{65, 30, DecimalType_{apd.New(1, 35), true, 65, 30}, false},
+		{65, 0, DecimalType_{exclusiveUpperBound: apd.New(1, 65), definesColumn: true, precision: 65, scale: 0}, false},
+		{65, 1, DecimalType_{exclusiveUpperBound: apd.New(1, 64), definesColumn: true, precision: 65, scale: 1}, false},
+		{65, 5, DecimalType_{exclusiveUpperBound: apd.New(1, 60), definesColumn: true, precision: 65, scale: 5}, false},
+		{65, 10, DecimalType_{exclusiveUpperBound: apd.New(1, 55), definesColumn: true, precision: 65, scale: 10}, false},
+		{65, 30, DecimalType_{exclusiveUpperBound: apd.New(1, 35), definesColumn: true, precision: 65, scale: 30}, false},
 		{65, 65, DecimalType_{}, true},
 		{65, 66, DecimalType_{}, true},
 		{66, 00, DecimalType_{}, true},
@@ -882,4 +882,66 @@ func TestConvertValueToDecimal(t *testing.T) {
 			require.True(t, test.exp.Cmp(res) == 0, fmt.Sprintf("%v != %v", test.exp, res))
 		})
 	}
+}
+
+func TestUnsignedDecimal(t *testing.T) {
+	tests := []struct {
+		precision, scale uint8
+		zerofill         bool
+		str              string
+		length           uint32
+		val              string
+		text             string
+	}{
+		{precision: 8, scale: 2, zerofill: true, str: "decimal(8,2) unsigned zerofill", length: 9, val: "1.5", text: "000001.50"},
+		{precision: 10, scale: 0, zerofill: true, str: "decimal(10,0) unsigned zerofill", length: 10, val: "42", text: "0000000042"},
+		{precision: 10, scale: 4, zerofill: true, str: "decimal(10,4) unsigned zerofill", length: 11, val: "3.25", text: "000003.2500"},
+		{precision: 8, scale: 2, zerofill: true, str: "decimal(8,2) unsigned zerofill", length: 9, val: "123456.78", text: "123456.78"},
+		{precision: 6, scale: 2, zerofill: false, str: "decimal(6,2) unsigned", length: 7, val: "1.5", text: "1.50"},
+	}
+
+	for _, test := range tests {
+		t.Run(fmt.Sprintf("%s %s", test.str, test.val), func(t *testing.T) {
+			ctx := sql.NewEmptyContext()
+			typ, err := CreateUnsignedColumnDecimalType(test.precision, test.scale, test.zerofill)
+			require.NoError(t, err)
+			assert.Equal(t, test.zerofill, IsZerofill(typ))
+			assert.True(t, HasUnsignedAttribute(typ))
+			assert.False(t, IsUnsigned(typ))
+			assert.True(t, IsDecimal(typ))
+			assert.Equal(t, test.str, typ.String())
+			assert.Equal(t, test.length, typ.MaxTextResponseByteLength(ctx))
+
+			converted, inRange, err := typ.Convert(ctx, test.val)
+			require.NoError(t, err)
+			assert.Equal(t, sql.InRange, inRange)
+			val, err := typ.SQL(ctx, nil, converted)
+			require.NoError(t, err)
+			assert.Equal(t, test.text, val.ToString())
+
+			// Without ZEROFILL, values aren't padded but the type is still unsigned.
+			plain := WithoutZerofill(typ)
+			assert.False(t, IsZerofill(plain))
+			assert.True(t, HasUnsignedAttribute(plain))
+			assert.Equal(t, MustCreateColumnDecimalType(test.precision, test.scale), WithoutNumericAttributes(typ))
+		})
+	}
+
+	t.Run("negative values", func(t *testing.T) {
+		ctx := sql.NewEmptyContext()
+		typ, err := CreateUnsignedColumnDecimalType(8, 2, true)
+		require.NoError(t, err)
+
+		_, inRange, err := typ.Convert(ctx, "-1.5")
+		require.NoError(t, err)
+		assert.Equal(t, sql.Underflow, inRange)
+
+		// A negative value that rounds to zero is zero, without a sign.
+		converted, inRange, err := typ.Convert(ctx, "-0.001")
+		require.NoError(t, err)
+		assert.Equal(t, sql.InRange, inRange)
+		val, err := typ.SQL(ctx, nil, converted)
+		require.NoError(t, err)
+		assert.Equal(t, "000000.00", val.ToString())
+	})
 }

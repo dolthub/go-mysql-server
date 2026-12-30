@@ -22,6 +22,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
+	"github.com/dolthub/go-mysql-server/sql/transform"
 )
 
 // ErrGroupBy is returned when the aggregation is not supported.
@@ -123,7 +124,7 @@ func (g *GroupBy) Schema(ctx *sql.Context) sql.Schema {
 
 		s[i] = &sql.Column{
 			Name:           name,
-			Type:           e.Type(ctx),
+			Type:           transform.ResultColumnType(ctx, e),
 			Nullable:       e.IsNullable(ctx),
 			Source:         table,
 			DatabaseSource: db,

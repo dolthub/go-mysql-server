@@ -705,6 +705,209 @@ var CreateTableScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/dolt/issues/12664
+		Name: "zerofill integer columns",
+		SetUpScript: []string{
+			"create table z (pk int primary key, a tinyint(1) unsigned zerofill not null default 0, c int(11) unsigned zerofill, e bigint(20) zerofill, f int zerofill, g smallint(3) zerofill, h mediumint zerofill, w int(255) zerofill);",
+			"insert into z values (1, 5, 42, 7, 3, 12345, 8, 9);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// ZEROFILL makes a column unsigned, and keeps its display width, defaulting to the digits of the
+				// type's largest value. TINYINT(1) ZEROFILL is not a boolean.
+				Query: "show full columns from z;",
+				Expected: []sql.Row{
+					{"pk", "int", nil, "NO", "PRI", nil, "", "", ""},
+					{"a", "tinyint(1) unsigned zerofill", nil, "NO", "", "0", "", "", ""},
+					{"c", "int(11) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"e", "bigint(20) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"f", "int(10) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"g", "smallint(3) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"h", "mediumint(8) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"w", "int(255) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+				},
+			},
+			{
+				Query: "show create table z;",
+				Expected: []sql.Row{{"z", "CREATE TABLE `z` (\n" +
+					"  `pk` int NOT NULL,\n" +
+					"  `a` tinyint(1) unsigned zerofill NOT NULL DEFAULT '0',\n" +
+					"  `c` int(11) unsigned zerofill,\n" +
+					"  `e` bigint(20) unsigned zerofill,\n" +
+					"  `f` int(10) unsigned zerofill,\n" +
+					"  `g` smallint(3) unsigned zerofill,\n" +
+					"  `h` mediumint(8) unsigned zerofill,\n" +
+					"  `w` int(255) unsigned zerofill,\n" +
+					"  PRIMARY KEY (`pk`)\n" +
+					") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query: "select column_name, data_type, column_type from information_schema.columns where table_name = 'z' and column_name in ('a', 'c', 'e') order by ordinal_position;",
+				Expected: []sql.Row{
+					{"a", "tinyint", "tinyint(1) unsigned zerofill"},
+					{"c", "int", "int(11) unsigned zerofill"},
+					{"e", "bigint", "bigint(20) unsigned zerofill"},
+				},
+			},
+			{
+				// Values are only padded when they're sent to a client.
+				Query:    "select a, c, e, g, c + 1 from z;",
+				Expected: []sql.Row{{uint8(5), uint32(42), uint64(7), uint16(12345), uint64(43)}},
+			},
+			{
+				Query:       "insert into z (pk, e) values (2, -1);",
+				ExpectedErr: sql.ErrValueOutOfRangeForColumn,
+			},
+			{
+				Query:       "create table z2 (pk int primary key, i int(256) zerofill);",
+				ExpectedErr: sql.ErrTooBigDisplayWidth,
+			},
+			{
+				// Only a column reference keeps ZEROFILL.
+				Query:    "create table z3 as select c, coalesce(c) co, abs(c) ab from z;",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query: "show create table z3;",
+				Expected: []sql.Row{{"z3", "CREATE TABLE `z3` (\n" +
+					"  `c` int(11) unsigned zerofill,\n" +
+					"  `co` int unsigned,\n" +
+					"  `ab` int unsigned\n" +
+					") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query:    "alter table z modify c int unsigned;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "show columns from z like 'c';",
+				Expected: []sql.Row{{"c", "int unsigned", "YES", "", nil, ""}},
+			},
+			{
+				Query:    "alter table z modify c int(4) zerofill;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "show columns from z like 'c';",
+				Expected: []sql.Row{{"c", "int(4) unsigned zerofill", "YES", "", nil, ""}},
+			},
+			{
+				Query:    "select c from z;",
+				Expected: []sql.Row{{uint32(42)}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/12664
+		Name: "zerofill and unsigned floating point and decimal columns",
+		SetUpScript: []string{
+			"create table fz (pk int primary key, f float zerofill, f2 float(30) zerofill, d double zerofill, r real zerofill, n decimal(8,2) zerofill, n2 decimal zerofill, n3 decimal(10,4) unsigned zerofill, fu float unsigned, du double unsigned, nu decimal(6,2) unsigned);",
+			"insert into fz values (1, 1.5, 1.5, 1.5, 1.5, 1.5, 42, 3.25, 1.5, 1.5, 1.5);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// ZEROFILL makes a column unsigned. MySQL doesn't show the default display width of FLOAT or DOUBLE.
+				Query: "show full columns from fz;",
+				Expected: []sql.Row{
+					{"pk", "int", nil, "NO", "PRI", nil, "", "", ""},
+					{"f", "float unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"f2", "double unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"d", "double unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"r", "double unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"n", "decimal(8,2) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"n2", "decimal(10,0) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"n3", "decimal(10,4) unsigned zerofill", nil, "YES", "", nil, "", "", ""},
+					{"fu", "float unsigned", nil, "YES", "", nil, "", "", ""},
+					{"du", "double unsigned", nil, "YES", "", nil, "", "", ""},
+					{"nu", "decimal(6,2) unsigned", nil, "YES", "", nil, "", "", ""},
+				},
+			},
+			{
+				Query: "show create table fz;",
+				Expected: []sql.Row{{"fz", "CREATE TABLE `fz` (\n" +
+					"  `pk` int NOT NULL,\n" +
+					"  `f` float unsigned zerofill,\n" +
+					"  `f2` double unsigned zerofill,\n" +
+					"  `d` double unsigned zerofill,\n" +
+					"  `r` double unsigned zerofill,\n" +
+					"  `n` decimal(8,2) unsigned zerofill,\n" +
+					"  `n2` decimal(10,0) unsigned zerofill,\n" +
+					"  `n3` decimal(10,4) unsigned zerofill,\n" +
+					"  `fu` float unsigned,\n" +
+					"  `du` double unsigned,\n" +
+					"  `nu` decimal(6,2) unsigned,\n" +
+					"  PRIMARY KEY (`pk`)\n" +
+					") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin"}},
+			},
+			{
+				Query: "select column_name, data_type, column_type, numeric_precision, numeric_scale from information_schema.columns where table_name = 'fz' and column_name in ('f', 'd', 'n', 'nu') order by ordinal_position;",
+				Expected: []sql.Row{
+					{"f", "float", "float unsigned zerofill", 12, nil},
+					{"d", "double", "double unsigned zerofill", 22, nil},
+					{"n", "decimal", "decimal(8,2) unsigned zerofill", 8, 2},
+					{"nu", "decimal", "decimal(6,2) unsigned", 6, 2},
+				},
+			},
+			{
+				// Values are only padded when they're sent to a client, so over the wire the DECIMAL ZEROFILL values
+				// are padded strings. TestServerZerofill checks them.
+				Query:                         "select f, d, n, n3, fu, nu, n - 10 from fz;",
+				Expected:                      []sql.Row{{float32(1.5), 1.5, "1.50", "3.2500", float32(1.5), "1.50", "-8.50"}},
+				SkipResultCheckOnServerEngine: true,
+			},
+			{
+				Query:       "insert into fz (pk, f) values (2, -1);",
+				ExpectedErr: sql.ErrValueOutOfRangeForColumn,
+			},
+			{
+				Query:       "insert into fz (pk, d) values (2, '-0.5');",
+				ExpectedErr: sql.ErrValueOutOfRangeForColumn,
+			},
+			{
+				Query:       "insert into fz (pk, n) values (2, -1);",
+				ExpectedErr: sql.ErrValueOutOfRangeForColumn,
+			},
+			{
+				Query:       "insert into fz (pk, fu) values (2, -1);",
+				ExpectedErr: sql.ErrValueOutOfRangeForColumn,
+			},
+			{
+				Query:       "insert into fz (pk, nu) values (2, -1.5);",
+				ExpectedErr: sql.ErrValueOutOfRangeForColumn,
+			},
+			{
+				// A negative value that rounds to zero is stored as zero, without a sign.
+				Query:    "insert into fz (pk, n, nu, f, du) values (2, -0.001, -0.001, -0.0, -0.0);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "insert ignore into fz (pk, f, nu) values (3, -2, -1.5);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:                         "select pk, f, n, nu, du from fz where pk > 1 order by pk;",
+				Expected:                      []sql.Row{{2, float32(0), "0.00", "0.00", float64(0)}, {3, float32(0), nil, "0.00", nil}},
+				SkipResultCheckOnServerEngine: true,
+			},
+			{
+				Query:       "create table fz2 (pk int primary key, n decimal(70) zerofill);",
+				ExpectedErr: sql.ErrTooBigPrecision,
+			},
+			{
+				Query:    "alter table fz modify n decimal(8,2);",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "show columns from fz like 'n';",
+				Expected: []sql.Row{{"n", "decimal(8,2)", "YES", "", nil, ""}},
+			},
+			{
+				Query:    "insert into fz (pk, n) values (4, -1);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+		},
+	},
+	{
 		Name: "Validate that CREATE LIKE preserves checks",
 		SetUpScript: []string{
 			"CREATE TABLE t1 (pk int primary key, test_score int, height int CHECK (height < 10) , CONSTRAINT mycheck CHECK (test_score >= 50))",
