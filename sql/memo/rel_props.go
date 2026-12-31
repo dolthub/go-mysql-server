@@ -651,6 +651,11 @@ func addEquivSets(dst, src *sql.EquivSets) {
 // addTransitiveEquivs adds the columns compared by each transitive equality in |filters| to |equivs|.
 func addTransitiveEquivs(ctx *sql.Context, equivs *sql.EquivSets, filters []sql.Expression) {
 	for _, f := range filters {
+		// NULL <=> NULL is true, so an inferred filter would have to be null-safe too; skip these rather than infer
+		// a plain equality that drops NULL rows.
+		if _, ok := f.(*expression.NullSafeEquals); ok {
+			continue
+		}
 		if l, r, ok := equalityColumns(f); ok && isTransitiveEquality(l.Type(ctx), r.Type(ctx)) {
 			equivs.Add(sql.NewColSet(l.Id(), r.Id()))
 		}
