@@ -1210,6 +1210,9 @@ var (
 	// TODO: this error should include position and row number
 	ErrDeprecatedDelimiter = newMySQLKind("Delimiter '%c' in %s value '%s' is superfluous and deprecated. Prefer the standard '-'.", 4095, mysql.SSClientError)
 
+	// ErrZerofillUnsupported is the warning for a column defined with ZEROFILL, which is ignored.
+	ErrZerofillUnsupported = errors.NewKind("ZEROFILL is not supported and was ignored for column '%s'")
+
 	// ErrAllowedPacketOverflowed is returned in strict SQL mode when a
 	// string function result exceeds @@max_allowed_packet.
 	ErrAllowedPacketOverflowed = newMySQLKind("%s", 1301, mysql.SSUnknownSQLState)
