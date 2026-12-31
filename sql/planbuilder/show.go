@@ -136,7 +136,7 @@ func (b *Builder) showTargetInfo(inScope *scope, s *ast.Show) (db, tableName str
 		db = s.Table.DbQualifier.String()
 	}
 	if db == "" {
-		db = b.currentDb().Name()
+		db = b.defaultDb().Name()
 	}
 	tableName = strings.ToLower(s.Table.Name.String())
 	return
@@ -243,7 +243,7 @@ func (b *Builder) buildShowDatabase(inScope *scope, s *ast.Show) (outScope *scop
 	outScope = inScope.push()
 	dbName := s.Database
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 	db := b.resolveDb(dbName)
 	outScope.node = plan.NewShowCreateDatabase(
@@ -257,7 +257,7 @@ func (b *Builder) buildShowTrigger(inScope *scope, s *ast.Show) (outScope *scope
 	outScope = inScope.push()
 	dbName := s.Table.DbQualifier.String()
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 	db, err := b.cat.Database(b.ctx, dbName)
 	if err != nil {
@@ -270,7 +270,7 @@ func (b *Builder) buildShowTrigger(inScope *scope, s *ast.Show) (outScope *scope
 func (b *Builder) buildShowAllTriggers(inScope *scope, s *ast.Show) (outScope *scope) {
 	dbName := s.Table.DbQualifier.String()
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 	if dbName == "" && &s.ShowTablesOpt != nil {
 		dbName = s.ShowTablesOpt.DbName
@@ -318,7 +318,7 @@ func (b *Builder) buildShowEvent(inScope *scope, s *ast.Show) (outScope *scope) 
 	outScope = inScope.push()
 	dbName := strings.ToLower(s.Table.DbQualifier.String())
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 
 	db := b.resolveDb(dbName)
@@ -348,7 +348,7 @@ func (b *Builder) buildShowAllEvents(inScope *scope, s *ast.Show) (outScope *sco
 	var dbName string
 
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 	db := b.resolveDb(dbName)
 	showEvents := plan.NewShowEvents(db)
@@ -402,7 +402,7 @@ func (b *Builder) buildShowProcedure(inScope *scope, s *ast.Show) (outScope *sco
 	if dbName != "" {
 		db = b.resolveDb(dbName)
 	} else {
-		db = b.currentDb()
+		db = b.defaultDb()
 	}
 	outScope.node = plan.NewShowCreateProcedure(db, s.Table.Name.String())
 	return
@@ -415,7 +415,7 @@ func (b *Builder) buildShowFunction(inScope *scope, s *ast.Show) (outScope *scop
 	if dbName != "" {
 		db = b.resolveDb(dbName)
 	} else {
-		db = b.currentDb()
+		db = b.defaultDb()
 	}
 	outScope.node = plan.NewShowCreateFunction(db, s.Table.Name.String())
 	return
@@ -496,13 +496,13 @@ func (b *Builder) buildShowFunctionStatus(inScope *scope, s *ast.Show) (outScope
 }
 
 func (b *Builder) buildShowTableStatus(inScope *scope, s *ast.Show) (outScope *scope) {
-	dbName := b.ctx.GetCurrentDatabase()
+	dbName := b.defaultDbName()
 	if s.Database != "" {
 		dbName = s.Database
 	}
 
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 	db := b.resolveDb(dbName)
 
@@ -548,7 +548,7 @@ func (b *Builder) buildShowIndex(inScope *scope, s *ast.Show) (outScope *scope) 
 	defer restoreVirtualColumnScans()
 	outScope = inScope.push()
 
-	db := b.ctx.GetCurrentDatabase()
+	db := b.defaultDbName()
 	if s.Database != "" {
 		db = s.Database
 	} else if s.Table.DbQualifier.String() != "" {
@@ -751,7 +751,7 @@ func (b *Builder) buildShowAllTables(inScope *scope, s *ast.Show) (outScope *sco
 	}
 
 	if dbName == "" {
-		dbName = b.ctx.GetCurrentDatabase()
+		dbName = b.defaultDbName()
 	}
 	db := b.resolveDb(dbName)
 

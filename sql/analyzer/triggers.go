@@ -252,7 +252,7 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 			}
 			// A trigger is bound in its own database, whatever the session's current database is.
 			b.TriggerCtx().LoadOnly = true
-			b.SetCurrentDatabase(database)
+			b.SetDefaultDatabase(database)
 			parsedTrigger, _, _, _, err = b.Parse(trigger.CreateStatement, nil, false)
 			b.Reset()
 			if err != nil {
@@ -274,7 +274,7 @@ func applyTriggers(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Scope,
 				// first pass does not parse the trigger body and is only so we know whether trigger is relevant
 				b.SetParserOptions(sqlMode.ParserOptions())
 				b.TriggerCtx().Call = true
-				b.SetCurrentDatabase(database)
+				b.SetDefaultDatabase(database)
 				// TODO: We only need to parse the body here since the other info from the create trigger statement have
 				// already been parsed.
 				parsedTrigger, _, _, _, err = b.Parse(trigger.CreateStatement, nil, false)

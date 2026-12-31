@@ -52,7 +52,7 @@ func (b *Builder) resolveDb(name string) sql.Database {
 }
 
 // resolveDbForTable attempts to resolve the database and schema name qualifiers
-// for a table. If the database is not specified, the current database is used.
+// for a table. If the database is not specified, the default database is used.
 // If the specified schema is not found, `ok` will be false.
 func (b *Builder) resolveDbForTable(table ast.TableName) (sql.Database, bool) {
 	dbName := table.DbQualifier.String()
@@ -162,7 +162,7 @@ func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c 
 		if c.TriggerSpec != nil {
 			dbName := c.TriggerSpec.TrigName.Qualifier.String()
 			if dbName == "" {
-				dbName = b.ctx.GetCurrentDatabase()
+				dbName = b.defaultDbName()
 			}
 			trigName := c.TriggerSpec.TrigName.Name.String()
 			outScope.node = plan.NewDropTrigger(b.resolveDb(dbName), trigName, c.IfExists)
@@ -171,7 +171,7 @@ func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c 
 		if c.ProcedureSpec != nil {
 			dbName := c.ProcedureSpec.ProcName.Qualifier.String()
 			if dbName == "" {
-				dbName = b.ctx.GetCurrentDatabase()
+				dbName = b.defaultDbName()
 			}
 			procName := c.ProcedureSpec.ProcName.Name.String()
 			outScope.node = plan.NewDropProcedure(b.resolveDb(dbName), procName, c.IfExists)
@@ -180,7 +180,7 @@ func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c 
 		if c.FunctionSpec != nil {
 			dbName := c.FunctionSpec.FuncName.Qualifier.String()
 			if dbName == "" {
-				dbName = b.ctx.GetCurrentDatabase()
+				dbName = b.defaultDbName()
 			}
 			funcName := c.FunctionSpec.FuncName.Name.String()
 			outScope.node = plan.NewDropFunction(b.resolveDb(dbName), funcName, c.IfExists)
@@ -189,7 +189,7 @@ func (b *Builder) buildDDL(inScope *scope, subQuery string, fullQuery string, c 
 		if c.EventSpec != nil {
 			dbName := c.EventSpec.EventName.Qualifier.String()
 			if dbName == "" {
-				dbName = b.ctx.GetCurrentDatabase()
+				dbName = b.defaultDbName()
 			}
 			eventName := c.EventSpec.EventName.Name.String()
 			outScope.node = plan.NewDropEvent(b.resolveDb(dbName), b.scheduler, eventName, c.IfExists)
@@ -219,7 +219,7 @@ func (b *Builder) buildDropView(inScope *scope, c *ast.DDL) (outScope *scope) {
 	var dropViews []sql.Node
 	dbName := c.FromViews[0].DbQualifier.String()
 	if dbName == "" {
-		dbName = b.currentDb().Name()
+		dbName = b.defaultDb().Name()
 	}
 	for _, v := range c.FromViews {
 		if v.DbQualifier.String() != "" && v.DbQualifier.String() != dbName {
@@ -255,7 +255,7 @@ func (b *Builder) buildDropTable(inScope *scope, c *ast.DDL) (outScope *scope) {
 	var dropTables []sql.Node
 	dbName := c.FromTables[0].DbQualifier.String()
 	if dbName == "" {
-		dbName = b.currentDb().Name()
+		dbName = b.defaultDb().Name()
 	}
 
 	for _, t := range c.FromTables {
@@ -609,7 +609,7 @@ func (b *Builder) buildRenameTable(inScope *scope, ddl *ast.DDL) (outScope *scop
 		toTables = append(toTables, table.Name.String())
 	}
 
-	db := b.currentDb()
+	db := b.defaultDb()
 	if len(ddl.FromTables) > 0 && (!ddl.FromTables[0].DbQualifier.IsEmpty() || !ddl.FromTables[0].SchemaQualifier.IsEmpty()) {
 		var ok bool
 		db, ok = b.resolveDbForTable(ddl.FromTables[0])
@@ -653,7 +653,7 @@ func (b *Builder) buildAlterTableClause(inScope *scope, ddl *ast.DDL) []*scope {
 		// database/schema to find which one owns the index, then use that name when resolving below.
 		tableName := ddl.Table
 		if tableName.Name.IsEmpty() && ddl.IndexSpec != nil && strings.ToLower(ddl.IndexSpec.Action) == ast.DropStr {
-			targetDb := b.currentDb()
+			targetDb := b.defaultDb()
 			if !tableName.DbQualifier.IsEmpty() || !tableName.SchemaQualifier.IsEmpty() {
 				var ok bool
 				targetDb, ok = b.resolveDbForTable(tableName)
@@ -941,7 +941,7 @@ func (b *Builder) fkConstraintFromDef(fkDef *ast.ForeignKeyDefinition, name stri
 	}
 	parentDatabase := fkDef.ReferencedTable.DbQualifier.String()
 	if parentDatabase == "" {
-		parentDatabase = b.ctx.GetCurrentDatabase()
+		parentDatabase = b.defaultDbName()
 	}
 	return &sql.ForeignKeyConstraint{
 		Name:           name,
@@ -963,7 +963,7 @@ func (b *Builder) bindForeignKey(fk *sql.ForeignKeyConstraint, database sql.Data
 	fk.Database = tname.DbQualifier.String()
 	fk.Table = tname.Name.String()
 	if fk.Database == "" {
-		fk.Database = b.ctx.GetCurrentDatabase()
+		fk.Database = b.defaultDbName()
 	}
 	if privDb, ok := database.(mysql_db.PrivilegedDatabase); ok {
 		database = privDb.Unwrap()

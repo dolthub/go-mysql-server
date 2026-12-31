@@ -124,6 +124,10 @@ type Session interface {
 	GetCurrentDatabase() string
 	// SetCurrentDatabase sets the current database for this session
 	SetCurrentDatabase(dbName string)
+	// EnterDatabase makes dbName the current database while a stored routine of that database runs, until exit is
+	// called. Unlike with SetCurrentDatabase, the session is still using the database it was in, so integrators that
+	// track which databases are in use should override this. Calls nest, and must exit in reverse order.
+	EnterDatabase(dbName string) (exit func())
 	// UseDatabase notifies sessions that a particular database is now the default DB namespace
 	UseDatabase(ctx *Context, db Database) error
 	// ID returns the unique ID of the connection.

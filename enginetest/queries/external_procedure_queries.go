@@ -357,8 +357,12 @@ var ExternalProcedureTests = []ScriptTest{
 				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
 			},
 			{
-				// The procedure body runs against the caller's current database, which is now otherdb.
-				Query:    "CALL mydb.calls_other();",
+				// The procedure body runs in the procedure's database, mydb, whatever the caller's current database is.
+				Query:       "CALL mydb.calls_other();",
+				ExpectedErr: sql.ErrExternalProcedureNotCurrentDatabase,
+			},
+			{
+				Query:    "CALL mydb.calls_mydb();",
 				Expected: []sql.Row{{3}},
 			},
 		},

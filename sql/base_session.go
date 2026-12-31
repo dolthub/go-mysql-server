@@ -504,6 +504,13 @@ func (s *BaseSession) SetCurrentDatabase(dbName string) {
 	s.logger = logger.WithField(ConnectionDbLogField, dbName)
 }
 
+// EnterDatabase implements Session.
+func (s *BaseSession) EnterDatabase(dbName string) (exit func()) {
+	callerDB := s.currentDB
+	s.SetCurrentDatabase(dbName)
+	return func() { s.SetCurrentDatabase(callerDB) }
+}
+
 func (s *BaseSession) UseDatabase(ctx *Context, db Database) error {
 	// Nothing to do for default implementation
 	// Integrators should override this method on custom session implementations as necessary

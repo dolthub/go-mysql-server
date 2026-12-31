@@ -255,7 +255,7 @@ func (b *Builder) buildSysVar(colName *ast.ColName, scopeHint ast.SetScope) (sql
 		case "character_set_database", "collation_database":
 			sysVar := expression.NewSystemVar(b.ctx, varName, sql.GetMysqlScope(sql.SystemVariableScope_Session), specifiedScope)
 			sysVar.Collation = sql.Collation_Default
-			if db, err := b.cat.Database(b.ctx, b.ctx.GetCurrentDatabase()); err == nil {
+			if db, err := b.cat.Database(b.ctx, b.defaultDbName()); err == nil {
 				sysVar.Collation = plan.GetDatabaseCollation(b.ctx, db)
 			}
 			return sysVar, scope, true

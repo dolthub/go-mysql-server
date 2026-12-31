@@ -610,7 +610,6 @@ func (b *Builder) buildDelete(inScope *scope, d *ast.Delete) (outScope *scope) {
 
 	del := plan.NewDeleteFrom(outScope.node, targets, hasExplicitTargets)
 	del.RefsSingleRel = !outScope.refsSubquery
-	del.IsProcNested = b.ProcCtx().DbName != ""
 	outScope.node = del
 
 	if len(d.Returning) > 0 {
@@ -656,7 +655,6 @@ func (b *Builder) buildUpdate(inScope *scope, u *ast.Update) (outScope *scope) {
 
 	update.IsJoin = foundJoin
 	update.HasSingleRel = !outScope.refsSubquery
-	update.IsProcNested = b.ProcCtx().DbName != ""
 
 	tablesToUpdate := b.resolveUpdateTargets(update.Child, outScope.node)
 
