@@ -1557,6 +1557,109 @@ var JoinScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/doltgresql/issues/4277
+		Name: "semi and anti joins over a left join with an always false condition",
+		SetUpScript: []string{
+			"CREATE TABLE t0 (a INT, b INT);",
+			"INSERT INTO t0 VALUES (1, 2), (2, 3);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT q0.a FROM t0 AS q0 LEFT JOIN t0 AS q1 ON COALESCE(CAST(NULL AS SIGNED), 109) = 1 WHERE NOT EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.b = q0.a);",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT q0.a FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.b = q0.a);",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				// Columns from the empty side must still be available above the join.
+				Query:    "SELECT q0.a, q1.a, q1.b, q0.b FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE NOT EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.b = q0.a);",
+				Expected: []sql.Row{{1, nil, nil, 2}},
+			},
+			{
+				Query:    "SELECT q0.a, q1.a, q1.b, q0.b FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.b = q0.a);",
+				Expected: []sql.Row{{2, nil, nil, 3}},
+			},
+			{
+				Query:    "SELECT * FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE q0.a NOT IN (SELECT q2.b FROM t0 AS q2 WHERE q2.b IS NOT NULL);",
+				Expected: []sql.Row{{1, 2, nil, nil}},
+			},
+			{
+				Query:    "SELECT * FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE q0.a IN (SELECT q2.b FROM t0 AS q2);",
+				Expected: []sql.Row{{2, 3, nil, nil}},
+			},
+			{
+				Query:    "SELECT q0.a, q1.a, q3.b FROM t0 AS q0 LEFT JOIN (t0 AS q1 JOIN t0 AS q3 ON q1.a = q3.a) ON FALSE WHERE NOT EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.b = q0.a);",
+				Expected: []sql.Row{{1, nil, nil}},
+			},
+			{
+				// The subquery depends on the empty side, so its join can't be moved below the left join.
+				Query:    "SELECT q0.a, q1.a, q1.b, q0.b FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.a = q0.a AND NOT (q2.b <=> q1.a));",
+				Expected: []sql.Row{{1, nil, nil, 2}, {2, nil, nil, 3}},
+			},
+			{
+				Query:    "SELECT q0.a, q1.a, q1.b, q0.b FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE NOT EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.a = q0.a AND NOT (q2.b <=> q1.a));",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT q0.a, q1.a, q1.b, q0.b FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE NOT EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.b = q0.a OR q2.b = q1.a);",
+				Expected: []sql.Row{{1, nil, nil, 2}},
+			},
+			{
+				Query:    "SELECT q0.a, q1.a, q1.b, q0.b FROM t0 AS q0 LEFT JOIN t0 AS q1 ON FALSE WHERE NOT EXISTS (SELECT 1 FROM t0 AS q2 WHERE q2.b = COALESCE(q1.a, q0.a));",
+				Expected: []sql.Row{{1, nil, nil, 2}},
+			},
+		},
+	},
+	{
+		Name: "inner join conditions on the nullable side of a left join are not dropped",
+		SetUpScript: []string{
+			"CREATE TABLE t (a INT);",
+			"INSERT INTO t VALUES (1), (2), (3), (4);",
+			"CREATE TABLE p (a INT PRIMARY KEY);",
+			"INSERT INTO p VALUES (1), (2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT x.a FROM t x LEFT JOIN t y ON FALSE JOIN t z ON z.a = x.a AND z.a = COALESCE(y.a, x.a + 1);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT x.a FROM p x LEFT JOIN p y ON FALSE JOIN p z ON z.a = x.a AND y.a = 1;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT x.a FROM p x LEFT JOIN p y ON FALSE JOIN p z ON z.a = x.a AND z.a = COALESCE(y.a, 2);",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				// The same filter was dropped when the left join's condition isn't always false.
+				Query:    "SELECT x.a FROM p x LEFT JOIN p y ON y.a = x.a + 5 JOIN p z ON z.a = x.a AND y.a = 1;",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
+		Name: "semi and anti joins with an always false left join in the subquery",
+		SetUpScript: []string{
+			"CREATE TABLE t (a INT);",
+			"INSERT INTO t VALUES (1);",
+			"CREATE TABLE p (a INT PRIMARY KEY);",
+			"INSERT INTO p VALUES (1), (2), (3), (4);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT x.a FROM t x WHERE NOT EXISTS (SELECT 1 FROM t y LEFT JOIN t z ON FALSE WHERE z.a = x.a);",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT x.a FROM p x WHERE EXISTS (SELECT 1 FROM t y LEFT JOIN t z ON FALSE WHERE z.a = x.a);",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/10434
 		Name: "Correct exec indexes are assigned for left join on empty table",
 		SetUpScript: []string{

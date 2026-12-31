@@ -128,15 +128,18 @@ type joinOrderBuilder struct {
 	// ((xy, ab), uv), (ab, (xy, uv)), etc.
 	//
 	// The group for a single base relation is the base relation itself.
-	m                         *Memo
-	innerEdges                edgeSet
-	nonInnerEdges             edgeSet
-	plans                     map[vertexSet]*ExprGroup
-	newPlanCb                 func(j *joinOrderBuilder, rel RelExpr)
-	edges                     []edge
-	vertices                  []RelExpr
-	vertexGroups              []GroupId
-	vertexTableIds            []sql.TableId
+	m              *Memo
+	innerEdges     edgeSet
+	nonInnerEdges  edgeSet
+	plans          map[vertexSet]*ExprGroup
+	newPlanCb      func(j *joinOrderBuilder, rel RelExpr)
+	edges          []edge
+	vertices       []RelExpr
+	vertexGroups   []GroupId
+	vertexTableIds []sql.TableId
+	// unidentifiedVertices are the EmptyTable vertices whose columns have no ids. The TableIds of columns that reference
+	// these vertices do not match any id in vertexTableIds.
+	unidentifiedVertices      vertexSet
 	forceFastDFSLookupForTest bool
 	hasCrossJoin              bool
 }
@@ -587,6 +590,9 @@ func (j *joinOrderBuilder) buildJoinLeaf(ctx *sql.Context, n plan.TableIdNode) *
 	j.plans[relSet] = grp
 	j.vertexGroups = append(j.vertexGroups, grp.Id)
 	j.vertexTableIds = append(j.vertexTableIds, n.Id())
+	if et, ok := n.(*plan.EmptyTable); ok && !et.HasColumnIds() {
+		j.unidentifiedVertices = j.unidentifiedVertices.Add(idx)
+	}
 	return grp
 }
 
@@ -621,7 +627,7 @@ func (j *joinOrderBuilder) makeEdge(ctx *sql.Context, op *operator, filters ...s
 	// TODO: validate malformed join clauses like `ab join xy on a = u`
 	// prior to join planning, execBuilder currently throws getField errors
 	// for these
-	e.populateEdgeProps(ctx, j.vertexTableIds, j.edges)
+	e.populateEdgeProps(ctx, j.vertexTableIds, j.unidentifiedVertices, j.edges)
 	return e
 }
 
@@ -720,6 +726,14 @@ func (j *joinOrderBuilder) addPlans(ctx *sql.Context, s1, s2 vertexSet) {
 	// avoid building inner plans when an op has a valid nonInner plan.
 	for i, ok := j.nonInnerEdges.Next(0); ok; i, ok = j.nonInnerEdges.Next(i + 1) {
 		e := &j.edges[i]
+		if !e.applicable(s1, s2) && !e.applicable(s2, s1) {
+			continue
+		}
+		if len(innerJoinFilters) > 0 && !j.filtersAreImplied(ctx, s1, s2, nil, innerJoinFilters) {
+			// A non-inner join can't apply inner join filters, so this plan would drop them.
+			j.m.Tracer.Log("Skipping join - it would drop inner join filters: %v", innerJoinFilters)
+			return
+		}
 		if e.applicable(s1, s2) {
 			j.m.Tracer.Log("Found applicable non-inner edge %d, adding join: %s", i, e.op.joinType)
 			j.addJoin(ctx, e.op.joinType, s1, s2, e.filters, innerJoinFilters, e.joinIsRedundant(s1, s2))
@@ -943,7 +957,7 @@ type edge struct {
 	tes vertexSet
 }
 
-func (e *edge) populateEdgeProps(ctx *sql.Context, tableIds []sql.TableId, edges []edge) {
+func (e *edge) populateEdgeProps(ctx *sql.Context, tableIds []sql.TableId, unidentified vertexSet, edges []edge) {
 	var tables sets.FastIntSet
 	var cols sql.ColSet
 	if len(e.filters) > 0 {
@@ -962,7 +976,7 @@ func (e *edge) populateEdgeProps(ctx *sql.Context, tableIds []sql.TableId, edges
 	// e.nullRejectedRels = e.nullRejectingTables(nullAccepting, allNames, allV)
 
 	// SES is vertexSet of all tables referenced in cols
-	e.calcSES(tables, tableIds)
+	e.calcSES(tables, tableIds, unidentified)
 	// use CD-C to expand dependency sets for operators
 	// front load preventing applicable operators that would push crossjoins
 	e.calcTES(edges)
@@ -1011,15 +1025,23 @@ func (e *edge) nullRejectingTables(nullAccepting []sql.Expression, allNames []st
 
 // calcSES updates the syntactic eligibility set for an edge. An SES
 // represents all tables this edge's filters requires as input.
-func (e *edge) calcSES(tables sets.FastIntSet, tableIds []sql.TableId) {
+//
+// A table that matches no vertex could belong to any of the |unidentified|
+// vertices, so the edge conservatively depends on all of those in its inputs.
+func (e *edge) calcSES(tables sets.FastIntSet, tableIds []sql.TableId, unidentified vertexSet) {
 	ses := vertexSet(0)
 	for i, ok := tables.Next(0); ok; i, ok = tables.Next(i + 1) {
+		found := false
 		for j, tabId := range tableIds {
 			// table ids, group ids, and vertex ids are all distinct
 			if sql.TableId(i) == tabId {
 				ses = ses.Add(vertexIndex(j))
+				found = true
 				break
 			}
+		}
+		if !found {
+			ses = ses.Union(unidentified.Intersection(e.op.leftVertices.Union(e.op.rightVertices)))
 		}
 	}
 	e.ses = ses
