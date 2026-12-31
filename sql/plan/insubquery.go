@@ -16,6 +16,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
@@ -68,6 +69,10 @@ func NewInSubquery(ctx *sql.Context, left sql.Expression, right sql.Expression) 
 
 var nilKey, _ = hash.HashOf(nil, nil, sql.NewRow(nil))
 
+// allRowsKey and rowsWithNullKey are the keys putAllRows keeps rows of several columns under, each as a [][]any.
+var allRowsKey, _ = hash.HashOf(nil, nil, sql.NewRow("all rows"))
+var rowsWithNullKey, _ = hash.HashOf(nil, nil, sql.NewRow("rows with null"))
+
 // Eval implements the Expression interface.
 func (in *InSubquery) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	typ := in.LeftChild.Type(ctx).Promote()
@@ -109,6 +114,12 @@ func (in *InSubquery) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			return nil, nil
 		}
 
+		if tupleType, ok := rTyp.(types.TupleType); ok {
+			if leftTuple, ok := left.([]any); ok && len(leftTuple) == len(tupleType) {
+				return tupleInRows(ctx, leftTuple, tupleType, values)
+			}
+		}
+
 		// convert left to right's type
 		nLeft, _, err := rTyp.Convert(ctx, left)
 		if err != nil {
@@ -133,21 +144,6 @@ func (in *InSubquery) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 			return false, nil
 		}
 
-		if tup, ok := rTyp.(types.TupleType); ok {
-			lVals, lok := left.([]interface{})
-			rVals, rok := val.([]interface{})
-			if lok && rok && len(lVals) == len(rVals) && len(lVals) == len(tup) {
-				cmp, hasNil, cErr := expression.NullUnsafeCompareTuples(ctx, lVals, rVals, tup)
-				if cErr != nil {
-					return nil, cErr
-				}
-				if hasNil && cmp == 0 {
-					return nil, nil
-				}
-				return cmp == 0, nil
-			}
-		}
-
 		cmp, err := rTyp.Compare(ctx, left, val)
 		if err != nil {
 			return nil, err
@@ -158,6 +154,49 @@ func (in *InSubquery) Eval(ctx *sql.Context, row sql.Row) (interface{}, error) {
 	default:
 		return nil, expression.ErrUnsupportedInOperand.New(right)
 	}
+}
+
+// tupleInRows returns whether |left| is in |values|, the hashed rows of a subquery whose columns have |rowType|: true if
+// a row equals it, nil if none does but one would if its NULLs or those of |left| were known, and false otherwise.
+func tupleInRows(ctx *sql.Context, left []any, rowType types.TupleType, values sql.KeyValueCache) (any, error) {
+	// A row that equals |left| but for a NULL has another hash, so such rows are compared one by one: only those that
+	// hold a NULL, unless |left| holds one.
+	candidatesKey := allRowsKey
+	if !slices.Contains(left, nil) {
+		candidatesKey = rowsWithNullKey
+		// A value that cannot be converted to its column's type equals none of the column's values.
+		if converted, _, err := rowType.Convert(ctx, left); err == nil {
+			sch := make(sql.Schema, len(rowType))
+			for i, typ := range rowType {
+				sch[i] = &sql.Column{Type: typ}
+			}
+			key, err := hash.HashOf(ctx, sch, converted.([]any))
+			if err != nil {
+				return nil, err
+			}
+			if val, err := values.Get(key); err == nil {
+				cmp, _, err := expression.NullUnsafeCompareTuples(ctx, left, val.([]any), rowType)
+				if err != nil {
+					return nil, err
+				}
+				if cmp == 0 {
+					return true, nil
+				}
+			}
+		}
+	}
+
+	candidates, err := values.Get(candidatesKey)
+	if err != nil {
+		return false, nil
+	}
+	for _, row := range candidates.([][]any) {
+		cmp, _, err := expression.NullUnsafeCompareTuples(ctx, left, row, rowType)
+		if err == nil && cmp == 0 {
+			return nil, nil
+		}
+	}
+	return false, nil
 }
 
 // WithChildren implements the Expression interface.
