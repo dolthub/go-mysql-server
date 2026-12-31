@@ -40,7 +40,7 @@ type LikePatternKind int
 
 const (
 	// LikeOther is an unclassified pattern, such as a nonliteral or empty string,
-	// a pattern with an ESCAPE clause, or wildcards before the end such as %a or a_b.
+	// or wildcards before the end such as %a or a_b.
 	LikeOther LikePatternKind = iota
 	// LikeLiteral is a pattern without wildcard characters, such as abc or the escaped a\%c.
 	LikeLiteral
@@ -223,14 +223,13 @@ func (l *Like) String() string {
 
 // LiteralPrefix returns the pattern's literal prefix and kind. For LikeLiteral,
 // prefix is the whole literal; for LikePrefix, it is the literal part before %.
-// Other kinds return an empty prefix.
+// Other kinds return an empty prefix. A custom ESCAPE clause is honored: the
+// escape character is the one rune of the ESCAPE expression, or NUL when that
+// expression evaluates to the empty string, matching evalRight. A pattern whose
+// ESCAPE expression cannot be resolved to a single character is LikeOther.
 func (l *Like) LiteralPrefix(
 	ctx *sql.Context,
 ) (prefix string, kind LikePatternKind) {
-	// TODO(#3942): handle custom ESCAPE
-	if l.Escape != nil {
-		return "", LikeOther
-	}
 	r, isLit := l.RightChild.(*Literal)
 	if !isLit || r.Value() == nil {
 		return "", LikeOther
@@ -239,15 +238,28 @@ func (l *Like) LiteralPrefix(
 	if !isStr || len(pattern) == 0 {
 		return "", LikeOther
 	}
-	if strings.Trim(pattern, "%") == "" {
-		return "", LikeAny
+	escape := likeDefaultEscape
+	if l.Escape != nil {
+		var ok bool
+		escape, ok = literalEscape(l.Escape)
+		if !ok {
+			return "", LikeOther
+		}
 	}
-	idx := strings.IndexAny(pattern, likePatternMetaChars)
-	if idx == -1 {
-		return pattern, LikeLiteral
-	}
-	if idx == len(pattern)-1 && pattern[idx] == likeWildcardMany {
-		return pattern[:idx], LikePrefix
+	// A custom escape replaces the default backslash, so the fast paths below are
+	// only sound when the pattern contains no custom escape character.
+	usesCustomEscape := escape != likeDefaultEscape && strings.ContainsRune(pattern, escape)
+	if !usesCustomEscape {
+		if strings.Trim(pattern, "%") == "" {
+			return "", LikeAny
+		}
+		idx := strings.IndexAny(pattern, likePatternMetaChars)
+		if idx == -1 {
+			return pattern, LikeLiteral
+		}
+		if idx == len(pattern)-1 && pattern[idx] == likeWildcardMany {
+			return pattern[:idx], LikePrefix
+		}
 	}
 	var b strings.Builder
 	b.Grow(len(pattern))
@@ -257,11 +269,11 @@ func (l *Like) LiteralPrefix(
 		i += size
 
 		switch {
-		case !escaped && r == likeDefaultEscape:
-			escaped = true
 		case escaped:
 			escaped = false
 			b.WriteRune(r)
+		case r == escape:
+			escaped = true
 		case r == likeWildcardOne:
 			return "", LikeOther
 		case r == likeWildcardMany:
@@ -274,9 +286,35 @@ func (l *Like) LiteralPrefix(
 		}
 	}
 	if escaped {
-		b.WriteRune(likeDefaultEscape)
+		b.WriteRune(escape)
 	}
 	return b.String(), LikeLiteral
+}
+
+// literalEscape returns the escape rune an ESCAPE expression stands for. It mirrors
+// evalRight: a literal string of one rune, or of zero runes for the NUL escape. It
+// reports false when the expression is not a literal or has an invalid length, in
+// which case the pattern cannot be classified.
+func literalEscape(e sql.Expression) (rune, bool) {
+	lit, isLit := e.(*Literal)
+	if !isLit || lit.Value() == nil {
+		return 0, false
+	}
+	switch v := lit.Value().(type) {
+	case string:
+		switch utf8.RuneCountInString(v) {
+		case 0:
+			return 0, true
+		case 1:
+			r, _ := utf8.DecodeRuneInString(v)
+			return r, true
+		}
+		return 0, false
+	default:
+		// Non-string escapes are converted as text during evaluation; leave such
+		// patterns unclassified rather than reimplementing the conversion here.
+		return 0, false
+	}
 }
 
 // WithChildren implements the Expression interface.

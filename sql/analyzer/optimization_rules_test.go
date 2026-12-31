@@ -191,7 +191,7 @@ func TestSimplifyLikeWildcardOnlyFilter(t *testing.T) {
 		{name: "non-utf8 string", filter: expression.NewLike(latin1, pat("%"), nil), notNull: latin1},
 		{name: "constant-folded wildcard pattern", filter: expression.NewLike(s, concat, nil), notNull: s},
 		{name: "non-string operand", filter: expression.NewLike(i, pat("%"), nil)},
-		{name: "explicit escape", filter: expression.NewLike(s, pat("%%%"), pat("$"))},
+		{name: "explicit escape wildcard only", filter: expression.NewLike(s, pat("%%%"), pat("$")), notNull: s},
 		{name: "negated wildcard", filter: expression.NewNot(expression.NewLike(s, pat("%"), nil))},
 		{name: "wildcard is null", filter: expression.NewIsNull(expression.NewLike(s, pat("%"), nil))},
 	}
