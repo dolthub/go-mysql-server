@@ -870,6 +870,19 @@ on w = 0;`,
 
 var JoinScriptTests = []ScriptTest{
 	{
+		Name: "chained null-safe equality joins keep NULL rows",
+		SetUpScript: []string{
+			"CREATE TABLE nse (a INT);",
+			"INSERT INTO nse VALUES (NULL);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT COUNT(*) FROM nse x JOIN nse y ON y.a <=> x.a JOIN nse z ON z.a <=> y.a;",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
 		Name: "filters are not inferred from equalities that convert types",
 		SetUpScript: []string{
 			"CREATE TABLE s1 (s VARCHAR(10), k INT);",
