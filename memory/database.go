@@ -262,8 +262,9 @@ func (d *BaseDatabase) DeleteTable(name string) {
 
 // CreateTable creates a table with the given name and schema
 func (d *BaseDatabase) CreateTable(ctx *sql.Context, name string, schema sql.PrimaryKeySchema, collation sql.CollationID, comment string) error {
+	lowerName := strings.ToLower(name)
 	d.tablesMu.RLock()
-	_, ok := d.tables[name]
+	_, ok := d.tables[lowerName]
 	d.tablesMu.RUnlock()
 	if ok {
 		return sql.ErrTableAlreadyExists.New(name)
@@ -273,7 +274,7 @@ func (d *BaseDatabase) CreateTable(ctx *sql.Context, name string, schema sql.Pri
 	table.db = d
 	table.data.comment = comment
 
-	d.AddTable(name, table)
+	d.AddTable(lowerName, table)
 	sess := SessionFromContext(ctx)
 	sess.putTable(table.data)
 

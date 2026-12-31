@@ -387,18 +387,11 @@ type ViewDefinition struct {
 // should be returned.  If there is more than one table that matches a case-insensitive comparison the resolution
 // strategy is not defined.
 func GetTableInsensitive(tblName string, tables map[string]Table) (Table, bool) {
-	if tbl, ok := tables[tblName]; ok {
-		return tbl, true
-	}
-
-	lwrName := strings.ToLower(tblName)
-
 	for k, tbl := range tables {
-		if lwrName == strings.ToLower(k) {
+		if strings.EqualFold(k, tblName) {
 			return tbl, true
 		}
 	}
-
 	return nil, false
 }
 
