@@ -148,17 +148,39 @@ func TestJSONSearch(t *testing.T) {
 			exp: types.MustJSON(`"$[1][0].k"`),
 		},
 		{
-			// TODO: need to implement ** wildcard in jsonpath package
-			skip: true,
-			f:    f5,
-			row:  sql.Row{jsonInput, "all", "10", nil, "$**.k"},
-			exp:  types.MustJSON(`"$[1][0].k"`),
+			f:   f5,
+			row: sql.Row{jsonInput, "all", "10", nil, "$**.k"},
+			exp: types.MustJSON(`"$[1][0].k"`),
 		},
 		{
-			skip: true,
-			f:    f5,
-			row:  sql.Row{jsonInput, "all", "10", nil, "$[*][0].k"},
-			exp:  types.MustJSON(`"$[1][0].k"`),
+			f:   f5,
+			row: sql.Row{jsonInput, "all", "10", nil, "$[*][0].k"},
+			exp: types.MustJSON(`"$[1][0].k"`),
+		},
+		{
+			f:   f5,
+			row: sql.Row{jsonInput, "all", "%", nil, "$.k"},
+			exp: nil,
+		},
+		{
+			f:   f5,
+			row: sql.Row{`{"a": ["x"], "b": [{"c": "x"}]}`, "all", "x", nil, "$.*[*]"},
+			exp: types.MustJSON(`["$.a[0]", "$.b[0].c"]`),
+		},
+		{
+			f:   f5,
+			row: sql.Row{`{"a": "x"}`, "all", "x", nil, "$[0].a"},
+			exp: types.MustJSON(`"$.a"`),
+		},
+		{
+			f:   f3,
+			row: sql.Row{`{"bb": "x", "c": "x", "a": "x"}`, "all", "x"},
+			exp: types.MustJSON(`["$.a", "$.c", "$.bb"]`),
+		},
+		{
+			f:   f3,
+			row: sql.Row{`{"bb": "x", "c": "x", "a": "x"}`, "one", "x"},
+			exp: types.MustJSON(`"$.a"`),
 		},
 		{
 			f:   f5,
