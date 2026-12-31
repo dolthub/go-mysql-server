@@ -553,6 +553,42 @@ var StringFunctionsScriptTests = []ScriptTest{
 		},
 	},
 	{
+		// https://github.com/dolthub/go-mysql-server/issues/3942
+		Name:    "LIKE custom ESCAPE prefix extraction keeps matching rows",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"CREATE TABLE t (id INT PRIMARY KEY, s VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin);",
+			"INSERT INTO t VALUES (1, 'a%b'), (2, 'a_b'), (3, 'axb'), (4, 'ab'), (5, 'a$b'), (6, 'a\\\\b');",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				// The escaped wildcard is literal; the custom escape replaces backslash.
+				Query:    "SELECT id FROM t WHERE s LIKE 'a$%b' ESCAPE '$' ORDER BY id;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT id FROM t WHERE s LIKE 'a$_b' ESCAPE '$' ORDER BY id;",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				// Backslash is an ordinary character under a custom escape, so it is
+				// part of the literal prefix and must not escape the trailing wildcard.
+				Query:    "SELECT id FROM t WHERE s LIKE 'a\\\\%' ESCAPE '$' ORDER BY id;",
+				Expected: []sql.Row{{6}},
+			},
+			{
+				// An escaped escape followed by a live wildcard.
+				Query:    "SELECT id FROM t WHERE s LIKE 'a$$%' ESCAPE '$' ORDER BY id;",
+				Expected: []sql.Row{{5}},
+			},
+			{
+				// A pattern that is only wildcards still matches every row.
+				Query:    "SELECT id FROM t WHERE s LIKE '%%%' ESCAPE '$' ORDER BY id;",
+				Expected: []sql.Row{{1}, {2}, {3}, {4}, {5}, {6}},
+			},
+		},
+	},
+	{
 		Name:    "FIELD and QUOTE take arguments over 64 KB",
 		Dialect: "mysql",
 		Assertions: []ScriptTestAssertion{

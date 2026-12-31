@@ -147,11 +147,13 @@ func TestLike(t *testing.T) {
 func TestLikeLiteralPrefix(t *testing.T) {
 	// See https://github.com/dolthub/go-mysql-server/issues/3943
 	tests := []struct {
-		name           string
-		pattern        string
-		escape         string
-		expectedPrefix string
-		kind           LikePatternKind
+		name             string
+		pattern          string
+		escape           string
+		emptyEscape      bool
+		nonLiteralEscape bool
+		expectedPrefix   string
+		kind             LikePatternKind
 	}{
 		{name: "literal", pattern: "abc", expectedPrefix: "abc", kind: LikeLiteral},
 		{name: "literal prefix", pattern: "abc%", expectedPrefix: "abc", kind: LikePrefix},
@@ -163,13 +165,32 @@ func TestLikeLiteralPrefix(t *testing.T) {
 		{name: "wildcards around literal", pattern: "%a%"},
 		{name: "single character wildcard", pattern: "_"},
 		{name: "mixed wildcards", pattern: "%_"},
-		{name: "explicit escape", pattern: "%%%", escape: "$"},
+		{name: "explicit escape", pattern: "%%%", escape: "$", kind: LikeAny},
+		{name: "explicit escape literal", pattern: "abc", escape: "$", expectedPrefix: "abc", kind: LikeLiteral},
+		{name: "explicit escape prefix", pattern: "abc%", escape: "$", expectedPrefix: "abc", kind: LikePrefix},
+		{name: "explicit escape escaped wildcard", pattern: `a$%b`, escape: "$", expectedPrefix: "a%b", kind: LikeLiteral},
+		{name: "explicit escape escaped wildcard with trailing wildcard", pattern: `a$%%`, escape: "$", expectedPrefix: "a%", kind: LikePrefix},
+		{name: "explicit escape escaping the escape", pattern: `a$$b`, escape: "$", expectedPrefix: "a$b", kind: LikeLiteral},
+		{name: "explicit escape leaves backslash literal", pattern: `a\%`, escape: "$", expectedPrefix: `a\`, kind: LikePrefix},
+		{name: "explicit escape escaping backslash before wildcard", pattern: `a$\%`, escape: "$", expectedPrefix: `a\`, kind: LikePrefix},
+		{name: "explicit escape one-character wildcard", pattern: `a$__`, escape: "$", kind: LikeOther},
+		{name: "explicit escape dangling at end", pattern: `ab$`, escape: "$", expectedPrefix: "ab$", kind: LikeLiteral},
+		{name: "explicit escape with wildcard before literal", pattern: `%a$%`, escape: "$", kind: LikeOther},
+		{name: "empty escape is NUL", pattern: `abc`, emptyEscape: true, expectedPrefix: "abc", kind: LikeLiteral},
+		{name: "empty escape keeps wildcards", pattern: `a%`, emptyEscape: true, expectedPrefix: "a", kind: LikePrefix},
+		{name: "multi-rune escape is unclassified", pattern: `abc`, escape: "$$", kind: LikeOther},
+		{name: "non-literal escape is unclassified", pattern: `abc`, nonLiteralEscape: true, kind: LikeOther},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var escape sql.Expression
-			if tt.escape != "" {
+			switch {
+			case tt.nonLiteralEscape:
+				escape = NewGetField(1, types.LongText, "e", true)
+			case tt.emptyEscape:
+				escape = NewLiteral("", types.LongText)
+			case tt.escape != "":
 				escape = NewLiteral(tt.escape, types.LongText)
 			}
 			like := NewLike(
