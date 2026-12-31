@@ -160,5 +160,31 @@ func JsonReplaceTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 			row:      sql.Row{json, nil, 10},
 			expected: nil,
 		},
+
+		// Escaped JSON path member names
+		{
+			name:     "replace existing key via unicode newline escape",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"b\n": 1}`), `$."b\u000A"`, 2},
+			expected: `{"b\n": 2}`,
+		},
+		{
+			name:     "replace existing key via escaped slash",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"a/b": 1}`), `$."a\/b"`, 2},
+			expected: `{"a/b": 2}`,
+		},
+		{
+			name:     "replace existing key via unicode quote escape",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"\"": 1}`), `$."\u0022"`, 2},
+			expected: `{"\"": 2}`,
+		},
+		{
+			name:     "replace existing key via unicode backslash escape",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"\\": 1}`), `$."\u005C"`, 2},
+			expected: `{"\\": 2}`,
+		},
 	}
 }

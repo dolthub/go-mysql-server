@@ -152,6 +152,26 @@ func JsonRemoveTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 			row:      sql.Row{json, "$.a", "$.b"},
 			expected: `{"c": {"d": "foo"}}`,
 		},
+
+		// Escaped JSON path member names
+		{
+			name:     "remove existing key via unicode newline escape",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"b\n": 1, "x": 2}`), `$."b\u000A"`},
+			expected: `{"x": 2}`,
+		},
+		{
+			name:     "remove existing key with escaped backslash and quote",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"a\\\"b": 1, "x": 2}`), `$."a\\\"b"`},
+			expected: `{"x": 2}`,
+		},
+		{
+			name:     "remove existing key via surrogate pair",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"😀": 1, "x": 2}`), `$."\uD83D\uDE00"`},
+			expected: `{"x": 2}`,
+		},
 	}
 
 }

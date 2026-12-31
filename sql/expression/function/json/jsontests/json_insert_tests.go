@@ -192,5 +192,139 @@ func JsonInsertTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 				"$[2]", 3.3, // [1.1, 2.2] -> [1.1, 2.2, 3.3]
 				"$[2]", 4.4}, // [1.1, 2.2, 3.3] -> [1.1, 2.2, 3.3]
 			expected: `[1.1, 2.2, 3.3]`},
+
+		// Escaped JSON path member names
+		{
+			name:     "insert unicode newline escape uppercase hex",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{}`), `$."b\u000A"`, 1},
+			expected: `{"b\n": 1}`,
+		},
+		{
+			name:     "insert unicode newline escape lowercase hex",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{}`), `$."b\u000a"`, 1},
+			expected: `{"b\n": 1}`,
+		},
+		{
+			name:     "insert short escape sequences",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{}`), `$."a\b\f\n\r\t\/\\\""`, 1},
+			expected: `{"a\b\f\n\r\t/\\\"": 1}`,
+		},
+		{
+			name:     "insert escaped backslash followed by escaped quote",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{}`), `$."a\\\"b"`, 1},
+			expected: `{"a\\\"b": 1}`,
+		},
+		{
+			name:     "insert trailing escaped backslash",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{}`), `$."a\\"`, 1},
+			expected: `{"a\\": 1}`,
+		},
+		{
+			name:     "insert printable unicode escapes including quote and backslash",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{}`), `$."\u0061\u0022\u005C\u00e9"`, 1},
+			expected: `{"a\"\\é": 1}`,
+		},
+		{
+			name:     "insert unicode surrogate pair",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{}`), `$."\uD83D\uDE00"`, 1},
+			expected: `{"😀": 1}`,
+		},
+		{
+			name:     "insert non-short control char unicode escape",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{}`), `$."a\u000Bb"`, 1},
+			expected: `{"a\u000bb": 1}`,
+		},
+		{
+			name:     "insert existing key via unicode newline escape is no-op",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"b\n": 1}`), `$."b\u000A"`, 2},
+			expected: `{"b\n": 1}`,
+		},
+		{
+			name:     "insert existing key via lowercase unicode newline escape is no-op",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"b\n": 1}`), `$."b\u000a"`, 2},
+			expected: `{"b\n": 1}`,
+		},
+		{
+			name:     "insert existing key via short newline escape is no-op",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"b\n": 1}`), `$."b\n"`, 2},
+			expected: `{"b\n": 1}`,
+		},
+		{
+			name:     "insert existing key via escaped slash is no-op",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"a/b": 1}`), `$."a\/b"`, 2},
+			expected: `{"a/b": 1}`,
+		},
+		{
+			name:     "insert existing key via printable unicode escape is no-op",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"a": 1}`), `$."\u0061"`, 2},
+			expected: `{"a": 1}`,
+		},
+		{
+			name:     "insert existing key via unicode quote escape is no-op",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"\"": 1}`), `$."\u0022"`, 2},
+			expected: `{"\"": 1}`,
+		},
+		{
+			name:     "insert existing key via unicode backslash escape is no-op",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"\\": 1}`), `$."\u005C"`, 2},
+			expected: `{"\\": 1}`,
+		},
+		{
+			name:     "insert existing key via uppercase control hex escape is no-op",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"a\u000bb": 1}`), `$."a\u000Bb"`, 2},
+			expected: `{"a\u000bb": 1}`,
+		},
+		{
+			name:     "insert existing key via surrogate pair escape is no-op",
+			f:        f1,
+			row:      sql.Row{prepare(t, `{"😀": 1}`), `$."\uD83D\uDE00"`, 2},
+			expected: `{"😀": 1}`,
+		},
+		{
+			name: "insert invalid escape sequence",
+			f:    f1,
+			row:  sql.Row{prepare(t, `{}`), `$."a\q"`, 1},
+			err:  fmt.Errorf("Invalid JSON path expression"),
+		},
+		{
+			name: "insert truncated unicode escape",
+			f:    f1,
+			row:  sql.Row{prepare(t, `{}`), `$."a\u12"`, 1},
+			err:  fmt.Errorf("Invalid JSON path expression"),
+		},
+		{
+			name: "insert invalid hex in unicode escape",
+			f:    f1,
+			row:  sql.Row{prepare(t, `{}`), `$."a\uZZZZ"`, 1},
+			err:  fmt.Errorf("Invalid JSON path expression"),
+		},
+		{
+			name: "insert lone surrogate unicode escape",
+			f:    f1,
+			row:  sql.Row{prepare(t, `{}`), `$."a\uD800"`, 1},
+			err:  fmt.Errorf("Invalid JSON path expression"),
+		},
+		{
+			name: "insert unescaped control char in quoted key",
+			f:    f1,
+			row:  sql.Row{prepare(t, `{}`), "$." + "\"a\nb\"", 1},
+			err:  fmt.Errorf("Invalid JSON path expression"),
+		},
 	}
 }
