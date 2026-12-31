@@ -85,7 +85,52 @@ func MarshallJson(ctx context.Context, jsonWrapper sql.JSONWrapper) ([]byte, err
 	if err != nil {
 		return []byte{}, err
 	}
-	return MarshallJsonValue(val)
+	return MarshallJsonValue(decimalsToJsonNumbers(val))
+}
+
+// decimalsToJsonNumbers returns |val| with every finite decimal replaced by a json.Number, since encoding/json would
+// otherwise write decimals as strings. |val| is never modified: containers holding a decimal are copied.
+func decimalsToJsonNumbers(val interface{}) interface{} {
+	converted, _ := convertDecimals(val)
+	return converted
+}
+
+// convertDecimals implements decimalsToJsonNumbers, also returning whether anything was replaced.
+func convertDecimals(val interface{}) (interface{}, bool) {
+	switch v := val.(type) {
+	case *apd.Decimal:
+		if v == nil || v.Form != apd.Finite {
+			return val, false
+		}
+		return json.Number(v.Text('f')), true
+	case JsonObject:
+		var converted JsonObject
+		for key, element := range v {
+			if newElement, changed := convertDecimals(element); changed {
+				if converted == nil {
+					converted = maps.Clone(v)
+				}
+				converted[key] = newElement
+			}
+		}
+		if converted != nil {
+			return converted, true
+		}
+	case JsonArray:
+		var converted JsonArray
+		for i, element := range v {
+			if newElement, changed := convertDecimals(element); changed {
+				if converted == nil {
+					converted = slices.Clone(v)
+				}
+				converted[i] = newElement
+			}
+		}
+		if converted != nil {
+			return converted, true
+		}
+	}
+	return val, false
 }
 
 type JsonObject = map[string]interface{}
