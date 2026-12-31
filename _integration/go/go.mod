@@ -1,6 +1,6 @@
 module github.com/dolthub/go-mysql-server/integration/go
 
-go 1.25
+go 1.25.0
 
 require (
 	github.com/go-mysql-org/go-mysql v1.12.0
@@ -18,6 +18,6 @@ require (
 	go.uber.org/atomic v1.11.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.27.0 // indirect
-	golang.org/x/text v0.20.0 // indirect
+	golang.org/x/text v0.39.0 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 )
