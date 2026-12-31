@@ -85,6 +85,20 @@ type BuilderOverrides struct {
 	// ColumnDefault returns the default that INSERT and UPDATE use for a column that has none of its own, or nil. This
 	// allows a column's type to supply a default without it being stored on the column.
 	ColumnDefault func(ctx *Context, col *Column) *ColumnDefaultValue
+	// SetOpTypeResolver determines the column types of UNION, INTERSECT, and EXCEPT. When nil, or when the resolver
+	// declines to resolve a column, MySQL's type conversions are used.
+	SetOpTypeResolver SetOpTypeResolver
+}
+
+// SetOpTypeResolver allows integrators to apply their own type resolution rules to the columns of set operations.
+type SetOpTypeResolver interface {
+	// ResolveSetOpType returns the common type for a column whose operands have the types |left| and |right|. This is
+	// called even when both types are equal, as some types may only be placeholders that need to be resolved. Returns
+	// false when the resolver does not handle the given types.
+	ResolveSetOpType(ctx *Context, left, right Type) (Type, bool, error)
+	// ConvertSetOpColumn converts |expr| to |target|, which is a type that was returned from ResolveSetOpType. This is
+	// only called when the type of |expr| differs from |target|.
+	ConvertSetOpColumn(ctx *Context, expr Expression, target Type) (Expression, error)
 }
 
 // InsertIgnoreMode controls which compatibility semantics an ignored insert uses.

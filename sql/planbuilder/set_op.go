@@ -47,12 +47,12 @@ func hasRecursiveCte(ctx *sql.Context, node sql.Node) bool {
 // down a chain of set operations.
 func (b *Builder) buildSetOp(inScope *scope, u *ast.SetOp) *scope {
 	outScope, root := b.buildSetOpTree(inScope, u)
-	conversions, err := joinSetOpColumns(b.ctx, root)
+	conversions, err := b.joinSetOpColumns(root)
 	if err != nil {
 		b.handleErr(err)
 	}
 	if conversions != nil {
-		outScope.node, err = convertSetOpOperands(b.ctx, b.f, root, conversions)
+		outScope.node, err = b.convertSetOpOperands(root, conversions)
 		if err != nil {
 			b.handleErr(err)
 		}
@@ -205,6 +205,13 @@ func (b *Builder) mergeSetOpScopeColumns(left, right []scopeColumn, tabId sql.Ta
 
 	merged := make([]scopeColumn, len(left))
 	for i := range left {
+		typ, ok, err := b.resolveSetOpType(left[i].typ, right[i].typ)
+		if err != nil {
+			b.handleErr(err)
+		}
+		if !ok {
+			typ = types.GeneralizeTypes(left[i].typ, right[i].typ)
+		}
 		merged[i] = scopeColumn{
 			tableId:     tabId,
 			db:          left[i].db,
@@ -212,11 +219,21 @@ func (b *Builder) mergeSetOpScopeColumns(left, right []scopeColumn, tabId sql.Ta
 			col:         left[i].col,
 			originalCol: left[i].originalCol,
 			id:          left[i].id,
-			typ:         types.GeneralizeTypes(left[i].typ, right[i].typ),
+			typ:         typ,
 			nullable:    left[i].nullable || right[i].nullable,
 		}
 	}
 	return merged
+}
+
+// resolveSetOpType returns the common type of |l| and |r| according to the
+// integrator's [sql.SetOpTypeResolver]. It returns false when there is no
+// resolver, or when the resolver does not handle the given types.
+func (b *Builder) resolveSetOpType(l, r sql.Type) (sql.Type, bool, error) {
+	if b.overrides.SetOpTypeResolver == nil {
+		return nil, false, nil
+	}
+	return b.overrides.SetOpTypeResolver.ResolveSetOpType(b.ctx, l, r)
 }
 
 // columnConversion holds the unified conversion parameters for one set
@@ -231,14 +248,17 @@ type columnConversion struct {
 	length int
 	// scale is the DECIMAL scale passed to buildConvert.
 	scale int
+	// resolved is whether target came from the [sql.SetOpTypeResolver], which
+	// then also handles the conversion in place of buildConvert.
+	resolved bool
 }
 
 // joinSetOpColumns joins the column types across every operand of |root|. It
-// returns nil when all operands already share identical column types.
-func joinSetOpColumns(ctx *sql.Context, root *plan.SetOp) ([]columnConversion, error) {
+// returns nil when no operand requires a conversion.
+func (b *Builder) joinSetOpColumns(root *plan.SetOp) ([]columnConversion, error) {
 	var conversions []columnConversion
 	hasDiff := false
-	if err := joinSetOpNode(ctx, root, &conversions, &hasDiff); err != nil {
+	if err := b.joinSetOpNode(root, &conversions, &hasDiff); err != nil {
 		return nil, err
 	}
 	if !hasDiff {
@@ -249,14 +269,15 @@ func joinSetOpColumns(ctx *sql.Context, root *plan.SetOp) ([]columnConversion, e
 
 // joinSetOpNode folds the operand schemas of |node| into |conversions| in
 // left-to-right order and records whether any column requires conversion.
-func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConversion, hasDiff *bool) error {
+func (b *Builder) joinSetOpNode(node sql.Node, conversions *[]columnConversion, hasDiff *bool) error {
 	if setOp, ok := node.(*plan.SetOp); ok {
-		if err := joinSetOpNode(ctx, setOp.Left(), conversions, hasDiff); err != nil {
+		if err := b.joinSetOpNode(setOp.Left(), conversions, hasDiff); err != nil {
 			return err
 		}
-		return joinSetOpNode(ctx, setOp.Right(), conversions, hasDiff)
+		return b.joinSetOpNode(setOp.Right(), conversions, hasDiff)
 	}
 
+	ctx := b.ctx
 	schema := node.Schema(ctx)
 	if *conversions == nil {
 		*conversions = make([]columnConversion, len(schema))
@@ -273,6 +294,17 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 	for i := range schema {
 		colType := schema[i].Type
 		conv := &cols[i]
+		resolvedType, ok, err := b.resolveSetOpType(conv.target, colType)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if !conv.target.Equals(resolvedType) || !colType.Equals(resolvedType) {
+				*hasDiff = true
+			}
+			*conv = columnConversion{target: resolvedType, resolved: true}
+			continue
+		}
 		if conv.target.Equals(colType) {
 			continue
 		}
@@ -310,13 +342,14 @@ func joinSetOpNode(ctx *sql.Context, node sql.Node, conversions *[]columnConvers
 
 // convertSetOpOperands wraps each operand of |node| in a projection applying
 // |conversions| to columns whose types differed across operands.
-func convertSetOpOperands(ctx *sql.Context, f *factory, node sql.Node, conversions []columnConversion) (sql.Node, error) {
+func (b *Builder) convertSetOpOperands(node sql.Node, conversions []columnConversion) (sql.Node, error) {
+	ctx := b.ctx
 	if setOp, ok := node.(*plan.SetOp); ok {
-		left, err := convertSetOpOperands(ctx, f, setOp.Left(), conversions)
+		left, err := b.convertSetOpOperands(setOp.Left(), conversions)
 		if err != nil {
 			return nil, err
 		}
-		right, err := convertSetOpOperands(ctx, f, setOp.Right(), conversions)
+		right, err := b.convertSetOpOperands(setOp.Right(), conversions)
 		if err != nil {
 			return nil, err
 		}
@@ -329,10 +362,21 @@ func convertSetOpOperands(ctx *sql.Context, f *factory, node sql.Node, conversio
 	for i := range schema {
 		exprs[i] = expression.NewGetFieldWithTable(int(ids[i]), 0, schema[i].Type, schema[i].DatabaseSource, schema[i].Source, schema[i].Name, schema[i].Nullable)
 		conv := &conversions[i]
+		if conv.resolved {
+			if schema[i].Type.Equals(conv.target) {
+				continue
+			}
+			converted, err := b.overrides.SetOpTypeResolver.ConvertSetOpColumn(ctx, exprs[i], conv.target)
+			if err != nil {
+				return nil, err
+			}
+			exprs[i] = expression.NewAlias(ctx, schema[i].Name, converted)
+			continue
+		}
 		if conv.kind == "" {
 			continue
 		}
-		converted, err := f.buildConvert(ctx, exprs[i], conv.kind, "", conv.length, conv.scale, false, false)
+		converted, err := b.f.buildConvert(ctx, exprs[i], conv.kind, "", conv.length, conv.scale, false, false)
 		if err != nil {
 			return nil, err
 		}
