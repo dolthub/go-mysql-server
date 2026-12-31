@@ -294,6 +294,9 @@ func (m *MysqlScope) SetValue(ctx *Context, name string, val any) error {
 		if err != nil {
 			return err
 		}
+		if strings.EqualFold(name, TransactionReadOnlySessionVar) {
+			ctx.Session.SetNextTransactionCharacteristic(SessionDefault)
+		}
 	case SystemVariableScope_Persist:
 		persistSess, ok := ctx.Session.(PersistableSession)
 		if !ok {
@@ -332,6 +335,22 @@ func (m *MysqlScope) SetValue(ctx *Context, name string, val any) error {
 		if err != nil {
 			return err
 		}
+	case SystemVariableScope_NextTransaction:
+		if !strings.EqualFold(name, TransactionReadOnlySessionVar) {
+			return fmt.Errorf("unable to set `%s` for only the next transaction", name)
+		}
+		if ctx.GetIgnoreAutoCommit() {
+			return ErrCantChangeTransactionCharacteristics.New()
+		}
+		readOnly, err := ConvertToBool(ctx, val)
+		if err != nil {
+			return err
+		}
+		characteristic := ReadWrite
+		if readOnly {
+			characteristic = ReadOnly
+		}
+		ctx.Session.SetNextTransactionCharacteristic(characteristic)
 	default: // should never be hit
 		return fmt.Errorf("unable to set `%s` due to unknown scope `%v`", name, m.Type)
 	}
@@ -396,6 +415,8 @@ const (
 	SystemVariableScope_PersistOnly
 	// SystemVariableScope_ResetPersist is used to remove a persisted variable
 	SystemVariableScope_ResetPersist
+	// SystemVariableScope_NextTransaction is used by SET TRANSACTION without a scope, which applies to one transaction.
+	SystemVariableScope_NextTransaction
 )
 
 // String returns the scope as an uppercase string.
@@ -411,6 +432,8 @@ func (s MysqlSVScopeType) String() string {
 		return "PERSIST"
 	case SystemVariableScope_ResetPersist:
 		return "RESET PERSIST"
+	case SystemVariableScope_NextTransaction:
+		return "NEXT TRANSACTION"
 	case SystemVariableScope_Both:
 		return "GLOBAL, SESSION"
 	default:

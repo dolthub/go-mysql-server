@@ -59,6 +59,9 @@ const (
 	QFlagCreateProcedure
 	QFlagCreateFunction
 	QFlagAnalyzeProcedure
+
+	// QFlagEndTransaction indicates that the statement ends its transaction even when autocommit is off
+	QFlagEndTransaction
 )
 
 type QueryFlags struct {
@@ -93,6 +96,16 @@ func (qp *QueryFlags) DmlIsSet() bool {
 		return true
 	}
 	return qp.Flags.Intersects(DmlFlags)
+}
+
+var DdlFlags = sets.NewFastIntSet(QFlagDDL, QFlagDBDDL, QFlagAlterTable)
+
+// DdlIsSet returns whether the query is a DDL statement that implicitly commits.
+func (qp *QueryFlags) DdlIsSet() bool {
+	if qp == nil {
+		return false
+	}
+	return qp.Flags.Intersects(DdlFlags)
 }
 
 var SubqueryFlags = sets.NewFastIntSet(QFlagScalarSubquery, QFlagRelSubquery)

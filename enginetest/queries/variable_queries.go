@@ -598,7 +598,7 @@ var VariableQueries = []ScriptTest{
 			},
 			{
 				Query:    "select @@transaction_isolation, @@transaction_read_only",
-				Expected: []sql.Row{{"SERIALIZABLE", 1}},
+				Expected: []sql.Row{{"SERIALIZABLE", 0}},
 			},
 			{
 				Query:    "set transaction read write, isolation level read uncommitted",
@@ -643,6 +643,30 @@ var VariableQueries = []ScriptTest{
 			{
 				Query:    "select @@global.transaction_isolation, @@global.tx_isolation, @@global.transaction_read_only",
 				Expected: []sql.Row{{"READ-UNCOMMITTED", "READ-UNCOMMITTED", 0}},
+			},
+			{
+				Query:    "set session transaction read write",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select @@transaction_read_only, @@tx_read_only",
+				Expected: []sql.Row{{0, 0}},
+			},
+			{
+				Query:    "set @@global.tx_read_only = 1",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select @@global.transaction_read_only, @@global.tx_read_only, @@session.transaction_read_only",
+				Expected: []sql.Row{{1, 1, 0}},
+			},
+			{
+				Query:    "set global transaction read write",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:    "select @@global.transaction_read_only, @@global.tx_read_only",
+				Expected: []sql.Row{{0, 0}},
 			},
 			{
 				Query:    "set @@session.tx_isolation = 'READ-COMMITTED'",

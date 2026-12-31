@@ -135,6 +135,10 @@ func (b *Builder) setExprsToExpressions(inScope *scope, e ast.SetVarExprs) []sql
 			if setExpr.Scope == ast.SetScope_Global {
 				s = sql.SystemVariableScope_Global
 			}
+			accessModeScope := s
+			if setExpr.Scope == ast.SetScope_None {
+				accessModeScope = sql.SystemVariableScope_NextTransaction
+			}
 			switch strings.ToLower(expr.String()) {
 			case "'isolation level repeatable read'":
 				varToSet := expression.NewSystemVar(b.ctx, "transaction_isolation", sql.GetMysqlScope(s), string(s))
@@ -153,11 +157,11 @@ func (b *Builder) setExprsToExpressions(inScope *scope, e ast.SetVarExprs) []sql
 				res[i] = expression.NewSetField(varToSet, expression.NewLiteral("SERIALIZABLE", types.LongText))
 				continue
 			case "'read write'":
-				varToSet := expression.NewSystemVar(b.ctx, "transaction_read_only", sql.GetMysqlScope(s), string(s))
+				varToSet := expression.NewSystemVar(b.ctx, sql.TransactionReadOnlySessionVar, sql.GetMysqlScope(accessModeScope), string(accessModeScope))
 				res[i] = expression.NewSetField(varToSet, expression.NewLiteral(false, types.Boolean))
 				continue
 			case "'read only'":
-				varToSet := expression.NewSystemVar(b.ctx, "transaction_read_only", sql.GetMysqlScope(s), string(s))
+				varToSet := expression.NewSystemVar(b.ctx, sql.TransactionReadOnlySessionVar, sql.GetMysqlScope(accessModeScope), string(accessModeScope))
 				res[i] = expression.NewSetField(varToSet, expression.NewLiteral(true, types.Boolean))
 				continue
 			}

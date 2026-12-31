@@ -89,11 +89,10 @@ func AddTransactionCommittingIter(ctx *sql.Context, qFlags *sql.QueryFlags, iter
 		return nil, err
 	}
 
-	implicitCommit := qFlags != nil && (qFlags.IsSet(sql.QFlagDDL) || qFlags.IsSet(sql.QFlagAlterTable) || qFlags.IsSet(sql.QFlagDBDDL))
 	return &TransactionCommittingIter{
 		childIter:      iter,
-		autoCommit:     autoCommit,
-		implicitCommit: implicitCommit,
+		autoCommit:     autoCommit || qFlags.IsSet(sql.QFlagEndTransaction),
+		implicitCommit: qFlags.DdlIsSet(),
 	}, nil
 }
 

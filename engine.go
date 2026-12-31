@@ -226,6 +226,15 @@ func (e *Engine) PrepareParsedQuery(
 	if err := e.checkVariableOwnership(ctx); err != nil {
 		return nil, err
 	}
+	autocommit, err := plan.IsSessionAutocommit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !autocommit && ctx.GetTransaction() == nil {
+		// Preparing a statement doesn't start a transaction in MySQL. With autocommit off, one left open here would fix
+		// the snapshot and access mode of the statements that follow.
+		defer ctx.SetTransaction(nil)
+	}
 	// Make sure there is an active transaction if one hasn't been started yet
 	e.beginTransaction(ctx)
 
@@ -399,6 +408,7 @@ func (e *Engine) QueryWithBindings(ctx *sql.Context, query string, parsed sqlpar
 		return nil, nil, nil, err
 	}
 
+	startsTransaction := ctx.GetTransaction() == nil
 	err = e.beginTransaction(ctx)
 	if err != nil {
 		return nil, nil, nil, err
@@ -436,6 +446,7 @@ func (e *Engine) QueryWithBindings(ctx *sql.Context, query string, parsed sqlpar
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	updateTransactionScope(ctx, bound, qFlags, startsTransaction)
 
 	iter, err = e.Analyzer.ExecBuilder.Build(ctx, analyzed, nil)
 	if err != nil {
@@ -744,6 +755,23 @@ func (e *Engine) CloseSession(connID uint32) {
 	defer e.mu.Unlock()
 }
 
+// updateTransactionScope determines how |bound|, which has passed analysis, affects the lifetime of its transaction and
+// of the access mode set by SET TRANSACTION. |startedTransaction| is whether the transaction began with this statement.
+func updateTransactionScope(ctx *sql.Context, bound sql.Node, qFlags *sql.QueryFlags, startedTransaction bool) {
+	if ctx.IsInterpreted() || ctx.GetIgnoreAutoCommit() {
+		return
+	}
+	if analyzer.UsesTransaction(ctx, bound, qFlags) {
+		ctx.Session.ConsumeNextTransactionCharacteristic()
+		return
+	}
+	// In MySQL a SET that reads no tables doesn't start a transaction. Ending the one started here lets a new
+	// @@transaction_read_only apply to the statement that follows when autocommit is off.
+	if _, isSet := bound.(*plan.Set); isSet && startedTransaction {
+		qFlags.Set(sql.QFlagEndTransaction)
+	}
+}
+
 func (e *Engine) beginTransaction(ctx *sql.Context) error {
 	if ctx.GetTransaction() != nil {
 		return nil
@@ -752,7 +780,11 @@ func (e *Engine) beginTransaction(ctx *sql.Context) error {
 	ctx.GetLogger().Tracef("beginning new transaction")
 	ts, ok := ctx.Session.(sql.TransactionSession)
 	if ok {
-		tx, err := ts.StartTransaction(ctx, sql.ReadWrite)
+		characteristic, err := ctx.Session.NextTransactionCharacteristic(ctx)
+		if err != nil {
+			return err
+		}
+		tx, err := ts.StartTransaction(ctx, characteristic)
 		if err != nil {
 			return err
 		}

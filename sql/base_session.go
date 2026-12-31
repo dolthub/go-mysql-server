@@ -31,10 +31,19 @@ type preparedQuery struct {
 	query string
 }
 
+// nextTransaction is the access mode set for a single transaction by SET TRANSACTION.
+type nextTransaction struct {
+	characteristic TransactionCharacteristic
+	isSet          bool
+	// started is whether a transaction has started with this access mode.
+	started bool
+}
+
 // BaseSession is the basic session implementation. Integrators should typically embed this type into their custom
 // session implementations to get base functionality.
 type BaseSession struct {
 	tx               Transaction
+	nextTx           nextTransaction
 	privilegeSet     PrivilegeSet
 	userVars         SessionUserVariables
 	logger           *logrus.Entry
@@ -643,6 +652,34 @@ func (s *BaseSession) SetViewRegistry(reg *ViewRegistry) {
 
 func (s *BaseSession) GetLastQueryInfo() *LastQueryInfo {
 	return s.lastQueryInfo
+}
+
+// SetNextTransactionCharacteristic implements the Session interface.
+func (s *BaseSession) SetNextTransactionCharacteristic(tCharacteristic TransactionCharacteristic) {
+	s.nextTx = nextTransaction{characteristic: tCharacteristic, isSet: tCharacteristic != SessionDefault}
+}
+
+// NextTransactionCharacteristic implements the Session interface.
+func (s *BaseSession) NextTransactionCharacteristic(ctx *Context) (TransactionCharacteristic, error) {
+	if s.nextTx.isSet {
+		s.nextTx.started = true
+		return s.nextTx.characteristic, nil
+	}
+	readOnly, err := IsSessionTransactionReadOnly(ctx, s)
+	if err != nil {
+		return ReadWrite, err
+	}
+	if readOnly {
+		return ReadOnly, nil
+	}
+	return ReadWrite, nil
+}
+
+// ConsumeNextTransactionCharacteristic implements the Session interface.
+func (s *BaseSession) ConsumeNextTransactionCharacteristic() {
+	if s.nextTx.started {
+		s.nextTx = nextTransaction{}
+	}
 }
 
 func (s *BaseSession) GetTransaction() Transaction {

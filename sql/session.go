@@ -40,8 +40,9 @@ const (
 )
 
 const (
-	CurrentDBSessionVar  = "current_database"
-	AutoCommitSessionVar = "autocommit"
+	CurrentDBSessionVar           = "current_database"
+	AutoCommitSessionVar          = "autocommit"
+	TransactionReadOnlySessionVar = "transaction_read_only"
 	// TODO: how does character set and collation get matched?
 	characterSetConnectionSysVarName = "character_set_connection"
 	characterSetResultsSysVarName    = "character_set_results"
@@ -150,6 +151,15 @@ type Session interface {
 	IterLocks(cb func(name string) error) error
 	// GetLastQueryInfo returns session-level info for the most recently executed query.
 	GetLastQueryInfo() *LastQueryInfo
+	// SetNextTransactionCharacteristic sets the access mode of the next transaction only, overriding
+	// @@transaction_read_only for it. SessionDefault removes the override.
+	SetNextTransactionCharacteristic(tCharacteristic TransactionCharacteristic)
+	// NextTransactionCharacteristic returns the access mode for a transaction that is about to start. It keeps any mode
+	// set by SetNextTransactionCharacteristic, since the statement starting the transaction may not end up using it.
+	NextTransactionCharacteristic(ctx *Context) (TransactionCharacteristic, error)
+	// ConsumeNextTransactionCharacteristic discards the mode set by SetNextTransactionCharacteristic, unless no
+	// transaction has started since it was set.
+	ConsumeNextTransactionCharacteristic()
 	// GetTransaction returns the active transaction, if any
 	GetTransaction() Transaction
 	// SetTransaction sets the session's transaction
@@ -216,6 +226,24 @@ type PersistableSession interface {
 	RemoveAllPersistedGlobals() error
 	// GetPersistedValue returns persisted value for a global system variable
 	GetPersistedValue(k string) (interface{}, error)
+}
+
+// IsSessionTransactionReadOnly returns whether transactions in |session| are read-only by default.
+func IsSessionTransactionReadOnly(ctx *Context, session Session) (bool, error) {
+	// In PostgreSQL, transaction_read_only describes the current transaction rather than setting a default, so only the
+	// MySQL variable applies.
+	definition, _, ok := ctx.SystemVariables().GetGlobal(TransactionReadOnlySessionVar)
+	if !ok {
+		return false, nil
+	}
+	if _, ok = definition.(*MysqlSystemVariable); !ok {
+		return false, nil
+	}
+	value, err := session.GetSessionVariable(ctx, TransactionReadOnlySessionVar)
+	if err != nil {
+		return false, err
+	}
+	return ConvertToBool(ctx, value)
 }
 
 // TransactionSession can BEGIN, ROLLBACK and COMMIT transactions, as well as create SAVEPOINTS and restore to them.
