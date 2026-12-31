@@ -726,6 +726,14 @@ func (j *joinOrderBuilder) addPlans(ctx *sql.Context, s1, s2 vertexSet) {
 	// avoid building inner plans when an op has a valid nonInner plan.
 	for i, ok := j.nonInnerEdges.Next(0); ok; i, ok = j.nonInnerEdges.Next(i + 1) {
 		e := &j.edges[i]
+		if !e.applicable(s1, s2) && !e.applicable(s2, s1) {
+			continue
+		}
+		if len(innerJoinFilters) > 0 && !j.filtersAreImplied(ctx, s1, s2, nil, innerJoinFilters) {
+			// A non-inner join can't apply inner join filters, so this plan would drop them.
+			j.m.Tracer.Log("Skipping join - it would drop inner join filters: %v", innerJoinFilters)
+			return
+		}
 		if e.applicable(s1, s2) {
 			j.m.Tracer.Log("Found applicable non-inner edge %d, adding join: %s", i, e.op.joinType)
 			j.addJoin(ctx, e.op.joinType, s1, s2, e.filters, innerJoinFilters, e.joinIsRedundant(s1, s2))

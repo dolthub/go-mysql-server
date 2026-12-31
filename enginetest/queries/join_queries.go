@@ -1613,6 +1613,53 @@ var JoinScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "inner join conditions on the nullable side of a left join are not dropped",
+		SetUpScript: []string{
+			"CREATE TABLE t (a INT);",
+			"INSERT INTO t VALUES (1), (2), (3), (4);",
+			"CREATE TABLE p (a INT PRIMARY KEY);",
+			"INSERT INTO p VALUES (1), (2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT x.a FROM t x LEFT JOIN t y ON FALSE JOIN t z ON z.a = x.a AND z.a = COALESCE(y.a, x.a + 1);",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT x.a FROM p x LEFT JOIN p y ON FALSE JOIN p z ON z.a = x.a AND y.a = 1;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT x.a FROM p x LEFT JOIN p y ON FALSE JOIN p z ON z.a = x.a AND z.a = COALESCE(y.a, 2);",
+				Expected: []sql.Row{{2}},
+			},
+			{
+				// The same filter was dropped when the left join's condition isn't always false.
+				Query:    "SELECT x.a FROM p x LEFT JOIN p y ON y.a = x.a + 5 JOIN p z ON z.a = x.a AND y.a = 1;",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
+		Name: "semi and anti joins with an always false left join in the subquery",
+		SetUpScript: []string{
+			"CREATE TABLE t (a INT);",
+			"INSERT INTO t VALUES (1);",
+			"CREATE TABLE p (a INT PRIMARY KEY);",
+			"INSERT INTO p VALUES (1), (2), (3), (4);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT x.a FROM t x WHERE NOT EXISTS (SELECT 1 FROM t y LEFT JOIN t z ON FALSE WHERE z.a = x.a);",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "SELECT x.a FROM p x WHERE EXISTS (SELECT 1 FROM t y LEFT JOIN t z ON FALSE WHERE z.a = x.a);",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/10434
 		Name: "Correct exec indexes are assigned for left join on empty table",
 		SetUpScript: []string{

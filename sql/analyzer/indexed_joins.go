@@ -579,7 +579,7 @@ func convertSemiToInnerJoin(ctx *sql.Context, m *memo.Memo) error {
 		}
 
 		projections, ok := leftColumnProjections(ctx, semi.Left)
-		if !ok {
+		if !ok || hasColumnsWithoutIds(semi.Right) {
 			return nil
 		}
 
@@ -698,7 +698,7 @@ func convertAntiToLeftJoin(ctx *sql.Context, m *memo.Memo) error {
 		}
 
 		projections, ok := leftColumnProjections(ctx, anti.Left)
-		if !ok {
+		if !ok || hasColumnsWithoutIds(anti.Right) {
 			return nil
 		}
 
@@ -762,17 +762,24 @@ func convertAntiToLeftJoin(ctx *sql.Context, m *memo.Memo) error {
 	})
 }
 
+// hasColumnsWithoutIds returns whether |grp| contains an EmptyTable whose columns have no ids. References to those columns
+// can't be matched to |grp|, so a projection built from them would be missing columns.
+func hasColumnsWithoutIds(grp *memo.ExprGroup) bool {
+	return slices.ContainsFunc(grp.RelProps.TableIdNodes(), func(n plan.TableIdNode) bool {
+		et, ok := n.(*plan.EmptyTable)
+		return ok && !et.HasColumnIds()
+	})
+}
+
 // leftColumnProjections returns a projection for every column output by |left|. It returns false if any of those columns
 // is not sourced from a table, such as a projected expression, since there is no table column to project in that case.
 // It also returns false if |left| contains an EmptyTable whose columns have no ids, since those columns would be missing
 // from the projection.
 func leftColumnProjections(ctx *sql.Context, left *memo.ExprGroup) ([]sql.Expression, bool) {
-	tableNodes := left.RelProps.TableIdNodes()
-	for _, n := range tableNodes {
-		if et, ok := n.(*plan.EmptyTable); ok && !et.HasColumnIds() {
-			return nil, false
-		}
+	if hasColumnsWithoutIds(left) {
+		return nil, false
 	}
+	tableNodes := left.RelProps.TableIdNodes()
 	leftCols := left.RelProps.OutputCols(ctx)
 	var projections []sql.Expression
 	for colId, hasNext := leftCols.Next(1); hasNext; colId, hasNext = leftCols.Next(colId + 1) {
@@ -805,7 +812,7 @@ func addRightSemiJoins(ctx *sql.Context, m *memo.Memo, cat sql.Catalog) error {
 			return nil
 		}
 
-		if len(semi.Filter) == 0 {
+		if len(semi.Filter) == 0 || hasColumnsWithoutIds(semi.Right) {
 			return nil
 		}
 		tableId, indexes, filters := lookupCandidates(semi.Left.First, false)
