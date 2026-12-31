@@ -105,16 +105,31 @@ func (b *BaseBuilder) buildStartTransaction(ctx *sql.Context, n *plan.StartTrans
 		}
 	}
 
-	transaction, err := ts.StartTransaction(ctx, n.TransChar)
-	if err != nil {
+	if err := startExplicitTransaction(ctx, ts, n.TransChar); err != nil {
 		return nil, err
+	}
+
+	return sql.RowsToRowIter(), nil
+}
+
+func startExplicitTransaction(ctx *sql.Context, ts sql.TransactionSession, transChar sql.TransactionCharacteristic) error {
+	transaction, err := ts.StartTransaction(ctx, transChar)
+	if err != nil {
+		return err
 	}
 
 	ctx.SetTransaction(transaction)
 	// until this transaction is committed or rolled back, don't begin or commit any transactions automatically
 	ctx.SetIgnoreAutoCommit(true)
 
-	return sql.RowsToRowIter(), nil
+	return nil
+}
+
+func transactionCharacteristic(transaction sql.Transaction) sql.TransactionCharacteristic {
+	if transaction.IsReadOnly() {
+		return sql.ReadOnly
+	}
+	return sql.ReadWrite
 }
 
 func (b *BaseBuilder) buildStartReplica(ctx *sql.Context, n *plan.StartReplica, row sql.Row) (sql.RowIter, error) {
@@ -156,6 +171,12 @@ func (b *BaseBuilder) buildCommit(ctx *sql.Context, n *plan.Commit, row sql.Row)
 
 	ctx.SetIgnoreAutoCommit(false)
 	ctx.SetTransaction(nil)
+
+	if n.Chain {
+		if err := startExplicitTransaction(ctx, ts, transactionCharacteristic(transaction)); err != nil {
+			return nil, err
+		}
+	}
 
 	return sql.RowsToRowIter(), nil
 }
@@ -211,9 +232,15 @@ func (b *BaseBuilder) buildRollback(ctx *sql.Context, n *plan.Rollback, row sql.
 		return nil, err
 	}
 
-	// Like Commit, Rollback ends the current transaction and a new one begins with the next statement
+	// Like Commit, Rollback ends the current transaction and a new one begins with the next statement unless chained
 	ctx.SetIgnoreAutoCommit(false)
 	ctx.SetTransaction(nil)
+
+	if n.Chain {
+		if err := startExplicitTransaction(ctx, ts, transactionCharacteristic(transaction)); err != nil {
+			return nil, err
+		}
+	}
 
 	return sql.RowsToRowIter(), nil
 }

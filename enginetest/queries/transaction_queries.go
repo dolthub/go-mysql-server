@@ -2060,4 +2060,110 @@ var TransactionTests = []TransactionTest{
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/dolt/issues/13038
+		Name: "commit and chain starts a new transaction",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "/* client a */ start transaction",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client a */ insert into t values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "/* client a */ commit and chain",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client b */ select id from t order by id",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "/* client a */ insert into t values (2)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "/* client b */ select id from t order by id",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "/* client a */ rollback",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client a */ select id from t order by id",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				Query:    "/* client a */ insert into t values (3)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "/* client a */ rollback",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client b */ select id from t order by id",
+				Expected: []sql.Row{{1}, {3}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/13038
+		Name: "rollback and chain starts a new transaction",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "/* client a */ start transaction",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client a */ insert into t values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "/* client a */ rollback and chain",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client b */ select id from t order by id",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client a */ insert into t values (2)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "/* client b */ select id from t order by id",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client a */ rollback",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client a */ select id from t order by id",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client a */ insert into t values (3)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "/* client a */ rollback",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "/* client b */ select id from t order by id",
+				Expected: []sql.Row{{3}},
+			},
+		},
+	},
 }

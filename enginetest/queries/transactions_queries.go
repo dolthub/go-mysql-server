@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/types"
 )
 
 // TransactionsScriptTests contains self-contained transactions script tests.
@@ -146,6 +147,280 @@ FROM task_instance INNER JOIN job ON job.id = task_instance.queued_by_job_id INN
 			{
 				Query:    "SELECT * FROM test2;",
 				Expected: []sql.Row{{4}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/13038
+		Name:    "commit and chain keeps the access mode",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:            "start transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "commit and chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "commit and chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "commit and no chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "insert into t values (2)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select id from t order by id",
+				Expected: []sql.Row{{2}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/13038
+		Name:    "commit and chain without an open transaction starts one",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:            "commit and chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "insert into t values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:            "rollback",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select id from t order by id",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/13038
+		Name:    "commit and chain with autocommit off",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "set autocommit = 0",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:            "start transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "commit and chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "insert into t values (2)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:            "commit and chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "insert into t values (3)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:            "commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select id from t order by id",
+				Expected: []sql.Row{{2}, {3}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/13038
+		Name:    "rollback and chain keeps the access mode",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:            "start transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "rollback and chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "rollback and chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "rollback and no chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "insert into t values (2)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:    "select id from t order by id",
+				Expected: []sql.Row{{2}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/13038
+		Name:    "rollback and chain without an open transaction starts one",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:            "rollback and chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "insert into t values (1)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:            "rollback",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select id from t order by id",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/13038
+		Name:    "rollback and chain with autocommit off",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "set autocommit = 0",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				Query:            "start transaction read only",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:            "rollback and chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:       "insert into t values (1)",
+				ExpectedErr: sql.ErrReadOnlyTransaction,
+			},
+			{
+				Query:            "rollback",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "insert into t values (2)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:            "rollback and chain",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "insert into t values (3)",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				Query:            "commit",
+				SkipResultsCheck: true,
+			},
+			{
+				Query:    "select id from t order by id",
+				Expected: []sql.Row{{3}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/13038
+		Name:    "rollback after commit and chain",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+			"start transaction",
+			"insert into t values (1)",
+			"commit and chain",
+			"insert into t values (2)",
+			"rollback",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select id from t order by id",
+				Expected: []sql.Row{{1}},
+			},
+		},
+	},
+	{
+		// https://github.com/dolthub/dolt/issues/13038
+		Name:    "rollback after rollback and chain",
+		Dialect: "mysql",
+		SetUpScript: []string{
+			"create table t (id int primary key)",
+			"start transaction",
+			"insert into t values (1)",
+			"rollback and chain",
+			"insert into t values (2)",
+			"rollback",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "select id from t order by id",
+				Expected: []sql.Row{},
 			},
 		},
 	},

@@ -406,10 +406,10 @@ func (b *Builder) buildSubquery(inScope *scope, stmt ast.Statement, subQuery str
 		outScope.node = plan.NewStartTransaction(transChar)
 	case *ast.Commit:
 		outScope = inScope.push()
-		outScope.node = plan.NewCommit()
+		outScope.node = plan.NewCommit(n.Chain)
 	case *ast.Rollback:
 		outScope = inScope.push()
-		outScope.node = plan.NewRollback()
+		outScope.node = plan.NewRollback(n.Chain)
 	case *ast.Savepoint:
 		outScope = inScope.push()
 		outScope.node = plan.NewCreateSavepoint(n.Identifier)

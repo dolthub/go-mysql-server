@@ -80,17 +80,24 @@ func (s *StartTransaction) WithChildren(ctx *sql.Context, children ...sql.Node) 
 // this operation is a no-op.
 type Commit struct {
 	transactionNode
+	// Chain starts a new transaction with the same characteristics as the one that ended.
+	Chain bool
 }
 
 var _ sql.Node = (*Commit)(nil)
 var _ sql.CollationCoercible = (*Commit)(nil)
 
 // NewCommit creates a new Commit node.
-func NewCommit() *Commit {
-	return &Commit{}
+func NewCommit(chain bool) *Commit {
+	return &Commit{Chain: chain}
 }
 
-func (*Commit) String() string { return "COMMIT" }
+func (c *Commit) String() string {
+	if c.Chain {
+		return "COMMIT AND CHAIN"
+	}
+	return "COMMIT"
+}
 
 // WithChildren implements the Node interface.
 func (c *Commit) WithChildren(ctx *sql.Context, children ...sql.Node) (sql.Node, error) {
@@ -105,17 +112,24 @@ func (c *Commit) WithChildren(ctx *sql.Context, children ...sql.Node) (sql.Node,
 // sql.TransactionSession treat this as a no-op.
 type Rollback struct {
 	transactionNode
+	// Chain starts a new transaction with the same characteristics as the one that ended.
+	Chain bool
 }
 
 var _ sql.Node = (*Rollback)(nil)
 var _ sql.CollationCoercible = (*Rollback)(nil)
 
 // NewRollback creates a new Rollback node.
-func NewRollback() *Rollback {
-	return &Rollback{}
+func NewRollback(chain bool) *Rollback {
+	return &Rollback{Chain: chain}
 }
 
-func (*Rollback) String() string { return "ROLLBACK" }
+func (r *Rollback) String() string {
+	if r.Chain {
+		return "ROLLBACK AND CHAIN"
+	}
+	return "ROLLBACK"
+}
 
 // WithChildren implements the Node interface.
 func (r *Rollback) WithChildren(ctx *sql.Context, children ...sql.Node) (sql.Node, error) {
