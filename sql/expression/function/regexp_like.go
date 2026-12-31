@@ -230,7 +230,7 @@ func compileRegex(ctx *sql.Context, pattern, text, flags sql.Expression, funcNam
 	if patternVal == nil {
 		return nil, nil
 	}
-	patternVal, _, err = types.LongText.Convert(ctx, patternVal)
+	patternVal, _, err = types.TypeAwareConversion(ctx, patternVal, pattern.Type(ctx), types.LongText)
 	if err != nil {
 		return nil, err
 	}
