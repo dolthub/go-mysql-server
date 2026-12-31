@@ -342,7 +342,9 @@ var analyzerTestCases = []analyzerTestCase{
 		planGenerator: func(t *testing.T, ctx *sql.Context, engine enginetest.QueryEngine) sql.Node {
 			db, err := engine.EngineAnalyzer().Catalog.Database(ctx, "mydb")
 			require.NoError(t, err)
-			return plan.NewShowTables(db, false, expression.NewLiteral("abc123", types.LongText))
+			st := plan.NewShowTables(db, false, expression.NewLiteral("abc123", types.LongText))
+			st.Catalog = engine.EngineAnalyzer().Catalog
+			return st
 		},
 	},
 	{
@@ -351,7 +353,9 @@ var analyzerTestCases = []analyzerTestCase{
 		planGenerator: func(t *testing.T, ctx *sql.Context, engine enginetest.QueryEngine) sql.Node {
 			db, err := engine.EngineAnalyzer().Catalog.Database(ctx, "foo")
 			require.NoError(t, err)
-			return plan.NewShowTables(db, false, expression.NewLiteral("abc123", types.LongText))
+			st := plan.NewShowTables(db, false, expression.NewLiteral("abc123", types.LongText))
+			st.Catalog = engine.EngineAnalyzer().Catalog
+			return st
 		},
 	},
 	{
@@ -366,7 +370,9 @@ var analyzerTestCases = []analyzerTestCase{
 				expression.NewLiteral("cde456", types.LongText),
 			)
 			require.NoError(t, err)
-			return plan.NewShowTables(db, false, greatest)
+			st := plan.NewShowTables(db, false, greatest)
+			st.Catalog = engine.EngineAnalyzer().Catalog
+			return st
 		},
 	},
 	{
@@ -380,7 +386,9 @@ var analyzerTestCases = []analyzerTestCase{
 				expression.NewLiteral("20200101:120000Z", types.LongText),
 			)
 			require.NoError(t, err)
-			return plan.NewShowTables(db, false, datetime)
+			st := plan.NewShowTables(db, false, datetime)
+			st.Catalog = engine.EngineAnalyzer().Catalog
+			return st
 		},
 	},
 	{
@@ -389,7 +397,9 @@ var analyzerTestCases = []analyzerTestCase{
 		planGenerator: func(t *testing.T, ctx *sql.Context, engine enginetest.QueryEngine) sql.Node {
 			db, err := engine.EngineAnalyzer().Catalog.Database(ctx, "mydb")
 			require.NoError(t, err)
-			return plan.NewShowTables(db, false, expression.NewLiteral("abc123", types.LongText))
+			st := plan.NewShowTables(db, false, expression.NewLiteral("abc123", types.LongText))
+			st.Catalog = engine.EngineAnalyzer().Catalog
+			return st
 		},
 	},
 }

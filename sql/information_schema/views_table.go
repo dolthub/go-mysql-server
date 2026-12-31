@@ -59,7 +59,7 @@ func viewsRowIter(ctx *Context, catalog Catalog) (RowIter, error) {
 	}
 	hasGlobalShowViewPriv := privSet.Has(PrivilegeType_ShowView)
 
-	databases, err := AllDatabasesWithNames(ctx, catalog, false)
+	databases, err := AllDatabasesWithNames(ctx, catalog)
 	if err != nil {
 		return nil, err
 	}

@@ -75,7 +75,7 @@ func tablesRowIter(ctx *Context, cat Catalog) (RowIter, error) {
 		autoInc        interface{}
 	)
 
-	databases, err := AllDatabasesWithNames(ctx, cat, true)
+	databases, err := AllDatabasesWithNames(ctx, cat)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func tablesRowIter(ctx *Context, cat Catalog) (RowIter, error) {
 		}
 
 		y2k, _, _ := types.Timestamp.Convert(ctx, "2000-01-01 00:00:00")
-		err := DBTableIter(ctx, db.Database, func(t Table) (cont bool, err error) {
+		err := authorizedDBTableIter(ctx, cat, db.Database, func(t Table) (cont bool, err error) {
 			tableCollation = t.Collation().String()
 			comment := ""
 			if db.Database.Name() != InformationSchemaDatabaseName {
@@ -164,7 +164,7 @@ func tablesRowIter(ctx *Context, cat Catalog) (RowIter, error) {
 			return nil, err
 		}
 
-		views, err := ViewsInDatabase(ctx, db.Database)
+		views, err := getAuthorizedViews(ctx, cat, db.Database)
 		if err != nil {
 			return nil, err
 		}

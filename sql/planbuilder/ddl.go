@@ -27,7 +27,6 @@ import (
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	"github.com/dolthub/go-mysql-server/sql/expression/function"
 	"github.com/dolthub/go-mysql-server/sql/expression/function/vector"
-	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/procedures"
 	"github.com/dolthub/go-mysql-server/sql/transform"
@@ -44,10 +43,6 @@ func (b *Builder) resolveDb(name string) sql.Database {
 		b.handleErr(err)
 	}
 
-	// todo show tables as of expects privileged
-	// if privilegedDatabase, ok := database.(mysql_db.PrivilegedDatabase); ok {
-	//	database = privilegedDatabase.Unwrap()
-	// }
 	return database
 }
 
@@ -377,17 +372,9 @@ func (b *Builder) buildCreateTable(inScope *scope, c *ast.DDL) (outScope *scope)
 	schema.Schema = assignColumnIndexesInSchema(b.ctx, schema.Schema)
 	chDefs = assignColumnIndexesInCheckDefs(b.ctx, chDefs, schema.Schema)
 
-	if privDb, ok := database.(mysql_db.PrivilegedDatabase); ok {
-		if sv, ok := privDb.Unwrap().(sql.SchemaValidator); ok {
-			if err := sv.ValidateSchema(schema.PhysicalSchema()); err != nil {
-				b.handleErr(err)
-			}
-		}
-	} else {
-		if sv, ok := database.(sql.SchemaValidator); ok {
-			if err := sv.ValidateSchema(schema.PhysicalSchema()); err != nil {
-				b.handleErr(err)
-			}
+	if sv, ok := database.(sql.SchemaValidator); ok {
+		if err := sv.ValidateSchema(schema.PhysicalSchema()); err != nil {
+			b.handleErr(err)
 		}
 	}
 
@@ -964,9 +951,6 @@ func (b *Builder) bindForeignKey(fk *sql.ForeignKeyConstraint, database sql.Data
 	fk.Table = tname.Name.String()
 	if fk.Database == "" {
 		fk.Database = b.ctx.GetCurrentDatabase()
-	}
-	if privDb, ok := database.(mysql_db.PrivilegedDatabase); ok {
-		database = privDb.Unwrap()
 	}
 	if ds, ok := database.(sql.DatabaseSchema); ok {
 		fk.SchemaName = ds.SchemaName()

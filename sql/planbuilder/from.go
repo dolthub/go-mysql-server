@@ -24,7 +24,6 @@ import (
 	"github.com/dolthub/go-mysql-server/sql"
 	"github.com/dolthub/go-mysql-server/sql/expression"
 	dtablefunctions "github.com/dolthub/go-mysql-server/sql/expression/tablefunction"
-	"github.com/dolthub/go-mysql-server/sql/mysql_db"
 	"github.com/dolthub/go-mysql-server/sql/plan"
 	"github.com/dolthub/go-mysql-server/sql/transform"
 	"github.com/dolthub/go-mysql-server/sql/types"
@@ -528,9 +527,6 @@ func (b *Builder) resolveTable(tab, db string, asOf interface{}) *plan.ResolvedT
 		b.handleErr(err)
 	}
 
-	if privilegedDatabase, ok := database.(mysql_db.PrivilegedDatabase); ok {
-		database = privilegedDatabase.Unwrap()
-	}
 	return plan.NewResolvedTable(table, database, asOf)
 }
 
@@ -844,9 +840,9 @@ func (b *Builder) buildResolvedTable(inScope *scope, db, schema, name string, as
 		if !schemaFound {
 			return outScope, false
 		}
-	} else if isScd && schema == "" {
-		// try using builder's current database, if it's SchemaDatabase
-		if _, curDbIsScd := b.currentDatabase.(sql.SchemaDatabase); curDbIsScd {
+	} else if isScd && scd.SupportsDatabaseSchemas() && schema == "" {
+		// try using builder's current database, if it's the same SchemaDatabase
+		if curDb, curDbIsScd := b.currentDatabase.(sql.SchemaDatabase); curDbIsScd && strings.EqualFold(database.Name(), curDb.Name()) {
 			database = b.currentDatabase
 		}
 	}
