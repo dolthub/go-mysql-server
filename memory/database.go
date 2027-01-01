@@ -139,7 +139,7 @@ func (d *BaseDatabase) putTable(t *Table) {
 	lowerName := strings.ToLower(t.name)
 	d.tablesMu.RLock()
 	for name, table := range d.tables {
-		if strings.ToLower(name) == lowerName {
+		if strings.EqualFold(name, lowerName) {
 			t.name = table.Name()
 			d.tablesMu.RUnlock()
 			d.AddTable(name, t)
@@ -155,8 +155,8 @@ func (d *BaseDatabase) GetTableNames(ctx *sql.Context) ([]string, error) {
 	defer d.tablesMu.RUnlock()
 
 	tblNames := make([]string, 0, len(d.tables))
-	for k := range d.tables {
-		tblNames = append(tblNames, k)
+	for _, table := range d.tables {
+		tblNames = append(tblNames, table.Name())
 	}
 
 	return tblNames, nil
@@ -250,21 +250,20 @@ func (db *HistoryDatabase) AddTableAsOf(name string, t sql.Table, asOf interface
 func (d *BaseDatabase) AddTable(name string, t MemTable) {
 	d.tablesMu.Lock()
 	defer d.tablesMu.Unlock()
-	d.tables[name] = t
+	d.tables[strings.ToLower(name)] = t
 }
 
 // DeleteTable deletes a table from the database.
 func (d *BaseDatabase) DeleteTable(name string) {
 	d.tablesMu.Lock()
 	defer d.tablesMu.Unlock()
-	delete(d.tables, name)
+	delete(d.tables, strings.ToLower(name))
 }
 
 // CreateTable creates a table with the given name and schema
 func (d *BaseDatabase) CreateTable(ctx *sql.Context, name string, schema sql.PrimaryKeySchema, collation sql.CollationID, comment string) error {
-	lowerName := strings.ToLower(name)
 	d.tablesMu.RLock()
-	_, ok := d.tables[lowerName]
+	_, ok := d.tables[strings.ToLower(name)]
 	d.tablesMu.RUnlock()
 	if ok {
 		return sql.ErrTableAlreadyExists.New(name)
@@ -274,7 +273,7 @@ func (d *BaseDatabase) CreateTable(ctx *sql.Context, name string, schema sql.Pri
 	table.db = d
 	table.data.comment = comment
 
-	d.AddTable(lowerName, table)
+	d.AddTable(name, table)
 	sess := SessionFromContext(ctx)
 	sess.putTable(table.data)
 
@@ -284,7 +283,7 @@ func (d *BaseDatabase) CreateTable(ctx *sql.Context, name string, schema sql.Pri
 // CreateIndexedTable creates a table with the given name and schema
 func (d *BaseDatabase) CreateIndexedTable(ctx *sql.Context, name string, sch sql.PrimaryKeySchema, idxDef sql.IndexDef, collation sql.CollationID, comment string) error {
 	d.tablesMu.RLock()
-	_, ok := d.tables[name]
+	_, ok := d.tables[strings.ToLower(name)]
 	d.tablesMu.RUnlock()
 	if ok {
 		return sql.ErrTableAlreadyExists.New(name)
@@ -312,7 +311,7 @@ func (d *BaseDatabase) CreateIndexedTable(ctx *sql.Context, name string, sch sql
 // DropTable drops the table with the given name
 func (d *BaseDatabase) DropTable(ctx *sql.Context, name string) error {
 	d.tablesMu.RLock()
-	t, ok := d.tables[name]
+	t, ok := d.tables[strings.ToLower(name)]
 	d.tablesMu.RUnlock()
 
 	if !ok {
@@ -327,7 +326,7 @@ func (d *BaseDatabase) DropTable(ctx *sql.Context, name string) error {
 
 func (d *BaseDatabase) RenameTable(ctx *sql.Context, oldName, newName string) error {
 	d.tablesMu.RLock()
-	tbl, ok := d.tables[oldName]
+	tbl, ok := d.tables[strings.ToLower(oldName)]
 	d.tablesMu.RUnlock()
 
 	if !ok {
@@ -336,7 +335,7 @@ func (d *BaseDatabase) RenameTable(ctx *sql.Context, oldName, newName string) er
 	}
 
 	d.tablesMu.RLock()
-	_, ok = d.tables[newName]
+	_, ok = d.tables[strings.ToLower(newName)]
 	d.tablesMu.RUnlock()
 
 	if ok {
