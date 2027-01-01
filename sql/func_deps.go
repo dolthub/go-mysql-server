@@ -691,6 +691,19 @@ func NewMax1RowFDs(cols, notNull ColSet) *FuncDepSet {
 	return ret
 }
 
+// NewAntiJoinFDs makes functional dependencies for an anti join between two relations.
+// An anti join returns only the rows of its left side that have no match on the right, so
+// only the dependencies of the left side hold. Its filters pick which rows are returned and
+// say nothing about the rows that are, unlike an inner join's filters.
+func NewAntiJoinFDs(left *FuncDepSet) *FuncDepSet {
+	ret := &FuncDepSet{all: left.all, repeats: left.canRepeat()}
+	ret.AddNotNullable(left.notNull)
+	ret.AddConstants(left.consts)
+	ret.AddEquivSets(left)
+	ret.keys = left.CopyKeys()
+	return ret
+}
+
 func NewLeftJoinFDs(left, right *FuncDepSet, filters [][2]ColumnId) *FuncDepSet {
 	leftKey, leftStrict := left.StrictKey()
 	leftColsAreInnerJoinKey := false
