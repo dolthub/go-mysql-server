@@ -399,7 +399,7 @@ func sanityCheckDatabase(ctx *sql.Context, db sql.Database) error {
 		if !ok {
 			return fmt.Errorf("expected to find table %s", name)
 		}
-		if t.Name() != name {
+		if !strings.EqualFold(t.Name(), name) {
 			return fmt.Errorf("unexpected table name (%s !=  %s)", name, t.Name())
 		}
 	}

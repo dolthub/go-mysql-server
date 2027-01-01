@@ -16,6 +16,7 @@ package rowexec
 
 import (
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,7 +34,9 @@ func TestCreateTable(t *testing.T) {
 	pro := memory.NewDBProvider(db)
 
 	tables := db.Tables()
-	_, ok := tables["testTable"]
+	tblName := "testTable"
+	lowerName := strings.ToLower(tblName)
+	_, ok := tables[lowerName]
 	require.False(ok)
 
 	s := sql.NewPrimaryKeySchema(sql.Schema{
@@ -46,7 +49,7 @@ func TestCreateTable(t *testing.T) {
 
 	tables = db.Tables()
 
-	newTable, ok := tables["testTable"]
+	newTable, ok := tables[lowerName]
 	require.True(ok)
 
 	require.Equal(newTable.Schema(ctx), s.Schema)
@@ -89,11 +92,12 @@ func TestDropTable(t *testing.T) {
 	r, err = rows.Next(ctx)
 	require.Equal(io.EOF, err)
 
-	_, ok := db.Tables()["testTable1"]
+	dbTables := db.Tables()
+	_, ok := dbTables[strings.ToLower("testTable1")]
 	require.False(ok)
-	_, ok = db.Tables()["testTable2"]
+	_, ok = dbTables[strings.ToLower("testTable2")]
 	require.False(ok)
-	_, ok = db.Tables()["testTable3"]
+	_, ok = dbTables[strings.ToLower("testTable3")]
 	require.True(ok)
 
 	d = plan.NewDropTable([]sql.Node{plan.NewResolvedTable(memory.NewTable(ctx, db.Database(), "testTable1", s, db.GetForeignKeyCollection()), db, nil)}, false)
@@ -104,7 +108,7 @@ func TestDropTable(t *testing.T) {
 	_, err = DefaultBuilder.Build(ctx, d, nil)
 	require.NoError(err)
 
-	_, ok = db.Tables()["testTable3"]
+	_, ok = db.Tables()[strings.ToLower("testTable3")]
 	require.False(ok)
 }
 

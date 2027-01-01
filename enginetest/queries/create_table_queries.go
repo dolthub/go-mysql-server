@@ -933,6 +933,35 @@ var CreateTableScriptTests = []ScriptTest{
 		},
 	},
 	{
+		Name: "prevent tables with the same name",
+		SetUpScript: []string{
+			"create table lowercase_table (i int);",
+			"create table UPPERCASE_TABLE (i int);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:       "create table LOWERCASE_TABLE (i int);",
+				Expected:    []sql.Row{},
+				ExpectedErr: sql.ErrTableAlreadyExists,
+			},
+			{
+				Query:       "create table uppercase_table (i int);",
+				Expected:    []sql.Row{},
+				ExpectedErr: sql.ErrTableAlreadyExists,
+			},
+			{
+				Query:       "create table lOwErCaSe_TaBlE (i int);",
+				Expected:    []sql.Row{},
+				ExpectedErr: sql.ErrTableAlreadyExists,
+			},
+			{
+				Query:       "create table uPpErCaSe_TaBlE (i int);",
+				Expected:    []sql.Row{},
+				ExpectedErr: sql.ErrTableAlreadyExists,
+			},
+		},
+	},
+	{
 		Name: "case insensitive column name uniqueness",
 		Assertions: []ScriptTestAssertion{
 			{
