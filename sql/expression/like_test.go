@@ -16,6 +16,7 @@ package expression
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -181,6 +182,84 @@ func TestLikeLiteralPrefix(t *testing.T) {
 			prefix, kind := like.LiteralPrefix(sql.NewEmptyContext())
 			require.Equal(t, tt.expectedPrefix, prefix)
 			require.Equal(t, tt.kind, kind)
+		})
+	}
+}
+
+func TestBinaryLike(t *testing.T) {
+	for _, c := range []sql.CollationID{sql.Collation_utf8mb4_bin, sql.Collation_utf8mb4_0900_bin} {
+		for _, tc := range []struct {
+			pattern, input string
+			want           bool
+		}{
+			{"ab%bc", "abc", false},
+			{"ab%bc", "abbc", true},
+			{"%ab%ab%", "aba", false},
+			{"%ab%ab%", "abab", true},
+			{"%a%%b%c", "abbbc", true},
+			{"a%b", "ab ", false},
+			{"%é%", "café", true},
+			{"%é%", "CAFE", false},
+			{"%�%", "a�b", true},
+			{"%a%", "a\xff", false},
+			{"%a%", "\xffa", false},
+			{"%_b", "日b", true},
+			{"%_b", "b", false},
+			{"%!%%!_", "a%b_", true},
+			{"%!", "end!", true},
+			{"%%", "", true},
+		} {
+			m, err := ConstructLikeMatcher(c, tc.pattern, '!')
+			require.NoError(t, err)
+			require.Equal(t, tc.want, m.Match(tc.input), "%q LIKE %q (%v)", tc.input, tc.pattern, c)
+		}
+	}
+	m, err := ConstructLikeMatcher(sql.Collation_utf8mb4_0900_ai_ci, "%e%", '!')
+	require.NoError(t, err)
+	require.True(t, m.Match("É"))
+}
+
+func BenchmarkLikeSearch(b *testing.B) {
+	for _, size := range []struct {
+		name string
+		n    int
+	}{{"short", 2}, {"long", 192}} {
+		text := strings.Repeat("café blue cotton shirt ", size.n)
+		rows := []string{"new linen " + text + "sale", "new " + text + "linen sale", "new " + text + "sold"}
+		for _, tc := range []struct {
+			name, pattern string
+			collation     sql.CollationID
+		}{
+			{"contains", "%linen%", sql.Collation_utf8mb4_0900_bin},
+			{"ordered", "%linen%sale%", sql.Collation_utf8mb4_0900_bin},
+			{"anchored", "new%sale", sql.Collation_utf8mb4_bin},
+			{"singleRune", "%lin_n%", sql.Collation_utf8mb4_bin},
+			{"folded", "%LINEN%", sql.Collation_utf8mb4_0900_ai_ci},
+		} {
+			b.Run(size.name+"/"+tc.name, func(b *testing.B) {
+				m, err := ConstructLikeMatcher(tc.collation, tc.pattern, '\\')
+				require.NoError(b, err)
+				for i, row := range rows {
+					require.Equal(b, i != 2, m.Match(row))
+				}
+				i := 0
+				for b.Loop() {
+					m.Match(rows[i%len(rows)])
+					i++
+				}
+			})
+		}
+		b.Run(size.name+"/changing", func(b *testing.B) {
+			patterns := []string{"%linen%", "new%sale", "%linen%sale%"}
+			i := 0
+			for b.Loop() {
+				m, err := ConstructLikeMatcher(sql.Collation_utf8mb4_bin, patterns[i%len(patterns)], '\\')
+				if err != nil {
+					b.Fatal(err)
+				}
+				m.Match(rows[i%len(rows)])
+				i++
+			}
 		})
 	}
 }

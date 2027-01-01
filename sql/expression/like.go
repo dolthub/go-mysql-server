@@ -384,13 +384,14 @@ type LikeMatcher struct {
 	nodes     []likeMatcherNode
 	collation sql.CollationID
 	escape    rune
+	parts     []string // literals separated by % for binary matching, or nil to match by rune
 }
 
 // ConstructLikeMatcher returns a new LikeMatcher.
 func ConstructLikeMatcher(collation sql.CollationID, pattern string, escape rune) (LikeMatcher, error) {
 	charsetEncoder := collation.CharacterSet().Encoder()
 	sorter := collation.Sorter()
-	matcher := LikeMatcher{nil, collation, escape}
+	matcher := LikeMatcher{collation: collation, escape: escape}
 	for i := 0; i < len(pattern); {
 		nextRune, advance := charsetEncoder.NextRune(pattern[i:])
 		// NextRune only pairs utf8.RuneError with an advance of one byte or fewer for a
@@ -422,11 +423,47 @@ func ConstructLikeMatcher(collation sql.CollationID, pattern string, escape rune
 			matcher.nodes = append(matcher.nodes, likeMatcherRune{nextRune, sorter(nextRune)})
 		}
 	}
+	// In these two collations distinct Unicode code points have distinct weights.
+	// An escape or a single-character wildcard needs the parsed nodes instead.
+	switch collation {
+	case sql.Collation_utf8mb4_0900_bin, sql.Collation_utf8mb4_bin:
+		if !strings.ContainsRune(pattern, escape) && !strings.Contains(pattern, "_") {
+			matcher.parts = strings.Split(pattern, "%")
+		}
+	}
 	return matcher, nil
+}
+
+// matchLikeParts consumes each literal only once. The first and last parts are
+// anchored, and taking the earliest interior match leaves the most room for
+// the remaining parts. An empty part also handles leading or trailing %.
+func matchLikeParts(s string, parts []string) bool {
+	if len(parts) == 1 {
+		return s == parts[0]
+	}
+	s, ok := strings.CutPrefix(s, parts[0])
+	if !ok {
+		return false
+	}
+	s, ok = strings.CutSuffix(s, parts[len(parts)-1])
+	if !ok {
+		return false
+	}
+	for _, part := range parts[1 : len(parts)-1] {
+		_, s, ok = strings.Cut(s, part)
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // Match returns whether the given string conforms to the nodes contained in this matcher.
 func (l LikeMatcher) Match(s string) bool {
+	if l.parts != nil {
+		// The rune matcher rejects malformed UTF-8 even under a % wildcard.
+		return matchLikeParts(s, l.parts) && utf8.ValidString(s)
+	}
 	if len(l.nodes) == 0 {
 		if len(s) == 0 {
 			return true
