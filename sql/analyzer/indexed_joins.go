@@ -613,8 +613,8 @@ func convertSemiToInnerJoin(ctx *sql.Context, m *memo.Memo) error {
 
 // semiJoinRightColumns returns the columns of |rightTables| used by the semi join |filters|, which the right side of an
 // equivalent inner join must be distinct on. Returns false if the filters contain an expression other than equalities,
-// boolean logic, arithmetic, and literals, or tuples when |tuplesOk| is set. A comparison that implements
-// sql.IndexComparisonExpression is checked through the operands it compares on an index.
+// boolean logic without Or, arithmetic that does not reference |rightTables|, and literals, or tuples when |tuplesOk| is
+// set. A comparison that implements sql.IndexComparisonExpression is checked through the operands it compares on an index.
 func semiJoinRightColumns(filters []sql.Expression, rightTables sets.FastIntSet, tuplesOk bool) ([]sql.Expression, bool) {
 	var columns []sql.Expression
 	var supported func(e sql.Expression) bool
@@ -627,7 +627,17 @@ func semiJoinRightColumns(filters []sql.Expression, rightTables sets.FastIntSet,
 			return true
 		case *expression.Literal, *expression.BindVar:
 			return true
-		case *expression.And, *expression.Or, *expression.Equals, *expression.Arithmetic:
+		case *expression.And, *expression.Equals:
+		case *expression.Or:
+			// A right row may satisfy more than one branch of an Or, so distinct rows of the projected right columns can
+			// still match a single outer row more than once.
+			return false
+		case *expression.Arithmetic:
+			// Distinct rows of the right columns referenced by an arithmetic expression can produce the same value, e.g.
+			// x.a + x.b, which would duplicate outer rows.
+			if exprRefsTableSet(e, rightTables) {
+				return false
+			}
 		case expression.Tuple:
 			if !tuplesOk {
 				return false
@@ -659,6 +669,20 @@ func semiJoinRightColumns(filters []sql.Expression, rightTables sets.FastIntSet,
 	}
 
 	return columns, true
+}
+
+// exprRefsTableSet returns whether |e| references a column of any table in |tables|.
+func exprRefsTableSet(e sql.Expression, tables sets.FastIntSet) bool {
+	gf, ok := e.(*expression.GetField)
+	if ok {
+		return tables.Contains(int(gf.TableId()))
+	}
+	for _, child := range e.Children() {
+		if exprRefsTableSet(child, tables) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasNoDuplicates returns whether |grp| is known to return distinct rows, because it is a Distinct or returns at most one

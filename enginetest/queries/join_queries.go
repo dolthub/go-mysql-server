@@ -2855,6 +2855,39 @@ WHERE (NOT EXISTS (
 			},
 		},
 	},
+	{
+		// https://github.com/dolthub/go-mysql-server/issues/4530
+		// A semi join is rewritten to an inner join against distinct right columns, which only works when each outer row
+		// matches at most one of them. Or and arithmetic on right columns break that.
+		Name: "EXISTS with OR or arithmetic on subquery columns",
+		SetUpScript: []string{
+			"CREATE TABLE t (a INT PRIMARY KEY, b INT);",
+			"INSERT INTO t VALUES (1, 1), (2, 1);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT o.a FROM t o WHERE EXISTS (SELECT 1 FROM t x WHERE o.a = x.a OR o.a = x.b) ORDER BY o.a",
+				Expected: []sql.Row{{1}, {2}},
+			},
+			{
+				Query:    "SELECT o.a FROM t o WHERE NOT EXISTS (SELECT 1 FROM t x WHERE o.a = x.a OR o.a = x.b) ORDER BY o.a",
+				Expected: []sql.Row{},
+			},
+		},
+	},
+	{
+		Name: "EXISTS with arithmetic on subquery columns",
+		SetUpScript: []string{
+			"CREATE TABLE t (a INT PRIMARY KEY, b INT);",
+			"INSERT INTO t VALUES (1, 2), (2, 1), (3, 0);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT /*+ JOIN_ORDER(x,o) */ o.a FROM t o WHERE EXISTS (SELECT 1 FROM t x WHERE o.a = x.a + x.b)",
+				Expected: []sql.Row{{3}},
+			},
+		},
+	},
 }
 
 func chainedJoinQuery(n int) string {
