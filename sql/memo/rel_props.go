@@ -146,6 +146,11 @@ func (p *relProps) populateFds(ctx *sql.Context) {
 			fds = sql.NewCrossJoinFDs(jp.Left.RelProps.FuncDeps(ctx), jp.Right.RelProps.FuncDeps(ctx))
 		case jp.Op.IsLeftOuter():
 			fds = sql.NewLeftJoinFDs(jp.Left.RelProps.FuncDeps(ctx), jp.Right.RelProps.FuncDeps(ctx), getEquivs(jp.Filter))
+		case jp.Op.IsAnti():
+			// An anti join returns left rows that have no match on the right. Its
+			// filters describe the matches that are excluded, so they hold for no
+			// row of this relation and nothing can be inferred from them.
+			fds = sql.NewAntiJoinFDs(jp.Left.RelProps.FuncDeps(ctx))
 		default:
 			fds = sql.NewInnerJoinFDs(jp.Left.RelProps.FuncDeps(ctx), jp.Right.RelProps.FuncDeps(ctx), getEquivs(jp.Filter))
 		}
@@ -302,7 +307,11 @@ func (p *relProps) populateTransitiveEquivs(ctx *sql.Context) {
 		jp := rel.JoinPrivate()
 		addEquivSets(p.transitiveEquivs, jp.Left.RelProps.transitiveEquivs)
 		addEquivSets(p.transitiveEquivs, jp.Right.RelProps.transitiveEquivs)
-		addTransitiveEquivs(ctx, p.transitiveEquivs, jp.Filter)
+		if !jp.Op.IsAnti() {
+			// Anti join filters don't hold for the rows an anti join returns, so
+			// they can't imply equalities between the columns of those rows.
+			addTransitiveEquivs(ctx, p.transitiveEquivs, jp.Filter)
+		}
 	case *Filter:
 		addEquivSets(p.transitiveEquivs, rel.Child.RelProps.transitiveEquivs)
 		addTransitiveEquivs(ctx, p.transitiveEquivs, rel.Filters)

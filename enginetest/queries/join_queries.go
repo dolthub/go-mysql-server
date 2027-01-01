@@ -1768,6 +1768,30 @@ where x.k = b.ts / 10 order by 1, 2, 3`,
 			},
 		},
 	},
+	{
+		// An anti join's filters don't hold for the rows the join returns, so they
+		// can't be used to infer equalities between the outer columns.
+		Name: "anti join filters are not used to infer equalities between outer columns",
+		SetUpScript: []string{
+			"CREATE TABLE t (a INT);",
+			"INSERT INTO t VALUES (1), (2);",
+		},
+		Assertions: []ScriptTestAssertion{
+			{
+				Query:    "SELECT x.a, y.a FROM t x JOIN t y WHERE NOT EXISTS (SELECT 1 FROM t z WHERE z.a = x.a AND z.a = y.a) ORDER BY 1, 2;",
+				Expected: []sql.Row{{1, 2}, {2, 1}},
+			},
+			{
+				// x.a = y.a is implied by the joins, so the anti join removes nothing.
+				Query:    "SELECT x.a, y.a FROM t x JOIN t y ON x.a = y.a WHERE NOT EXISTS (SELECT 1 FROM t z WHERE z.a = x.a AND z.a = y.a) ORDER BY 1, 2;",
+				Expected: []sql.Row{},
+			},
+			{
+				Query:    "SELECT x.a, y.a FROM t x JOIN t y WHERE NOT EXISTS (SELECT 1 FROM t z WHERE z.a = x.a AND z.a <> y.a) ORDER BY 1, 2;",
+				Expected: []sql.Row{{1, 1}, {2, 2}},
+			},
+		},
+	},
 }
 
 var LateralJoinScriptTests = []ScriptTest{
