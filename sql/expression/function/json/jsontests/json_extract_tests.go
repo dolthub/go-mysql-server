@@ -68,6 +68,7 @@ func JsonExtractTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 			`key"with"dquotes`:     float64(2),
 			`key'with'squotes`:     float64(3),
 			`key\with\backslashes`: float64(4),
+			``:                     float64(5),
 		},
 	}}
 	// Workaround for https://github.com/dolthub/dolt/issues/7998
@@ -99,19 +100,19 @@ func JsonExtractTestCases(t *testing.T, prepare prepareJsonValue) []testCase {
 
 		{f: f2, row: sql.Row{jsonInput, `$.f."key.with.dots"`}, expected: types.JSONDocument{Val: float64(0)}},
 		{f: f2, row: sql.Row{jsonInput, `$.f."key with spaces"`}, expected: types.JSONDocument{Val: float64(1)}},
-		{f: f2, row: sql.Row{jsonInput, `$.f.key with spaces`}, expected: types.JSONDocument{Val: float64(1)}},
-		{f: f2, row: sql.Row{jsonInput, `$.f.key'with'squotes`}, expected: types.JSONDocument{Val: float64(3)}},
+		{f: f2, row: sql.Row{jsonInput, `$.f."key\"with\"dquotes"`}, expected: types.JSONDocument{Val: float64(2)}},
 		{f: f2, row: sql.Row{jsonInput, `$.f."key'with'squotes"`}, expected: types.JSONDocument{Val: float64(3)}},
+		{f: f2, row: sql.Row{jsonInput, `$.f."key\\with\\backslashes"`}, expected: types.JSONDocument{Val: float64(4)}},
+		{f: f2, row: sql.Row{jsonInput, `$.f.""`}, expected: types.JSONDocument{Val: float64(5)}},
+		{f: f2, row: sql.Row{jsonInput, `$.a[last]`}, expected: types.JSONDocument{Val: float64(4)}},
+		{f: f2, row: sql.Row{jsonInput, `$.a[last-1]`}, expected: types.JSONDocument{Val: float64(3)}},
+		{f: f2, row: sql.Row{jsonInput, `$.a[1 to 2]`}, expected: types.JSONDocument{Val: []interface{}{float64(2), float64(3)}}},
+		{f: f2, row: sql.Row{jsonInput, `$.a[last-1 to last]`}, expected: types.JSONDocument{Val: []interface{}{float64(3), float64(4)}}},
+		{f: f2, row: sql.Row{jsonInput, `$**.c`}, expected: types.JSONDocument{Val: []interface{}{"foo"}}},
 
 		// Error when the document isn't JSON or a coercible string
 		{f: f2, row: sql.Row{1, `$.f`}, err: sql.ErrInvalidJSONArgument.New(1, "json_extract")},
 		{f: f2, row: sql.Row{`}`, `$.f`}, err: sql.ErrInvalidJSONText.New(1, "json_extract", "}")},
-
-		// TODO: Fix these. They work in mysql
-		//{f2, sql.Row{jsonInput, `$.f.key\\"with\\"dquotes`}, sql.JSONDocument{Val: 2}, nil},
-		//{f2, sql.Row{jsonInput, `$.f.key\'with\'squotes`}, sql.JSONDocument{Val: 3}, nil},
-		//{f2, sql.Row{jsonInput, `$.f.key\\with\\backslashes`}, sql.JSONDocument{Val: 4}, nil},
-		//{f2, sql.Row{jsonInput, `$.f."key\\with\\backslashes"`}, sql.JSONDocument{Val: 4}, nil},
 	}
 }
 

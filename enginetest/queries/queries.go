@@ -6201,7 +6201,7 @@ SELECT * FROM cte WHERE  d = 2;`,
 		Expected: []sql.Row{{int64(1)}, {int64(2)}, {int64(3)}},
 	},
 	{
-		Query:    `SELECT JSON_EXTRACT('[1, 2, 3]', '$.[0]')`,
+		Query:    `SELECT JSON_EXTRACT('[1, 2, 3]', '$[0]')`,
 		Expected: []sql.Row{{types.MustJSON(`1`)}},
 	},
 	// TODO(andy)
