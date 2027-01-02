@@ -2439,6 +2439,42 @@ WHERE
 		},
 	},
 	{
+		name: "WHERE condition over a cross join below an outer join",
+		setup: [][]string{
+			{
+				"CREATE TABLE x (id INT, a INT);",
+				"CREATE TABLE y (id INT, a INT, b INT);",
+				"CREATE TABLE z (id INT, b INT);",
+				"INSERT INTO x VALUES (1, 1), (2, 2), (3, NULL);",
+				"INSERT INTO y VALUES (1, 1, 1), (2, 2, 5);",
+				"INSERT INTO z VALUES (1, 1), (2, 2);",
+			},
+		},
+		tests: []JoinOpTests{
+			{
+				Query:    "SELECT x.id, y.id, z.id FROM x LEFT JOIN (y JOIN z ON 1 = 1) ON x.a = y.a WHERE y.b = z.b",
+				Expected: []sql.Row{{1, 1, 1}},
+			},
+			{
+				Query:    "SELECT x.id, y.id, z.id FROM (y CROSS JOIN z) RIGHT JOIN x ON x.a = y.a WHERE y.b = z.b",
+				Expected: []sql.Row{{1, 1, 1}},
+			},
+			{
+				Query:    "SELECT x.id, y.id, z.id FROM x FULL OUTER JOIN (y CROSS JOIN z) ON x.a = y.a WHERE y.b = z.b",
+				Expected: []sql.Row{{1, 1, 1}},
+			},
+			{
+				Query:    "SELECT x.id, y.id, z.id FROM x LEFT JOIN (y CROSS JOIN z) ON x.a = y.a WHERE y.b = z.b OR y.id IS NULL",
+				Expected: []sql.Row{{1, 1, 1}, {3, nil, nil}},
+			},
+			{
+				// The cross join is not on the nullable side.
+				Query:    "SELECT x.id, y.id, z.id FROM (y CROSS JOIN z) LEFT JOIN x ON x.a = y.a WHERE y.b = z.b",
+				Expected: []sql.Row{{1, 1, 1}},
+			},
+		},
+	},
+	{
 		// https://github.com/dolthub/dolt/issues/9793
 		name: "outer join on false",
 		setup: [][]string{

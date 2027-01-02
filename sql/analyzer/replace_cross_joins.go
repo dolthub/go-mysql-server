@@ -79,7 +79,23 @@ func expressionCoversJoin(ctx *sql.Context, c sql.Expression, j *plan.JoinNode) 
 	})
 }
 
-// replaceCrossJoins recursively replaces filter nested cross joins with equivalent inner joins.
+// isNotNullComplemented is a transform.SelectorFunc that skips the inputs that an outer join can NULL-complement. A
+// filter above the outer join removes rows from its result. Below the outer join, the same condition would only decide
+// which rows match, and a row without a match is returned with NULLs instead of being removed.
+func isNotNullComplemented(_ *sql.Context, c transform.Context) bool {
+	j, ok := c.Parent.(*plan.JoinNode)
+	if !ok {
+		return true
+	}
+	left, right := j.Op.NullComplementedSides()
+	if c.ChildNum == 0 {
+		return !left
+	}
+	return !right
+}
+
+// replaceCrossJoins recursively replaces filter nested cross joins with equivalent inner joins. Cross joins that an
+// outer join below the filter can NULL-complement are left alone.
 // There are 3 phases after we identify a Filter -> ... -> CrossJoin pattern.
 //  1. Build a list of disjunct predicate expressions by top-down splitting conjunctions (AND).
 //  2. For every CrossJoin, check whether a subset of predicates covers as join conditions,
@@ -97,7 +113,8 @@ func replaceCrossJoins(ctx *sql.Context, a *Analyzer, n sql.Node, scope *plan.Sc
 		}
 		predicates := expression.SplitConjunction(ctx, f.Expression)
 		movedPredicates := make(map[int]struct{})
-		newF, _, err := transform.Node(ctx, f, func(ctx *sql.Context, n sql.Node) (sql.Node, transform.TreeIdentity, error) {
+		newF, _, err := transform.NodeWithCtx(ctx, f, isNotNullComplemented, func(ctx *sql.Context, c transform.Context) (sql.Node, transform.TreeIdentity, error) {
+			n := c.Node
 			cj, ok := n.(*plan.JoinNode)
 			if !ok || !cj.Op.IsCross() {
 				return n, transform.SameTree, nil
