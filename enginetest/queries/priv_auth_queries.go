@@ -112,6 +112,169 @@ type ServerAuthenticationTestAssertion struct {
 // account is used with any queries in the SetUpScript.
 var UserPrivTests = []UserPrivilegeTest{
 	{
+		// Privileges aren't checked when a trigger fires, so a trigger that writes a table that does not exist yet needs
+		// the privilege on that table when it is created.
+		Name: "Multi-table UPDATE and DELETE in a trigger check the privileges of tables that don't exist yet",
+		SetUpScript: []string{
+			"CREATE DATABASE otherdb;",
+			"CREATE TABLE src (pk INT PRIMARY KEY);",
+			"CREATE TABLE other (pk INT PRIMARY KEY, n INT);",
+			"INSERT INTO other VALUES (1, 1);",
+			"CREATE USER tester@localhost;",
+			"GRANT SELECT, TRIGGER ON mydb.* TO tester@localhost;",
+			"GRANT SELECT ON otherdb.* TO tester@localhost;",
+			"GRANT UPDATE, DELETE ON mydb.other TO tester@localhost;",
+			"GRANT UPDATE, DELETE ON mydb.writable TO tester@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW DELETE victim FROM victim;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW DELETE victim FROM victim JOIN other ON true;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW DELETE v FROM victim v JOIN other ON true;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW DELETE FROM v USING victim v JOIN other ON true;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW DELETE other, victim FROM other JOIN victim ON true;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW DELETE victim FROM otherdb.victim JOIN other ON true;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW UPDATE victim JOIN other ON true SET victim.v1 = 99;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW UPDATE victim v JOIN other ON true SET v.v1 = 99;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW UPDATE other, victim v SET v.v1 = 99;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW UPDATE other JOIN victim ON true SET v1 = 99;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW UPDATE other JOIN victim ON true SET n = 99;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW UPDATE other JOIN victim ON true SET other.n = 1, victim.v1 = 99;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				// The table that is written is in otherdb, whatever the privileges on a table of the same name here
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER tr AFTER INSERT ON src FOR EACH ROW DELETE writable FROM otherdb.writable JOIN other ON true;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE TRIGGER r1 AFTER INSERT ON src FOR EACH ROW UPDATE other JOIN victim ON true SET other.n = 7;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE TRIGGER r2 AFTER INSERT ON src FOR EACH ROW DELETE other FROM other JOIN victim v ON v.pk = other.pk;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE TRIGGER r3 AFTER INSERT ON src FOR EACH ROW UPDATE writable w JOIN other ON true SET w.v1 = other.n;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE TRIGGER r4 AFTER INSERT ON src FOR EACH ROW DELETE w FROM writable w JOIN other ON w.pk = other.pk + 1;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "CREATE TABLE writable (pk INT PRIMARY KEY, v1 INT);",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "CREATE TABLE victim (pk INT PRIMARY KEY, v1 INT);",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "INSERT INTO writable VALUES (1, 0), (2, 0);",
+				Expected: []sql.Row{{types.NewOkResult(2)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "INSERT INTO victim VALUES (5, 5);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "INSERT INTO src VALUES (1);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM writable;",
+				Expected: []sql.Row{{1, 7}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM victim;",
+				Expected: []sql.Row{{5, 5}},
+			},
+		},
+	},
+	{
 		// A multi-table UPDATE or DELETE needs the UPDATE or DELETE privilege only on the tables it writes, and the SELECT
 		// privilege on the tables it only reads.
 		Name: "Multi-table UPDATE and DELETE need only SELECT on tables that are read",
