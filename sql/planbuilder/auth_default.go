@@ -38,6 +38,8 @@ type defaultAuthorizationQueryState struct {
 	db      *mysql_db.MySQLDb
 	user    *mysql_db.User
 	enabled bool
+	// defaultDb is the database that unqualified names are checked in, or empty for the session's current database.
+	defaultDb string
 }
 
 var _ sql.AuthorizationQueryState = defaultAuthorizationQueryState{}
@@ -151,7 +153,7 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 		if len(auth.TargetNames) != 2 {
 			return fmt.Errorf("EXECUTE_FUNCTION expected 2 TargetNames")
 		}
-		dbName := h.authDatabaseName(ctx, auth.TargetNames[0])
+		dbName := h.authDatabaseName(ctx, state, auth.TargetNames[0])
 		fnName := auth.TargetNames[1]
 		if err = h.authCheckDatabaseTableNames(ctx, state, dbName, ""); err != nil {
 			return err
@@ -229,7 +231,7 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 		// This a placeholder for some of the SHOW commands, as we don't yet know what permissions they should have
 	case ast.AuthType_SHOW_CREATE_PROCEDURE, ast.AuthType_SHOW_CREATE_FUNCTION:
 		subject := sql.PrivilegeCheckSubject{
-			Database: h.authDatabaseName(ctx, auth.TargetNames[0]),
+			Database: h.authDatabaseName(ctx, state, auth.TargetNames[0]),
 		}
 		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(sql.PrivilegeCheckSubject{}, sql.PrivilegeType_Select)) ||
 			state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(subject, sql.PrivilegeType_CreateRoutine)) ||
@@ -267,7 +269,7 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 				return err
 			}
 			subject := sql.PrivilegeCheckSubject{
-				Database: h.authDatabaseName(ctx, dbName),
+				Database: h.authDatabaseName(ctx, state, dbName),
 			}
 			hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(subject, privilegeTypes...))
 		}
@@ -284,7 +286,7 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 				return err
 			}
 			subject := sql.PrivilegeCheckSubject{
-				Database: h.authDatabaseName(ctx, dbName),
+				Database: h.authDatabaseName(ctx, state, dbName),
 				Table:    tableName,
 			}
 			hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(subject, privilegeTypes...))
@@ -299,7 +301,7 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 			return err
 		}
 		subject := sql.PrivilegeCheckSubject{
-			Database: h.authDatabaseName(ctx, dbName),
+			Database: h.authDatabaseName(ctx, state, dbName),
 			Table:    tableName,
 		}
 		hasPrivileges = state.db.UserHasPrivileges(ctx, sql.NewPrivilegedOperation(subject, privilegeTypes...)) && hasPrivileges
@@ -314,7 +316,7 @@ func (h defaultAuthorizationHandler) HandleAuth(ctx *sql.Context, aqs sql.Author
 			return err
 		}
 		subject := sql.PrivilegeCheckSubject{
-			Database: h.authDatabaseName(ctx, dbName),
+			Database: h.authDatabaseName(ctx, state, dbName),
 			Table:    tableName,
 			Column:   colName,
 		}
@@ -396,7 +398,7 @@ func (h defaultAuthorizationHandler) call(ctx *sql.Context, state defaultAuthori
 	if len(auth.TargetNames) != 3 {
 		return false, fmt.Errorf("CALL expected 3 TargetNames")
 	}
-	dbName := h.authDatabaseName(ctx, auth.TargetNames[0])
+	dbName := h.authDatabaseName(ctx, state, auth.TargetNames[0])
 	procName := auth.TargetNames[1]
 	paramCount, err := strconv.Atoi(auth.TargetNames[2])
 	if err != nil {
@@ -473,11 +475,11 @@ func (h defaultAuthorizationHandler) renameTables(ctx *sql.Context, state defaul
 	var operations []sql.PrivilegedOperation
 	for i := 0; i < len(auth.TargetNames); i += 4 {
 		fromSubject := sql.PrivilegeCheckSubject{
-			Database: h.authDatabaseName(ctx, auth.TargetNames[i]),
+			Database: h.authDatabaseName(ctx, state, auth.TargetNames[i]),
 			Table:    auth.TargetNames[i+1],
 		}
 		toSubject := sql.PrivilegeCheckSubject{
-			Database: h.authDatabaseName(ctx, auth.TargetNames[i+2]),
+			Database: h.authDatabaseName(ctx, state, auth.TargetNames[i+2]),
 			Table:    auth.TargetNames[i+3],
 		}
 		operations = append(operations,
@@ -512,9 +514,12 @@ func (h defaultAuthorizationHandler) visible(ctx *sql.Context, state defaultAuth
 	}
 }
 
-// authDatabaseName uses the current database from the context if a database is not specified, otherwise it returns the
-// given database name.
-func (h defaultAuthorizationHandler) authDatabaseName(ctx *sql.Context, dbName string) string {
+// authDatabaseName uses the state's default database, or else the current database from the context, if a database is not
+// specified, otherwise it returns the given database name.
+func (h defaultAuthorizationHandler) authDatabaseName(ctx *sql.Context, state defaultAuthorizationQueryState, dbName string) string {
+	if len(dbName) == 0 {
+		dbName = state.defaultDb
+	}
 	if len(dbName) == 0 {
 		dbName = ctx.GetCurrentDatabase()
 	}
@@ -529,7 +534,7 @@ func (h defaultAuthorizationHandler) authCheckDatabaseTableNames(ctx *sql.Contex
 	if strings.EqualFold(dbName, "information_schema") {
 		return nil
 	}
-	dbName = h.authDatabaseName(ctx, dbName)
+	dbName = h.authDatabaseName(ctx, state, dbName)
 	dbSet := state.privSet.Database(dbName)
 	// If there are no usable privileges for this database then the table is inaccessible.
 	if state.privSet.Count() == 0 && !dbSet.HasPrivileges() {

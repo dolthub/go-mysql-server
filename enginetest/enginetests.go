@@ -2272,6 +2272,37 @@ func TestTriggers(t *testing.T, harness Harness) {
 		TestQueryWithContext(t, ctx, e, harness, "select * from mydb.nd_t", []sql.Row{{1, 5}}, nil, nil, nil)
 		TestQueryWithContext(t, ctx, e, harness, "select msg from mydb.nd_audit order by msg", []sql.Row{{"ad 2"}, {"ai 1"}, {"ai 2"}, {"au 1"}}, nil, nil, nil)
 	})
+	t.Run("stored trigger that names another database", func(t *testing.T) {
+		if IsServerEngine(e) {
+			t.Skip("the trigger is stored outside of the server's session")
+		}
+		// A trigger runs in the database it is loaded from, which may be a revision of the one that its definition names.
+		ctx := NewContext(harness)
+		for _, q := range []string{
+			"create database rt_other",
+			"create table rt_other.rt_src (x int primary key)",
+			"create table rt_other.rt_log (x int primary key)",
+			"create table rt_src (x int primary key)",
+			"create table rt_log (x int primary key)",
+		} {
+			RunQueryWithContext(t, e, harness, ctx, q)
+		}
+		RunQueryWithContext(t, e, harness, ctx, "start transaction")
+		db, err := e.EngineAnalyzer().Catalog.Database(ctx, "mydb")
+		require.NoError(t, err)
+		require.NoError(t, db.(sql.TriggerDatabase).CreateTrigger(ctx, sql.TriggerDefinition{
+			Name:            "rt_ai",
+			CreateStatement: "create trigger rt_ai after insert on rt_other.rt_src for each row insert into rt_log values (new.x)",
+		}))
+		RunQueryWithContext(t, e, harness, ctx, "commit")
+
+		RunQueryWithContext(t, e, harness, ctx, "insert into rt_src values (1)")
+		TestQueryWithContext(t, ctx, e, harness, "select * from mydb.rt_log", []sql.Row{{1}}, nil, nil, nil)
+		TestQueryWithContext(t, ctx, e, harness, "select * from rt_other.rt_log", []sql.Row{}, nil, nil, nil)
+
+		RunQueryWithContext(t, e, harness, ctx, "drop trigger rt_ai")
+		RunQueryWithContext(t, e, harness, ctx, "drop database rt_other")
+	})
 	t.Run("stored trigger that doesn't parse", func(t *testing.T) {
 		if IsServerEngine(e) {
 			t.Skip("the trigger is stored outside of the server's session")

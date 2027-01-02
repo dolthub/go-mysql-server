@@ -242,6 +242,127 @@ var UserPrivTests = []UserPrivilegeTest{
 		},
 	},
 	{
+		// The session's current database is mydb, where tester has every privilege, but the triggers are in otherdb.
+		Name: "Unqualified names in a trigger body are checked in the trigger's database",
+		SetUpScript: []string{
+			"CREATE DATABASE otherdb;",
+			"CREATE TABLE otherdb.src (pk INT PRIMARY KEY);",
+			"CREATE TABLE otherdb.victim (pk INT PRIMARY KEY);",
+			"CREATE TABLE otherdb.log (pk INT PRIMARY KEY);",
+			"INSERT INTO otherdb.victim VALUES (1);",
+			"CREATE PROCEDURE otherdb.p() DELETE FROM otherdb.victim;",
+			"CREATE TABLE victim (pk INT PRIMARY KEY);",
+			"INSERT INTO victim VALUES (2);",
+			"CREATE PROCEDURE p() SELECT 1;",
+			"CREATE USER tester@localhost;",
+			"GRANT ALL ON mydb.* TO tester@localhost;",
+			"GRANT SELECT, TRIGGER ON otherdb.* TO tester@localhost;",
+			"GRANT INSERT ON otherdb.log TO tester@localhost;",
+			"CREATE USER noselect@localhost;",
+			"GRANT ALL ON mydb.* TO noselect@localhost;",
+			"GRANT TRIGGER ON otherdb.src TO noselect@localhost;",
+		},
+		Assertions: []UserPrivilegeTestAssertion{
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER otherdb.tr AFTER INSERT ON otherdb.src FOR EACH ROW DELETE FROM victim;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER otherdb.tr AFTER INSERT ON otherdb.src FOR EACH ROW DELETE v FROM victim v JOIN victim w ON v.pk = w.pk;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER otherdb.tr AFTER INSERT ON otherdb.src FOR EACH ROW UPDATE victim SET pk = 9;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER otherdb.tr AFTER INSERT ON otherdb.src FOR EACH ROW UPDATE victim v JOIN victim w ON v.pk = w.pk SET v.pk = 9;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER otherdb.tr AFTER INSERT ON otherdb.src FOR EACH ROW INSERT INTO victim VALUES (9);",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER otherdb.tr AFTER INSERT ON otherdb.src FOR EACH ROW REPLACE INTO victim VALUES (9);",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER otherdb.tr AFTER INSERT ON otherdb.src FOR EACH ROW BEGIN DELETE FROM victim; END;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER otherdb.tr AFTER INSERT ON otherdb.src FOR EACH ROW DELETE FROM missing;",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "tester",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER otherdb.tr AFTER INSERT ON otherdb.src FOR EACH ROW CALL p();",
+				ExpectedErr: sql.ErrPrivilegeCheckFailed,
+			},
+			{
+				User:        "noselect",
+				Host:        "localhost",
+				Query:       "CREATE TRIGGER otherdb.tr AFTER INSERT ON otherdb.src FOR EACH ROW SET @a = (SELECT MAX(pk) FROM victim);",
+				ExpectedErr: sql.ErrTableAccessDeniedForUser,
+			},
+			{
+				// log is only in otherdb
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE TRIGGER otherdb.t1 AFTER INSERT ON otherdb.src FOR EACH ROW INSERT INTO log SELECT pk + 10 FROM victim;",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "tester",
+				Host:     "localhost",
+				Query:    "CREATE TRIGGER otherdb.t2 AFTER INSERT ON otherdb.src FOR EACH ROW SET @a = (SELECT MAX(pk) FROM mydb.victim);",
+				Expected: []sql.Row{{types.NewOkResult(0)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "INSERT INTO otherdb.src VALUES (1);",
+				Expected: []sql.Row{{types.NewOkResult(1)}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM otherdb.victim;",
+				Expected: []sql.Row{{1}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM otherdb.log;",
+				Expected: []sql.Row{{11}},
+			},
+			{
+				User:     "root",
+				Host:     "localhost",
+				Query:    "SELECT * FROM mydb.victim;",
+				Expected: []sql.Row{{2}},
+			},
+		},
+	},
+	{
 		// A derived table or CTE that selects every column of a table must not let a user write that table without the
 		// UPDATE privilege on it.
 		Name: "UPDATE through a derived table or CTE does not bypass table privileges",
